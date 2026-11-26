@@ -100,6 +100,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .welcome-mark { width: 64px; height: 64px; border-radius: 20px; }
 .welcome h1 { margin: 0; font-size: 42px; font-weight: 650; letter-spacing: -.05em; }
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; padding: 6px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
+.recall-toolbar button:disabled { opacity: .5; cursor: default; }
+#recall-result { margin-right: auto; }
+.recall-choice, .recall-failure { display: none; }
+.is-selecting .recall-choice { display: inline-block; width: 18px; height: 18px; margin: 0 3px; accent-color: var(--contrast); }
+.is-selecting .message { cursor: pointer; }
+.is-selecting .message-actions { display: none; }
+.is-selecting .recall-failure:not(:empty) { display: block; margin: 4px 9px; font-size: 12px; }
+#recall-result.error, .recall-failure { color: #b32a20; }
 .message { display: flex; flex-direction: column; align-items: flex-start; }
 .message.is-current-device { align-items: flex-end; }
 .message-body { max-width: 90%; padding: 8px 16px; background: var(--soft); border: 1px solid var(--border); border-radius: 24px 24px 24px 8px; }
@@ -254,6 +263,7 @@ textarea:disabled { color: var(--faint); }
     --on-contrast: #080808;
   }
   .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
+  #recall-result.error, .recall-failure { color: #ff7167; }
   .form-error, .footnote.error, .connect-copy .connect-note.error { color: #ff7167 !important; }
 }
 
