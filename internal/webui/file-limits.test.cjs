@@ -6,6 +6,8 @@ const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
 const MiB = 1024 * 1024;
+const previewID = '1'.repeat(32), cardID = '2'.repeat(32);
+const previewPath = `/api/v1/files/${previewID}`, cardPath = `/api/v1/files/${cardID}`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
 
 async function fixture(t, onUpload) {
@@ -21,27 +23,27 @@ async function fixture(t, onUpload) {
     }});
   }, { MiB });
   const mediaRequests = [];
-  const fileRow = (id, size) => ({ id, kind: 'file', sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z',
-    file: { name: `${id}.png`, size, media_type: 'image/png', download_url: `/media/${id}` } });
-  const feed = { messages: [fileRow('preview', 8 * MiB), fileRow('card', 8 * MiB + 1)], next_cursor: 2 };
+  const fileRow = (id, name, size) => ({ id, kind: 'file', sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z',
+    file: { name, size, media_type: 'image/png', download_url: `/api/v1/files/${id}` } });
+  const feed = { messages: [fileRow(previewID, 'preview.png', 8 * MiB), fileRow(cardID, 'card.png', 8 * MiB + 1)], next_cursor: 2 };
   await page.route('http://localhost/**', route => {
     const req = route.request();
     const name = new URL(req.url()).pathname;
     if (name === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (name === '/api/v1/access/join') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
     if (name === '/api/v1/messages') return route.fulfill({json: feed});
-    if (name === '/api/v1/messages/file' || name.startsWith('/media/')) {
+    if (name === '/api/v1/messages/file' || name.startsWith('/api/v1/files/')) {
       mediaRequests.push(`${req.method()} ${name}`);
       if (name === '/api/v1/messages/file' && onUpload) return onUpload(route);
-      if (name === '/media/preview' || name === '/media/card') return route.fulfill({body: png, contentType: 'image/png'});
-      if (name === '/media/card/link') return route.fulfill({json: {url: '/save'}});
+      if (name === previewPath || name === cardPath) return route.fulfill({body: png, contentType: 'image/png'});
+      if (name === `${cardPath}/link`) return route.fulfill({json: {url: '/save'}});
       return route.fulfill({json: {}});
     }
     if (name === '/save') return route.fulfill({body: png, headers: {'Content-Disposition': 'attachment; filename="card.png"'}});
     return route.fulfill({path: path.join(__dirname, 'assets', name === '/' ? 'index.html' : name)});
   });
   await page.goto('http://localhost/');
-  await page.locator('article[data-message-id="preview"] figure:not(.is-loading) img').waitFor();
+  await page.locator(`article[data-message-id="${previewID}"] figure:not(.is-loading) img`).waitFor();
   return {page, mediaRequests};
 }
 
@@ -79,7 +81,7 @@ test('both pickers, drop and paste enforce the inclusive per-file ceiling withou
   await page.evaluate(() => { document.documentElement.dataset.grew = 'yes'; });
   await page.locator('#send').click();
   assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
-  assert.deepEqual(mediaRequests, ['GET /media/preview']);
+  assert.deepEqual(mediaRequests, [`GET ${previewPath}`]);
 });
 
 const picked = (name, contents = name) => ({name, mimeType: 'image/png', buffer: Buffer.from(contents)});
@@ -161,10 +163,10 @@ test('losing the session aborts a pending batch and the new identity does not in
 
 test('above the preview ceiling a timeline image is a normal download, not an automatic blob fetch', async t => {
   const {page, mediaRequests} = await fixture(t);
-  const row = page.locator('article[data-message-id="card"]');
+  const row = page.locator(`article[data-message-id="${cardID}"]`);
   assert.equal(await row.locator('figure').count(), 0);
   const download = page.waitForEvent('download');
   await row.locator('.file-card').click();
   assert.equal((await download).suggestedFilename(), 'card.png');
-  assert.deepEqual(mediaRequests, ['GET /media/preview', 'POST /media/card/link']);
+  assert.deepEqual(mediaRequests, [`GET ${previewPath}`, `POST ${cardPath}/link`]);
 });

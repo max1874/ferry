@@ -128,6 +128,21 @@ Any joined browser can turn on the shared password in **Devices → Access passw
 
 Choose **Recall** on a message and confirm to remove it from the server and updated devices. Any joined device can recall any message without a time limit; existing copies, downloads and backups remain outside recall.
 
+## Export a readable copy of the chat
+
+Open the export manager on Web or Android and choose a destination folder. It writes one `Ferry-<archive_id>/conversa.txt` plus the original attachments in `files/`, **not a ZIP**. The text file contains timestamps, senders, current message text and relative attachment paths. IDs in filenames keep two attachments with the same name separate.
+
+Use the same exporter, browser profile (for Web) and destination to update that copy: completed attachments are skipped, new ones are downloaded individually, and the transcript is refreshed rather than appended to. A browser download previously saved outside this queue isn't automatically treated as an export. Don't clear the app/browser's export receipts or edit the exporter's bookkeeping files. If a file conflicts with a receipt, the exporter stops rather than overwriting it. Recalling a message from Ferry does not erase previous downloads. This is a content export, not a restorable backup of the server or its devices.
+
+Android uses the system folder picker. On desktop the browser must support writable folders (such as Chromium on localhost or trusted HTTPS). When the picker is unavailable, including on plain HTTP over a LAN, run the desktop exporter on the computer where the files should be saved:
+
+```sh
+go build -o ferry-export ./cmd/ferry-export
+./ferry-export -server http://192.168.1.20:42817 -dest ./MyExports
+```
+
+The CLI requires a destination filesystem that supports hard links (e.g. ext4 or NTFS), so it can publish a verified file without overwriting an existing one. It joins as **Ferry Export** and keeps its device token in the user's config directory, outside the export. If joining is password protected, supply `FERRY_ACCESS_PASSWORD` through the environment, not as a command-line argument.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

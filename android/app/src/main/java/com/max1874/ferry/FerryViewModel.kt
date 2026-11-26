@@ -53,6 +53,7 @@ data class FerryUiState(
     val recalling: Set<String> = emptySet(),
     val edit: MessageEdit? = null,
     val bulkRecall: BulkRecall? = null,
+    val export: ExportPanel? = null,
     val downloadingMessageId: String? = null,
     val statusMessage: String? = null,
     val sendError: String? = null,
@@ -77,6 +78,7 @@ class FerryViewModel(
     defaultDeviceName: String,
     private val externalScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val exportDestination: ExportDestination? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         FerryUiState(
@@ -105,6 +107,7 @@ class FerryViewModel(
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
     private var sendJob: Job? = null
+    private var exportJob: Job? = null
     private var downloadJob: Job? = null
     private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
@@ -601,6 +604,75 @@ class FerryViewModel(
         }
     }
 
+    fun openExport() {
+        val origin = endpoint?.origin ?: return
+        if (!active || token == null || mutableState.value.export != null) return
+        mutableState.update { it.copy(export = ExportPanel(tree = exportDestination?.selected(origin))) }
+    }
+
+    fun closeExport() = mutableState.update { if (it.export?.busy == true) it else it.copy(export = null) }
+
+    fun beginExportPick(): String? {
+        val panel = mutableState.value.export ?: return null
+        if (!active || panel.busy || panel.picker != null) return null
+        val ticket = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(picker = ticket)) }
+        return ticket
+    }
+
+    fun finishExportPick(ticket: String?, tree: String?) {
+        val panel = mutableState.value.export ?: return
+        val origin = endpoint?.origin ?: return
+        if (ticket == null || ticket != panel.picker) return
+        val next = try {
+            if (tree == null) panel else {
+                checkNotNull(exportDestination).select(origin, tree)
+                ExportPanel(tree = tree)
+            }
+        } catch (error: Exception) {
+            panel.copy(message = "Could not use this folder. Select a writable local folder. ${readable(error)}")
+        }
+        mutableState.update { it.copy(export = next.copy(picker = null)) }
+    }
+
+    fun exportChat() {
+        val destination = exportDestination ?: return
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val panel = mutableState.value.export ?: return
+        val tree = panel.tree ?: return
+        if (!active || panel.busy || panel.picker != null || exportJob?.isCompleted == false) return
+        val current = generation
+        val run = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(run = run, message = "Reading export manifest…")) }
+        exportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var message = "Export interrupted. Retry to keep confirmed files and refresh the transcript."
+            try {
+                message = withContext(ioDispatcher) {
+                    destination.export(tree, parsed, credential) { progress -> mutableState.update {
+                        if (it.export?.run == run && !it.export.stopping) it.copy(export = it.export.copy(message = progress)) else it
+                    } }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                message = when {
+                    error is SecurityException -> "Folder access was denied. Select the folder again."
+                    error is FerryApiException && error.status == 409 -> "The timeline changed. Retry to export its current revision."
+                    else -> listOfNotNull(mutableState.value.export?.message, "Export not completed. ${readable(error)}").joinToString("\n")
+                }
+            } finally {
+                mutableState.update { if (it.export?.run != run) it else it.copy(export = it.export.copy(run = null, stopping = false, message = message)) }
+            }
+        }
+    }
+
+    fun stopExport() {
+        mutableState.update { if (it.export?.busy != true) it else it.copy(export = it.export.copy(stopping = true, message = "Stopping export…")) }
+        exportJob?.cancel()
+    }
+
     fun disconnect() {
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
@@ -623,6 +695,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            stopExport()
             stopUploads()
             if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
             restoreJob?.cancel(); restoreJob = null
@@ -659,6 +732,8 @@ class FerryViewModel(
         pollJob?.cancel(); pollJob = null
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
+        exportJob?.cancel(); exportJob = null
+        mutableState.update { it.copy(export = null) }
         bulkRecallJob?.cancel(); bulkRecallJob = null
         discardSelection()
         endpoint = null

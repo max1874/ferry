@@ -262,6 +262,10 @@ textarea:disabled { color: var(--faint); }
 .access-settings label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .access-settings .secondary { justify-self: start; }
 .access-settings output { min-height: 18px; }
+#export-status { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#export-start:disabled { opacity: .55; cursor: default; }
+#export-queue { margin-bottom: 0; padding-left: 1.5em; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
+#export-queue small { color: var(--muted); }
 
 @media (min-width: 641px) {
   .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto 257px; background: transparent; }

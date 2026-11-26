@@ -105,18 +105,18 @@ func (s *Store) initialize(ctx context.Context) error {
 			return fmt.Errorf("initialize database: %w", err)
 		}
 	}
-	if err := s.migrateSchemaColumns(ctx); err != nil {
-		return err
-	}
-	return nil
+	return s.migrateSchema(ctx)
 }
 
-func (s *Store) migrateSchemaColumns(ctx context.Context) error {
+func (s *Store) migrateSchema(ctx context.Context) error {
 	transaction, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer transaction.Rollback()
+	if _, err := transaction.ExecContext(ctx, exportSchema); err != nil {
+		return fmt.Errorf("initialize export metadata: %w", err)
+	}
 	columns := []struct {
 		table, name, statement string
 	}{

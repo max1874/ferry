@@ -833,6 +833,39 @@ class FerryViewModelTest {
         assertNull(model.state.value.edit)
     }
 
+    @Test fun exportPickerGrantSessionAndForegroundGateDuplicatePressesAndAllowExplicitRetry() = runTest {
+        var calls = 0
+        val dest = object : ExportDestination {
+            var chosen: String? = null
+            override fun selected(origin: String) = chosen
+            override fun select(origin: String, tree: String) {
+                if (tree == "denied") throw SecurityException()
+                chosen = tree
+            }
+            override suspend fun export(tree: String, endpoint: ServerEndpoint, token: String, progress: (String) -> Unit): String {
+                assertEquals("picked", tree); assertEquals("token", token); calls++
+                progress("saving")
+                if (calls == 1) kotlinx.coroutines.awaitCancellation()
+                return "complete"
+            }
+        }
+        val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
+        val model = FerryViewModel(service, MemoryCredentials(), MemorySettings(), MemoryContentStore(), "Android", this,
+            StandardTestDispatcher(testScheduler), dest)
+        model.updateServerAddress("http://ferry.local"); model.connect(); runCurrent(); model.openExport()
+        model.finishExportPick(model.beginExportPick(), "denied"); assertNull(dest.chosen)
+        assertTrue(model.state.value.export!!.message!!.contains("writable"))
+        val ticket = model.beginExportPick(); assertNull(model.beginExportPick()); model.finishExportPick(ticket, "picked")
+        model.exportChat(); model.exportChat(); runCurrent(); assertEquals(1, calls)
+        model.closeExport(); assertEquals("saving", model.state.value.export!!.message)
+        model.setActive(false); runCurrent(); assertTrue(!model.state.value.export!!.busy)
+        assertTrue(model.state.value.export!!.message!!.contains("interrupted"))
+        model.exportChat(); runCurrent(); model.setActive(true); runCurrent(); assertEquals(1, calls)
+        model.exportChat(); runCurrent(); assertEquals("complete", model.state.value.export!!.message)
+        val stale = model.beginExportPick(); model.disconnect(); model.connect(); runCurrent(); model.openExport()
+        model.finishExportPick(stale, "wrong session"); assertEquals("picked", dest.chosen); model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {

@@ -34,6 +34,22 @@ const deviceNameInput = document.querySelector("#device-name");
 const timelineButton = document.querySelector("#timeline-button");
 const deviceButton = document.querySelector("#device-button");
 const devicesPage = document.querySelector("#devices-page");
+const exportButton = document.querySelector("#export-button");
+const exportPage = document.querySelector("#export-page");
+const exportManager = FerryExport.manager({
+  session: () => currentDevice && activeView === "export" && authController.signal,
+  get: async (path, signal) => {
+    signal.throwIfAborted();
+    const response = await authenticatedFetch(path, {cache: "no-store", signal});
+    signal.throwIfAborted();
+    if (response.status === 401) showAccess("This device is no longer connected.");
+    if (response.status !== 200) {
+      if (response.status === 409) throw new Error("The timeline changed. Retry for a fresh export.");
+      throw new Error(`Request failed (${response.status}).`);
+    }
+    return response;
+  },
+});
 const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
 const settingsPasswordInput = document.querySelector("#settings-password");
@@ -255,6 +271,8 @@ function releaseLinkThumbnails() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  exportManager.reset();
+  exportPage.hidden = true;
   closeEditor();
   releaseLinkThumbnails();
   authController.abort();
@@ -303,6 +321,12 @@ function selectView(view) {
   const connected = Boolean(currentDevice);
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
+  const exportActive = connected && view === "export";
+  if (!exportActive) exportManager.stop();
+  exportPage.hidden = !exportActive;
+  exportButton.classList.toggle("is-active", exportActive);
+  if (exportActive) exportButton.setAttribute("aria-current", "page");
+  else exportButton.removeAttribute("aria-current");
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
@@ -315,6 +339,7 @@ function selectView(view) {
 }
 
 function showApp(device) {
+  exportManager.reset();
   closeEditor();
   authController.abort();
   authController = new AbortController();
@@ -335,9 +360,13 @@ function showApp(device) {
 }
 
 function authenticatedFetch(resource, options = {}) {
+  const url = new URL(resource, location.origin);
+  if (url.origin !== location.origin || !url.pathname.startsWith("/api/v1/") || url.pathname + url.search !== resource || url.hash) {
+    throw new Error("Invalid Ferry API path.");
+  }
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  return fetch(resource, { ...options, headers });
+  return fetch(url.href, { ...options, headers, mode: "same-origin", redirect: "error" });
 }
 
 function setStatus(message, error = false) {
@@ -773,6 +802,12 @@ function canPreviewImage(type, size) {
     Number.isSafeInteger(size) && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES;
 }
 
+function messageFilePath(message) {
+  const path = `/api/v1/files/${message.id}`;
+  if (!/^[a-f0-9]{32}$/.test(message.id) || message.file.download_url !== path) throw new Error("Invalid Ferry file path.");
+  return path;
+}
+
 function fileCard(message) {
   const link = document.createElement("button");
   link.className = "file-card";
@@ -831,7 +866,7 @@ async function loadMessageImage(figure) {
     request.abort();
   }, IMAGE_LOAD_TIMEOUT_MS);
   try {
-    const response = await authenticatedFetch(message.file.download_url, { cache: "no-store", signal: request.signal });
+    const response = await authenticatedFetch(messageFilePath(message), { cache: "no-store", signal: request.signal });
     if (generation !== authGeneration) return retryMessageImage(figure);
     if (!response.ok) throw new Error(await readError(response));
     const blob = await response.blob();
@@ -978,7 +1013,7 @@ async function downloadMessageFile(message) {
   sendError = "";
   renderStatus();
   try {
-    const response = await authenticatedFetch(`${message.file.download_url}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`${messageFilePath(message)}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -1040,7 +1075,7 @@ async function loadMessages() {
     connectionElement.textContent = "Local";
     connectionError = "";
     renderStatus();
-    if (nearBottom && !selectingMessages && !editor && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    if (activeView === "timeline" && nearBottom && !selectingMessages && !editor && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
@@ -1236,6 +1271,13 @@ async function loadDevices() {
 }
 
 timelineButton.addEventListener("click", () => selectView("timeline"));
+
+exportButton.addEventListener("click", () => selectView("export"));
+window.addEventListener("storage", event => {
+  if ((event.key === null || event.key === "ferry_device_token") && deviceToken && readStoredToken() !== deviceToken) {
+    showAccess("The saved connection changed in another tab. Reload to use the current connection.");
+  }
+});
 
 deviceButton.addEventListener("click", openDevices);
 welcomeConnectButton.addEventListener("click", openDevices);

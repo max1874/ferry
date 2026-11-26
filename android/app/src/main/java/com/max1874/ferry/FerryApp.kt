@@ -246,6 +246,7 @@ private fun TimelineScreen(
     onDownload: (String, FerryFile) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    state.export?.let { ExportDialog(it, model) }
     val batch = state.bulkRecall
     val editor = state.edit
     val target = state.editTarget
@@ -644,6 +645,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
                         DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
+                        DropdownMenuItem(text = { Text("Export chat") }, onClick = { menuOpen = false; model.openExport() })
                     }
                 }
                 OutlinedTextField(

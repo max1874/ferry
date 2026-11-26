@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -32,7 +33,15 @@ class FerryClient(
     private val contentStore: ContentStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
-) : FerryService {
+) : FerryService, ExportApi {
+    override suspend fun exportPage(endpoint: ServerEndpoint, token: String, after: Long, revision: String?): ExportPage =
+        ExportManifest.parse(jsonRequest(endpoint.url("/api/v1/export", ExportManifest.query(after, revision)), "GET", token), after, revision)
+
+    override suspend fun exportBytes(endpoint: ServerEndpoint, token: String, file: ExportFile, output: OutputStream) =
+        withContext(dispatcher) {
+            withDownload(endpoint, token, file.url, file.size) { input -> copyDownload(input, output, file.size) }
+        }
+
     override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim {
         val response = jsonRequest(
             endpoint.url("/api/v1/access/join"), "POST", null,
@@ -107,41 +116,48 @@ class FerryClient(
         file: FerryFile,
         destinationUri: String,
     ) = withContext(dispatcher) {
-        val connection = configured(endpoint.url(file.downloadUrl), "GET", token)
-        val cancellation = disconnectOnCancellation(connection)
         try {
-            if (file.size !in 0..FerryJson.MAX_FILE_BYTES) throw FerryProtocolException("Invalid file size")
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+            withDownload(endpoint, token, file.downloadUrl, file.size) { input ->
+                contentStore.create(destinationUri).use { output -> copyDownload(input, output, file.size) }
             }
-            var written = 0L
-            contentStore.create(destinationUri).use { output ->
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(BUFFER_BYTES)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        written += count
-                        if (written > FerryJson.MAX_FILE_BYTES || written > file.size) {
-                            throw FerryProtocolException("Downloaded file is larger than declared.")
-                        }
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
-            if (written != file.size) throw FerryProtocolException("Downloaded file size does not match the message.")
         } catch (error: Exception) {
             if (contentStore.delete(destinationUri)) throw error
             val message = (error.message ?: "Download failed") +
                 " The incomplete destination file could not be removed."
             throw if (error is FerryApiException) FerryApiException(error.status, error.code, message, cleanupFailed = true)
             else FerryProtocolException(message, error)
+        }
+    }
+
+    private suspend fun withDownload(endpoint: ServerEndpoint, token: String, path: String, size: Long, receive: suspend (InputStream) -> Unit) {
+        require(size in 0..FerryJson.MAX_FILE_BYTES)
+        val connection = configured(endpoint.url(path), "GET", token)
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            val status = connection.responseCode
+            if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+            val length = connection.getHeaderField("Content-Length")
+            if (length != null && length.toLongOrNull() != size) throw FerryProtocolException("Unexpected download length.")
+            connection.inputStream.use { receive(it) }
         } finally {
             cancellation?.dispose()
             connection.disconnect()
         }
+    }
+
+    private suspend fun copyDownload(input: InputStream, output: OutputStream, size: Long) {
+        var written = 0L
+        val buffer = ByteArray(BUFFER_BYTES)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            written += count
+            if (written > size) throw FerryProtocolException("Downloaded file is larger than declared.")
+            output.write(buffer, 0, count)
+        }
+        if (written != size) throw FerryProtocolException("Downloaded file size does not match the message.")
     }
 
     // Inline preview only. Refuse over-budget metadata before making a request.

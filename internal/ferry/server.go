@@ -61,6 +61,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
+	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)

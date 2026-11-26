@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ferry API
-  version: 0.6.0
+  version: 0.7.0
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -134,6 +134,40 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/export:
+    get:
+      description: |
+        A directory export manifest, not a ZIP. Start at after=0 and concatenate
+        the decoded entry strings verbatim in page order. Download files with
+        the usual Bearer header and save them at their exact relative paths.
+        File bytes are not pinned: a concurrent recall can make a download fail.
+        Supply the first revision on subsequent requests; on export_changed,
+        discard the partial listing and enumerate again from zero. After the
+        last download, a request with the last cursor and revision can verify
+        that the listing is still current before publishing local output.
+      parameters:
+        - name: after
+          in: query
+          description: Exclusive creation sequence cursor.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+        - name: revision
+          in: query
+          description: Opaque token from an earlier page of the same archive. Omit to read the current revision.
+          schema: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: One page of the current non-recalled history, ordered by increasing creation sequence.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409":
+          $ref: "#/components/responses/Error"
+          description: The supplied revision is not current (error code export_changed). No items returned.
   /api/v1/messages:
     get:
       parameters:
@@ -366,6 +400,41 @@ components:
       required: [password_required]
       properties:
         password_required: { type: boolean }
+      additionalProperties: false
+    ExportPage:
+      type: object
+      required: [archive_id, revision, items, next_cursor, has_more]
+      properties:
+        archive_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Persistent database identity shared by all joined devices. }
+        revision: { type: string, pattern: '^[A-Za-z0-9_-]+$', description: Opaque URL-safe token for this archive's visible chat state. }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ExportItem" }
+        next_cursor: { type: integer, format: int64, minimum: 0, description: Last returned creation sequence or the supplied cursor on an empty page. }
+        has_more: { type: boolean, description: True if another visible item follows this page in the same revision. }
+      additionalProperties: false
+    ExportItem:
+      type: object
+      required: [id, sequence, entry]
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        sequence: { type: integer, format: int64, minimum: 1 }
+        entry:
+          type: string
+          description: Complete UTF-8 transcript record including trailing separator, original UTC timestamp and sender, latest editor if edited, and the full current text or original filename and exact relative path.
+        file: { $ref: "#/components/schemas/ExportFile" }
+      additionalProperties: false
+    ExportFile:
+      type: object
+      required: [name, path, size, download_url]
+      properties:
+        name: { type: string, description: Original stored filename for display only. }
+        path:
+          type: string
+          pattern: '^files/[0-9a-f]{32}-[A-Za-z0-9._-]{1,120}$'
+          description: Relative to the export directory. One ASCII filename prefixed by the item's ID, at most 153 bytes and never ending in a dot.
+        size: { type: integer, minimum: 0, maximum: 536870912 }
+        download_url: { type: string, pattern: '^/api/v1/files/[0-9a-f]{32}$', description: Same-origin authenticated download of this item's original bytes. }
       additionalProperties: false
     TextMessage:
       type: object

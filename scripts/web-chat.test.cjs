@@ -201,6 +201,92 @@ test('two editors cannot silently overwrite the first save', async t => {
   assert.deepEqual(errors, []);
 });
 
+// The native OS folder dialog is outside the browser automation protocol. Substitute
+// only the picker; all file handles, streams, persistence and HTTP requests are real.
+async function useBrowserTestFolder(page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'showDirectoryPicker', {configurable: true,
+      value: () => navigator.storage.getDirectory()});
+  });
+  await page.reload();
+  await page.locator('#composer').waitFor();
+}
+
+async function readBrowserExport(page) {
+  return page.evaluate(async () => {
+    const dest = await navigator.storage.getDirectory();
+    const archives = [];
+    for await (const [name, dir] of dest.entries()) {
+      if (dir.kind !== 'directory' || !/^Ferry-[0-9a-f]{32}$/.test(name)) continue;
+      const fileDir = await dir.getDirectoryHandle('files');
+      const files = {};
+      for await (const [key, handle] of fileDir.entries()) {
+        if (/^[0-9a-f]{32}-/.test(key)) files[`files/${key}`] = await (await handle.getFile()).text();
+      }
+      const transcript = await (await (await dir.getFileHandle('conversa.txt')).getFile()).text();
+      archives.push({files, transcript});
+    }
+    return archives;
+  });
+}
+
+test('folder export is resumable: zero repeated downloads and one up-to-date transcript', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await useBrowserTestFolder(page);
+  await sendText(peer, 'meeting at eight');
+  const downloads = [];
+  page.on('request', req => {
+    const match = new URL(req.url()).pathname.match(/^\/api\/v1\/files\/([0-9a-f]{32})$/);
+    if (req.method() === 'GET' && match) downloads.push(match[1]);
+  });
+  async function sendAttachment(name, text) {
+    await peer.locator('#file').setInputFiles({name, mimeType: 'application/octet-stream', buffer: Buffer.from(text)});
+    const done = peer.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/messages/file'));
+    await peer.locator('#send').click();
+    const response = await done;
+    assert.equal(response.status(), 201);
+    return (await response.json()).id;
+  }
+  async function exportNow() {
+    await page.bringToFront();
+    await page.locator('#export-button').click();
+    const catalog = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/export');
+    await page.locator('#export-start').click();
+    await catalog;
+    await page.locator('#export-start:not(:disabled)').waitFor();
+    assert.match(await page.locator('#export-status').textContent(), /Export complete/i);
+    const archives = await readBrowserExport(page);
+    assert.equal(archives.length, 1);
+    return archives[0];
+  }
+  const first = await sendAttachment('same.bin', 'first file');
+  const empty = await sendAttachment('same.bin', '');
+  const initial = await exportNow();
+  assert.deepEqual(downloads, [first, empty]);
+  assert.equal(initial.files[`files/${first}-same.bin`], 'first file');
+  assert.equal(initial.files[`files/${empty}-same.bin`], '');
+  for (const ref of Object.keys(initial.files)) assert.ok(initial.transcript.includes(ref));
+  assert.match(initial.transcript, /\[\d{4}-[^\]]+\].*\nmeeting at eight/);
+  await page.reload();
+  const repeat = await exportNow();
+  assert.deepEqual(repeat, initial);
+  assert.deepEqual(downloads, [first, empty]);
+
+  await row(peer, 'meeting at eight').getByRole('button', {name: 'Edit', exact: true}).click();
+  await peer.locator('.message-editor textarea').fill('meeting at nine');
+  await peer.locator('.edit-save').click();
+  await row(peer, 'meeting at nine').waitFor();
+  const added = await sendAttachment('new.bin', 'new file');
+  const updated = await exportNow();
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'incremental-export.png')});
+  assert.deepEqual(downloads, [first, empty, added]);
+  assert.deepEqual(updated.files, {...initial.files, [`files/${added}-new.bin`]: 'new file'});
+  assert.equal(updated.transcript.split('meeting at nine').length - 1, 1);
+  assert.equal(updated.transcript.includes('meeting at eight'), false);
+  for (const ref of Object.keys(updated.files)) assert.equal(updated.transcript.split(ref).length - 1, 1);
+  assert.deepEqual(errors, []);
+});
+
 async function checksum(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
