@@ -2,6 +2,8 @@ package com.max1874.ferry
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.Closeable
+import java.io.File
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -42,6 +44,7 @@ data class FerryUiState(
     val currentDevice: FerryDevice? = null,
     val messages: List<FerryMessage> = emptyList(),
     val selectedFile: SelectedContent? = null,
+    val preparingFile: Boolean = false,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
     val bulkRecall: BulkRecall? = null,
@@ -54,8 +57,9 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
+    val sendingDrop: Boolean get() = isSending && selectedFile?.droppedFile != null
     val canSend: Boolean
-        get() = !isSending && phase != ConnectionPhase.SETUP &&
+        get() = !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (selectedFile != null || draft.any { !it.isWhitespace() })
 }
 
@@ -85,6 +89,8 @@ class FerryViewModel(
     private var generation = 0L
     private var draftRevision = 0L
     private var fileRevision = 0L
+    private var selectionJob: Job? = null
+    private var dragGrant: Closeable? = null
     private var sessionJob: Job? = null
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
@@ -188,28 +194,92 @@ class FerryViewModel(
         if (declaredType != null && !file.mediaType.startsWith("image/")) file.copy(mediaType = declaredType) else file
     }
 
-    private fun choose(read: suspend () -> SelectedContent) {
+    fun rejectDrop(reason: String): Boolean {
+        mutableState.update { it.copy(sendError = reason) }
+        return false
+    }
+
+    fun dropContent(uri: String, cacheDir: File, acquireGrant: () -> Closeable?): Boolean {
+        val state = mutableState.value
+        if (!active || state.currentDevice == null || state.bulkRecall != null) return false
+        if (state.isSending) return rejectDrop("Wait for the current send to finish.")
+        if (state.preparingFile) return rejectDrop("Wait for the current file to finish preparing.")
+        if (state.selectedFile != null) return rejectDrop("Remove the current attachment before dropping another file.")
+        val grant = try { acquireGrant() } catch (_: SecurityException) { null }
+            ?: return rejectDrop("Ferry did not receive permission to read the dropped file.")
+        choose(grant) { contentStore.stageDrop(uri, cacheDir) }
+        return true
+    }
+
+    private fun choose(grant: Closeable? = null, read: suspend () -> SelectedContent) {
+        if (mutableState.value.sendingDrop) return
+        cancelPreparation()
         val current = generation
-        val selection = ++fileRevision
-        scope.launch {
+        val selection = fileRevision
+        dragGrant = grant
+        mutableState.update { it.copy(preparingFile = true, sendError = null) }
+        selectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var pending: SelectedContent? = null
             try {
-                val file = withContext(ioDispatcher) { read() }
+                // Assign inside the IO block: cancellation on dispatch back to main must not lose a new descriptor.
+                withContext(ioDispatcher) { pending = read() }
+                val file = checkNotNull(pending)
                 if (current != generation || selection != fileRevision) return@launch
                 if (file.size != null && (file.size < 0 || file.size > FerryJson.MAX_FILE_BYTES)) {
                     throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
                 }
+                mutableState.value.selectedFile?.droppedFile?.close()
                 mutableState.update { it.copy(selectedFile = file, sendError = null) }
+                pending = null
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 if (current == generation && selection == fileRevision) {
                     mutableState.update { it.copy(sendError = readable(error)) }
+                }
+            } finally {
+                pending?.droppedFile?.close()
+                if (selection == fileRevision) {
+                    releaseDragGrant()
+                    mutableState.update { it.copy(preparingFile = false) }
                 }
             }
         }
     }
 
-    fun clearSelectedFile() {
+    private fun releaseDragGrant() {
+        dragGrant?.close()
+        dragGrant = null
+    }
+
+    fun cancelPreparation() {
         fileRevision++
+        selectionJob?.cancel()
+        selectionJob = null
+        releaseDragGrant()
+        mutableState.update { it.copy(preparingFile = false) }
+    }
+
+    fun cancelPendingDrop() {
+        if (dragGrant == null) return
+        cancelPreparation()
+        rejectDrop("File preparation was interrupted. Drop the file again.")
+    }
+
+    fun clearSelectedFile() {
+        if (mutableState.value.sendingDrop) return
+        discardSelection()
+    }
+
+    private fun discardSelection() {
+        cancelPreparation()
+        mutableState.value.selectedFile?.droppedFile?.close()
         mutableState.update { it.copy(selectedFile = null) }
+    }
+
+    override fun onCleared() {
+        discardSelection()
+        super.onCleared()
     }
 
     fun send() {
@@ -235,7 +305,10 @@ class FerryViewModel(
                     )
                 }
                 if (sentDraftRevision == draftRevision && snapshot.selectedFile == null) draftRevision++
-                if (sentFileRevision == fileRevision && snapshot.selectedFile != null) fileRevision++
+                if (sentFileRevision == fileRevision && snapshot.selectedFile != null) {
+                    fileRevision++
+                    snapshot.selectedFile.droppedFile?.close()
+                }
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
@@ -481,6 +554,7 @@ class FerryViewModel(
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
         bulkRecallJob?.cancel(); bulkRecallJob = null
+        discardSelection()
         endpoint = null
         token = null
         cursor = 0

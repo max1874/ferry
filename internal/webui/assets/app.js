@@ -74,7 +74,8 @@ let activityStatus = "";
 let connectionError = "";
 let sendError = "";
 let storageError = "";
-let pastedAttachment = null;
+let dropError = "";
+let transferredAttachment = null;
 let previewAttachment = null;
 let previewURL = "";
 let previewFailed = false;
@@ -179,13 +180,21 @@ function resetTimeline() {
 }
 
 function selectedAttachment() {
-  return pastedAttachment || photoInput.files[0] || fileInput.files[0] || null;
+  return transferredAttachment || photoInput.files[0] || fileInput.files[0] || null;
 }
 
 function clearAttachment() {
-  pastedAttachment = null;
+  transferredAttachment = null;
   photoInput.value = "";
   fileInput.value = "";
+}
+
+function stageTransferredFile(file) {
+  transferredAttachment = file;
+  photoInput.value = "";
+  fileInput.value = "";
+  setAttachmentMenuOpen(false);
+  updateComposer();
 }
 
 function pastedImage(event) {
@@ -286,11 +295,15 @@ function setStatus(message, error = false) {
 }
 
 function renderStatus() {
-  const error = sendError || storageError || connectionError;
+  const error = dropError || sendError || storageError || connectionError;
   setStatus(error || activityStatus || "Your data stays on this Ferry server.", Boolean(error));
 }
 
 function updateComposer() {
+  if (dropError) {
+    dropError = "";
+    renderStatus();
+  }
   const selected = selectedAttachment();
   if (selected !== previewAttachment) {
     if (previewURL) URL.revokeObjectURL(previewURL);
@@ -1118,13 +1131,15 @@ composer.addEventListener("submit", async (event) => {
   const text = textInput.value;
   const generation = authGeneration;
   sendButton.disabled = true;
+  dropError = "";
   sendError = "";
   activityStatus = selectedFile ? "Sending file…" : "Sending…";
   renderStatus();
   try {
     if (selectedFile) {
       if (!await sendFile(selectedFile)) return;
-      clearAttachment();
+      // Remove only what was sent, not a new file staged during the upload.
+      if (selectedAttachment() === selectedFile) clearAttachment();
     } else {
       if (!await sendText(text)) return;
       textInput.value = "";
@@ -1153,11 +1168,7 @@ textInput.addEventListener("paste", (event) => {
   const image = pastedImage(event);
   if (!image) return;
   event.preventDefault();
-  pastedAttachment = image;
-  photoInput.value = "";
-  fileInput.value = "";
-  setAttachmentMenuOpen(false);
-  updateComposer();
+  stageTransferredFile(image);
 });
 
 textInput.addEventListener("keydown", (event) => {
@@ -1165,6 +1176,43 @@ textInput.addEventListener("keydown", (event) => {
     event.preventDefault();
     if (!sendButton.disabled) composer.requestSubmit();
   }
+});
+
+// During dragover the data store is protected: files can be empty until drop.
+function isFileDrag(transfer) {
+  return transfer && (Array.from(transfer.types).includes("Files") || transfer.files.length > 0 ||
+    Array.from(transfer.items || []).some(item => item.kind === "file"));
+}
+
+function targetsChat(event) {
+  return !conversationElement.hidden && event.composedPath().includes(conversationElement);
+}
+
+// Suppress browser file navigation everywhere, but only accept files in chat.
+// Non-file drags keep their native default, including dropping text into the field.
+window.addEventListener("dragover", event => {
+  if (!isFileDrag(event.dataTransfer)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = targetsChat(event) ? "copy" : "none";
+});
+window.addEventListener("drop", event => {
+  const transfer = event.dataTransfer;
+  if (!isFileDrag(transfer)) return;
+  event.preventDefault();
+  if (!targetsChat(event)) return;
+
+  const items = Array.from(transfer.items || []).filter(item => item.kind === "file");
+  if (transfer.files.length > 1 || items.length > 1) {
+    dropError = "Drop one file at a time. Nothing was added.";
+  } else if (!transfer.files.length || items[0]?.webkitGetAsEntry?.()?.isDirectory) {
+    dropError = "Drop a file, not a folder.";
+  } else if (selectedAttachment() || textInput.value.length) {
+    dropError = "Send or clear your current draft before dropping a file.";
+  } else {
+    stageTransferredFile(transfer.files[0]);
+    return;
+  }
+  renderStatus();
 });
 
 attachButton.addEventListener("click", () => setAttachmentMenuOpen(attachmentMenu.hidden));
@@ -1180,14 +1228,14 @@ chooseFilesButton.addEventListener("click", () => {
 });
 photoInput.addEventListener("change", () => {
   if (photoInput.files.length > 0) {
-    pastedAttachment = null;
+    transferredAttachment = null;
     fileInput.value = "";
   }
   updateComposer();
 });
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length > 0) {
-    pastedAttachment = null;
+    transferredAttachment = null;
     photoInput.value = "";
   }
   updateComposer();

@@ -4,7 +4,10 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -33,7 +36,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { FerryApp(model) }
+        var dropTargetVisible by mutableStateOf(false)
+        val host = TimelineDropHost(this, model) { dropTargetVisible = it }
+        host.addView(ComposeView(this).apply { setContent { FerryApp(model, dropTargetVisible) } })
+        setContentView(host)
         model.start()
     }
 
@@ -43,6 +49,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        model.cancelPendingDrop() // The grant belongs to this activity, even across rotation.
         if (!isChangingConfigurations) model.setActive(false)
         super.onStop()
     }

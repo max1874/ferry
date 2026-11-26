@@ -17,7 +17,10 @@ data class SelectedContent(
     val mediaType: String,
     val size: Long?,
     val bytes: ByteArray? = null,
-)
+    val droppedFile: DroppedFile? = null,
+) {
+    fun open(store: ContentStore): InputStream = droppedFile?.open() ?: bytes?.inputStream() ?: store.open(uri)
+}
 
 interface ContentStore {
     suspend fun describe(uri: String): SelectedContent

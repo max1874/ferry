@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
@@ -54,6 +54,37 @@ async function sendText(page, value) {
 }
 
 const row = (page, text) => page.locator('article.message').filter({hasText: text});
+
+async function dropFiles(page, files) {
+  return page.locator('#conversation').evaluate((element, items) => {
+    const dataTransfer = new DataTransfer();
+    for (const {name, text} of items) dataTransfer.items.add(new File([text], name, {type: 'text/plain'}));
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      const event = new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer});
+      element.dispatchEvent(event);
+      if (type === 'drop') return event.defaultPrevented;
+    }
+  }, files);
+}
+
+test('dropping a file stages it for explicit send and preserves its bytes', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
+  assert.equal(await dropFiles(page, [file]), true);
+  await page.locator('#file-name', {hasText: file.name}).waitFor();
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'drop-staged.png')});
+  await page.locator('#remove-file').click();
+  assert.equal(await page.locator('#send').isDisabled(), true);
+  assert.equal(await peer.locator('article.message').count(), 0);
+  await dropFiles(page, [file]);
+  await page.locator('#send').click();
+  const downloadEvent = peer.waitForEvent('download');
+  await row(peer, file.name).getByRole('button', {name: /drop\.txt/}).click();
+  const downloaded = await downloadEvent;
+  assert.equal(downloaded.suggestedFilename(), file.name);
+  assert.equal(await readFile(await downloaded.path(), 'utf8'), file.text);
+  assert.deepEqual(errors, []);
+});
 
 test('recall a selection once, preserve the rest on both clients', async t => {
   const {page, peer, errors} = await startFixture(t);

@@ -95,7 +95,7 @@ private val darkScheme = darkColorScheme(primary = ferryBlue, background = Color
 private val lightScheme = lightColorScheme(primary = Color(0xFF0066CC), background = Color(0xFFFAFAFA), surface = Color.White)
 
 @Composable
-fun FerryApp(model: FerryViewModel) {
+fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean = false) {
     val state by model.state.collectAsStateWithLifecycle()
     var pendingDownloadId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDownloadName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -137,6 +137,7 @@ fun FerryApp(model: FerryViewModel) {
                     TimelineScreen(
                         state = state,
                         model = model,
+                        dropTargetVisible = dropTargetVisible,
                         onPickPhoto = {
                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         },
@@ -228,6 +229,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
 private fun TimelineScreen(
     state: FerryUiState,
     model: FerryViewModel,
+    dropTargetVisible: Boolean,
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
     onDownload: (String, FerryFile) -> Unit,
@@ -305,6 +307,9 @@ private fun TimelineScreen(
                     }
                 }
             }
+        }
+        if (batch == null && dropTargetVisible) {
+            Text("Drop a file to attach it", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
         if (batch == null) Composer(state, model, onPickPhoto, onPickFile)
         else Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -522,13 +527,12 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
     }
     // A pasted or keyboard-inserted image becomes the single attachment, as a
     // picked photo would; text that came with it is dropped, as on the Web.
-    // The receiver is also a drop target, so it must not replace an attachment
-    // the disabled field is showing.
+    // TimelineDropHost handles platform drops before they reach this paste receiver.
     val imageReceiver = remember(model) {
         object : ReceiveContentListener {
             override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
                 if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
-                if (model.state.value.selectedFile != null) return transferableContent
+                if (model.state.value.selectedFile != null || model.state.value.preparingFile) return transferableContent
                 val clip = transferableContent.clipEntry.clipData
                 val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return transferableContent
                 val declared = (0 until clip.description.mimeTypeCount).map(clip.description::getMimeType)
@@ -544,19 +548,25 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
         state.sendError?.let { ErrorText(it) }
+        if (state.preparingFile) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Preparing attachment…", Modifier.weight(1f))
+                TextButton(onClick = model::cancelPreparation) { Text("Cancel") }
+            }
+        }
         state.selectedFile?.let { file ->
             Surface(shape = RoundedCornerShape(14.dp), tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(file.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = model::clearSelectedFile) { Text("Remove") }
+                    TextButton(onClick = model::clearSelectedFile, enabled = !state.sendingDrop) { Text("Remove") }
                 }
             }
         }
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
                 Box {
-                    TextButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) { Text("+", fontSize = 26.sp) }
+                    TextButton(onClick = { menuOpen = true }, enabled = !state.preparingFile && !state.sendingDrop, modifier = Modifier.size(48.dp)) { Text("+", fontSize = 26.sp) }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
                         DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })

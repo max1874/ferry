@@ -20,7 +20,7 @@
 
 ## Core actions
 
-1. **Decided**: the user deliberately sends a piece of text or a file.
+1. **Decided**: the user deliberately sends a piece of text or a file. Dropping a file into the Web or Android timeline prepares an attachment; only Send publishes it.
 2. **Decided**: other connected devices see it in the same timeline.
 3. **Decided**: the user copies the text, or previews and downloads the file.
 4. **Requested (Max, 2026-11-01)**: the user can recall sent content. In the Web and Android clients, selecting several items and confirming once recalls them individually. Cancel changes nothing; failures must remain identifiable and retryable.
