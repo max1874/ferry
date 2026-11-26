@@ -226,7 +226,7 @@ paths:
                 file:
                   type: string
                   contentMediaType: application/octet-stream
-                  description: At most 67,108,864 bytes.
+                  description: Exactly one file part, from zero through 536,870,912 file bytes (512 MiB) inclusive. Multipart framing does not count toward the file size.
               additionalProperties: false
       responses:
         "201":
@@ -334,7 +334,7 @@ components:
       properties:
         name: { type: string }
         media_type: { type: string }
-        size: { type: integer, minimum: 0, maximum: 67108864 }
+        size: { type: integer, minimum: 0, maximum: 536870912 }
         download_url: { type: string }
       additionalProperties: false
     DownloadLink:

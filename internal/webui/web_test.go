@@ -240,15 +240,14 @@ func TestComposerAcceptsPastedImagesWithoutInterceptingText(t *testing.T) {
 
 	javascript := app.Body.String()
 	for _, contract := range []string{
-		`let transferredAttachment = null`,
-		`return transferredAttachment || photoInput.files[0] || fileInput.files[0] || null`,
-		"function clearAttachment() {\n  transferredAttachment = null;",
+		`let draftFile = null`,
+		"function clearAttachment() {\n  draftFile = null;",
 		`textInput.addEventListener("paste", (event) => {`,
 		`const image = pastedImage(event)`,
 		`if (!image) return`,
 		`event.preventDefault()`,
-		`stageTransferredFile(image)`,
-		`transferredAttachment = file`,
+		`stageAttachment(image)`,
+		`draftFile = file`,
 	} {
 		if !strings.Contains(javascript, contract) {
 			t.Errorf("app.js does not contain pasted-image contract %q", contract)

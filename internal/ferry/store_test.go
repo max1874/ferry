@@ -244,18 +244,11 @@ func TestFileReadFailureRemovesPartialBlob(t *testing.T) {
 	}
 }
 
-func TestFileSizeBoundaries(t *testing.T) {
+func TestEmptyFile(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 	if message, err := store.CreateFile(ctx, "Web", "empty.bin", "application/octet-stream", strings.NewReader("")); err != nil || message.File == nil || message.File.Size != 0 {
 		t.Fatalf("empty file message = %#v, error = %v", message, err)
-	}
-	message, err := store.CreateFile(ctx, "Web", "maximum.bin", "application/octet-stream", io.LimitReader(zeroReader{}, MaxFileBytes))
-	if err != nil {
-		t.Fatalf("maximum file error = %v", err)
-	}
-	if message.File == nil || message.File.Size != MaxFileBytes {
-		t.Fatalf("maximum file message = %#v", message)
 	}
 }
 

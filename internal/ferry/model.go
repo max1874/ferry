@@ -15,7 +15,7 @@ import (
 const (
 	MaxTextBytes   = 64 << 10
 	MaxSenderBytes = 64
-	MaxFileBytes   = 64 << 20
+	MaxFileBytes   = 512 << 20
 	MaxFileName    = 255
 )
 

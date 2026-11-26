@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -203,27 +204,62 @@ func TestHTTPRejectsUnexpectedMultipartField(t *testing.T) {
 	}
 }
 
-func TestHTTPRejectsFileOverMaximumWithoutCreatingMessage(t *testing.T) {
+func TestHTTPFileSizeBoundary(t *testing.T) {
 	if testing.Short() {
-		t.Skip("streams the 64 MiB contract boundary")
+		t.Skip("streams real 512 MiB multipart bodies")
 	}
-	handler := newTestHandler(t)
-	body, contentType := streamingMultipart(t, "large.bin", MaxFileBytes+1)
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/file", body)
-	request.Header.Set("Content-Type", contentType)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusRequestEntityTooLarge || errorCode(t, response) != "payload_too_large" {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	const maximum = 512 << 20 // API contract, independent of the implementation limit
+	for _, tc := range []struct {
+		name   string
+		size   int64
+		status int
+	}{
+		{"exact", maximum, http.StatusCreated},
+		{"one_byte_over", maximum + 1, http.StatusRequestEntityTooLarge},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openTestStore(t)
+			handler := testHandlerForStore(t, store)
+			body, contentType := streamingMultipart(t, "large.bin", tc.size)
+			request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/file", body)
+			request.Header.Set("Content-Type", contentType)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			assertStatus(t, response, tc.status)
+			if tc.status != http.StatusCreated {
+				if got := errorCode(t, response); got != "payload_too_large" {
+					t.Fatalf("error code = %s", got)
+				}
+				assertNoUpload(t, store)
+				return
+			}
+			var message Message
+			decodeResponse(t, response, &message)
+			if message.File == nil || message.File.Size != tc.size {
+				t.Fatalf("created file metadata = %#v", message.File)
+			}
+			// OpenFile verifies that the committed row and actual blob size agree.
+			stored, file, err := store.OpenFile(t.Context(), message.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if stored.File.Size != tc.size {
+				t.Fatalf("stored size = %d, want %d", stored.File.Size, tc.size)
+			}
+		})
 	}
+}
 
-	list := requestJSON(t, handler, http.MethodGet, "/api/v1/messages", "")
-	var payload struct {
-		Messages []Message `json:"messages"`
+func assertNoUpload(t *testing.T, store *Store) {
+	t.Helper()
+	messages, _, err := store.ListMessages(t.Context(), 0, 10)
+	if err != nil || len(messages) != 0 {
+		t.Fatalf("messages after failed upload = %v, error = %v", messages, err)
 	}
-	decodeResponse(t, list, &payload)
-	if len(payload.Messages) != 0 {
-		t.Fatalf("oversize upload created messages: %#v", payload.Messages)
+	entries, err := os.ReadDir(store.blobsDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("blobs after failed upload = %v, error = %v", entries, err)
 	}
 }
 
@@ -242,7 +278,11 @@ func TestStaticWebAndSecurityHeadersShareHandler(t *testing.T) {
 
 func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
-	store := openTestStore(t)
+	return testHandlerForStore(t, openTestStore(t))
+}
+
+func testHandlerForStore(t *testing.T, store *Store) http.Handler {
+	t.Helper()
 	token, hash, err := newDeviceToken()
 	if err != nil {
 		t.Fatal(err)
@@ -298,24 +338,16 @@ func multipartRequest(t *testing.T, handler http.Handler, name string, contents 
 
 func streamingMultipart(t *testing.T, name string, size int64) (io.Reader, string) {
 	t.Helper()
-	reader, writer := io.Pipe()
-	multipartWriter := multipart.NewWriter(writer)
-	go func() {
-		defer writer.Close()
-		part, err := multipartWriter.CreateFormFile("file", name)
-		if err != nil {
-			writer.CloseWithError(err)
-			return
-		}
-		if _, err := io.CopyN(part, zeroReader{}, size); err != nil {
-			writer.CloseWithError(err)
-			return
-		}
-		if err := multipartWriter.Close(); err != nil {
-			writer.CloseWithError(err)
-		}
-	}()
-	return reader, multipartWriter.FormDataContentType()
+	var framing bytes.Buffer
+	writer := multipart.NewWriter(&framing)
+	if _, err := writer.CreateFormFile("file", name); err != nil {
+		t.Fatal(err)
+	}
+	headerSize := framing.Len()
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return io.MultiReader(bytes.NewReader(framing.Next(headerSize)), io.LimitReader(zeroReader{}, size), &framing), writer.FormDataContentType()
 }
 
 type zeroReader struct{}

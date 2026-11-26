@@ -60,6 +60,11 @@ const imageObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "400px" });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
+const MAX_FILE_MIB = 512;
+const MAX_FILE_BYTES = MAX_FILE_MIB * 1024 * 1024;
+// Automatic previews decode in the browser. Larger images use the file card
+// and browser-managed download, not an authenticated fetch into a blob.
+const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 let cursor = 0;
 let retractionCursor = 0;
@@ -74,8 +79,8 @@ let activityStatus = "";
 let connectionError = "";
 let sendError = "";
 let storageError = "";
-let dropError = "";
-let transferredAttachment = null;
+let attachmentError = "";
+let draftFile = null;
 let previewAttachment = null;
 let previewURL = "";
 let previewFailed = false;
@@ -179,20 +184,28 @@ function resetTimeline() {
   welcomeGuide.hidden = true;
 }
 
-function selectedAttachment() {
-  return transferredAttachment || photoInput.files[0] || fileInput.files[0] || null;
+function fileSizeError(file) {
+  return file.size > MAX_FILE_BYTES ? `“${file.name}” is too large. The limit is ${MAX_FILE_MIB} MiB per file.` : "";
+}
+
+function setAttachmentError(message) {
+  attachmentError = message;
+  renderStatus();
 }
 
 function clearAttachment() {
-  transferredAttachment = null;
-  photoInput.value = "";
-  fileInput.value = "";
+  draftFile = null;
+  setAttachmentError("");
 }
 
-function stageTransferredFile(file) {
-  transferredAttachment = file;
-  photoInput.value = "";
-  fileInput.value = "";
+function stageAttachment(file, { preserveDraft = false } = {}) {
+  const sizeError = fileSizeError(file);
+  if (sizeError) return setAttachmentError(sizeError);
+  if (preserveDraft && (draftFile || textInput.value.length)) {
+    return setAttachmentError("Send or clear your current draft before dropping a file.");
+  }
+  draftFile = file;
+  setAttachmentError("");
   setAttachmentMenuOpen(false);
   updateComposer();
 }
@@ -295,20 +308,16 @@ function setStatus(message, error = false) {
 }
 
 function renderStatus() {
-  const error = dropError || sendError || storageError || connectionError;
+  const error = attachmentError || sendError || storageError || connectionError;
   setStatus(error || activityStatus || "Your data stays on this Ferry server.", Boolean(error));
 }
 
 function updateComposer() {
-  if (dropError) {
-    dropError = "";
-    renderStatus();
-  }
-  const selected = selectedAttachment();
+  const selected = draftFile;
   if (selected !== previewAttachment) {
     if (previewURL) URL.revokeObjectURL(previewURL);
     previewAttachment = selected;
-    previewURL = selected?.type.startsWith("image/") ? URL.createObjectURL(selected) : "";
+    previewURL = selected && canPreviewImage(selected.type, selected.size) ? URL.createObjectURL(selected) : "";
     previewFailed = false;
   }
   const isImage = Boolean(previewURL) && !previewFailed;
@@ -371,7 +380,7 @@ function renderMessage(message) {
     body.append(text);
     actions.append(copyControl(text));
   } else if (message.kind === "file") {
-    if (isImageFile(message.file)) {
+    if (canPreviewImage(message.file.media_type, message.file.size)) {
       // A class rather than :has(), which this stylesheet does not rely on.
       body.classList.add("has-image");
       body.append(imageAttachment(message));
@@ -555,8 +564,9 @@ recallSelectedButton.addEventListener("click", async () => {
   }
 });
 
-function isImageFile(file) {
-  return typeof file.media_type === "string" && file.media_type.startsWith("image/");
+function canPreviewImage(type, size) {
+  return typeof type === "string" && type.startsWith("image/") &&
+    Number.isSafeInteger(size) && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES;
 }
 
 function fileCard(message) {
@@ -839,6 +849,8 @@ async function sendText(text) {
 }
 
 async function sendFile(file) {
+  const sizeError = fileSizeError(file);
+  if (sizeError) throw new Error(sizeError);
   const generation = authGeneration;
   const form = new FormData();
   form.append("file", file, file.name);
@@ -1127,11 +1139,11 @@ saveAccessButton.addEventListener("click", async () => {
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const selectedFile = selectedAttachment();
+  const selectedFile = draftFile;
   const text = textInput.value;
   const generation = authGeneration;
   sendButton.disabled = true;
-  dropError = "";
+  attachmentError = "";
   sendError = "";
   activityStatus = selectedFile ? "Sending file…" : "Sending…";
   renderStatus();
@@ -1139,7 +1151,7 @@ composer.addEventListener("submit", async (event) => {
     if (selectedFile) {
       if (!await sendFile(selectedFile)) return;
       // Remove only what was sent, not a new file staged during the upload.
-      if (selectedAttachment() === selectedFile) clearAttachment();
+      if (draftFile === selectedFile) clearAttachment();
     } else {
       if (!await sendText(text)) return;
       textInput.value = "";
@@ -1160,6 +1172,7 @@ composer.addEventListener("submit", async (event) => {
 });
 
 textInput.addEventListener("input", () => {
+  if (attachmentError) setAttachmentError("");
   updateComposer();
   resizeComposer();
 });
@@ -1168,7 +1181,7 @@ textInput.addEventListener("paste", (event) => {
   const image = pastedImage(event);
   if (!image) return;
   event.preventDefault();
-  stageTransferredFile(image);
+  stageAttachment(image);
 });
 
 textInput.addEventListener("keydown", (event) => {
@@ -1203,16 +1216,12 @@ window.addEventListener("drop", event => {
 
   const items = Array.from(transfer.items || []).filter(item => item.kind === "file");
   if (transfer.files.length > 1 || items.length > 1) {
-    dropError = "Drop one file at a time. Nothing was added.";
+    setAttachmentError("Drop one file at a time. Nothing was added.");
   } else if (!transfer.files.length || items[0]?.webkitGetAsEntry?.()?.isDirectory) {
-    dropError = "Drop a file, not a folder.";
-  } else if (selectedAttachment() || textInput.value.length) {
-    dropError = "Send or clear your current draft before dropping a file.";
+    setAttachmentError("Drop a file, not a folder.");
   } else {
-    stageTransferredFile(transfer.files[0]);
-    return;
+    stageAttachment(transfer.files[0], { preserveDraft: true });
   }
-  renderStatus();
 });
 
 attachButton.addEventListener("click", () => setAttachmentMenuOpen(attachmentMenu.hidden));
@@ -1226,20 +1235,15 @@ chooseFilesButton.addEventListener("click", () => {
   attachButton.focus();
   fileInput.click();
 });
-photoInput.addEventListener("change", () => {
-  if (photoInput.files.length > 0) {
-    transferredAttachment = null;
-    fileInput.value = "";
-  }
-  updateComposer();
-});
-fileInput.addEventListener("change", () => {
-  if (fileInput.files.length > 0) {
-    transferredAttachment = null;
-    photoInput.value = "";
-  }
-  updateComposer();
-});
+for (const picker of [photoInput, fileInput]) {
+  picker.addEventListener("change", () => {
+    const file = picker.files[0];
+    // The accepted File belongs to the draft, not to either input. Cancelling
+    // or rejecting a replacement must leave the previous attachment intact.
+    picker.value = "";
+    if (file) stageAttachment(file);
+  });
+}
 document.addEventListener("click", (event) => {
   if (!attachmentMenu.hidden && !attachmentPicker.contains(event.target)) setAttachmentMenuOpen(false);
 });

@@ -374,6 +374,32 @@ class FerryViewModelTest {
         assertTrue(model.state.value.images.isEmpty())
     }
 
+    @Test fun oversizedImagesUseSaveableFileCardsWithoutFetchingPreviewBytes() = runTest {
+        val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
+        val model = model(service, this)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        val image = imageMessage()
+        assertTrue(image.file.copy(size = FerryFile.MAX_INLINE_IMAGE_BYTES).canPreviewInline)
+        for (size in listOf(FerryFile.MAX_INLINE_IMAGE_BYTES + 1, 512L shl 20)) {
+            val large = image.copy(file = image.file.copy(size = size))
+            assertTrue(!large.file.canPreviewInline) // The row takes the normal FileCard/Save branch.
+            model.loadImage(large)
+        }
+        runCurrent()
+        assertEquals(0, service.attachmentCalls)
+        assertTrue(model.state.value.images.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun smallCompressedInputsCannotRequestHugeDecodedBitmaps() {
+        assertEquals(1, previewSampleSize(640, 480))
+        assertEquals(4, previewSampleSize(4032, 3024))
+        assertNull(previewSampleSize(100_000, 100_000))
+        assertNull(previewSampleSize(-1, -1))
+    }
+
     @Test fun aNonImageAttachmentIsNeverFetchedForDisplay() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
         val model = model(service, this)

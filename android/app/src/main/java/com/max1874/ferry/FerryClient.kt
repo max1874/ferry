@@ -9,6 +9,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -66,9 +68,7 @@ class FerryClient(
         token: String,
         file: SelectedContent,
     ): FerryMessage = withContext(dispatcher) {
-        if (file.size != null && (file.size < 0 || file.size > FerryJson.MAX_FILE_BYTES)) {
-            throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-        }
+        checkUploadSize(file.size)
         val boundary = "Ferry-${UUID.randomUUID()}"
         val connection = configured(endpoint.url("/api/v1/messages/file"), "POST", token)
         val cancellation = disconnectOnCancellation(connection)
@@ -81,7 +81,7 @@ class FerryClient(
                 output.write("--$boundary\r\n".toByteArray())
                 output.write("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n".toByteArray())
                 output.write("Content-Type: ${safeMediaType(file.mediaType)}\r\n\r\n".toByteArray())
-                file.open(contentStore).use { input -> copyUpload(input, output) }
+                file.open(contentStore).use { it.copyUploadTo(output, file.size, currentCoroutineContext()) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
             }
             FerryJson.message(readJsonResponse(connection))
@@ -100,6 +100,7 @@ class FerryClient(
         val connection = configured(endpoint.url(file.downloadUrl), "GET", token)
         val cancellation = disconnectOnCancellation(connection)
         try {
+            if (file.size !in 0..FerryJson.MAX_FILE_BYTES) throw FerryProtocolException("Invalid file size")
             val status = connection.responseCode
             if (status !in 200..299) {
                 throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
@@ -133,14 +134,13 @@ class FerryClient(
         }
     }
 
-    // Attachment bytes held in memory for display. Bounded by the declared size
-    // and by the protocol's own file limit, so a lying Content-Length cannot
-    // make the App allocate without end.
+    // Inline preview only. Refuse over-budget metadata before making a request.
     override suspend fun attachment(
         endpoint: ServerEndpoint,
         token: String,
         file: FerryFile,
     ): ByteArray = withContext(dispatcher) {
+        if (!file.canPreviewInline) throw FerryProtocolException("Save this file to view it.")
         val connection = configured(endpoint.url(file.downloadUrl), "GET", token)
         val cancellation = disconnectOnCancellation(connection)
         try {
@@ -148,10 +148,13 @@ class FerryClient(
             if (status !in 200..299) {
                 throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
             }
-            val limit = minOf(file.size, FerryJson.MAX_FILE_BYTES).toInt()
-            val bytes = readBounded(connection.inputStream, limit)
-            if (bytes.size.toLong() != file.size) {
-                throw FerryProtocolException("Downloaded file size does not match the message.")
+            // Allocate the admitted size once, not a growing buffer plus a second full copy.
+            val bytes = ByteArray(file.size.toInt())
+            DataInputStream(connection.inputStream).use { input ->
+                try { input.readFully(bytes) } catch (error: EOFException) {
+                    throw FerryProtocolException("Image preview is shorter than declared.", error)
+                }
+                if (input.read() != -1) throw FerryProtocolException("Image preview is larger than declared.")
             }
             bytes
         } finally {
@@ -214,21 +217,6 @@ class FerryClient(
         val mediaType = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
         if (mediaType != "application/json") throw FerryProtocolException("Ferry Server returned non-JSON data.")
         return bytes
-    }
-
-    private suspend fun copyUpload(input: InputStream, output: java.io.OutputStream) {
-        var written = 0L
-        val buffer = ByteArray(BUFFER_BYTES)
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val count = input.read(buffer)
-            if (count < 0) return
-            written += count
-            if (written > FerryJson.MAX_FILE_BYTES) {
-                throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-            }
-            output.write(buffer, 0, count)
-        }
     }
 
     private fun readBounded(input: InputStream?, limit: Int): ByteArray {

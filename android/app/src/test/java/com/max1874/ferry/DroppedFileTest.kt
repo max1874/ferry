@@ -22,22 +22,15 @@ class DroppedFileTest {
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
-    @Test fun oversizedStreamWithUnknownSizeIsBoundedAndLeavesNoPartialFile() = runTest {
-        var remaining = FerryJson.MAX_FILE_BYTES + 1
-        val store = Source("application/octet-stream", null) {
-            object : InputStream() {
-                override fun read(): Int = error("expected buffered reads")
-                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                    assertTrue(length <= 64 * 1024)
-                    val count = minOf(remaining, length.toLong()).toInt()
-                    remaining -= count
-                    return if (count == 0) -1 else count
-                }
-            }
+    @Test fun dropCopyWithUnknownSizeAdmitsTheExactLimitAndNeverWritesTheExcessByte() = runTest {
+        val cap = 512L shl 20
+        for (size in listOf(cap, cap + 1)) {
+            val sink = CountingSink() // The same copy used by stageDrop; no 512 MiB temporary file.
+            val result = runCatching { GeneratedBytes(size).copyUploadTo(sink, null, coroutineContext) }
+            assertEquals(cap, sink.count)
+            if (size == cap) assertEquals(cap, result.getOrThrow())
+            else assertEquals(413, (result.exceptionOrNull() as FerryApiException).status)
         }
-        val error = runCatching { store.stageDrop(uri, temp.root) }.exceptionOrNull()
-        assertEquals(413, (error as FerryApiException).status)
-        assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 
     @Test fun truncatedSourceIsNotOfferedForSend() = runTest {

@@ -100,22 +100,76 @@ class FerryClientTest {
         assertEquals(true, (error as FerryApiException).cleanupFailed)
     }
 
-    @Test fun unknownMetadataCannotBypassTheStreamingUploadLimit() {
-        val connection = DiscardConnection()
-        val client = FerryClient(OversizedContentStore(), openConnection = { connection })
-
-        val error = runCatching {
-            runBlocking {
-                client.sendFile(
-                    ServerEndpoint.parse("http://10.0.0.2:42817"),
-                    "token",
-                    SelectedContent("content", "large.bin", "application/octet-stream", null),
-                )
+    @Test fun knownAndUnknownUploadSizesAcceptExactly512MiBAndRejectOneByteMore() = runBlocking {
+        val cap = 512L shl 20
+        val endpoint = ServerEndpoint.parse("http://10.0.0.2:42817")
+        val response = """{"id":"$id","sequence":1,"kind":"file","sender_name":"Pixel","sender_kind":"android","created_at":"2026-08-30T10:00:00Z",
+            "file":{"name":"file","media_type":"application/octet-stream","size":$cap,"download_url":"/api/v1/files/$id"}}"""
+        for (size in listOf(cap, cap + 1)) for (declared in listOf(null, size)) {
+            val sink = CountingSink()
+            val store = object : ContentStore by MemoryContentStore() {
+                override fun open(uri: String) = GeneratedBytes(size)
             }
-        }.exceptionOrNull()
+            var requests = 0
+            val client = FerryClient(store, openConnection = {
+                requests++
+                object : FakeConnection(201, response.toByteArray(), "application/json") {
+                    override fun getOutputStream() = sink
+                }
+            })
+            val result = runCatching { client.sendFile(endpoint, "token", SelectedContent("content", "file", "application/octet-stream", declared)) }
+            if (size == cap) {
+                assertEquals(cap, (result.getOrThrow() as FerryMessage.File).file.size)
+                assertTrue(sink.count in (cap + 1)..(cap + 1024)) // The limit excludes multipart framing.
+            } else {
+                assertEquals(413, (result.exceptionOrNull() as FerryApiException).status)
+                assertEquals(if (declared == null) 1 else 0, requests)
+            }
+        }
+    }
 
-        assertTrue(error is FerryApiException)
-        assertEquals(413, (error as FerryApiException).status)
+    @Test fun downloads512MiBByStreamingAndRemovesAnOverlongDownload() = runBlocking {
+        val cap = 512L shl 20
+        val file = FerryFile("photo.jpg", "image/jpeg", cap, "/api/v1/files/$id")
+        for (size in listOf(cap, cap + 1)) {
+            val sink = CountingSink()
+            val destinations = MemoryContentStore()
+            val store = object : ContentStore by destinations {
+                override fun create(uri: String) = sink
+            }
+            val client = FerryClient(store, openConnection = {
+                object : FakeConnection(200, byteArrayOf(), "image/jpeg") {
+                    override fun getInputStream() = GeneratedBytes(size)
+                }
+            })
+            val result = runCatching { client.download(ServerEndpoint.parse("http://10.0.0.2"), "token", file, "destination") }
+            assertEquals(cap, sink.count)
+            if (size == cap) {
+                result.getOrThrow()
+                assertTrue(destinations.deleted.isEmpty())
+            } else {
+                assertTrue(result.exceptionOrNull() is FerryProtocolException)
+                assertEquals(listOf("destination"), destinations.deleted)
+            }
+        }
+    }
+
+    @Test fun previewBudgetIsCheckedBeforeOpeningAConnection() = runBlocking {
+        val client = FerryClient(MemoryContentStore(), openConnection = { error("over-budget preview requested") })
+        val file = FerryFile("photo.jpg", "image/jpeg", FerryFile.MAX_INLINE_IMAGE_BYTES + 1, "/api/v1/files/$id")
+        val error = runCatching { client.attachment(ServerEndpoint.parse("http://10.0.0.2"), "token", file) }.exceptionOrNull()
+        assertTrue(error is FerryProtocolException)
+    }
+
+    @Test fun inlinePreviewReadsExactlyTheAdmittedSize() = runBlocking {
+        val file = FerryFile("photo.jpg", "image/jpeg", 2, "/api/v1/files/$id")
+        for (size in 1..3) {
+            val bytes = ByteArray(size) { it.toByte() }
+            val client = FerryClient(MemoryContentStore(), openConnection = { FakeConnection(200, bytes, "image/jpeg") })
+            val result = runCatching { client.attachment(ServerEndpoint.parse("http://10.0.0.2"), "token", file) }
+            if (size == 2) assertTrue(result.getOrThrow().contentEquals(bytes))
+            else assertTrue(result.exceptionOrNull() is FerryProtocolException)
+        }
     }
 
     // The clipboard's read grant can be gone by the time the user sends, so a
@@ -138,7 +192,7 @@ class FerryClientTest {
     }
 
     @Test fun oversizedPasteIsRejectedWhenItIsRead() {
-        val store = ClipboardContentStore { OversizedContentStore().open(it) }
+        val store = ClipboardContentStore { GeneratedBytes(MAX_PASTED_IMAGE_BYTES + 1) }
 
         val error = runCatching { runBlocking { store.snapshot("content://clipboard/1") } }.exceptionOrNull()
 
@@ -207,13 +261,6 @@ class FerryClientTest {
         }
     }
 
-    private class DiscardConnection : FakeConnection(200, ByteArray(0), "application/json") {
-        override fun getOutputStream() = object : java.io.OutputStream() {
-            override fun write(value: Int) = Unit
-            override fun write(value: ByteArray, offset: Int, length: Int) = Unit
-        }
-    }
-
     private class MemoryContentStore(private val deleteSucceeds: Boolean = true) : ContentStore {
         var saved = ByteArray(0)
         val deleted = mutableListOf<String>()
@@ -240,20 +287,4 @@ class FerryClientTest {
         override fun delete(uri: String) = true
     }
 
-    private class OversizedContentStore : ContentStore {
-        override suspend fun describe(uri: String) = error("unexpected")
-        override fun open(uri: String) = object : java.io.InputStream() {
-            var remaining = FerryJson.MAX_FILE_BYTES + 1
-            override fun read(): Int = if (remaining-- > 0) 0 else -1
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (remaining == 0L) return -1
-                val count = minOf(remaining, length.toLong()).toInt()
-                java.util.Arrays.fill(buffer, offset, offset + count, 0)
-                remaining -= count
-                return count
-            }
-        }
-        override fun create(uri: String) = error("unexpected")
-        override fun delete(uri: String) = true
-    }
 }

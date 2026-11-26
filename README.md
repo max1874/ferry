@@ -55,13 +55,15 @@ Because the round trip is the cost. A self-chat in a messaging app sends your cl
 | Where content lives | One process you run, on hardware you own |
 | Account | None; a device joins with an optional shared password and gets a revocable token |
 | History | A persistent timeline, not a transfer that disappears when it lands |
-| Files | Stored and served as uploaded, up to 64 MB, no re-encoding |
+| Files | Stored without re-encoding; up to **512 MiB per file** (536,870,912 bytes) on the server, Web and Android built from this checkout |
 | Clipboard | Read and written only by your own paste shortcut and copy control |
 | Network | Loopback by default; LAN and all-interface listeners are explicit opt-ins; never a hostname or public address |
 
 ## A browser is all a device needs
 
 Phones, tablets and computers join Ferry by opening its address in a browser. There is nothing to install on them. The Web app sends text, links, photos and files, copies a message with one tap, previews images and downloads files.
+
+The published v1.0.5 image and APK do not include these source changes. To use files over 64 MiB, build the server and Android app from this checkout (or use the Web client served by that server). Older native clients may not load a timeline containing a larger file. If using a reverse proxy, allow room for the multipart envelope above the per-file limit.
 
 Native iOS and Android apps are optional. GitHub Releases include the Android APK; iOS is distributed separately. See [Native apps](#native-apps).
 

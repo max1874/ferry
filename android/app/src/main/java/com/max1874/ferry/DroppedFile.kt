@@ -5,7 +5,6 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -31,8 +30,7 @@ internal fun directoryType(type: String?) = type == android.provider.DocumentsCo
 internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): SelectedContent {
     val metadata = describe(uri)
     require(!directoryType(metadata.mediaType)) { "Drop a file, not a directory." }
-    fun tooLarge(): Nothing = throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-    if (metadata.size != null && metadata.size !in 0..FerryJson.MAX_FILE_BYTES) tooLarge()
+    checkUploadSize(metadata.size)
     val context = currentCoroutineContext()
     context.ensureActive()
     val path = Files.createTempFile(cacheDir.toPath(), "ferry-drop-", ".tmp")
@@ -45,24 +43,9 @@ internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): Select
     var handedOff = false
     try {
         Files.delete(path)
-        val chunk = ByteArray(64 * 1024)
-        val buffer = ByteBuffer.wrap(chunk)
-        var total = 0L
-        runInterruptible {
-            open(uri).use { input ->
-                while (true) {
-                    context.ensureActive()
-                    val count = input.read(chunk)
-                    if (count < 0) break
-                    total += count
-                    if (total > FerryJson.MAX_FILE_BYTES) tooLarge()
-                    buffer.clear()
-                    buffer.limit(count)
-                    while (buffer.hasRemaining()) channel.write(buffer)
-                }
-            }
+        val total = runInterruptible {
+            open(uri).use { it.copyUploadTo(Channels.newOutputStream(channel), metadata.size, context) }
         }
-        require(metadata.size == null || metadata.size == total) { "The dropped file’s size changed. Drop it again." }
         return metadata.copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
     } finally {
         if (!handedOff) channel.close()

@@ -520,29 +520,16 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, MaxFileBytes+multipartOverhead)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		var maxBytesError *http.MaxBytesError
-		if errors.As(err, &maxBytesError) {
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file upload is too large")
-			return
-		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "request must be multipart form data")
+	if err := setFileDeadlines(w, true); err != nil {
+		s.internalError(w, err)
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
-	if !validMultipartShape(r) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "multipart body must contain exactly one file")
-		return
-	}
-	source, header, err := r.FormFile("file")
+	file, err := openUpload(w, r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "file is required")
+		s.domainError(w, err)
 		return
 	}
-	defer source.Close()
-	mediaType := header.Header.Get("Content-Type")
-	message, err := s.store.CreateFileForDevice(r.Context(), currentDevice(r), header.Filename, mediaType, source)
+	message, err := s.store.CreateFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), file)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -555,12 +542,23 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, message)
 }
 
-func validMultipartShape(r *http.Request) bool {
-	form := r.MultipartForm
-	if form == nil || len(form.Value) != 0 || len(form.File) != 1 {
-		return false
+// Give authenticated file transfers the same minimum sustained rate as the
+// former 64 MiB / 5 minute budget. Other requests keep the server defaults.
+func setFileDeadlines(w http.ResponseWriter, upload bool) error {
+	deadline := time.Now().Add(40 * time.Minute)
+	controller := http.NewResponseController(w)
+	if upload {
+		if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		// WriteTimeout runs while reading the request too. Leave time after
+		// the final byte to sync the blob, insert the row and send the reply.
+		deadline = deadline.Add(time.Minute)
 	}
-	return len(form.File["file"]) == 1
+	if err := controller.SetWriteDeadline(deadline); !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
 }
 
 func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
@@ -578,6 +576,10 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 		return
 	}
 	defer file.Close()
+	if err := setFileDeadlines(w, false); err != nil {
+		s.internalError(w, err)
+		return
+	}
 
 	w.Header().Set("Content-Type", message.File.MediaType)
 	w.Header().Set("Content-Length", strconv.FormatInt(message.File.Size, 10))

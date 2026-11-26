@@ -1,7 +1,6 @@
 package com.max1874.ferry
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import java.io.Closeable
 import java.io.File
 import androidx.lifecycle.ViewModel
@@ -225,9 +224,7 @@ class FerryViewModel(
                 withContext(ioDispatcher) { pending = read() }
                 val file = checkNotNull(pending)
                 if (current != generation || selection != fileRevision) return@launch
-                if (file.size != null && (file.size < 0 || file.size > FerryJson.MAX_FILE_BYTES)) {
-                    throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-                }
+                checkUploadSize(file.size)
                 mutableState.value.selectedFile?.droppedFile?.close()
                 mutableState.update { it.copy(selectedFile = file, sendError = null) }
                 pending = null
@@ -434,7 +431,7 @@ class FerryViewModel(
     // or failed -- is never fetched again, and a response that outlives its
     // session is dropped instead of entering the timeline that replaced it.
     fun loadImage(message: FerryMessage.File) {
-        if (!message.file.mediaType.startsWith("image/")) return
+        if (!message.file.canPreviewInline) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         if (mutableState.value.images.containsKey(message.id)) return
@@ -443,7 +440,7 @@ class FerryViewModel(
         scope.launch {
             val decoded = try {
                 val bytes = service.attachment(parsed, credential, message.file)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                withContext(ioDispatcher) { decodeInlinePreview(bytes) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

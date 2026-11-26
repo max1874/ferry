@@ -4,7 +4,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { mkdtemp, open, readFile, rm } = require('node:fs/promises');
+const { createReadStream } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
@@ -83,6 +85,43 @@ test('dropping a file stages it for explicit send and preserves its bytes', asyn
   const downloaded = await downloadEvent;
   assert.equal(downloaded.suggestedFilename(), file.name);
   assert.equal(await readFile(await downloaded.path(), 'utf8'), file.text);
+  assert.deepEqual(errors, []);
+});
+
+async function checksum(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+test('a 512 MiB file arrives byte-for-byte; one extra byte cannot be sent', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const dir = await mkdtemp(path.join(tmpdir(), 'ferry-boundary-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const size = 512 * 1024 * 1024;
+  const source = path.join(dir, 'boundary.bin');
+  const file = await open(source, 'w');
+  try {
+    await file.truncate(size);
+    await file.write(Buffer.from('Ferry')); // Check both ends of the stream.
+    await file.write(Buffer.from([0x7e]), 0, 1, size - 1);
+  } finally { await file.close(); }
+  let uploads = 0;
+  page.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/messages/file')) uploads++; });
+  await page.locator('#file').setInputFiles(source);
+  await page.locator('#send').click();
+  await row(peer, 'boundary.bin').waitFor({timeout: 120000});
+  const saving = peer.waitForEvent('download');
+  await row(peer, 'boundary.bin').getByRole('button', {name: /boundary\.bin/}).click();
+  const saved = await saving;
+  assert.equal(await checksum(await saved.path()), await checksum(source));
+  const oversized = await open(path.join(dir, 'too-big.bin'), 'w');
+  try { await oversized.truncate(size + 1); } finally { await oversized.close(); }
+  await page.locator('#file').setInputFiles(path.join(dir, 'too-big.bin'));
+  await page.locator('#status').filter({hasText: /512/}).waitFor();
+  assert.equal(await page.locator('#send').isDisabled(), true);
+  assert.equal(uploads, 1);
+  assert.equal(await page.locator('article.message').count(), 1);
   assert.deepEqual(errors, []);
 });
 

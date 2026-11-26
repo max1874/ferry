@@ -388,7 +388,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                         CopyableText(message.text, Modifier.fillMaxWidth())
                     }
                 is FerryMessage.File ->
-                    if (message.file.mediaType.startsWith("image/")) {
+                    if (message.file.canPreviewInline) {
                         ImageAttachment(message, images[message.id], images.containsKey(message.id),
                                         { onLoadImage(message) }, downloading, downloadBusy, onDownload)
                     } else {
@@ -609,7 +609,7 @@ private fun formatTime(value: String): String = runCatching {
 }.getOrDefault("")
 
 private fun byteCount(value: Long): String {
-    val units = arrayOf("B", "KB", "MB", "GB")
+    val units = arrayOf("B", "KiB", "MiB", "GiB")
     var amount = value.toDouble()
     var unit = 0
     while (amount >= 1024 && unit < units.lastIndex) {

@@ -21,7 +21,14 @@ data class FerryFile(
     val mediaType: String,
     val size: Long,
     val downloadUrl: String,
-)
+) {
+    val canPreviewInline: Boolean get() = mediaType.startsWith("image/") && size in 1..MAX_INLINE_IMAGE_BYTES
+
+    companion object {
+        // Encoded bytes fetched automatically. Save always uses the streaming download instead.
+        const val MAX_INLINE_IMAGE_BYTES = 8L shl 20
+    }
+}
 
 sealed interface FerryMessage {
     val id: String
@@ -61,7 +68,7 @@ class FerryApiException(val status: Int, val code: String, message: String, val 
 
 object FerryJson {
     private val idPattern = Regex("^[0-9a-f]{32}$")
-    const val MAX_FILE_BYTES = 64L shl 20
+    const val MAX_FILE_BYTES = 512L shl 20
     const val MESSAGE_PAGE_LIMIT = 2
     const val MAX_JSON_BYTES = 2 shl 20
 
