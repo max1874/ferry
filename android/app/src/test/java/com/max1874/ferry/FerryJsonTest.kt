@@ -46,6 +46,21 @@ class FerryJsonTest {
         assertThrows(FerryProtocolException::class.java) { FerryJson.message(redirected.toByteArray()) }
     }
 
+    @Test fun editStreamUsesItsOwnVersionOrderAndLegacyMessagesHaveNoEditedLabel() {
+        fun text(id: String, sequence: Long, metadata: String) = """{"id":"$id","sequence":$sequence,"sender_name":"Mac","sender_kind":"mac","created_at":"2026-08-30T10:00:00Z","kind":"text","text":"hi"$metadata}"""
+        val legacy = text(id1, 1, "")
+        val original = FerryJson.messages("""{"messages":[$legacy],"next_cursor":1}""".toByteArray())
+        assertTrue(original.editedMessages.isEmpty())
+        assertEquals(0L, original.nextEditCursor)
+        assertEquals(null, (original.messages.single() as FerryMessage.Text).editLabel)
+        val newer = text(id1, 1, ""","edit_sequence":8,"edited_by":"Laptop"""")
+        val older = text(id2, 2, ""","edit_sequence":4,"edited_by":"Tablet"""")
+        fun page(updates: String) = FerryJson.messages("""{"messages":[],"next_cursor":2,"edited_messages":[$updates],"next_edit_cursor":8}""".toByteArray())
+        assertEquals(listOf("Edited by Tablet", "Edited by Laptop"), page("$older,$newer").editedMessages.map { it.editLabel })
+        assertThrows(FerryProtocolException::class.java) { page("$newer,$older") }
+        assertThrows(FerryProtocolException::class.java) { page(legacy) }
+    }
+
     @Test fun convertsMalformedErrorBodiesToBoundedGenericError() {
         val error = FerryJson.error("not-json".toByteArray(), 502)
         assertEquals(502, error.status)

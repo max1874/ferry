@@ -51,6 +51,7 @@ data class FerryUiState(
     val preparingFile: Boolean = false,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
+    val edit: MessageEdit? = null,
     val bulkRecall: BulkRecall? = null,
     val downloadingMessageId: String? = null,
     val statusMessage: String? = null,
@@ -61,6 +62,7 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
+    val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
     val canAddFiles: Boolean get() = !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
         get() = !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
@@ -89,6 +91,8 @@ class FerryViewModel(
     private var token: String? = null
     private var cursor = 0L
     private var retractionCursor = 0L
+    private var editCursor = 0L
+    private var editJob: Job? = null
     private val retracted = mutableSetOf<String>()
     private var generation = 0L
     private var draftRevision = 0L
@@ -213,7 +217,7 @@ class FerryViewModel(
 
     private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
-        if (state.currentDevice == null || state.bulkRecall != null) return false
+        if (state.currentDevice == null || state.bulkRecall != null || state.edit != null) return false
         if (state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
         if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
         return count > 0
@@ -330,7 +334,7 @@ class FerryViewModel(
                 if (snapshot.files.isEmpty()) {
                     val message = service.sendText(parsed, credential, snapshot.draft)
                     if (current != generation) return@launch
-                    append(message)
+                    mergeMessage(message)
                     if (sentDraftRevision == draftRevision) updateDraft("")
                 } else {
                     for (entry in snapshot.files) {
@@ -341,7 +345,7 @@ class FerryViewModel(
                         }
                         val message = service.sendFile(parsed, credential, entry.file)
                         if (current != generation) return@launch
-                        append(message)
+                        mergeMessage(message)
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
                         entry.file.droppedFile?.close()
                     }
@@ -365,10 +369,66 @@ class FerryViewModel(
         }
     }
 
+    fun beginEdit(id: String) = mutableState.update { state ->
+        val message = state.messages.find { it.id == id } as? FerryMessage.Text
+        if (message == null || state.currentDevice == null || state.bulkRecall != null || state.edit != null || id in state.recalling) state
+        else state.copy(edit = MessageEdit(id, message.editSequence, message.text))
+    }
+
+    fun updateEditDraft(text: String) = mutableState.update { state ->
+        val edit = state.edit
+        if (edit == null || edit.saving) state else state.copy(edit = edit.copy(draft = text, error = null))
+    }
+
+    fun cancelEdit() = mutableState.update { if (it.edit?.saving == true) it else it.copy(edit = null) }
+
+    // Bind to the exact version shown in the dialog, not a newer poll arriving between render and tap.
+    fun reviewLatestEdit(shownSequence: Long) = mutableState.update { state ->
+        val edit = state.edit
+        if (edit == null || edit.saving || shownSequence <= edit.base || state.editTarget?.editSequence != shownSequence) state
+        else state.copy(edit = edit.copy(base = shownSequence, conflict = false, error = null))
+    }
+
+    fun saveEdit() {
+        val state = mutableState.value
+        val edit = state.edit ?: return
+        val latest = state.editTarget ?: return
+        if (!edit.canSave(latest)) return
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val current = generation
+        val saving = edit.copy(saving = true, error = null)
+        mutableState.update { it.copy(edit = saving) }
+        editJob = scope.launch {
+            try {
+                val updated = service.editText(parsed, credential, edit.id, edit.draft, edit.base)
+                if (current != generation || mutableState.value.edit !== saving) return@launch
+                if (updated.id != edit.id || updated.editSequence <= edit.base || updated.text != edit.draft) {
+                    throw FerryProtocolException("The server did not confirm the edit. Compare the timeline before retrying.")
+                }
+                mergeMessage(updated)
+                mutableState.update {
+                    if ((it.editTarget?.editSequence ?: 0L) > updated.editSequence) it.copy(edit = edit.copy(conflict = true,
+                        error = "Your edit was saved, then changed again.")) else it.copy(edit = null)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current != generation || mutableState.value.edit !== saving) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else {
+                    val conflict = error is FerryApiException && error.status == 409 && error.code == "edit_conflict"
+                    val detail = if (conflict) "Another edit was saved. Your draft has been kept." else readable(error)
+                    mutableState.update { it.copy(edit = edit.copy(conflict = conflict, error = detail)) }
+                }
+            }
+        }
+    }
+
     fun recall(message: FerryMessage) {
         val parsed = endpoint ?: return
         val credential = token ?: return
-        if (mutableState.value.bulkRecall != null || message.id in mutableState.value.recalling) return
+        if (mutableState.value.edit != null || mutableState.value.bulkRecall != null || message.id in mutableState.value.recalling) return
         val current = generation
         mutableState.update { it.copy(recalling = it.recalling + message.id, sendError = null) }
         scope.launch {
@@ -389,7 +449,7 @@ class FerryViewModel(
     }
 
     fun startRecallSelection() = mutableState.update {
-        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.bulkRecall != null || it.isSending || it.preparingFile) it
+        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.edit != null || it.bulkRecall != null || it.isSending || it.preparingFile) it
         else it.copy(bulkRecall = BulkRecall())
     }
 
@@ -462,6 +522,7 @@ class FerryViewModel(
 
     private fun removeMessage(id: String) {
         retracted.add(id)
+        if (mutableState.value.edit?.id == id) { editJob?.cancel(); editJob = null }
         mutableState.update { state ->
             val messages = state.messages.filterNot { it.id == id }
             val batch = state.bulkRecall?.let {
@@ -469,7 +530,7 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, images = state.images - id, bulkRecall = batch)
+            state.copy(messages = messages, images = state.images - id, bulkRecall = batch, edit = state.edit?.takeUnless { it.id == id })
         }
     }
 
@@ -604,9 +665,11 @@ class FerryViewModel(
         token = null
         cursor = 0
         retractionCursor = 0
+        editCursor = 0
+        editJob?.cancel(); editJob = null
         retracted.clear()
         loadingImages.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false) }
     }
 
     private fun startPolling() {
@@ -654,17 +717,21 @@ class FerryViewModel(
         val parsed = endpoint ?: return false
         val credential = token ?: return false
         try {
-            val page = service.messages(parsed, credential, cursor, retractionCursor)
+            val page = service.messages(parsed, credential, cursor, retractionCursor, editCursor)
             if (current != generation) return false
             val previousCursor = cursor
             val previousRetractionCursor = retractionCursor
+            val previousEditCursor = editCursor
             page.retractedIds.forEach(::removeMessage)
-            page.messages.forEach(::append)
+            page.messages.forEach(::mergeMessage)
+            page.editedMessages.forEach(::mergeMessage)
             cursor = maxOf(cursor, page.nextCursor)
-            retractionCursor = page.nextRetractionCursor
+            retractionCursor = maxOf(retractionCursor, page.nextRetractionCursor)
+            editCursor = maxOf(editCursor, page.nextEditCursor)
             mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, statusMessage = null) }
             return (page.messages.size == FerryJson.MESSAGE_PAGE_LIMIT && cursor > previousCursor) ||
-                (page.retractedIds.size == FerryJson.MESSAGE_PAGE_LIMIT && retractionCursor > previousRetractionCursor)
+                (page.retractedIds.size == FerryJson.MESSAGE_PAGE_LIMIT && retractionCursor > previousRetractionCursor) ||
+                (page.editedMessages.size == FerryJson.MESSAGE_PAGE_LIMIT && editCursor > previousEditCursor)
         } catch (_: CancellationException) {
             return false
         } catch (error: Exception) {
@@ -673,11 +740,19 @@ class FerryViewModel(
         }
     }
 
-    private fun append(message: FerryMessage) {
+    private fun mergeMessage(message: FerryMessage) {
         if (message.id in retracted) return
         mutableState.update { state ->
-            if (state.messages.any { it.id == message.id }) state
-            else state.copy(messages = (state.messages + message).sortedBy { it.sequence })
+            val index = state.messages.indexOfFirst { it.id == message.id }
+            if (index < 0) state.copy(messages = (state.messages + message).sortedBy { it.sequence })
+            else {
+                val old = state.messages[index]
+                if (old is FerryMessage.Text && message is FerryMessage.Text && message.editSequence > old.editSequence) {
+                    val rows = state.messages.toMutableList()
+                    rows[index] = old.copy(text = message.text, editSequence = message.editSequence, editedBy = message.editedBy)
+                    state.copy(messages = rows)
+                } else state
+            }
         }
     }
 
@@ -685,6 +760,7 @@ class FerryViewModel(
         if (current != generation || error is CancellationException) return
         if (authenticated && isUnauthorized(error)) {
             val oldEndpoint = endpoint
+            val editWarning = if (mutableState.value.edit != null) " The message editor was closed." else ""
             val draftWarning = if (mutableState.value.draft.isNotEmpty()) " The unsent text draft was cleared." else ""
             val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)
                 " The unsent file queue was cleared." else ""
@@ -700,7 +776,7 @@ class FerryViewModel(
                     currentDevice = null,
                     messages = emptyList(),
                     draft = "",
-                    statusMessage = "This device is no longer connected." + destinationWarning + queueWarning + draftWarning +
+                    statusMessage = "This device is no longer connected." + destinationWarning + queueWarning + draftWarning + editWarning +
                         (removalError?.let { " Its saved credential could not be removed: ${readable(it)}" } ?: ""),
                 )
             }

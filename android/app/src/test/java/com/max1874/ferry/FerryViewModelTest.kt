@@ -616,13 +616,13 @@ class FerryViewModelTest {
         model.startRecallSelection()
         listOf("m1", "m2", "m3").forEach(model::toggleRecallSelection)
         model.requestBulkRecall()
-        service.messagesResult = { after, _ -> MessagesPage(listOf(imageMessage()), after, listOf("m1"), 1) }
+        service.messagesResult = { after, _, _ -> MessagesPage(listOf(imageMessage()), after, listOf("m1"), 1) }
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals(setOf("m2", "m3"), model.state.value.bulkRecall?.selectedIds)
         model.confirmBulkRecall()
         runCurrent()
-        service.messagesResult = { after, _ -> MessagesPage(listOf(textMessage(3)), after, listOf("m3"), 2) }
+        service.messagesResult = { after, _, _ -> MessagesPage(listOf(textMessage(3)), after, listOf("m3"), 2) }
         advanceTimeBy(2_000)
         runCurrent()
         inFlight.complete(Unit)
@@ -671,6 +671,168 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun editAnyTextButNotFilesAndCancelLeavesComposerAndAttachmentQueueAlone() = runTest {
+        val service = FakeService()
+        val peer = textMessage(2).copy(isCurrentDevice = false)
+        val model = connectedTimeline(service, imageMessage(), peer)
+        model.updateDraft("unsent draft")
+        model.pick("attachment")
+        runCurrent()
+        val files = model.state.value.files
+        model.beginEdit("m1")
+        assertNull(model.state.value.edit)
+        model.beginEdit(peer.id)
+        assertEquals(peer.text, model.state.value.edit?.draft)
+        model.updateEditDraft("not saved")
+        model.cancelEdit()
+        model.saveEdit()
+        runCurrent()
+        assertNull(model.state.value.edit)
+        assertEquals(peer, model.state.value.messages.last())
+        assertEquals("unsent draft", model.state.value.draft)
+        assertEquals(files, model.state.value.files)
+        model.disconnect()
+    }
+
+    @Test fun saveValidatesUtf8AndChangesTheTextUsedForCopyAndLinkPreviewsOnlyOnAcknowledgment() = runTest {
+        val peer = textMessage(1).copy(text = "https://github.com/a/r", isCurrentDevice = false)
+        val response = CompletableDeferred<FerryMessage.Text>()
+        val calls = mutableListOf<Triple<String, String, Long>>()
+        val service = FakeService().apply { editResult = { id, text, base -> calls += Triple(id, text, base); response.await() } }
+        val model = connectedTimeline(service, peer)
+        model.updateDraft("keep")
+        model.beginEdit(peer.id)
+        model.saveEdit() // unchanged
+        val limit = "🤖".repeat(FerryJson.MAX_TEXT_BYTES / 4)
+        for (invalid in listOf(" \n\t", limit + "!", "\uD800")) {
+            model.updateEditDraft(invalid)
+            assertTrue(model.state.value.edit!!.validation != null)
+            model.saveEdit()
+        }
+        model.updateEditDraft(limit)
+        assertTrue(model.state.value.edit!!.canSave(peer))
+        val replacement = "  https://youtu.be/jNQXAC9IVRw  "
+        model.updateEditDraft(replacement)
+        model.saveEdit()
+        model.saveEdit()
+        runCurrent()
+        assertEquals(listOf(Triple(peer.id, replacement, 0L)), calls)
+        assertEquals(peer, model.state.value.messages.single())
+        response.complete(peer.copy(text = replacement, editSequence = 10, editedBy = "Pixel"))
+        runCurrent()
+        assertNull(model.state.value.edit)
+        val row = model.state.value.messages.single() as FerryMessage.Text
+        assertEquals(replacement, row.text)
+        assertEquals("Edited by Pixel", row.editLabel)
+        assertEquals(SiteLink.YouTube("jNQXAC9IVRw"), firstSiteLink(row.text))
+        service.messagesResult = { after, _, _ -> MessagesPage(listOf(peer), after) }
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(0L, service.editCursors.last()) // PUT doesn't skip intervening edits to other rows.
+        assertEquals(row, model.state.value.messages.single())
+        assertEquals("keep", model.state.value.draft)
+        model.disconnect()
+    }
+
+    @Test fun conflictPreservesDraftAndRequiresReviewOfTheExactDisplayedVersionBeforeRetry() = runTest {
+        val peer = textMessage(1)
+        val attempts = mutableListOf<Long>()
+        val service = FakeService().apply { editResult = { _, text, base ->
+            attempts += base
+            if (base == 0L) throw FerryApiException(409, "edit_conflict", "stale")
+            peer.copy(text = text, editSequence = 7, editedBy = "Pixel")
+        } }
+        val model = connectedTimeline(service, peer)
+        model.beginEdit(peer.id)
+        model.updateEditDraft("my revision")
+        model.saveEdit()
+        runCurrent()
+        assertTrue(model.state.value.edit!!.conflict)
+        model.saveEdit()
+        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after,
+            editedMessages = listOf(peer.copy(text = "their revision", editSequence = 6, editedBy = "Web")), nextEditCursor = 6) }
+        advanceTimeBy(2_000); runCurrent()
+        model.reviewLatestEdit(5) // stale review control
+        model.saveEdit()
+        assertEquals(listOf(0L), attempts)
+        assertEquals("my revision", model.state.value.edit!!.draft)
+        assertEquals("their revision", model.state.value.editTarget!!.text)
+        model.reviewLatestEdit(6)
+        assertEquals("my revision", model.state.value.edit!!.draft)
+        model.saveEdit(); runCurrent()
+        assertEquals(listOf(0L, 6L), attempts)
+        assertNull(model.state.value.edit)
+        assertEquals("my revision", (model.state.value.messages.single() as FerryMessage.Text).text)
+        model.disconnect()
+    }
+
+    @Test fun drainsEditPagesIndependentlyInCreationOrderAndTombstonesBeatEveryStream() = runTest {
+        val a = textMessage(1)
+        val b = textMessage(2)
+        val c = textMessage(3)
+        val latest = a.copy(text = "latest", editSequence = 7, editedBy = "Web")
+        val service = FakeService()
+        val model = connectedTimeline(service, a)
+        model.beginEdit(a.id)
+        model.updateEditDraft("local")
+        service.messagesResult = { after, _, afterEdit -> when (afterEdit) {
+            0L -> MessagesPage(emptyList(), after, editedMessages = listOf(b.copy(editSequence = 3), c.copy(editSequence = 4)), nextEditCursor = 4)
+            4L -> MessagesPage(listOf(b, c), 3, listOf(c.id), 1, listOf(c.copy(editSequence = 5), latest), 7)
+            else -> MessagesPage(listOf(a, c), 3, editedMessages = listOf(a.copy(editSequence = 2)), nextEditCursor = 2)
+        } }
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(listOf(0L, 4L, 7L), service.editCursors.takeLast(3))
+        assertEquals(listOf(1L, 1L, 3L), service.messageCursors.takeLast(3))
+        assertEquals(listOf(latest, b.copy(editSequence = 3)), model.state.value.messages)
+        assertEquals("local", model.state.value.edit?.draft)
+        assertTrue(!model.state.value.edit!!.canSave(latest))
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(7L, service.editCursors.last())
+        model.disconnect()
+    }
+
+    @Test fun newerPollBeatsLatePutAndRecallBeatsLateSuccess() = runTest {
+        val row = textMessage(1)
+        lateinit var late: Continuation<FerryMessage.Text>
+        val service = FakeService().apply { editResult = { _, _, _ -> suspendCoroutine { late = it } } }
+        val model = connectedTimeline(service, row)
+        model.beginEdit(row.id); model.updateEditDraft("mine"); model.saveEdit(); runCurrent()
+        val newer = row.copy(text = "newer", editSequence = 5)
+        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, editedMessages = listOf(newer), nextEditCursor = 5) }
+        advanceTimeBy(2_000); runCurrent()
+        late.resume(row.copy(text = "mine", editSequence = 4)); runCurrent()
+        assertEquals(newer, model.state.value.messages.single())
+        assertEquals("mine", model.state.value.edit?.draft)
+        model.reviewLatestEdit(5); model.saveEdit(); runCurrent()
+        service.messagesResult = { after, _, _ -> MessagesPage(listOf(row), after, listOf(row.id), 1, listOf(newer), 5) }
+        advanceTimeBy(2_000); runCurrent()
+        late.resume(row.copy(text = "mine", editSequence = 6)); runCurrent()
+        assertTrue(model.state.value.messages.isEmpty())
+        assertNull(model.state.value.edit)
+        model.disconnect()
+    }
+
+    @Test fun editFailureDoesNotClearDraftAndOnlyLiveSessionsCanBeRevoked() = runTest {
+        val row = textMessage(1)
+        val service = FakeService().apply { editResult = { _, _, _ -> throw FerryApiException(405, "http_error", "unsupported") } }
+        val model = connectedTimeline(service, row)
+        model.beginEdit(row.id); model.updateEditDraft("mine"); model.saveEdit(); runCurrent()
+        assertEquals("mine", model.state.value.edit?.draft)
+        assertEquals("unsupported", model.state.value.edit?.error)
+        lateinit var late: Continuation<FerryMessage.Text>
+        service.editResult = { _, _, _ -> suspendCoroutine { late = it } }
+        model.saveEdit(); runCurrent()
+        model.disconnect(); model.connect(); runCurrent()
+        late.resumeWith(Result.failure(FerryApiException(401, "invalid_token", "old"))); runCurrent()
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        assertEquals(row, model.state.value.messages.single())
+        assertNull(model.state.value.edit)
+        service.editResult = { _, _, _ -> throw FerryApiException(401, "invalid_token", "expired") }
+        model.beginEdit(row.id); model.updateEditDraft("new session"); model.saveEdit(); runCurrent()
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+        assertTrue(model.state.value.messages.isEmpty())
+        assertNull(model.state.value.edit)
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -684,7 +846,7 @@ class FerryViewModelTest {
 
     private fun TestScope.connectedTimeline(service: FakeService, vararg rows: FerryMessage): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
-        service.messagesResult = { after, retraction ->
+        service.messagesResult = { after, retraction, _ ->
             val page = rows.filter { it.sequence > after }.take(FerryJson.MESSAGE_PAGE_LIMIT)
             MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
         }
@@ -728,16 +890,21 @@ class FerryViewModelTest {
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
         val messageCursors = mutableListOf<Long>()
-        var messagesResult: suspend (Long, Long) -> MessagesPage = { after, retraction ->
+        val editCursors = mutableListOf<Long>()
+        var editResult: suspend (String, String, Long) -> FerryMessage.Text = { _, _, _ -> error("unexpected edit") }
+        var messagesResult: suspend (Long, Long, Long) -> MessagesPage = { after, retraction, _ ->
             MessagesPage(emptyList(), after, nextRetractionCursor = retraction)
         }
         val retractCalls = mutableListOf<String>()
         var retractResult: suspend (String) -> Unit = { error("unexpected recall") }
         override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String) = joinResult()
         override suspend fun session(endpoint: ServerEndpoint, token: String) = sessionResult()
-        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage {
+        override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long) =
+            editResult(id, text, expectedEditSequence)
+        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
             messageCursors += after
-            return messagesResult(after, afterRetraction)
+            editCursors += afterEdit
+            return messagesResult(after, afterRetraction, afterEdit)
         }
         override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
             retractCalls += id

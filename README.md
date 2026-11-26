@@ -63,6 +63,8 @@ Because the round trip is the cost. A self-chat in a messaging app sends your cl
 
 Phones, tablets and computers join Ferry by opening its address in a browser. There is nothing to install on them. The Web app sends text, links, photos and files, copies a message with one tap, previews images and downloads files.
 
+In this checkout, **Select messages** recalls several items with one confirmation. Pick several files or drop them onto the timeline, remove any you don't want, then press **Send**. Files are sent in order; an acknowledged upload is not repeated on retry. YouTube video and GitHub repository links get cards, and loading a YouTube thumbnail is optional. **Edit** changes posted text without moving it; any joined device can edit, and the card shows the last editor. Concurrent edits do not silently overwrite one another.
+
 The published v1.0.5 image and APK do not include these source changes. To use files over 64 MiB, build the server and Android app from this checkout (or use the Web client served by that server). Older native clients may not load a timeline containing a larger file. If using a reverse proxy, allow room for the multipart envelope above the per-file limit.
 
 Native iOS and Android apps are optional. GitHub Releases include the Android APK; iOS is distributed separately. See [Native apps](#native-apps).

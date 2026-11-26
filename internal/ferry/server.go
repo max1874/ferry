@@ -62,6 +62,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
+	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
@@ -433,20 +434,34 @@ func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
-	after, err := parseNonNegativeInt64(r.URL.Query().Get("after"), 0)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid message query")
+		return
+	}
+	after, err := parseNonNegativeInt64(query.Get("after"), 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after must be a non-negative integer")
 		return
 	}
-	limit, err := parseBoundedInt(r.URL.Query().Get("limit"), 100, 1, 200)
+	limit, err := parseBoundedInt(query.Get("limit"), 100, 1, 200)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "limit must be an integer from 1 to 200")
 		return
 	}
-	afterRetraction, err := parseNonNegativeInt64(r.URL.Query().Get("after_retraction"), 0)
+	afterRetraction, err := parseNonNegativeInt64(query.Get("after_retraction"), 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after_retraction must be a non-negative integer")
 		return
+	}
+	editCursor, includeEdits := query["after_edit"]
+	var afterEdit int64
+	if includeEdits {
+		afterEdit, err = strconv.ParseInt(editCursor[0], 10, 64)
+		if len(editCursor) != 1 || err != nil || afterEdit < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_edit must be a non-negative integer")
+			return
+		}
 	}
 	messages, nextCursor, err := s.store.ListMessages(r.Context(), after, limit)
 	if err != nil {
@@ -459,16 +474,31 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID := currentDevice(r).ID
-	for index := range messages {
-		messages[index].IsCurrentDevice = messages[index].SenderDeviceID != "" && messages[index].SenderDeviceID == deviceID
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	markCurrentSender(messages, deviceID)
+	page := map[string]any{
 		"messages":               messages,
 		"next_cursor":            nextCursor,
 		"retracted_ids":          retractedIDs,
 		"next_retraction_cursor": nextRetractionCursor,
-	})
+	}
+	if includeEdits {
+		edits, next, err := s.store.ListEdits(r.Context(), afterEdit, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		markCurrentSender(edits, deviceID)
+		page["edited_messages"] = edits
+		page["next_edit_cursor"] = next
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, page)
+}
+
+func markCurrentSender(messages []Message, deviceID string) {
+	for i := range messages {
+		messages[i].IsCurrentDevice = messages[i].SenderDeviceID == deviceID
+	}
 }
 
 func (s *server) retractMessage(w http.ResponseWriter, r *http.Request) {
@@ -488,6 +518,44 @@ func (s *server) retractMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"retracted_id": id})
+}
+
+func (s *server) editText(w http.ResponseWriter, r *http.Request) {
+	if !hasMediaType(r.Header.Get("Content-Type"), "application/json") {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
+		return
+	}
+	var text strictString
+	var expected *int64 // JSON null must not silently compare as zero.
+	err := decodeStrictObject(http.MaxBytesReader(w, r.Body, maxJSONBody), map[string]func(*json.Decoder) error{
+		"text":                   func(d *json.Decoder) error { return d.Decode(&text) },
+		"expected_edit_sequence": func(d *json.Decoder) error { return d.Decode(&expected) },
+	})
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
+		return
+	}
+	if err != nil || expected == nil || *expected < 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "expected text and a non-negative integer expected_edit_sequence")
+		return
+	}
+	deviceID := currentDevice(r).ID
+	message, err := s.store.EditText(r.Context(), deviceID, r.PathValue("message_id"), string(text), *expected)
+	switch {
+	case errors.Is(err, ErrUnauthorized):
+		s.unauthorized(w)
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "message was not found")
+	case errors.Is(err, ErrEditConflict):
+		writeError(w, http.StatusConflict, "edit_conflict", "message has a newer edit")
+	case err != nil:
+		s.domainError(w, err)
+	default:
+		message.IsCurrentDevice = message.SenderDeviceID == deviceID
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, message)
+	}
 }
 
 func (s *server) createText(w http.ResponseWriter, r *http.Request) {
@@ -666,7 +734,10 @@ func decodeAccessSettingsRequest(source io.Reader) (accessSettingsRequest, error
 func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) error) error {
 	decoder := json.NewDecoder(source)
 	opening, err := decoder.Token()
-	if err != nil || opening != json.Delim('{') {
+	if err != nil {
+		return err
+	}
+	if opening != json.Delim('{') {
 		return fmt.Errorf("request must be a JSON object")
 	}
 	seen := make(map[string]bool, len(fields))
@@ -689,7 +760,10 @@ func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) 
 		}
 	}
 	closing, err := decoder.Token()
-	if err != nil || closing != json.Delim('}') || len(seen) != len(fields) {
+	if err != nil {
+		return err
+	}
+	if closing != json.Delim('}') || len(seen) != len(fields) {
 		return fmt.Errorf("request does not contain the exact required fields")
 	}
 	var extra any

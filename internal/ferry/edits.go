@@ -1,0 +1,89 @@
+package ferry
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expected int64) (Message, error) {
+	if !validID(requesterID) {
+		return Message{}, ErrUnauthorized
+	}
+	if !validID(id) {
+		return Message{}, ErrNotFound
+	}
+	if expected < 0 {
+		return Message{}, fmt.Errorf("%w: expected_edit_sequence must be nonnegative", ErrInvalid)
+	}
+	if err := validateText(text); err != nil {
+		return Message{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	defer tx.Rollback()
+
+	// Take the write lock and claim the expected version in one statement.
+	// REPLACE keeps only the latest metadata per message. AUTOINCREMENT keeps
+	// its high-water mark even if recall deletes the last edited message.
+	result, err := tx.ExecContext(ctx, `
+		INSERT OR REPLACE INTO message_edits (message_id, edited_by)
+		SELECT m.id, d.name FROM messages m JOIN devices d ON d.id = ?
+		LEFT JOIN message_edits e ON e.message_id = m.id
+		WHERE m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
+		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, id, expected)
+	if err != nil {
+		return Message{}, fmt.Errorf("claim edit version: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return Message{}, err
+	}
+	if updated == 0 {
+		return Message{}, editRejection(ctx, tx, requesterID, id)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE id = ?`, text, id); err != nil {
+		return Message{}, fmt.Errorf("replace message text: %w", err)
+	}
+	message, _, err := scanMessage(tx.QueryRowContext(ctx, selectMessage+`WHERE m.id = ?`, id))
+	if err != nil {
+		return Message{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	return message, nil
+}
+
+// Diagnose a failed conditional write under the same lock, including a
+// committed recall intent whose row has not yet been physically removed.
+func editRejection(ctx context.Context, tx *sql.Tx, requesterID, id string) error {
+	var live bool
+	var kind sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?),
+		(SELECT kind FROM messages WHERE id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = ?))`, requesterID, id, id).Scan(&live, &kind)
+	switch {
+	case err != nil:
+		return err
+	case !live:
+		return ErrUnauthorized
+	case !kind.Valid:
+		return ErrNotFound
+	case Kind(kind.String) != KindText:
+		return fmt.Errorf("%w: only text messages can be edited", ErrInvalid)
+	default:
+		return ErrEditConflict
+	}
+}
+
+func (s *Store) ListEdits(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
+	messages, err := s.queryMessages(ctx, selectMessage+`WHERE e.sequence > ?
+		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
+		ORDER BY e.sequence LIMIT ?`, after, limit)
+	if len(messages) > 0 {
+		after = messages[len(messages)-1].EditSequence
+	}
+	return messages, after, err
+}

@@ -46,7 +46,11 @@ sealed interface FerryMessage {
         override val createdAt: String,
         val text: String,
         override val isCurrentDevice: Boolean = false,
-    ) : FerryMessage
+        val editSequence: Long = 0,
+        val editedBy: String? = null,
+    ) : FerryMessage {
+        val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
+    }
 
     data class File(
         override val id: String,
@@ -61,7 +65,8 @@ sealed interface FerryMessage {
 
 data class AccessClaim(val device: FerryDevice, val token: String)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
-                        val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0)
+                        val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
+                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long = 0)
 
 class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
@@ -69,6 +74,7 @@ class FerryApiException(val status: Int, val code: String, message: String, val 
 object FerryJson {
     private val idPattern = Regex("^[0-9a-f]{32}$")
     const val MAX_FILE_BYTES = 512L shl 20
+    const val MAX_TEXT_BYTES = 64 shl 10
     const val MESSAGE_PAGE_LIMIT = 2
     const val MAX_JSON_BYTES = 2 shl 20
 
@@ -95,7 +101,20 @@ object FerryJson {
         }
         val retractionCursor = root.optLong("next_retraction_cursor", 0)
         if (retractionCursor < 0) throw FerryProtocolException("Invalid retraction cursor")
-        MessagesPage(messages, cursor, ids, retractionCursor)
+        val updates = if (root.isNull("edited_messages")) JSONArray() else root.getJSONArray("edited_messages")
+        val edited = buildList(updates.length()) {
+            for (index in 0 until updates.length()) {
+                val text = message(updates.getJSONObject(index)) as? FerryMessage.Text
+                    ?: throw FerryProtocolException("Edit stream contains a non-text message")
+                if (text.editSequence <= 0) throw FerryProtocolException("Missing edit version")
+                add(text)
+            }
+        }
+        val editCursor = if (root.has("next_edit_cursor")) root.getLong("next_edit_cursor") else 0L
+        if (editCursor < (edited.lastOrNull()?.editSequence ?: 0L) || edited.zipWithNext().any { (a, b) -> a.editSequence >= b.editSequence }) {
+            throw FerryProtocolException("Invalid edit cursor or ordering")
+        }
+        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor)
     }
 
     fun message(bytes: ByteArray): FerryMessage = decode(bytes, ::message)
@@ -115,6 +134,9 @@ object FerryJson {
         .toString().toByteArray(Charsets.UTF_8)
 
     fun textBody(text: String): ByteArray = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
+
+    fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
+        .put("expected_edit_sequence", expected).toString().toByteArray(Charsets.UTF_8)
 
     private fun device(value: JSONObject): FerryDevice {
         val id = requiredString(value, "id")
@@ -140,7 +162,10 @@ object FerryJson {
         return when (requiredString(value, "kind")) {
             "text" -> {
                 if (!hasText || hasFile) throw FerryProtocolException("Text message payload does not match kind")
-                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine)
+                val version = if (value.has("edit_sequence")) value.getLong("edit_sequence") else 0L
+                if (version < 0) throw FerryProtocolException("Invalid edit version")
+                val editor = if (value.isNull("edited_by")) null else value.getString("edited_by").takeIf { it.isNotBlank() }
+                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")

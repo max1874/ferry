@@ -247,6 +247,9 @@ private fun TimelineScreen(
 ) {
     val listState = rememberLazyListState()
     val batch = state.bulkRecall
+    val editor = state.edit
+    val target = state.editTarget
+    if (editor != null && target != null) EditDialog(editor, target, state.statusMessage?.takeIf { state.phase == ConnectionPhase.OFFLINE }, model)
     var confirmDisconnect by remember { mutableStateOf(false) }
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false }, title = { Text("Change server?") },
@@ -324,7 +327,8 @@ private fun TimelineScreen(
                         MessageRow(message, state.downloadingMessageId == message.id,
                             state.downloadingMessageId != null, onDownload,
                             images = state.images, onLoadImage = model::loadImage,
-                            recalling = message.id in state.recalling, onRecall = { model.recall(message) })
+                            recalling = message.id in state.recalling, onRecall = { model.recall(message) },
+                            onEdit = { model.beginEdit(message.id) })
                     }
                 }
             }
@@ -349,6 +353,33 @@ private fun TimelineScreen(
     }
 }
 
+@Composable
+private fun EditDialog(edit: MessageEdit, latest: FerryMessage.Text, status: String?, model: FerryViewModel) {
+    AlertDialog(
+        onDismissRequest = model::cancelEdit,
+        title = { Text("Edit message") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving,
+                    label = { Text("Message text") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                edit.validation?.let { ErrorText(it) }
+                edit.error?.let { ErrorText(it) }
+                if (!edit.saving && latest.editSequence > edit.base) {
+                    Text("Latest version • ${latest.editLabel ?: "Edited"}", style = MaterialTheme.typography.labelLarge)
+                    Box(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) { Text(latest.text) }
+                    Text("Compare this with your draft. Using this version as the base keeps your text and does not save it yet.")
+                    TextButton(onClick = { model.reviewLatestEdit(latest.editSequence) }) { Text("Use latest version as base") }
+                } else if (edit.conflict) {
+                    Text("Waiting for the latest version from the server…")
+                    status?.let { ErrorText(it) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = model::saveEdit, enabled = edit.canSave(latest)) { Text(if (edit.saving) "Saving…" else "Save") } },
+        dismissButton = { TextButton(onClick = model::cancelEdit, enabled = !edit.saving) { Text("Cancel") } },
+    )
+}
+
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
@@ -363,6 +394,7 @@ private fun RecallSelectionRow(message: FerryMessage, batch: BulkRecall, bitmap:
         Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text("${message.senderName} · ${formatTime(message.createdAt)}", style = MaterialTheme.typography.labelMedium)
+            if (message is FerryMessage.Text) message.editLabel?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             when (message) {
                 is FerryMessage.Text -> Text(message.text)
                 is FerryMessage.File -> {
@@ -379,7 +411,7 @@ private fun RecallSelectionRow(message: FerryMessage, batch: BulkRecall, bitmap:
 private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy: Boolean,
                        onDownload: (String, FerryFile) -> Unit,
                        images: Map<String, Bitmap?>, onLoadImage: (FerryMessage.File) -> Unit,
-                       recalling: Boolean, onRecall: () -> Unit) {
+                       recalling: Boolean, onRecall: () -> Unit, onEdit: () -> Unit) {
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall) {
         AlertDialog(
@@ -397,6 +429,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
     Column(Modifier.fillMaxWidth(), horizontalAlignment = side) {
         Text("${message.senderName} · ${formatTime(message.createdAt)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
              style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (message is FerryMessage.Text) message.editLabel?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth(if (mine) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
             when (message) {
@@ -419,7 +452,10 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
         }
         // The offset puts the outer glyph on the content's edge.
         Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp)) {
-            if (message is FerryMessage.Text) CopyButton(message.text)
+            if (message is FerryMessage.Text) {
+                CopyButton(message.text)
+                ActionButton(editIconPaths, "Edit", enabled = !recalling, onClick = onEdit)
+            }
             ActionButton(recallIconPaths, if (recalling) "Recalling…" else "Recall", enabled = !recalling) {
                 confirmingRecall = true
             }

@@ -24,6 +24,7 @@
 2. **Decided**: other connected devices see it in the same timeline.
 3. **Decided**: the user copies the text, or previews and downloads the file. Web and Android recognize supported YouTube and GitHub links locally; they must not contact third parties on message receipt. Loading a YouTube thumbnail is a separate, explicit action.
 4. **Requested (Max, 2026-11-01)**: the user can recall sent content. In the Web and Android clients, selecting several items and confirming once recalls them individually. Cancel changes nothing; failures must remain identifiable and retryable.
+5. In the Web and Android clients, any joined device in the trusted space can correct published **text**. Keep the original message ID, sender and position; identify the last editor separately. Cancelling must not publish; a stale edit must not overwrite a newer one or restore a recalled message. Connected clients catch up on edits independently of new messages.
 
 **Decided (Max, 2026-11-01)**: any connected device can recall any message without a time limit. It removes the content from the server and updated clients' timelines, including stored file bytes. Copies, completed or in-flight downloads and backups remain outside recall. This includes legacy messages without a recorded sending device. See [Message recall](message-recall.md) for the acceptance contract and client upgrade boundary.
 

@@ -85,6 +85,13 @@ func TestLegacyDatabaseMigratesDeviceKindsAndInfersHistory(t *testing.T) {
 		t.Fatalf("idempotent reopen: %v", err)
 	}
 	t.Cleanup(func() { reopened.Close() })
+	legacy := messages[0]
+	edited, err := reopened.EditText(t.Context(), device.ID, legacy.ID, "corrected legacy text", 0)
+	if err != nil || edited.EditSequence <= 0 || edited.EditedBy != device.Name || edited.Text == nil || *edited.Text != "corrected legacy text" ||
+		edited.ID != legacy.ID || edited.Sequence != legacy.Sequence || edited.CreatedAt != legacy.CreatedAt ||
+		edited.SenderName != legacy.SenderName || edited.SenderKind != legacy.SenderKind || edited.SenderDeviceID != "" {
+		t.Fatalf("edit migrated text = %#v, error = %v", edited, err)
+	}
 	if _, err := reopened.db.Exec("PRAGMA ignore_check_constraints = ON"); err != nil {
 		t.Fatal(err)
 	}

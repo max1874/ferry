@@ -24,6 +24,7 @@ var (
 	ErrTooLarge     = errors.New("input too large")
 	ErrNotFound     = errors.New("not found")
 	ErrUnauthorized = errors.New("unauthorized")
+	ErrEditConflict = errors.New("message has a newer edit")
 )
 
 type Kind string
@@ -60,6 +61,8 @@ type Message struct {
 	SenderDeviceID  string     `json:"-"`
 	IsCurrentDevice bool       `json:"is_current_device"`
 	CreatedAt       string     `json:"created_at"`
+	EditSequence    int64      `json:"edit_sequence,omitempty"`
+	EditedBy        string     `json:"edited_by,omitempty"`
 	Text            *string    `json:"text,omitempty"`
 	File            *FileInfo  `json:"file,omitempty"`
 }

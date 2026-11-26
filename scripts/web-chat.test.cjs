@@ -145,6 +145,62 @@ test('site cards are local until the recipient requests a YouTube thumbnail', as
   assert.deepEqual(errors, []);
 });
 
+test('editing on another device keeps identity, order and unsent drafts; cancel and reload are safe', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const before = 'wrong link';
+  const after = 'Corrected: https://github.com/max1874/ferry';
+  await sendText(page, before);
+  await sendText(page, 'later message');
+  const original = row(peer, before);
+  await original.waitFor();
+  const id = await original.getAttribute('data-message-id');
+  const message = peer.locator(`article[data-message-id="${id}"]`);
+  const editor = peer.locator('textarea:not(#text):visible');
+  await peer.locator('#text').fill('unsent composer draft');
+  await message.getByRole('button', {name: 'Edit', exact: true}).click();
+  await editor.fill('discard me');
+  await peer.getByRole('button', {name: 'Cancel', exact: true}).click();
+  assert.equal(await message.locator('.message-text').textContent(), before);
+  await message.getByRole('button', {name: 'Edit', exact: true}).click();
+  await editor.fill(after);
+  if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'editing.png')});
+  await peer.getByRole('button', {name: 'Save', exact: true}).click();
+  for (const client of [peer, page]) {
+    const updated = client.locator(`article[data-message-id="${id}"]`);
+    await updated.locator('.message-text').filter({hasText: after}).waitFor();
+    await updated.locator('a[href="https://github.com/max1874/ferry"]').waitFor();
+    assert.deepEqual(await client.locator('article.message .message-text').allTextContents(), [after, 'later message']);
+  }
+  assert.equal(await peer.locator('#text').inputValue(), 'unsent composer draft');
+  assert.equal(await message.evaluate(el => el.classList.contains('is-current-device')), false);
+  await peer.reload();
+  await peer.locator(`article[data-message-id="${id}"] .message-text`).waitFor();
+  assert.deepEqual(await peer.locator('article.message .message-text').allTextContents(), [after, 'later message']);
+  assert.deepEqual(errors, []);
+});
+
+test('two editors cannot silently overwrite the first save', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await sendText(page, 'initial');
+  for (const [client, draft] of [[page, 'first save'], [peer, 'stale draft']]) {
+    await row(client, 'initial').getByRole('button', {name: 'Edit', exact: true}).click();
+    await client.locator('textarea:not(#text):visible').fill(draft);
+  }
+  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  await row(page, 'first save').locator('.message-text').waitFor();
+  const save = peer.getByRole('button', {name: 'Save', exact: true});
+  // A client may detect the conflict in its poll before it even sends the stale PUT.
+  if (await save.isVisible() && await save.isEnabled()) await save.click();
+  const editor = peer.locator('textarea:not(#text):visible');
+  assert.equal(await editor.inputValue(), 'stale draft');
+  await peer.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await row(peer, 'first save').locator('.message-text').waitFor();
+  await page.reload();
+  await row(page, 'first save').locator('.message-text').waitFor();
+  assert.equal(await page.locator('.message-text').count(), 1);
+  assert.deepEqual(errors, []);
+});
+
 async function checksum(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);

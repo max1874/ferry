@@ -65,6 +65,18 @@
         <button class="secondary" id="cancel-selection" type="button" hidden>Cancel</button>
         <button class="revoke" id="recall-selected" type="button" disabled hidden>Recall selected</button>
       </div>
+      <template id="message-editor-template">
+        <form class="message-editor" aria-label="Edit posted text">
+          <label>Edit message<textarea class="edit-text" rows="4" aria-describedby="edit-feedback" required></textarea></label>
+          <p id="edit-feedback" class="edit-status" role="status"></p>
+          <details class="edit-latest" open hidden><summary>Latest posted text</summary><p></p></details>
+          <div class="edit-controls">
+            <button type="button" class="secondary edit-rebase" hidden>Use latest version as base</button>
+            <button type="submit" class="secondary edit-save">Save</button>
+            <button type="button" class="secondary edit-cancel">Cancel</button>
+          </div>
+        </form>
+      </template>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
         <form class="composer" id="composer">

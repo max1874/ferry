@@ -34,6 +34,11 @@ CREATE TABLE IF NOT EXISTS messages (
     )
 );
 CREATE INDEX IF NOT EXISTS messages_created_at ON messages(created_at);
+CREATE TABLE IF NOT EXISTS message_edits (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+    edited_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS retractions (
     message_id TEXT PRIMARY KEY CHECK(length(message_id) = 32),
     sequence INTEGER UNIQUE CHECK(sequence > 0)
@@ -567,33 +572,38 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	}, nil
 }
 
+const selectMessage = `SELECT m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
+    m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, '')
+    FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
+
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `
-        SELECT sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at
-        FROM messages
-        WHERE sequence > ?
-        ORDER BY sequence ASC
-        LIMIT ?
-    `, after, limit)
+	messages, err := s.queryMessages(ctx, selectMessage+`WHERE m.sequence > ? ORDER BY m.sequence LIMIT ?`, after, limit)
+	if len(messages) > 0 {
+		after = messages[len(messages)-1].Sequence
+	}
+	return messages, after, err
+}
+
+func (s *Store) queryMessages(ctx context.Context, query string, after int64, limit int) ([]Message, error) {
+	rows, err := s.db.QueryContext(ctx, query, after, limit)
 	if err != nil {
-		return nil, after, fmt.Errorf("query messages: %w", err)
+		return nil, fmt.Errorf("query messages: %w", err)
 	}
 	defer rows.Close()
 
 	messages := make([]Message, 0)
-	nextCursor := after
 	for rows.Next() {
 		message, _, err := scanMessage(rows)
 		if err != nil {
-			return nil, after, err
+			return nil, err
 		}
 		messages = append(messages, message)
-		nextCursor = message.Sequence
 	}
 	if err := rows.Err(); err != nil {
-		return nil, after, fmt.Errorf("iterate messages: %w", err)
+		return nil, fmt.Errorf("iterate messages: %w", err)
 	}
-	return messages, nextCursor, nil
+	return messages, nil
 }
 
 // Retractions have their own cursor so removing an old message cannot be
@@ -713,11 +723,7 @@ func (s *Store) OpenFile(ctx context.Context, id string) (Message, *os.File, err
 	if !validID(id) {
 		return Message{}, nil, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `
-        SELECT sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at
-        FROM messages
-        WHERE id = ?
-    `, id)
+	row := s.db.QueryRowContext(ctx, selectMessage+`WHERE m.id = ?`, id)
 	message, blobName, err := scanMessage(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, nil, ErrNotFound
@@ -779,6 +785,8 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		&fileSize,
 		&blobName,
 		&message.CreatedAt,
+		&message.EditSequence,
+		&message.EditedBy,
 	); err != nil {
 		return Message{}, "", err
 	}
@@ -835,6 +843,12 @@ func validateStoredMessage(message Message, blobName string) error {
 	}
 	if !validDeviceKind(message.SenderKind) {
 		return fmt.Errorf("stored sender kind is invalid")
+	}
+	if message.EditSequence != 0 || message.EditedBy != "" {
+		editor, err := normalizeSenderName(message.EditedBy)
+		if message.Kind != KindText || message.EditSequence <= 0 || err != nil || editor != message.EditedBy {
+			return fmt.Errorf("stored edit metadata is invalid")
+		}
 	}
 	switch message.Kind {
 	case KindText:

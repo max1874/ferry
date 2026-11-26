@@ -137,6 +137,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .link-preview small { color: var(--muted); }
 .link-preview button { min-height: 32px; font-size: 13px; }
 .link-thumbnail { display: block; width: 240px; max-width: 100%; height: auto; border-radius: 8px; }
+.messages:not(.supports-edit) .edit-action, .messages.is-editing .edit-action { display: none; }
+.edited-by { color: var(--muted); overflow-wrap: anywhere; }
+.message-editor { width: min(32rem, 100%); display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; font-size: 14px; }
+.message-editor label { display: grid; gap: 6px; }
+.message-editor textarea { min-height: 5em; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.message-editor textarea:focus-visible { outline: 2px solid var(--focus-border); }
+.edit-status { margin: 0; overflow-wrap: anywhere; color: var(--muted); }
+.edit-status:empty { display: none; }
+.edit-latest p { max-height: 10rem; overflow: auto; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.edit-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.edit-controls button:disabled { opacity: .55; cursor: default; }
 .message-body.has-image { padding: 4px; }
 .message-image { width: fit-content; max-width: 100%; margin: 0; overflow: hidden; border-radius: 20px; }
 /* Until the bytes arrive the <img> has no src, and the browser draws its

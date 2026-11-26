@@ -19,7 +19,8 @@ import java.util.UUID
 interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
-    suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0): MessagesPage
+    suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
+    suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent): FerryMessage
@@ -43,15 +44,24 @@ class FerryClient(
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
         FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
 
-    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage {
-        require(after >= 0)
+    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
+        require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0)
         return FerryJson.messages(
             jsonRequest(
-                endpoint.url("/api/v1/messages", "after=$after&after_retraction=$afterRetraction&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"),
+                endpoint.url("/api/v1/messages", "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"),
                 "GET",
                 token,
             ),
         )
+    }
+
+    override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text {
+        val message = FerryJson.message(jsonRequest(endpoint.url("/api/v1/messages/$id/text"), "PUT", token,
+            FerryJson.editBody(text, expectedEditSequence)))
+        if (message !is FerryMessage.Text || message.id != id || message.text != text || message.editSequence <= expectedEditSequence) {
+            throw FerryProtocolException("Edit response does not match the request")
+        }
+        return message
     }
 
     override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {

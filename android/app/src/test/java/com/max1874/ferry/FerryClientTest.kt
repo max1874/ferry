@@ -39,6 +39,23 @@ class FerryClientTest {
         assertEquals(token, claim.token)
     }
 
+    @Test fun editPutsExactDraftAndExpectedVersionWithDeviceAuthentication() = runBlocking {
+        val response = """{"id":"$id","sequence":2,"sender_name":"Mac","sender_kind":"mac","created_at":"2026-08-30T10:00:00Z","kind":"text","text":" draft ","edit_sequence":9,"edited_by":"Pixel"}"""
+        val connection = FakeConnection(200, response.toByteArray(), "application/json")
+        var requested = ""
+        val client = FerryClient(MemoryContentStore(), openConnection = { requested = it.toString(); connection })
+        val result = client.editText(ServerEndpoint.parse("http://10.0.0.2:42817"), "device-token", id, " draft ", 3L)
+        assertEquals("http://10.0.0.2:42817/api/v1/messages/$id/text", requested)
+        assertEquals("PUT", connection.requestMethod)
+        assertEquals("Bearer device-token", connection.getRequestProperty("Authorization"))
+        val body = JSONObject(connection.sent.toString(Charsets.UTF_8))
+        assertEquals(setOf("text", "expected_edit_sequence"), body.keys().asSequence().toSet())
+        assertEquals(" draft ", body.getString("text"))
+        assertEquals(3L, body.getLong("expected_edit_sequence"))
+        assertEquals(9L, result.editSequence)
+        assertEquals("Pixel", result.editedBy)
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()
@@ -215,8 +232,8 @@ class FerryClientTest {
             client.messages(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", 0)
         }
 
-        assertTrue(requestedUrl.endsWith("after=0&after_retraction=0&limit=2"))
-        assertTrue(FerryJson.MESSAGE_PAGE_LIMIT * (64 shl 10) * 6 < FerryJson.MAX_JSON_BYTES)
+        assertTrue(requestedUrl.endsWith("after=0&after_retraction=0&after_edit=0&limit=2"))
+        assertTrue(2 * FerryJson.MESSAGE_PAGE_LIMIT * FerryJson.MAX_TEXT_BYTES * 6 < FerryJson.MAX_JSON_BYTES)
         assertTrue(page.messages.isEmpty())
     }
 

@@ -59,6 +59,7 @@ const imageObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "400px" });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
+const MESSAGE_PAGE_SIZE = 200;
 const MAX_FILE_MIB = 512;
 const MAX_FILE_BYTES = MAX_FILE_MIB * 1024 * 1024;
 // Automatic previews decode in the browser. Larger images use the file card
@@ -67,8 +68,14 @@ const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 let cursor = 0;
 let retractionCursor = 0;
+let editCursor = 0;
 const retracted = new Set();
-let loading = false;
+// Edits can page ahead of the creation stream. They may update a row but
+// never establish its position; only a creation-page message can do that.
+const pendingEdits = new Map();
+let supportsEdit = false;
+let editor = null;
+let loadingGeneration = null;
 let sessionLoading = false;
 let currentDevice = null;
 let deviceToken = readStoredToken();
@@ -89,7 +96,7 @@ let sendResult = "";
 let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
-const rendered = new Set();
+const rendered = new Map();
 
 const DEVICE_ICON_PATHS = Object.freeze({
   iphone: ["M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"],
@@ -104,6 +111,7 @@ const DEVICE_ICON_PATHS = Object.freeze({
 const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
+  edit: ["M4 20l4-1 12-12-3-3L5 16z", "M14 7l3 3"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
 
@@ -173,7 +181,11 @@ function storeToken(token) {
 
 function resetTimeline() {
   cursor = 0;
-  retractionCursor = 0;
+  retractionCursor = editCursor = 0;
+  supportsEdit = false;
+  messagesElement.classList.remove("supports-edit");
+  closeEditor();
+  pendingEdits.clear();
   retracted.clear();
   rendered.clear();
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
@@ -243,6 +255,7 @@ function releaseLinkThumbnails() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  closeEditor();
   releaseLinkThumbnails();
   authController.abort();
   authController = new AbortController();
@@ -252,6 +265,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   resetMessageSelection();
   setAttachmentMenuOpen(false);
   if (clearCredential) {
+    resetTimeline();
     activeView = "timeline";
     deviceToken = "";
     // localStorage is shared by every same-origin tab. A stale tab must not
@@ -301,6 +315,7 @@ function selectView(view) {
 }
 
 function showApp(device) {
+  closeEditor();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -381,15 +396,48 @@ function formatSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function editVersion(message) {
+  return Number.isSafeInteger(message?.edit_sequence) && message.edit_sequence > 0 ? message.edit_sequence : 0;
+}
+
+function receiveEdit(message) {
+  if (message.kind !== "text" || typeof message.text !== "string" || !editVersion(message) || retracted.has(message.id)) return;
+  const row = rendered.get(message.id);
+  if (!row) {
+    if (editVersion(message) > editVersion(pendingEdits.get(message.id))) pendingEdits.set(message.id, message);
+  } else if (row.message.kind === "text" && editVersion(message) > editVersion(row.message)) {
+    displayTextVersion(row, message);
+    if (editor?.row === row) refreshEditor();
+  }
+}
+
+function displayTextVersion(row, version) {
+  const {article} = row;
+  row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
+  // Keep the text node held by Copy and the existing checkbox (including its
+  // selection). Replacing a link card disconnects it and revokes its thumbnail.
+  const text = article.querySelector(".message-text");
+  text.textContent = version.text;
+  const body = text.parentElement;
+  body.querySelector("ferry-link-preview")?.remove();
+  const preview = FerryLinkPreview.forText(version.text);
+  if (preview) body.append(preview);
+  const marker = article.querySelector(".edited-by");
+  marker.hidden = !editVersion(version);
+  marker.textContent = marker.hidden ? "" : (version.edited_by ? `Edited by ${version.edited_by}` : "Edited");
+  article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
+}
+
 function renderMessage(message) {
-  if (rendered.has(message.id) || retracted.has(message.id)) return;
-  rendered.add(message.id);
+  if (retracted.has(message.id)) return;
+  if (rendered.has(message.id)) { receiveEdit(message); return; }
   welcome.hidden = true;
 
   const article = document.createElement("article");
   article.className = "message";
   article.classList.toggle("is-current-device", message.is_current_device === true);
   article.dataset.messageId = message.id;
+  const row = {article, message};
 
   const body = document.createElement("div");
   body.className = "message-body";
@@ -413,11 +461,14 @@ function renderMessage(message) {
   if (message.kind === "text") {
     const text = document.createElement("p");
     text.className = "message-text";
-    text.textContent = message.text;
     body.append(text);
-    const preview = FerryLinkPreview.forText(message.text);
-    if (preview) body.append(preview);
-    actions.append(copyControl(text));
+    const marker = document.createElement("span");
+    marker.className = "edited-by";
+    head.append(marker);
+    const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
+    edit.classList.add("edit-action");
+    edit.addEventListener("click", () => openEditor(row));
+    actions.append(copyControl(text), edit);
   } else if (message.kind === "file") {
     if (canPreviewImage(message.file.media_type, message.file.size)) {
       // A class rather than :has(), which this stylesheet does not rely on.
@@ -434,18 +485,27 @@ function renderMessage(message) {
   choice.type = "checkbox";
   choice.className = "recall-choice";
   choice.disabled = recallingSelection;
-  const description = message.kind === "text" ? message.text.slice(0, 80) : message.file.name;
-  choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${description}`);
+  if (message.kind === "file") choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${message.file.name}`);
   head.prepend(choice);
-  actions.append(retractControl(message));
+  actions.append(retractControl(message.id));
   article.append(head, body, actions);
+  rendered.set(message.id, row);
+  const pending = pendingEdits.get(message.id);
+  pendingEdits.delete(message.id);
+  if (message.kind === "text") displayTextVersion(row, editVersion(pending) > editVersion(message) ? pending : message);
   messagesElement.append(article);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
 function removeMessage(id) {
   retracted.add(id);
-  const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
+  pendingEdits.delete(id);
+  const article = rendered.get(id)?.article;
+  if (editor?.row.message.id === id) {
+    closeEditor();
+    sendError = "This message was recalled. Your edit was closed.";
+    renderStatus();
+  }
   for (const figure of article?.querySelectorAll("figure") || []) imageObserver.unobserve(figure);
   article?.remove();
   const objectURL = messageImages.get(id);
@@ -461,6 +521,111 @@ function removeMessage(id) {
   else renderRecallToolbar();
 }
 
+function openEditor(row) {
+  if (editor || !currentDevice || !supportsEdit || selectingMessages || row.message.kind !== "text" || rendered.get(row.message.id) !== row) return;
+  const form = document.querySelector("#message-editor-template").content.firstElementChild.cloneNode(true);
+  const input = form.querySelector("textarea");
+  const e = editor = {row, form, input, base: editVersion(row.message), generation: authGeneration,
+    request: null, conflict: false, note: "", save: form.querySelector(".edit-save"), cancel: form.querySelector(".edit-cancel"),
+    rebase: form.querySelector(".edit-rebase"), status: form.querySelector(".edit-status"), latest: form.querySelector(".edit-latest")};
+  input.value = row.message.text;
+  e.cancel.addEventListener("click", () => { if (editor === e && !e.request) closeEditor(true); });
+  form.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing && !e.request && editor === e) { event.preventDefault(); closeEditor(true); }
+  });
+  e.rebase.addEventListener("click", () => {
+    if (editor !== e || e.request || editVersion(row.message) <= e.base) return;
+    // This separate user action acknowledges the displayed revision. It does
+    // not publish anything; Save must still compare against this exact base.
+    e.base = editVersion(row.message);
+    e.conflict = false;
+    e.note = "Your draft is unchanged. Choose Save to publish it against this version.";
+    refreshEditor();
+    input.focus();
+  });
+  input.addEventListener("input", () => { e.note = ""; refreshEditor(); });
+  form.addEventListener("submit", event => { event.preventDefault(); saveEdit(e); });
+  row.article.append(form);
+  messagesElement.classList.add("is-editing");
+  renderRecallToolbar();
+  refreshEditor();
+  input.focus();
+}
+
+function refreshEditor() {
+  const e = editor;
+  if (!e) return;
+  const latest = e.row.message;
+  const newer = editVersion(latest) > e.base;
+  const conflict = newer || e.conflict;
+  const busy = Boolean(e.request);
+  e.input.readOnly = busy;
+  e.cancel.disabled = busy;
+  e.save.disabled = busy || !supportsEdit || conflict || !e.input.value.trim() || e.input.value === latest.text;
+  e.rebase.hidden = !supportsEdit || !newer || busy;
+  e.latest.hidden = !newer || busy;
+  const posted = e.latest.querySelector("p");
+  if (newer && posted.textContent !== latest.text) posted.textContent = latest.text;
+  const note = busy ? "Saving…" : !supportsEdit ? "This server does not support editing." :
+    newer ? "The posted text changed. Review the latest version before saving your draft." :
+    e.conflict ? "The posted text changed. Waiting for the latest version; your draft is unchanged." : e.note;
+  if (note !== e.status.textContent) e.status.textContent = note;
+}
+
+function closeEditor(restoreFocus = false) {
+  const e = editor;
+  if (!e) return;
+  editor = null;
+  e.request?.abort();
+  const hadFocus = e.form.contains(document.activeElement) || document.activeElement === document.body;
+  e.form.remove();
+  messagesElement.classList.remove("is-editing");
+  renderRecallToolbar();
+  if (restoreFocus && hadFocus && activeView === "timeline") e.row.article.querySelector(".edit-action").focus({preventScroll: true});
+}
+
+async function saveEdit(e) {
+  const {row} = e;
+  const id = row.message.id;
+  const current = () => e === editor && e.generation === authGeneration && rendered.get(id) === row;
+  if (!current() || e.request || !supportsEdit || e.conflict || editVersion(row.message) !== e.base ||
+      !e.input.value.trim() || e.input.value === row.message.text) return;
+  e.request = new AbortController();
+  refreshEditor();
+  try {
+    const response = await authenticatedFetch(`/api/v1/messages/${id}/text`, {
+      method: "PUT", headers: {"Content-Type": "application/json"}, signal: e.request.signal,
+      body: JSON.stringify({text: e.input.value, expected_edit_sequence: e.base}),
+    });
+    if (!current()) return;
+    if (response.status === 401) { showAccess("This device is no longer connected."); return; }
+    if (!response.ok) {
+      const error = await responseError(response);
+      if (!current()) return;
+      if (response.status === 409 && error.code === "edit_conflict") {
+        e.conflict = true;
+        void loadMessages();
+        return;
+      }
+      if (response.status === 404 && error.code === "not_found") { removeMessage(id); return; }
+      throw error;
+    }
+    const saved = await response.json();
+    if (!current()) return;
+    if (saved.id !== id || saved.kind !== "text" || typeof saved.text !== "string" || editVersion(saved) <= e.base) {
+      throw new Error("The server did not confirm a new version");
+    }
+    receiveEdit(saved);
+    // A newer poll can win even against a successful save response. Leave the
+    // draft open for review in that case; never redraw the older response.
+    if (editVersion(row.message) === editVersion(saved)) closeEditor(true);
+  } catch (error) {
+    if (current()) e.note = `Could not confirm the edit: ${error.message}`;
+  } finally {
+    if (current()) { e.request = null; refreshEditor(); }
+  }
+}
+
 async function recallMessage(id) {
   const generation = authGeneration;
   const response = await authenticatedFetch(`/api/v1/messages/${id}`, { method: "DELETE", signal: authController.signal });
@@ -470,7 +635,7 @@ async function recallMessage(id) {
   removeMessage(id);
 }
 
-function retractControl(message) {
+function retractControl(id) {
   const button = actionButton("Recall", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
     if (selectingMessages || !window.confirm("Recall this message from all devices? Copies and downloads already saved will remain.")) return;
@@ -480,7 +645,7 @@ function retractControl(message) {
     setActionLabel(button, "Recalling…");
     renderRecallToolbar();
     try {
-      await recallMessage(message.id);
+      await recallMessage(id);
       if (generation !== authGeneration) return;
       sendError = "";
       renderStatus();
@@ -510,7 +675,7 @@ function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
-  selectMessagesButton.disabled = Boolean(messagesElement.querySelector(".message-action:disabled"));
+  selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
   const count = checkedMessages().length;
@@ -840,12 +1005,13 @@ async function downloadMessageFile(message) {
 }
 
 async function loadMessages() {
-  if (loading || !currentDevice) return;
+  if (loadingGeneration === authGeneration || !currentDevice) return;
   const generation = authGeneration;
-  loading = true;
+  loadingGeneration = generation;
+  let more = false;
   const nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -854,23 +1020,37 @@ async function loadMessages() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration) return;
-    for (const id of payload.retracted_ids || []) removeMessage(id);
+    // An older server ignores after_edit. Reading, sending and recall still
+    // work there; do not offer a write it cannot version-check.
+    supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
+    messagesElement.classList.toggle("supports-edit", supportsEdit);
+    const edits = payload.edited_messages || [];
+    const recalls = payload.retracted_ids || [];
+    more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
+      (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
+      (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
+    for (const id of recalls) removeMessage(id);
+    for (const message of edits) receiveEdit(message);
     for (const message of payload.messages) renderMessage(message);
+    if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
+    if (editor) refreshEditor();
     cursor = payload.next_cursor;
     retractionCursor = payload.next_retraction_cursor || 0;
     welcomeGuide.hidden = false;
     connectionElement.textContent = "Local";
     connectionError = "";
     renderStatus();
-    if (nearBottom && !selectingMessages && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    if (nearBottom && !selectingMessages && !editor && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
     connectionError = error.message;
     renderStatus();
+    return;
   } finally {
-    loading = false;
+    if (loadingGeneration === generation) loadingGeneration = null;
   }
+  if (more && generation === authGeneration) void loadMessages();
 }
 
 async function sendText(text) {
@@ -1256,7 +1436,8 @@ function isFileDrag(transfer) {
 }
 
 function targetsChat(event) {
-  return !conversationElement.hidden && event.composedPath().includes(conversationElement);
+  const path = event.composedPath();
+  return !conversationElement.hidden && path.includes(conversationElement) && !path.includes(editor?.form);
 }
 
 // Suppress browser file navigation everywhere, but only accept files in chat.
