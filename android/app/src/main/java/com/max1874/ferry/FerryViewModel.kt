@@ -22,6 +22,17 @@ import kotlinx.coroutines.yield
 
 enum class ConnectionPhase { SETUP, CONNECTING, CONNECTED, OFFLINE }
 
+enum class BulkRecallPhase { SELECTING, CONFIRMING, RUNNING, STOPPING }
+
+data class BulkRecall(
+    val selectedIds: Set<String> = emptySet(),
+    val phase: BulkRecallPhase = BulkRecallPhase.SELECTING,
+    val attemptSize: Int = 0,
+    val failures: Map<String, String> = emptyMap(),
+) {
+    val busy: Boolean get() = phase == BulkRecallPhase.RUNNING || phase == BulkRecallPhase.STOPPING
+}
+
 data class FerryUiState(
     val serverAddress: String = "",
     val deviceName: String,
@@ -33,6 +44,7 @@ data class FerryUiState(
     val selectedFile: SelectedContent? = null,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
+    val bulkRecall: BulkRecall? = null,
     val downloadingMessageId: String? = null,
     val statusMessage: String? = null,
     val sendError: String? = null,
@@ -78,6 +90,7 @@ class FerryViewModel(
     private var pollJob: Job? = null
     private var sendJob: Job? = null
     private var downloadJob: Job? = null
+    private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
     private var active = true
     private var started = false
@@ -239,7 +252,7 @@ class FerryViewModel(
     fun recall(message: FerryMessage) {
         val parsed = endpoint ?: return
         val credential = token ?: return
-        if (message.id in mutableState.value.recalling) return
+        if (mutableState.value.bulkRecall != null || message.id in mutableState.value.recalling) return
         val current = generation
         mutableState.update { it.copy(recalling = it.recalling + message.id, sendError = null) }
         scope.launch {
@@ -259,9 +272,89 @@ class FerryViewModel(
         }
     }
 
+    fun startRecallSelection() = mutableState.update {
+        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.bulkRecall != null) it
+        else it.copy(bulkRecall = BulkRecall())
+    }
+
+    fun toggleRecallSelection(id: String) = mutableState.update { state ->
+        val batch = state.bulkRecall
+        if (batch?.phase != BulkRecallPhase.SELECTING || state.messages.none { it.id == id }) state
+        else {
+            val ids = if (id in batch.selectedIds) batch.selectedIds - id else batch.selectedIds + id
+            state.copy(bulkRecall = batch.copy(selectedIds = ids, attemptSize = 0, failures = batch.failures - id))
+        }
+    }
+
+    fun requestBulkRecall() = mutableState.update { state ->
+        val batch = state.bulkRecall
+        if (batch?.phase != BulkRecallPhase.SELECTING || batch.selectedIds.isEmpty()) state
+        else state.copy(bulkRecall = batch.copy(phase = BulkRecallPhase.CONFIRMING))
+    }
+
+    fun cancelBulkRecall() = mutableState.update { state ->
+        val batch = state.bulkRecall ?: return@update state
+        state.copy(bulkRecall = when (batch.phase) {
+            BulkRecallPhase.SELECTING -> null
+            BulkRecallPhase.CONFIRMING -> batch.copy(phase = BulkRecallPhase.SELECTING)
+            // A DELETE already sent may have committed. Let it resolve; never start the next one.
+            BulkRecallPhase.RUNNING, BulkRecallPhase.STOPPING -> batch.copy(phase = BulkRecallPhase.STOPPING)
+        })
+    }
+
+    fun confirmBulkRecall() {
+        val batch = mutableState.value.bulkRecall ?: return
+        if (batch.phase != BulkRecallPhase.CONFIRMING || batch.selectedIds.isEmpty()) return
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val current = generation
+        val ids = batch.selectedIds
+        mutableState.update { it.copy(bulkRecall = BulkRecall(ids, phase = BulkRecallPhase.RUNNING, attemptSize = ids.size)) }
+        bulkRecallJob = scope.launch {
+            try {
+                for (id in ids) {
+                    val remaining = mutableState.value.bulkRecall
+                    if (current != generation || remaining?.phase != BulkRecallPhase.RUNNING) break
+                    if (id !in remaining.selectedIds) continue // Already recalled by another device.
+                    try {
+                        service.retract(parsed, credential, id)
+                        if (current != generation) break
+                        removeMessage(id)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (current != generation) break
+                        if (isUnauthorized(error)) {
+                            handle(error, current, authenticated = true)
+                            break
+                        }
+                        mutableState.update { state ->
+                            val live = state.bulkRecall
+                            if (live == null || id !in live.selectedIds) state
+                            else state.copy(bulkRecall = live.copy(failures = live.failures + (id to readable(error))))
+                        }
+                    }
+                }
+            } finally {
+                if (current == generation) mutableState.update { state ->
+                    val live = state.bulkRecall?.takeIf { it.selectedIds.isNotEmpty() }
+                    state.copy(bulkRecall = live?.copy(phase = BulkRecallPhase.SELECTING))
+                }
+            }
+        }
+    }
+
     private fun removeMessage(id: String) {
         retracted.add(id)
-        mutableState.update { it.copy(messages = it.messages.filterNot { message -> message.id == id }, images = it.images - id) }
+        mutableState.update { state ->
+            val messages = state.messages.filterNot { it.id == id }
+            val batch = state.bulkRecall?.let {
+                val ids = it.selectedIds - id
+                if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
+                else it.copy(selectedIds = ids, failures = it.failures - id)
+            }
+            state.copy(messages = messages, images = state.images - id, bulkRecall = batch)
+        }
     }
 
     // Fetches one image attachment. A message that already resolved -- decoded
@@ -353,6 +446,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
             restoreJob?.cancel(); restoreJob = null
             pollJob?.cancel(); pollJob = null
         }
@@ -386,13 +480,14 @@ class FerryViewModel(
         pollJob?.cancel(); pollJob = null
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
+        bulkRecallJob?.cancel(); bulkRecallJob = null
         endpoint = null
         token = null
         cursor = 0
         retractionCursor = 0
         retracted.clear()
         loadingImages.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet()) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null) }
     }
 
     private fun startPolling() {

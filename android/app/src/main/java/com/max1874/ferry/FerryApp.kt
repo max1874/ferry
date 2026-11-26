@@ -3,6 +3,7 @@ package com.max1874.ferry
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +47,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -229,21 +233,52 @@ private fun TimelineScreen(
     onDownload: (String, FerryFile) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val batch = state.bulkRecall
+    BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     var previousCount by remember { mutableStateOf(0) }
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.size > previousCount) listState.animateScrollToItem(state.messages.lastIndex)
+    LaunchedEffect(state.messages.size, batch != null) {
+        val grew = state.messages.size > previousCount
         previousCount = state.messages.size
+        if (batch == null && grew) listState.animateScrollToItem(state.messages.lastIndex)
+    }
+    if (batch?.phase == BulkRecallPhase.CONFIRMING) {
+        AlertDialog(
+            onDismissRequest = model::cancelBulkRecall,
+            title = { Text("Recall ${messageCount(batch.selectedIds.size)}?") },
+            text = { Text("Remove the selection from the server and all devices’ timelines. " +
+                "Copies, downloads already saved or in progress, and backups will remain.") },
+            confirmButton = { TextButton(onClick = model::confirmBulkRecall) { Text("Recall", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
+        )
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Ferry", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text(state.currentDevice?.name ?: "Android", style = MaterialTheme.typography.labelMedium)
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = model::disconnect) { Text("Change") }
+            if (batch == null) {
+                Text("Ferry", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Text(state.currentDevice?.name ?: "Android", style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (state.messages.isNotEmpty()) {
+                    TextButton(onClick = model::startRecallSelection, enabled = state.recalling.isEmpty()) { Text("Select") }
+                }
+                OutlinedButton(onClick = model::disconnect) { Text("Change") }
+            } else {
+                val stopping = batch.phase == BulkRecallPhase.STOPPING
+                TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
+                    Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
+                }
+                Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (!batch.busy) {
+                    Button(onClick = model::requestBulkRecall, enabled = batch.selectedIds.isNotEmpty()) {
+                        Text(if (batch.attemptSize == 0) "Recall" else "Retry")
+                    }
+                }
+            }
         }
         if (state.messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -260,14 +295,57 @@ private fun TimelineScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 items(state.messages, key = { it.id }) { message ->
-                    MessageRow(message, state.downloadingMessageId == message.id,
-                        state.downloadingMessageId != null, onDownload,
-                        images = state.images, onLoadImage = model::loadImage,
-                        recalling = message.id in state.recalling, onRecall = { model.recall(message) })
+                    if (batch != null) {
+                        RecallSelectionRow(message, batch, state.images[message.id]) { model.toggleRecallSelection(message.id) }
+                    } else {
+                        MessageRow(message, state.downloadingMessageId == message.id,
+                            state.downloadingMessageId != null, onDownload,
+                            images = state.images, onLoadImage = model::loadImage,
+                            recalling = message.id in state.recalling, onRecall = { model.recall(message) })
+                    }
                 }
             }
         }
-        Composer(state, model, onPickPhoto, onPickFile)
+        if (batch == null) Composer(state, model, onPickPhoto, onPickFile)
+        else Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
+            if (batch.attemptSize == 0) {
+                Text("Select messages to recall.")
+            } else {
+                val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} recalled."
+                Text(if (batch.busy) "Recalling… $progress" else progress)
+                if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be recalled.")
+                val unattempted = batch.selectedIds.size - batch.failures.size
+                if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
+                else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
+            }
+        }
+    }
+}
+
+private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
+
+@Composable
+private fun RecallSelectionRow(message: FerryMessage, batch: BulkRecall, bitmap: Bitmap?, onToggle: () -> Unit) {
+    val selected = message.id in batch.selectedIds
+    val enabled = batch.phase == BulkRecallPhase.SELECTING
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = selected, enabled = enabled, role = Role.Checkbox,
+            onValueChange = { onToggle() }).sizeIn(minHeight = 48.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text("${message.senderName} · ${formatTime(message.createdAt)}", style = MaterialTheme.typography.labelMedium)
+            when (message) {
+                is FerryMessage.Text -> Text(message.text)
+                is FerryMessage.File -> {
+                    if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(64.dp))
+                    Text("${message.file.name} · ${byteCount(message.file.size)}")
+                }
+            }
+            batch.failures[message.id]?.let { ErrorText(it) }
+        }
     }
 }
 
