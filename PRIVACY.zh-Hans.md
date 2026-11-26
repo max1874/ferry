@@ -2,13 +2,13 @@
 
 > [English](PRIVACY.md) | 简体中文
 
-生效日期：2026-10-16
+本源码版本生效日期：2026-11-26
 
 本政策适用于 Ferry Server、它提供的 Web 应用、Ferry iOS App（上架名 FerryDrop）和 Ferry Android App。
 
 ## 简要说明
 
-Ferry 项目不运营服务器，没有账号系统，也不收集任何数据。你通过 Ferry 发送的所有内容，只会发到你自己（或你信任的人）在自己网络里运行的 Ferry Server。
+Ferry 项目不运营服务器，没有账号系统，也不收集任何数据。消息和文件发送到你自己（或你信任的人）在自己网络里运行的 Ferry Server。收到链接时不会连接外部网站。
 
 ## App 在你的设备上保存什么
 
@@ -16,7 +16,7 @@ Ferry 项目不运营服务器，没有账号系统，也不收集任何数据�
 - 设备加入时由你的 Ferry Server 签发的**设备 token**。iOS 把它存在钥匙串里；Android 用 Android Keystore 中的密钥加密保存。Android 的应用数据不参与系统备份。
 - 你主动保存的文件会离开 Ferry，存到你选择的位置：iOS 上是你在「文件」里选的位置，Android 上是下载目录等位置。
 
-App 只连接你填写的服务器地址。它们不在后台读取剪贴板，不包含统计、广告或崩溃上报 SDK，也不连接任何第三方服务。
+App 不在后台读取剪贴板，也不包含统计、广告或崩溃上报 SDK。Web 和 Android 在本地生成 YouTube 和 GitHub 链接卡片。只有主动选择加载 YouTube 缩略图时，客户端才会连接 Google 的 `i.ytimg.com`，对方会看到视频 ID 和你的网络 IP。浏览器还可能在跨域请求中发送 Ferry 页面的来源（origin）。Ferry 不会发送消息正文、密码或设备 token。打开卡片中的外部链接后，适用目标网站的隐私政策。Ferry Server 不会抓取链接。
 
 ## Ferry Server 保存什么
 

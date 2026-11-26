@@ -238,7 +238,12 @@ function setAttachmentMenuOpen(open) {
   if (open) choosePhotosButton.focus();
 }
 
+function releaseLinkThumbnails() {
+  for (const card of messagesElement.querySelectorAll("ferry-link-preview")) card.releaseThumbnail();
+}
+
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  releaseLinkThumbnails();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -277,7 +282,10 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 
 function selectView(view) {
   activeView = view;
-  if (view !== "timeline" && !recallingSelection) resetMessageSelection();
+  if (view !== "timeline") {
+    releaseLinkThumbnails();
+    if (!recallingSelection) resetMessageSelection();
+  }
   const connected = Boolean(currentDevice);
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
@@ -407,6 +415,8 @@ function renderMessage(message) {
     text.className = "message-text";
     text.textContent = message.text;
     body.append(text);
+    const preview = FerryLinkPreview.forText(message.text);
+    if (preview) body.append(preview);
     actions.append(copyControl(text));
   } else if (message.kind === "file") {
     if (canPreviewImage(message.file.media_type, message.file.size)) {

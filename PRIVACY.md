@@ -2,13 +2,13 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Effective date: 2026-10-16
+Effective date for this source version: 2026-11-26
 
 This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (listed as FerryDrop) and the Ferry Android App.
 
 ## The short version
 
-The Ferry project does not run a server, operate an account system or collect any data. Everything you send through Ferry goes only to the Ferry Server that you, or someone you trust, run on your own network.
+The Ferry project does not run a server, operate an account system or collect any data. Messages and files go to the Ferry Server that you, or someone you trust, run on your own network. Receiving a link never contacts the linked site.
 
 ## What the apps store on your device
 
@@ -16,7 +16,7 @@ The Ferry project does not run a server, operate an account system or collect an
 - **A device token** issued by your Ferry Server when the device joins. iOS keeps it in the Keychain; Android encrypts it with a key held in the Android Keystore. Android excludes app data from system backups.
 - Files you choose to save leave Ferry and go wherever you save them: on iOS, a location you pick in Files; on Android, a location such as Downloads.
 
-The apps only connect to the Server address you enter. They do not read your clipboard in the background, do not contain analytics, advertising or crash-reporting SDKs, and do not contact any third-party service.
+The apps do not read your clipboard in the background or include analytics, advertising or crash-reporting SDKs. The Web and Android clients build YouTube and GitHub link cards locally. Only if you choose to load a YouTube thumbnail does your client contact Google's `i.ytimg.com`, revealing the video ID and your network IP. Browsers may also send the Ferry page's origin for the cross-origin request. Ferry does not send message text, passwords or device tokens. Opening a card's external link takes you to that site's normal privacy policy. The Ferry Server does not fetch links.
 
 ## What the Ferry Server stores
 

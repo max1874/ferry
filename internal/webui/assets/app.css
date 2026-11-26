@@ -131,6 +131,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 }
 .action-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
+.link-preview { display: grid; justify-items: start; gap: 6px; margin-top: 10px; padding: 10px 0 2px; border-top: 1px solid var(--focus-border); font-size: 14px; overflow-wrap: anywhere; }
+.link-preview strong { color: var(--muted); font-size: 12px; }
+.link-preview a { color: inherit; text-underline-offset: 2px; }
+.link-preview small { color: var(--muted); }
+.link-preview button { min-height: 32px; font-size: 13px; }
+.link-thumbnail { display: block; width: 240px; max-width: 100%; height: auto; border-radius: 8px; }
 .message-body.has-image { padding: 4px; }
 .message-image { width: fit-content; max-width: 100%; margin: 0; overflow: hidden; border-radius: 20px; }
 /* Until the bytes arrive the <img> has no src, and the browser draws its

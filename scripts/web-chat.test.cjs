@@ -119,6 +119,32 @@ test('multiple dropped files publish in order after one Send', async t => {
   assert.deepEqual(errors, []);
 });
 
+test('site cards are local until the recipient requests a YouTube thumbnail', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const video = 'https://youtu.be/jNQXAC9IVRw';
+  const repo = 'https://github.com/max1874/ferry';
+  const external = [];
+  peer.on('request', req => { if (req.url().startsWith('https:')) external.push(req); });
+  // Local 2x2 JPEG. Opt in to the live CDN probe explicitly; the normal test is offline.
+  if (!process.env.FERRY_LIVE_THUMBNAIL) await peer.route('https://i.ytimg.com/**', route => route.fulfill({
+    status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
+    body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
+  }));
+  await sendText(page, `Watch this ${video}`);
+  await sendText(page, repo);
+  const card = row(peer, video);
+  await row(peer, repo).locator('a[href="https://github.com/max1874/ferry"]').waitFor();
+  await card.locator('a[href="https://www.youtube.com/watch?v=jNQXAC9IVRw"]').waitFor();
+  assert.equal(external.length, 0);
+  await card.getByRole('button', {name: /load.*thumbnail/i}).click();
+  await peer.waitForFunction(() => [...document.querySelectorAll('article img')].some(img => img.complete && img.naturalWidth > 0));
+  assert.deepEqual(external.map(req => req.url()), ['https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg']);
+  const headers = await external[0].allHeaders();
+  for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
+  if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'link-cards.png')});
+  assert.deepEqual(errors, []);
+});
+
 async function checksum(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);

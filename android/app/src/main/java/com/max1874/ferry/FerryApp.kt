@@ -424,6 +424,11 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                 confirmingRecall = true
             }
         }
+        if (message is FerryMessage.Text) {
+            remember(message.text) { firstSiteLink(message.text) }?.let { link ->
+                SiteLinkCard(link, Modifier.fillMaxWidth(if (mine) .85f else 1f))
+            }
+        }
     }
 }
 
