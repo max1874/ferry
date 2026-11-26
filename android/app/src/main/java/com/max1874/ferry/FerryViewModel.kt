@@ -34,6 +34,10 @@ data class BulkRecall(
     val busy: Boolean get() = phase == BulkRecallPhase.RUNNING || phase == BulkRecallPhase.STOPPING
 }
 
+const val MAX_QUEUED_FILES = 16
+
+data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null)
+
 data class FerryUiState(
     val serverAddress: String = "",
     val deviceName: String,
@@ -42,7 +46,8 @@ data class FerryUiState(
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
     val messages: List<FerryMessage> = emptyList(),
-    val selectedFile: SelectedContent? = null,
+    val files: List<QueuedFile> = emptyList(),
+    val stoppingUploads: Boolean = false,
     val preparingFile: Boolean = false,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
@@ -56,10 +61,10 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
-    val sendingDrop: Boolean get() = isSending && selectedFile?.droppedFile != null
+    val canAddFiles: Boolean get() = !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
         get() = !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
-            (selectedFile != null || draft.any { !it.isWhitespace() })
+            (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
 class FerryViewModel(
@@ -88,6 +93,8 @@ class FerryViewModel(
     private var generation = 0L
     private var draftRevision = 0L
     private var fileRevision = 0L
+    private var nextFileId = 0L
+    private var pickerTicket: String? = null
     private var selectionJob: Job? = null
     private var dragGrant: Closeable? = null
     private var sessionJob: Job? = null
@@ -180,17 +187,23 @@ class FerryViewModel(
         }
     }
 
-    fun selectContent(uri: String) = choose { contentStore.describe(uri) }
+    // A picker can return after rotation, process death or a server change. Only this session
+    // may consume its result; canceling the picker leaves all previously queued files intact.
+    fun beginFilePick(): String = java.util.UUID.randomUUID().toString().also { pickerTicket = it }
 
-    /**
-     * An image pasted into the message field takes the same single attachment
-     * slot as a picked file; only its bytes are read at once. A provider that
-     * reports no type falls back to the one the clip declared, so the image is
-     * still previewed instead of arriving as bytes.
-     */
-    fun pasteContent(uri: String, declaredType: String? = null) = choose {
-        val file = contentStore.snapshot(uri)
-        if (declaredType != null && !file.mediaType.startsWith("image/")) file.copy(mediaType = declaredType) else file
+    fun finishFilePick(ticket: String?, uris: List<String?>) {
+        if (ticket == null || ticket != pickerTicket) return
+        pickerTicket = null
+        if (uris.isNotEmpty() && canPrepare(uris.size)) prepare(uris) { contentStore.describe(it) }
+    }
+
+    fun pasteContent(uri: String, declaredType: String? = null) {
+        // Keep at most one in-memory clipboard snapshot. Picker/drop additions stream from URI or disk.
+        if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) return
+        prepare(listOf(uri)) {
+            val file = contentStore.snapshot(it)
+            if (declaredType != null && !file.mediaType.startsWith("image/")) file.copy(mediaType = declaredType) else file
+        }
     }
 
     fun rejectDrop(reason: String): Boolean {
@@ -198,44 +211,54 @@ class FerryViewModel(
         return false
     }
 
-    fun dropContent(uri: String, cacheDir: File, acquireGrant: () -> Closeable?): Boolean {
+    private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
-        if (!active || state.currentDevice == null || state.bulkRecall != null) return false
-        if (state.isSending) return rejectDrop("Wait for the current send to finish.")
-        if (state.preparingFile) return rejectDrop("Wait for the current file to finish preparing.")
-        if (state.selectedFile != null) return rejectDrop("Remove the current attachment before dropping another file.")
+        if (state.currentDevice == null || state.bulkRecall != null) return false
+        if (state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
+        if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
+        return count > 0
+    }
+
+    fun dropContent(uris: List<String?>, cacheDir: File, acquireGrant: () -> Closeable?): Boolean {
+        if (!active || !canPrepare(uris.size)) return false
+        if (uris.all { it == null }) return rejectDrop("Drop files, not text, links or folders.")
         val grant = try { acquireGrant() } catch (_: SecurityException) { null }
-            ?: return rejectDrop("Ferry did not receive permission to read the dropped file.")
-        choose(grant) { contentStore.stageDrop(uri, cacheDir) }
+            ?: return rejectDrop("Ferry did not receive permission to read the dropped files.")
+        prepare(uris, grant) { contentStore.stageDrop(it, cacheDir) }
         return true
     }
 
-    private fun choose(grant: Closeable? = null, read: suspend () -> SelectedContent) {
-        if (mutableState.value.sendingDrop) return
-        cancelPreparation()
-        val current = generation
-        val selection = fileRevision
+    private fun prepare(uris: List<String?>, grant: Closeable? = null, read: suspend (String) -> SelectedContent) {
+        val selection = ++fileRevision
         dragGrant = grant
         mutableState.update { it.copy(preparingFile = true, sendError = null) }
         selectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var pending: SelectedContent? = null
+            val errors = mutableListOf<String>()
             try {
-                // Assign inside the IO block: cancellation on dispatch back to main must not lose a new descriptor.
-                withContext(ioDispatcher) { pending = read() }
-                val file = checkNotNull(pending)
-                if (current != generation || selection != fileRevision) return@launch
-                checkUploadSize(file.size)
-                mutableState.value.selectedFile?.droppedFile?.close()
-                mutableState.update { it.copy(selectedFile = file, sendError = null) }
-                pending = null
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (current == generation && selection == fileRevision) {
-                    mutableState.update { it.copy(sendError = readable(error)) }
+                for ((index, uri) in uris.withIndex()) {
+                    var pending: SelectedContent? = null
+                    try {
+                        requireNotNull(uri) { "Not a file." }
+                        // Assign inside IO so cancellation on dispatch back to main cannot lose a descriptor.
+                        withContext(ioDispatcher) { pending = read(uri) }
+                        if (selection != fileRevision) return@launch
+                        val file = checkNotNull(pending)
+                        require(!directoryType(file.mediaType)) { "Folders cannot be sent." }
+                        checkUploadSize(file.size)
+                        val entry = QueuedFile(++nextFileId, file)
+                        mutableState.update { it.copy(files = it.files + entry) }
+                        pending = null
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (selection != fileRevision) return@launch
+                        errors += "${pending?.name ?: "Item ${index + 1}"}: ${readable(error)}"
+                        mutableState.update { it.copy(sendError = "Not queued:\n" + errors.joinToString("\n")) }
+                    } finally {
+                        pending?.droppedFile?.close()
+                    }
                 }
             } finally {
-                pending?.droppedFile?.close()
                 if (selection == fileRevision) {
                     releaseDragGrant()
                     mutableState.update { it.copy(preparingFile = false) }
@@ -254,28 +277,42 @@ class FerryViewModel(
         selectionJob?.cancel()
         selectionJob = null
         releaseDragGrant()
-        mutableState.update { it.copy(preparingFile = false) }
+        mutableState.update { it.copy(preparingFile = false,
+            sendError = if (it.preparingFile) "Stopped preparing files. Already queued files were kept." else it.sendError) }
     }
 
     fun cancelPendingDrop() {
         if (dragGrant == null) return
         cancelPreparation()
-        rejectDrop("File preparation was interrupted. Drop the file again.")
+        rejectDrop("Drop interrupted. Already queued files were kept; drop any remaining files again.")
     }
 
-    fun clearSelectedFile() {
-        if (mutableState.value.sendingDrop) return
+    fun removeFile(id: Long) {
+        val state = mutableState.value
+        if (state.isSending || state.preparingFile) return
+        val entry = state.files.find { it.id == id } ?: return
+        mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == id }, sendError = null) }
+        entry.file.droppedFile?.close()
+    }
+
+    fun clearFiles() {
+        if (mutableState.value.isSending) return
         discardSelection()
+        mutableState.update { it.copy(sendError = null) }
     }
 
     private fun discardSelection() {
         cancelPreparation()
-        mutableState.value.selectedFile?.droppedFile?.close()
-        mutableState.update { it.copy(selectedFile = null) }
+        mutableState.value.files.forEach { it.file.droppedFile?.close() }
+        mutableState.update { it.copy(files = emptyList()) }
+    }
+
+    fun stopUploads() {
+        mutableState.update { if (it.isSending && it.files.isNotEmpty()) it.copy(stoppingUploads = true) else it }
     }
 
     override fun onCleared() {
-        discardSelection()
+        invalidateSession()
         super.onCleared()
     }
 
@@ -286,35 +323,44 @@ class FerryViewModel(
         if (!snapshot.canSend) return
         val current = generation
         val sentDraftRevision = draftRevision
-        val sentFileRevision = fileRevision
-        mutableState.update { it.copy(isSending = true, sendError = null) }
+        mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null) }
         sendJob?.cancel()
         sendJob = scope.launch {
             try {
-                val message = snapshot.selectedFile?.let { service.sendFile(parsed, credential, it) }
-                    ?: service.sendText(parsed, credential, snapshot.draft)
-                if (current != generation) return@launch
-                append(message)
-                mutableState.update {
-                    it.copy(
-                        draft = if (sentDraftRevision == draftRevision && snapshot.selectedFile == null) "" else it.draft,
-                        selectedFile = if (sentFileRevision == fileRevision && snapshot.selectedFile != null) null else it.selectedFile,
-                    )
-                }
-                if (sentDraftRevision == draftRevision && snapshot.selectedFile == null) draftRevision++
-                if (sentFileRevision == fileRevision && snapshot.selectedFile != null) {
-                    fileRevision++
-                    snapshot.selectedFile.droppedFile?.close()
+                if (snapshot.files.isEmpty()) {
+                    val message = service.sendText(parsed, credential, snapshot.draft)
+                    if (current != generation) return@launch
+                    append(message)
+                    if (sentDraftRevision == draftRevision) updateDraft("")
+                } else {
+                    for (entry in snapshot.files) {
+                        if (current != generation) return@launch
+                        if (mutableState.value.stoppingUploads) {
+                            mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
+                            break
+                        }
+                        val message = service.sendFile(parsed, credential, entry.file)
+                        if (current != generation) return@launch
+                        append(message)
+                        mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
+                        entry.file.droppedFile?.close()
+                    }
                 }
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
                 if (current == generation) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                    else mutableState.update { it.copy(sendError = readable(error)) }
+                    else mutableState.update { state ->
+                        val head = state.files.firstOrNull()
+                        if (head == null) state.copy(sendError = readable(error))
+                        else state.copy(files = listOf(head.copy(error = readable(error))) + state.files.drop(1),
+                            sendError = "${snapshot.files.size - state.files.size} of ${snapshot.files.size} sent. " +
+                                "${head.file.name} was not confirmed. Check the timeline before retrying.")
+                    }
                 }
             } finally {
-                if (current == generation) mutableState.update { it.copy(isSending = false) }
+                if (current == generation) mutableState.update { it.copy(isSending = false, stoppingUploads = false) }
             }
         }
     }
@@ -343,7 +389,7 @@ class FerryViewModel(
     }
 
     fun startRecallSelection() = mutableState.update {
-        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.bulkRecall != null) it
+        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.bulkRecall != null || it.isSending || it.preparingFile) it
         else it.copy(bulkRecall = BulkRecall())
     }
 
@@ -516,6 +562,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            stopUploads()
             if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
             restoreJob?.cancel(); restoreJob = null
             pollJob?.cancel(); pollJob = null
@@ -530,7 +577,7 @@ class FerryViewModel(
             it.copy(
                 currentDevice = null,
                 messages = emptyList(),
-                selectedFile = null,
+                files = emptyList(),
                 draft = "",
                 isSending = false,
                 downloadingMessageId = null,
@@ -545,6 +592,7 @@ class FerryViewModel(
 
     private fun invalidateSession() {
         generation++
+        pickerTicket = null
         sessionJob?.cancel(); sessionJob = null
         restoreJob?.cancel(); restoreJob = null
         pollJob?.cancel(); pollJob = null
@@ -558,7 +606,7 @@ class FerryViewModel(
         retractionCursor = 0
         retracted.clear()
         loadingImages.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false) }
     }
 
     private fun startPolling() {
@@ -637,6 +685,9 @@ class FerryViewModel(
         if (current != generation || error is CancellationException) return
         if (authenticated && isUnauthorized(error)) {
             val oldEndpoint = endpoint
+            val draftWarning = if (mutableState.value.draft.isNotEmpty()) " The unsent text draft was cleared." else ""
+            val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)
+                " The unsent file queue was cleared." else ""
             invalidateSession()
             val removalError = oldEndpoint?.let {
                 runCatching { credentials.remove(it.origin) }.exceptionOrNull()
@@ -648,7 +699,8 @@ class FerryViewModel(
                     phase = ConnectionPhase.SETUP,
                     currentDevice = null,
                     messages = emptyList(),
-                    statusMessage = "This device is no longer connected." + destinationWarning +
+                    draft = "",
+                    statusMessage = "This device is no longer connected." + destinationWarning + queueWarning + draftWarning +
                         (removalError?.let { " Its saved credential could not be removed: ${readable(it)}" } ?: ""),
                 )
             }

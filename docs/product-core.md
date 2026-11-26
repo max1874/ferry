@@ -20,7 +20,7 @@
 
 ## Core actions
 
-1. **Decided**: the user deliberately sends a piece of text or a file. Dropping a file into the Web or Android timeline prepares an attachment; only Send publishes it. The current Web, Android and server builds accept each file through 512 MiB inclusive; the limit is independent of whether the client can display it inline.
+1. **Decided**: the user deliberately sends a piece of text or a file. Picking or dropping multiple files into the Web or Android timeline queues them. Only Send publishes them, one timeline item per file; retry must not resend files already acknowledged. The current Web, Android and server builds accept each file through 512 MiB inclusive; the limit is independent of whether the client can display it inline.
 2. **Decided**: other connected devices see it in the same timeline.
 3. **Decided**: the user copies the text, or previews and downloads the file.
 4. **Requested (Max, 2026-11-01)**: the user can recall sent content. In the Web and Android clients, selecting several items and confirming once recalls them individually. Cancel changes nothing; failures must remain identifiable and retryable.

@@ -1,4 +1,4 @@
-// Browser-side metadata boundary tests; the Files below have only a few real bytes.
+// Browser-side attachment queue and boundary tests; all Files have only a few real bytes.
 // node --test internal/webui/file-limits.test.cjs (same driver options as the Web journey tests)
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -8,7 +8,7 @@ const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const MiB = 1024 * 1024;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
 
-async function fixture(t) {
+async function fixture(t, onUpload) {
   const browser = await chromium.launch({ executablePath: process.env.FERRY_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -32,6 +32,7 @@ async function fixture(t) {
     if (name === '/api/v1/messages') return route.fulfill({json: feed});
     if (name === '/api/v1/messages/file' || name.startsWith('/media/')) {
       mediaRequests.push(`${req.method()} ${name}`);
+      if (name === '/api/v1/messages/file' && onUpload) return onUpload(route);
       if (name === '/media/preview' || name === '/media/card') return route.fulfill({body: png, contentType: 'image/png'});
       if (name === '/media/card/link') return route.fulfill({json: {url: '/save'}});
       return route.fulfill({json: {}});
@@ -64,21 +65,98 @@ test('both pickers, drop and paste enforce the inclusive per-file ceiling withou
     assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
     assert.equal(await page.locator('#send').isDisabled(), true);
     await selectFile(page, source, 'limit.png');
-    assert.equal(await page.locator('#file-name').innerText(), 'limit.png');
-    assert.equal(await page.locator('#file-preview').getAttribute('src'), null);
+    assert.equal(await page.locator('.file-name').innerText(), 'limit.png');
+    assert.equal(await page.locator('.file-preview').getAttribute('src'), null);
     assert.equal(await page.locator('#send').isEnabled(), true);
     await selectFile(page, source, 'over.png');
     assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
-    assert.equal(await page.locator('#file-name').innerText(), 'limit.png');
-    await page.locator('#remove-file').click();
+    assert.equal(await page.locator('.file-name').innerText(), 'limit.png');
+    await page.locator('.remove-file').click();
   }
   await selectFile(page, 'file', 'small.png');
-  assert.match(await page.locator('#file-preview').getAttribute('src'), /^blob:/);
+  assert.match(await page.locator('.file-preview').getAttribute('src'), /^blob:/);
   // Exercise the final send check independently of staging.
   await page.evaluate(() => { document.documentElement.dataset.grew = 'yes'; });
   await page.locator('#send').click();
   assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
   assert.deepEqual(mediaRequests, ['GET /media/preview']);
+});
+
+const picked = (name, contents = name) => ({name, mimeType: 'image/png', buffer: Buffer.from(contents)});
+
+async function dropFiles(page, names) {
+  await page.evaluate(names => {
+    const dt = new DataTransfer();
+    for (const name of names) dt.items.add(new File([name], name));
+    document.querySelector('#conversation').dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: dt}));
+  }, names);
+}
+
+test('mixed selections append in order; serial retry starts at the first unacknowledged entry', async t => {
+  const attempts = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const {page} = await fixture(t, async route => {
+    const req = route.request();
+    const form = await new Response(req.postDataBuffer(), {headers: {'content-type': req.headers()['content-type']}}).formData();
+    attempts.push(await form.get('file').text());
+    if (attempts.length === 1) await blocked;
+    if (attempts.length === 2) return route.fulfill({status: 503, json: {error: {message: 'Disk busy'}}});
+    return route.fulfill({json: {}});
+  });
+  await page.locator('#text').fill('unsent text draft');
+  await dropFiles(page, ['no.txt', 'nor-this.txt']);
+  assert.equal(await page.locator('.file-chip').count(), 0);
+  await page.locator('#file').setInputFiles([picked('dup.txt', 'remove'), picked('over.png'), picked('dup.txt', 'keep')]);
+  assert.match(await page.locator('#status').innerText(), /512 MiB/);
+  await page.locator('#photo').setInputFiles([picked('2.png'), picked('3.png')]);
+  await dropFiles(page, ['4.txt', '5.txt']);
+  const names = page.locator('#attachment-queue .file-name');
+  assert.deepEqual(await names.allTextContents(), ['dup.txt', 'dup.txt', '2.png', '3.png', '4.txt', '5.txt']);
+  await page.locator('.remove-file').first().click();
+  assert.deepEqual(attempts, []);
+
+  const started = page.waitForRequest('**/api/v1/messages/file');
+  await page.locator('#send').click();
+  await started;
+  await page.locator('#status').filter({hasText: 'Sending 1 of 5'}).waitFor();
+  assert.equal(await page.locator('.remove-file').first().isDisabled(), true);
+  await dropFiles(page, ['not-in-this-send']);
+  await page.locator('#composer').evaluate(form => form.requestSubmit());
+  assert.equal(await names.count(), 5);
+  release();
+  await page.locator('#status').filter({hasText: 'Disk busy'}).waitFor();
+  assert.deepEqual(attempts, ['keep', '2.png']);
+  assert.deepEqual(await names.allTextContents(), ['2.png', '3.png', '4.txt', '5.txt']);
+  await page.locator('#send').click();
+  await page.locator('#status').filter({hasText: 'Sent 4 files.'}).waitFor();
+  assert.deepEqual(attempts, ['keep', '2.png', '2.png', '3.png', '4.txt', '5.txt']);
+  assert.equal(await names.count(), 0);
+  assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
+  assert.equal(await page.locator('#text').isEnabled(), true);
+});
+
+test('losing the session aborts a pending batch and the new identity does not inherit its queue', async t => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const {page, mediaRequests} = await fixture(t, async route => {
+    await blocked;
+    return route.fulfill({json: {}});
+  });
+  await dropFiles(page, ['old-first', 'old-second']);
+  const started = page.waitForRequest('**/api/v1/messages/file');
+  await page.locator('#send').click();
+  await started;
+  await page.route('**/api/v1/messages?*', route => route.fulfill({status: 401, json: {}}), {times: 1});
+  await page.getByText('This device is no longer connected.').waitFor();
+  assert.equal(await page.locator('.file-chip').count(), 0);
+  await page.getByRole('button', {name: 'Enter Ferry'}).click();
+  await page.locator('#composer').waitFor();
+  await dropFiles(page, ['new-draft']);
+  release();
+  assert.deepEqual(await page.locator('.file-name').allTextContents(), ['new-draft']);
+  assert.equal(await page.locator('#send').isEnabled(), true);
+  assert.equal(mediaRequests.filter(r => r === 'POST /api/v1/messages/file').length, 1);
 });
 
 test('above the preview ceiling a timeline image is a normal download, not an automatic blob fetch', async t => {

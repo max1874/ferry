@@ -22,23 +22,24 @@ internal class TimelineDropHost(
             // ClipData itself is not available until DROP. In particular, text/plain can describe a .txt file.
             DragEvent.ACTION_DRAG_STARTED -> true
             DragEvent.ACTION_DRAG_ENTERED, DragEvent.ACTION_DRAG_LOCATION -> {
-                showTarget(state.selectedFile == null && !state.preparingFile && !state.isSending)
+                showTarget(state.canAddFiles)
                 true
             }
             DragEvent.ACTION_DROP -> {
                 showTarget(false)
                 val clip = event.clipData ?: return false
-                if (clip.itemCount != 1) return model.rejectDrop("Drop one file at a time.")
-                val item = clip.getItemAt(0)
-                val uri = item.uri
-                if (item.intent != null || item.text != null || item.htmlText != null || uri?.scheme != "content" || uri.authority.isNullOrBlank()) {
-                    return model.rejectDrop("Drop a file from a file provider, not text or a link.")
-                }
-                if ((DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(activity, uri)) ||
-                    (0 until clip.description.mimeTypeCount).any { directoryType(clip.description.getMimeType(it)) }) {
+                if (clip.itemCount > MAX_QUEUED_FILES) return model.rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
+                if (clip.itemCount == 1 && (0 until clip.description.mimeTypeCount).any { directoryType(clip.description.getMimeType(it)) }) {
                     return model.rejectDrop("Drop a file, not a directory.")
                 }
-                model.dropContent(uri.toString(), activity.cacheDir) {
+                val uris = (0 until clip.itemCount).map { index ->
+                    val item = clip.getItemAt(index)
+                    val uri = item.uri
+                    if (item.intent != null || item.text != null || item.htmlText != null || uri?.scheme != "content" ||
+                        uri.authority.isNullOrBlank() || (DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(activity, uri))) null
+                    else uri.toString()
+                }
+                model.dropContent(uris, activity.cacheDir) {
                     activity.requestDragAndDropPermissions(event)?.let { Closeable(it::release) }
                 }
             }

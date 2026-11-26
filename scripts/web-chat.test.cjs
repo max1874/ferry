@@ -73,9 +73,9 @@ test('dropping a file stages it for explicit send and preserves its bytes', asyn
   const {page, peer, errors} = await startFixture(t);
   const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
   assert.equal(await dropFiles(page, [file]), true);
-  await page.locator('#file-name', {hasText: file.name}).waitFor();
+  await page.locator('#attachment-queue .file-name', {hasText: file.name}).waitFor();
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'drop-staged.png')});
-  await page.locator('#remove-file').click();
+  await page.locator('#attachment-queue .remove-file').click();
   assert.equal(await page.locator('#send').isDisabled(), true);
   assert.equal(await peer.locator('article.message').count(), 0);
   await dropFiles(page, [file]);
@@ -85,6 +85,37 @@ test('dropping a file stages it for explicit send and preserves its bytes', asyn
   const downloaded = await downloadEvent;
   assert.equal(downloaded.suggestedFilename(), file.name);
   assert.equal(await readFile(await downloaded.path(), 'utf8'), file.text);
+  assert.deepEqual(errors, []);
+});
+
+test('a multi-file picker retries the failed upload without duplicating the first', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const names = ['first.txt', 'retry.txt'];
+  let attempts = 0;
+  await page.route('**/api/v1/messages/file', route => {
+    if (++attempts === 2) return route.fulfill({status: 503, json: {error: {message: 'Temporary upload failure'}}});
+    return route.continue();
+  });
+  await page.locator('#file').setInputFiles(names.map(name => ({name, mimeType: 'text/plain', buffer: Buffer.from(name)})));
+  await page.locator('#send').click();
+  await page.locator('#status').filter({hasText: /Temporary upload failure/}).waitFor();
+  await row(peer, names[0]).waitFor();
+  assert.equal(await row(peer, names[1]).count(), 0);
+  await page.locator('#send').click();
+  await row(peer, names[1]).waitFor();
+  assert.deepEqual(await peer.locator('.file-title').allTextContents(), names);
+  assert.equal(attempts, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('multiple dropped files publish in order after one Send', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const files = ['drop-first.txt', 'drop-second.txt'].map(name => ({name, text: name}));
+  await dropFiles(page, files);
+  assert.equal(await peer.locator('article.message').count(), 0);
+  await page.locator('#send').click();
+  await row(peer, files[1].name).waitFor();
+  assert.deepEqual(await peer.locator('.file-title').allTextContents(), files.map(file => file.name));
   assert.deepEqual(errors, []);
 });
 

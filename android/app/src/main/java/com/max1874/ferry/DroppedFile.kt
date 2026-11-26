@@ -43,9 +43,13 @@ internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): Select
     var handedOff = false
     try {
         Files.delete(path)
-        val total = runInterruptible {
-            open(uri).use { it.copyUploadTo(Channels.newOutputStream(channel), metadata.size, context) }
+        val total = openForDrop(uri).use { input ->
+            // A provider pipe may ignore thread interruption. Closing its read end unblocks the copy.
+            withBlockingCancellation(input::close) {
+                runInterruptible { input.copyUploadTo(Channels.newOutputStream(channel), metadata.size, context) }
+            }
         }
+        context.ensureActive()
         return metadata.copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
     } finally {
         if (!handedOff) channel.close()

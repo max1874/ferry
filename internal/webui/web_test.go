@@ -217,9 +217,9 @@ func TestPageOffersSeparatePhotoAndFilePickers(t *testing.T) {
 		`id="attach"`,
 		`aria-controls="attachment-menu"`,
 		`id="choose-photos"`,
-		`id="photo" accept="image/*,video/*"`,
+		`id="photo" accept="image/*,video/*" multiple`,
 		`id="choose-files"`,
-		`id="file" hidden`,
+		`id="file" multiple hidden`,
 	} {
 		if !strings.Contains(html, contract) {
 			t.Errorf("page does not contain attachment contract %q", contract)
@@ -240,14 +240,11 @@ func TestComposerAcceptsPastedImagesWithoutInterceptingText(t *testing.T) {
 
 	javascript := app.Body.String()
 	for _, contract := range []string{
-		`let draftFile = null`,
-		"function clearAttachment() {\n  draftFile = null;",
 		`textInput.addEventListener("paste", (event) => {`,
 		`const image = pastedImage(event)`,
 		`if (!image) return`,
 		`event.preventDefault()`,
-		`stageAttachment(image)`,
-		`draftFile = file`,
+		`stageAttachments([image])`,
 	} {
 		if !strings.Contains(javascript, contract) {
 			t.Errorf("app.js does not contain pasted-image contract %q", contract)
@@ -273,7 +270,7 @@ func TestComposerUsesReadableImagePreviewAndCompactFileChip(t *testing.T) {
 	handler := Handler()
 	page := httptest.NewRecorder()
 	handler.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/", nil))
-	for _, contract := range []string{`id="file-preview"`, `class="file-kind-icon"`, `id="remove-file"`} {
+	for _, contract := range []string{`id="attachment-queue"`, `class="file-preview"`, `class="file-kind-icon"`, `class="remove-file"`} {
 		if !strings.Contains(page.Body.String(), contract) {
 			t.Errorf("page does not contain attachment-chip contract %q", contract)
 		}
@@ -281,7 +278,7 @@ func TestComposerUsesReadableImagePreviewAndCompactFileChip(t *testing.T) {
 
 	app := httptest.NewRecorder()
 	handler.ServeHTTP(app, httptest.NewRequest(http.MethodGet, "/app.js", nil))
-	for _, contract := range []string{`URL.revokeObjectURL(previewURL)`, `URL.createObjectURL(selected)`, `const isImage = Boolean(previewURL) && !previewFailed`, `composer.classList.toggle("has-attachment", Boolean(selected))`, `fileChip.classList.toggle("is-image", isImage)`, `filePreview.addEventListener("error"`, `filePreview.currentSrc !== previewURL`} {
+	for _, contract := range []string{`URL.revokeObjectURL(previewURL)`, `URL.createObjectURL(file)`, `composer.classList.toggle("has-attachment", count > 0)`, `chip.classList.add("is-image")`, `image.currentSrc === previewURL`} {
 		if !strings.Contains(app.Body.String(), contract) {
 			t.Errorf("app.js does not contain attachment-preview contract %q", contract)
 		}

@@ -1,6 +1,13 @@
 package com.max1874.ferry
 
+import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Rule
@@ -30,6 +37,34 @@ class DroppedFileTest {
             assertEquals(cap, sink.count)
             if (size == cap) assertEquals(cap, result.getOrThrow())
             else assertEquals(413, (result.exceptionOrNull() as FerryApiException).status)
+        }
+    }
+
+    @Test fun cancelClosesAStalledDropPipeEvenWhenItsReadIgnoresThreadInterrupts() = runBlocking {
+        val enteredRead = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val store = Source("application/octet-stream", null) {
+            object : InputStream() {
+                override fun read(): Int {
+                    enteredRead.countDown()
+                    while (closed.count > 0) {
+                        try { closed.await() } catch (_: InterruptedException) { /* Only close unblocks this provider. */ }
+                    }
+                    throw IOException("Pipe closed")
+                }
+                override fun close() = closed.countDown()
+            }
+        }
+        val job = launch(Dispatchers.IO) { store.stageDrop(uri, temp.root).droppedFile!!.use { fail("Canceled drop was staged") } }
+        try {
+            assertTrue(enteredRead.await(2, TimeUnit.SECONDS))
+            job.cancel()
+            assertTrue(closed.await(2, TimeUnit.SECONDS))
+            withTimeout(2_000) { job.join() }
+            assertTrue(job.isCancelled)
+            assertTrue(temp.root.listFiles()!!.isEmpty())
+        } finally {
+            closed.countDown() // Bound the regression test even if a broken implementation never closes the stream.
         }
     }
 

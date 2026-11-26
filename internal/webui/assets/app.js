@@ -19,10 +19,9 @@ const attachmentMenu = document.querySelector("#attachment-menu");
 const choosePhotosButton = document.querySelector("#choose-photos");
 const chooseFilesButton = document.querySelector("#choose-files");
 const sendButton = document.querySelector("#send");
-const fileChip = document.querySelector("#file-chip");
-const filePreview = document.querySelector("#file-preview");
-const fileName = document.querySelector("#file-name");
-const removeFileButton = document.querySelector("#remove-file");
+const attachmentQueue = document.querySelector("#attachment-queue");
+const attachmentTemplate = document.querySelector("#attachment-template");
+const composerControls = document.querySelector("#composer-controls");
 const statusElement = document.querySelector("#status");
 const connectionElement = document.querySelector("#connection");
 const accessElement = document.querySelector("#access");
@@ -80,10 +79,13 @@ let connectionError = "";
 let sendError = "";
 let storageError = "";
 let attachmentError = "";
-let draftFile = null;
-let previewAttachment = null;
+// The ordered list owns its entries. Equal filenames (even the same File
+// picked twice) are independent, and removing a chip releases that entry.
+const queuedFiles = new WeakMap();
+let previewChip = null;
 let previewURL = "";
-let previewFailed = false;
+let sendProgress = "";
+let sendResult = "";
 let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
@@ -189,23 +191,33 @@ function fileSizeError(file) {
 }
 
 function setAttachmentError(message) {
+  sendResult = "";
   attachmentError = message;
   renderStatus();
 }
 
-function clearAttachment() {
-  draftFile = null;
-  setAttachmentError("");
-}
-
-function stageAttachment(file, { preserveDraft = false } = {}) {
-  const sizeError = fileSizeError(file);
-  if (sizeError) return setAttachmentError(sizeError);
-  if (preserveDraft && (draftFile || textInput.value.length)) {
-    return setAttachmentError("Send or clear your current draft before dropping a file.");
+function stageAttachments(files, { fromDrop = false } = {}) {
+  if (!currentDevice || sendProgress || !files.length) return;
+  if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
+    return setAttachmentError("Send or clear your text draft before dropping files.");
   }
-  draftFile = file;
-  setAttachmentError("");
+  let firstError = "";
+  let rejected = 0;
+  for (const file of files) {
+    const error = fileSizeError(file);
+    if (error) {
+      if (!rejected) firstError = error;
+      rejected++;
+      continue;
+    }
+    const chip = attachmentTemplate.content.firstElementChild.cloneNode(true);
+    const name = chip.querySelector(".file-name");
+    name.textContent = name.title = file.name;
+    chip.querySelector(".remove-file").setAttribute("aria-label", `Remove ${file.name}`);
+    queuedFiles.set(chip, file);
+    attachmentQueue.append(chip);
+  }
+  setAttachmentError(firstError + (rejected > 1 ? ` ${rejected} files were not added.` : ""));
   setAttachmentMenuOpen(false);
   updateComposer();
 }
@@ -231,6 +243,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController = new AbortController();
   authGeneration += 1;
   currentDevice = null;
+  sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false);
   if (clearCredential) {
@@ -239,7 +252,8 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
     // localStorage is shared by every same-origin tab. A stale tab must not
     // delete a newer token written by another tab; a successful join replaces it.
     textInput.value = "";
-    clearAttachment();
+    attachmentQueue.replaceChildren();
+    attachmentError = "";
     activityStatus = "";
     sendError = "";
     storageError = "";
@@ -283,6 +297,7 @@ function showApp(device) {
   authController = new AbortController();
   authGeneration += 1;
   currentDevice = device;
+  sendProgress = sendResult = "";
   activityStatus = "";
   connectionError = "";
   accessElement.hidden = true;
@@ -309,28 +324,42 @@ function setStatus(message, error = false) {
 
 function renderStatus() {
   const error = attachmentError || sendError || storageError || connectionError;
-  setStatus(error || activityStatus || "Your data stays on this Ferry server.", Boolean(error));
+  setStatus(sendProgress || error || activityStatus || sendResult || "Your data stays on this Ferry server.", !sendProgress && Boolean(error));
+}
+
+function releasePreview() {
+  if (!previewURL) return;
+  const image = previewChip.querySelector(".file-preview");
+  image.onerror = null;
+  image.removeAttribute("src");
+  previewChip.classList.remove("is-image");
+  URL.revokeObjectURL(previewURL);
+  previewURL = "";
+}
+
+function updatePreview(chip) {
+  if (previewChip === chip) return;
+  releasePreview();
+  previewChip = chip;
+  const file = queuedFiles.get(chip);
+  if (!file || !canPreviewImage(file.type, file.size)) return;
+  const image = chip.querySelector(".file-preview");
+  previewURL = URL.createObjectURL(file);
+  image.onerror = () => {
+    if (previewChip === chip && image.currentSrc === previewURL) releasePreview();
+  };
+  image.src = previewURL;
+  chip.classList.add("is-image");
 }
 
 function updateComposer() {
-  const selected = draftFile;
-  if (selected !== previewAttachment) {
-    if (previewURL) URL.revokeObjectURL(previewURL);
-    previewAttachment = selected;
-    previewURL = selected && canPreviewImage(selected.type, selected.size) ? URL.createObjectURL(selected) : "";
-    previewFailed = false;
-  }
-  const isImage = Boolean(previewURL) && !previewFailed;
-  fileChip.hidden = !selected;
-  composer.classList.toggle("has-attachment", Boolean(selected));
-  fileChip.classList.toggle("is-image", isImage);
-  fileChip.setAttribute("aria-label", selected ? `Selected attachment: ${selected.name}` : "");
-  filePreview.hidden = !isImage;
-  if (isImage) filePreview.src = previewURL;
-  else filePreview.removeAttribute("src");
-  fileName.textContent = selected?.name || "";
-  textInput.disabled = Boolean(selected);
-  sendButton.disabled = selected ? false : textInput.value.trim().length === 0;
+  const count = attachmentQueue.childElementCount;
+  attachmentQueue.hidden = !count;
+  composer.classList.toggle("has-attachment", count > 0);
+  composerControls.disabled = Boolean(sendProgress);
+  textInput.disabled = count > 0;
+  sendButton.disabled = Boolean(sendProgress) || (!count && !textInput.value.trim());
+  updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
 }
 
 function resizeComposer() {
@@ -1139,40 +1168,59 @@ saveAccessButton.addEventListener("click", async () => {
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const selectedFile = draftFile;
+  const total = attachmentQueue.childElementCount;
   const text = textInput.value;
+  if (!currentDevice || sendProgress || (!total && !text.trim())) return;
   const generation = authGeneration;
-  sendButton.disabled = true;
-  attachmentError = "";
-  sendError = "";
-  activityStatus = selectedFile ? "Sending file…" : "Sending…";
+  attachmentError = sendError = sendResult = "";
+  sendProgress = "Sending…";
+  setAttachmentMenuOpen(false);
+  updateComposer();
   renderStatus();
   try {
-    if (selectedFile) {
-      if (!await sendFile(selectedFile)) return;
-      // Remove only what was sent, not a new file staged during the upload.
-      if (draftFile === selectedFile) clearAttachment();
+    if (total) {
+      // Lock this explicit Send to its original queue. Commit each ACK before
+      // starting the next POST; failure leaves the head and its tail for retry.
+      for (let i = 0; i < total; i++) {
+        const chip = attachmentQueue.firstElementChild;
+        const file = queuedFiles.get(chip);
+        sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
+        renderStatus();
+        if (!await sendFile(file) || generation !== authGeneration) return;
+        chip.remove();
+      }
+      if (total > 1) sendResult = `Sent ${total} files.`;
     } else {
-      if (!await sendText(text)) return;
-      textInput.value = "";
+      if (!await sendText(text) || generation !== authGeneration) return;
+      if (textInput.value === text) textInput.value = "";
       resizeComposer();
     }
-    activityStatus = "";
-    updateComposer();
-    await loadMessages();
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-    renderStatus();
   } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
-    activityStatus = "";
-    sendError = error.message;
-    renderStatus();
-    updateComposer();
+    if (generation !== authGeneration) return;
+    if (total) {
+      const remaining = attachmentQueue.childElementCount;
+      const file = queuedFiles.get(attachmentQueue.firstElementChild);
+      attachmentError = `Sent ${total - remaining} of ${total}; ${remaining} still queued. Stopped on “${file.name}”: ${error.message}`;
+      if (error instanceof TypeError) attachmentError += " Check your timeline before retrying.";
+    } else {
+      sendError = error.message;
+    }
+    return;
+  } finally {
+    if (generation === authGeneration) {
+      sendProgress = "";
+      updateComposer();
+      renderStatus();
+    }
+  }
+  await loadMessages();
+  if (generation === authGeneration && activeView === "timeline" && !sendProgress) {
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   }
 });
 
 textInput.addEventListener("input", () => {
-  if (attachmentError) setAttachmentError("");
+  if (attachmentError || sendResult) setAttachmentError("");
   updateComposer();
   resizeComposer();
 });
@@ -1181,7 +1229,7 @@ textInput.addEventListener("paste", (event) => {
   const image = pastedImage(event);
   if (!image) return;
   event.preventDefault();
-  stageAttachment(image);
+  stageAttachments([image]);
 });
 
 textInput.addEventListener("keydown", (event) => {
@@ -1206,21 +1254,19 @@ function targetsChat(event) {
 window.addEventListener("dragover", event => {
   if (!isFileDrag(event.dataTransfer)) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = targetsChat(event) ? "copy" : "none";
+  event.dataTransfer.dropEffect = targetsChat(event) && !sendProgress ? "copy" : "none";
 });
 window.addEventListener("drop", event => {
   const transfer = event.dataTransfer;
   if (!isFileDrag(transfer)) return;
   event.preventDefault();
-  if (!targetsChat(event)) return;
+  if (!targetsChat(event) || sendProgress) return;
 
   const items = Array.from(transfer.items || []).filter(item => item.kind === "file");
-  if (transfer.files.length > 1 || items.length > 1) {
-    setAttachmentError("Drop one file at a time. Nothing was added.");
-  } else if (!transfer.files.length || items[0]?.webkitGetAsEntry?.()?.isDirectory) {
-    setAttachmentError("Drop a file, not a folder.");
+  if (!transfer.files.length || items.length > transfer.files.length || items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) {
+    setAttachmentError("Drop files, not folders. Nothing was added.");
   } else {
-    stageAttachment(transfer.files[0], { preserveDraft: true });
+    stageAttachments(transfer.files, { fromDrop: true });
   }
 });
 
@@ -1237,11 +1283,8 @@ chooseFilesButton.addEventListener("click", () => {
 });
 for (const picker of [photoInput, fileInput]) {
   picker.addEventListener("change", () => {
-    const file = picker.files[0];
-    // The accepted File belongs to the draft, not to either input. Cancelling
-    // or rejecting a replacement must leave the previous attachment intact.
+    stageAttachments(picker.files);
     picker.value = "";
-    if (file) stageAttachment(file);
   });
 }
 document.addEventListener("click", (event) => {
@@ -1253,15 +1296,15 @@ document.addEventListener("keydown", (event) => {
     attachButton.focus();
   }
 });
-removeFileButton.addEventListener("click", () => {
-  clearAttachment();
+attachmentQueue.addEventListener("click", event => {
+  const button = event.target.closest(".remove-file");
+  if (!button || sendProgress) return;
+  const chip = button.closest(".file-chip");
+  const next = chip.nextElementSibling || chip.previousElementSibling;
+  chip.remove();
+  setAttachmentError("");
   updateComposer();
-  textInput.focus();
-});
-filePreview.addEventListener("error", () => {
-  if (!previewURL || filePreview.currentSrc !== previewURL) return;
-  previewFailed = true;
-  updateComposer();
+  (next?.querySelector(".remove-file") || textInput).focus();
 });
 window.addEventListener("resize", resizeComposer);
 
