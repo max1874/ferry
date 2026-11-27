@@ -36,22 +36,38 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(String(linked.body.characters), text)
         XCTAssertEqual(linked.body.runs.compactMap { $0.link }.count, 4)
         guard linked.cards.count == 3 else { return XCTFail("Expected three cards") }
-        guard case .website(let original) = linked.cards[0].kind else { return XCTFail("Expected preview offer") }
-        XCTAssertEqual(original, token)
+        XCTAssertTrue(linked.cards[0].isWebsite)
+        XCTAssertEqual(linked.cards[0].token, token)
         XCTAssertTrue(linked.cards[1].isWebsite, "The YouTube home page is not a video")
         guard case .video(let id) = linked.cards[2].kind else { return XCTFail("Expected video card") }
         XCTAssertEqual(id, "ABCDEFGHI_j")
     }
 
-    func testPublicHomepagesOfferManualPreviewAndShortsUseVideoCard() throws {
+    func testPublicHomepagesAreEligibleAndShortsUseVideoPolicy() throws {
         for token in ["https://xalalau.com/", "https://xalalau.com", "https://youtube.com/"] {
             let link = try XCTUnwrap(LocalSiteLink.describe(token[...]))
-            guard case .website(let original) = link.card?.kind else { return XCTFail("Missing homepage offer: \(token)") }
-            XCTAssertEqual(original, token)
+            XCTAssertEqual(link.card?.isWebsite, true)
+            XCTAssertEqual(link.card?.token, token)
         }
         let shorts = LinkedMessageText("https://youtube.com/shorts/ABCDEFGHI_j")
         guard case .video(let id) = shorts.cards.first?.kind else { return XCTFail("Expected Shorts video card") }
         XCTAssertEqual(id, "ABCDEFGHI_j")
+    }
+
+    func testPolicyKeepsOriginalProviderTokensSeparateFromTapDestinations() {
+        let repo = "HTTPS://GitHub.com:443/Ferry/Cove/?q=A+B#pier"
+        let video = "https://m.youtube.com/watch?t=20&v=ABCDEFGHI_j#dock"
+        let site = "https://example.com/times"
+        let text = "See (\(repo)), \(video) and \(site)."
+        let linked = LinkedMessageText(text)
+        XCTAssertEqual(String(linked.body.characters), text)
+        XCTAssertEqual(linked.body.runs.compactMap { $0.link?.absoluteString },
+                       ["https://github.com/Ferry/Cove", "https://www.youtube.com/watch?v=ABCDEFGHI_j", site])
+        XCTAssertEqual(linked.cards.map(\.token), [repo, video, site])
+        XCTAssertEqual(LinkedMessageText(text, videos: false).cards.map(\.token), [repo, site])
+        let addressOnly = LinkedMessageText(text, previews: false)
+        XCTAssertTrue(addressOnly.cards.isEmpty)
+        XCTAssertEqual(addressOnly.body, linked.body)
     }
 
     func testLinkPreviewUsesMessageEndpointAndOriginalToken() async throws {
@@ -85,6 +101,75 @@ final class FerryTests: XCTestCase {
         XCTAssertThrowsError(try imageOnly("image/png", "https://example.com/image.png"))
         XCTAssertThrowsError(try imageOnly("image/png", (Self.onePixelPNG + Data(count: 256 << 10)).base64EncodedString()))
         XCTAssertThrowsError(try LinkPreviewPayload(title: "Website", description: token, image: nil).content(for: token))
+    }
+
+    func testWebsiteTextSurvivesBadImageAndAddressOnlyMetadataIsEmpty() throws {
+        let token = "https://www.example.com/harbor"
+        for image in [#"{"type":"image/png","data":false}"#, #"{"type":"image/png","data":"not base64"}"#] {
+            let json = Data("{\"title\":\"Harbor departures\",\"description\":\"example.com\",\"image\":\(image)}".utf8)
+            let content = try JSONDecoder().decode(LinkPreviewPayload.self, from: json).content(for: token)
+            XCTAssertEqual(content.title, "Harbor departures")
+            XCTAssertEqual(content.description, "")
+            XCTAssertNil(content.image)
+        }
+        XCTAssertThrowsError(try LinkPreviewPayload(title: "example.com", description: token, image: nil).content(for: token))
+    }
+
+    func testVideoUsesOnlyPublishedTitleFromMetadata() throws {
+        let id = "ABCDEFGHI_j", token = "https://youtu.be/\(id)"
+        let image = LinkPreviewPayload.EmbeddedImage(type: "image/png", data: Self.onePixelPNG.base64EncodedString())
+        let payload = LinkPreviewPayload(title: "A crossing at dawn", description: "More text", image: image)
+        let content = try payload.content(for: token, videoID: id)
+        XCTAssertEqual(content.title, "A crossing at dawn")
+        XCTAssertEqual(content.description, "")
+        XCTAssertNil(content.image, "Only the separate anonymous thumbnail read supplies a video image")
+        for title in ["YouTube", token, id, ""] {
+            XCTAssertThrowsError(try LinkPreviewPayload(title: title, description: "More text", image: image).content(for: token, videoID: id))
+        }
+    }
+
+    func testPreviewPartsKeepCompletedHitsAndMissesButNotCancellation() async {
+        let parts = PreviewParts<String>()
+        await parts.resolve("missing") { throw URLError(.badServerResponse) }
+        await parts.resolve("missing") { XCTFail("Scroll must not retry a completed miss"); return "retried" }
+        XCTAssertNil(parts["missing"])
+        await parts.resolve("useful") { throw CancellationError() }
+        await parts.resolve("useful") { "Harbor tour" }
+        await parts.resolve("useful") { XCTFail("Scroll must not repeat a completed read"); return "retried" }
+        XCTAssertEqual(parts["useful"], "Harbor tour")
+    }
+
+    func testPreviewReadsWaitForTransportAndSkipCancelledWaiters() async throws {
+        let service = HoldingPreviewService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let first = "https://example.com/first", next = "https://example.com/next", hidden = "https://example.com/hidden"
+        let message = try decodeMessage(kind: "text", text: "\(first) \(next) \(hidden)", file: "null")
+        let session = model.sessionID
+        let showing = Task { try await model.linkPreview(for: message, url: first, session: session) }
+        await waitUntil { service.holding }
+        XCTAssertTrue(service.holding)
+        var started = 0, hiddenFinished = false
+        let following = Task {
+            started += 1
+            return try await model.linkPreview(for: message, url: next, session: session)
+        }
+        let disappearing = Task {
+            started += 1
+            defer { hiddenFinished = true }
+            return try await model.linkPreview(for: message, url: hidden, session: session)
+        }
+        await waitUntil { started == 2 }
+        disappearing.cancel(); showing.cancel()
+        await waitUntil { hiddenFinished }
+        XCTAssertTrue(hiddenFinished, "A cancelled waiter should leave without waiting for the active transport")
+        XCTAssertEqual(service.tokens, [first], "Cancellation must not free the slot before the active read returns")
+        service.release()
+        _ = try await following.value
+        if case .success = await showing.result { XCTFail("Late response published after cancellation") }
+        if case .success = await disappearing.result { XCTFail("Cancelled waiter reached the transport") }
+        XCTAssertEqual(service.tokens, [first, next])
     }
 
     func testChangingServerDoesNotSendPreviousServersPassword() async {
@@ -663,10 +748,28 @@ private class BaseService: ScriptedServiceAPI {
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload { fatalError() }
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
+        throw FerryClient.ClientError.invalidResponse
+    }
     // Declared here, not inherited from the protocol extension: a member that
     // only exists as an extension default cannot be overridden.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
+    }
+}
+
+@MainActor
+private final class HoldingPreviewService: BaseService {
+    var tokens: [String] = []
+    private var waiter: CheckedContinuation<Void, Never>?
+    var holding: Bool { waiter != nil }
+    private var released = false
+    func release() { released = true; waiter?.resume(); waiter = nil }
+
+    override func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
+        tokens.append(url)
+        if tokens.count == 1 && !released { await withCheckedContinuation { waiter = $0 } }
+        return LinkPreviewPayload(title: "Harbor tour", description: "", image: nil)
     }
 }
 

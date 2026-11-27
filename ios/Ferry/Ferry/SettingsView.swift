@@ -51,14 +51,14 @@ struct SettingsView: View {
             }
             Section {
                 TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
-                                       linkCards: prefs.linkCards, automaticThumbnails: prefs.autoYouTubeThumbnails)
+                                       linkCards: prefs.linkCards, videoPreviews: prefs.autoYouTubeThumbnails)
                 Picker("Inline images", selection: prefs.$autoImages) { Text("Automatic").tag(true); Text("Tap to preview").tag(false) }
-                Picker("Supported links", selection: prefs.$linkCards) { Text("Site card").tag(true); Text("Address only").tag(false) }
-                Toggle("Load YouTube thumbnails automatically", isOn: prefs.$autoYouTubeThumbnails)
+                Picker("Supported links", selection: prefs.$linkCards) { Text("Automatic preview").tag(true); Text("Address only").tag(false) }
+                Toggle("Show YouTube video previews", isOn: prefs.$autoYouTubeThumbnails)
                     .disabled(!prefs.linkCards)
                 Toggle("Group files from the same Send", isOn: prefs.$groupFiles)
             } header: { Text("Timeline content") } footer: {
-                Text("Images over 8 MiB remain downloads. Loading a YouTube thumbnail shares your IP address and the video ID with i.ytimg.com. Turn automatic loading off to load by tap. For other websites, Load preview asks your Ferry server to fetch the page. Address only makes no preview requests.")
+                Text("Images over 8 MiB remain downloads. For visible links, your Ferry server fetches website previews and YouTube video titles. Video thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID. Turn off YouTube video previews to skip both titles and thumbnails. Address only makes no preview requests.")
             }
             Section {
                 Toggle("Offer .txt for long pastes", isOn: prefs.$offerTextFile)

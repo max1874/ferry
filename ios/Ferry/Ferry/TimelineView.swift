@@ -61,6 +61,7 @@ struct TimelineBlockView<Member: View>: View {
 struct TimelineView: View {
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
+    @State private var rowCovered = false
     @State private var importingFile = false
     @State private var composerFocused = false
     @State private var pendingPaste: LongTextPaste?
@@ -100,6 +101,7 @@ struct TimelineView: View {
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
                 }
+                .onPreferenceChange(MessageCoverKey.self) { rowCovered = $0 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 .onDrop(of: QueuePreparation.dropTypes, isTargeted: $hovering) { providers in
@@ -223,7 +225,8 @@ struct TimelineView: View {
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
-            MessageRow(model: model, message: member, visible: path.isEmpty && tool == nil && !importingFile && !pickingMedia,
+            MessageRow(model: model, message: member, visible: path.isEmpty && tool == nil && !importingFile && !pickingMedia
+                       && !rowCovered && !confirmingDelete && !decidingPaste,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onChange(of: memberJump, initial: true) { _, id in
                     guard id == member.id else { return }

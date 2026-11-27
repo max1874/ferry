@@ -12,8 +12,8 @@ struct HistoryRowActions {
     let removeFavorite: (() -> Void)?
 }
 
-// An original-file picker or image viewer covers the whole history surface, not just its row.
-struct HistoryCoverKey: PreferenceKey {
+// A presentation from one row can cover links in other rows on the same surface.
+struct MessageCoverKey: PreferenceKey {
     nonisolated static let defaultValue = false
     nonisolated static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
@@ -56,9 +56,10 @@ struct HistoryBrowser: View {
                     }
                     if !favoritesOnly && before > 0 { Button("More results") { search(more: true) }.disabled(job != nil) }
                 }
+                .id(model.sessionID)
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
-            .onPreferenceChange(HistoryCoverKey.self) { covered = $0 }
+            .onPreferenceChange(MessageCoverKey.self) { covered = $0 }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .onChange(of: term) { reset() }.onChange(of: kind) { reset() }

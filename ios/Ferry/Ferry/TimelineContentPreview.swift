@@ -4,7 +4,7 @@ struct TimelineContentPreview: View {
     let automaticImages: Bool
     let groupFiles: Bool
     let linkCards: Bool
-    let automaticThumbnails: Bool
+    let videoPreviews: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -22,16 +22,16 @@ struct TimelineContentPreview: View {
                 bubble { photo(.pier) }
                 bubble { photo(.cove) }
             }
-            bubble {
-                if linkCards {
+            bubble { Text(verbatim: "https://example.com/sailings") }
+            if linkCards { Text("Lantern Cove ferry timetable").fontWeight(.semibold) }
+            VStack(alignment: .trailing, spacing: 4) {
+                bubble { Text(verbatim: "https://youtu.be/HarborTour01") }
+                if linkCards && videoPreviews {
                     HStack(spacing: 7) {
-                        if automaticThumbnails { HarborTile(scene: .sail).frame(width: 48, height: 27) }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("YouTube · Harbor tour").fontWeight(.semibold)
-                            if !automaticThumbnails { Text("Thumbnail on tap").foregroundStyle(.secondary) }
-                        }
+                        HarborTile(scene: .sail).frame(width: 48, height: 27)
+                        Text("Morning sail around Lantern Cove").fontWeight(.semibold)
                     }
-                } else { Text(verbatim: "youtu.be/HarborTour01") }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }

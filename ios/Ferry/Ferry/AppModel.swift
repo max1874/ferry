@@ -56,7 +56,9 @@ final class AppModel {
     private var retractionCursor: Int64 = 0
     private var retracted: Set<String> = []
     private(set) var retracting: Set<String> = []
-    private var generation = UUID()
+    private let previewReads = PreviewReadLane()
+    private(set) var previewMemory = LinkPreviewMemory()
+    private var generation = UUID() { didSet { previewMemory = LinkPreviewMemory() } }
     var sessionID: UUID { generation }
     private var loadingImages: [String: UUID] = [:]
     private var pollTask: Task<Void, Never>?
@@ -204,6 +206,7 @@ final class AppModel {
 
     private func removeMessage(_ id: String) {
         retracted.insert(id)
+        previewMemory.forget(id)
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
         favorites.removeValue(forKey: id)
@@ -462,7 +465,10 @@ final class AppModel {
     private func append(_ message: MessagePayload) {
         guard !retracted.contains(message.id) else { return }
         if let i = messages.firstIndex(where: { $0.id == message.id }) {
-            if message.editSequence > messages[i].editSequence { messages[i] = message }
+            if message.editSequence > messages[i].editSequence {
+                previewMemory.forget(message.id)
+                messages[i] = message
+            }
             return
         }
         messages.append(message)
@@ -567,10 +573,14 @@ final class AppModel {
         // A search hit may predate the loaded timeline. Reject known edits/recalls;
         // the server checks that the exact token still belongs to the live message.
         let result = try await foreground { client, endpoint, token in
-            guard session == self.generation, self.isCurrentHit(message) else { throw CancellationError() }
-            return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
+            try await self.previewReads.read {
+                // Eligibility may have changed while waiting behind another visible row.
+                guard session == self.generation, self.isActive, !self.localLock.locked,
+                      !self.retracting.contains(message.id), self.isCurrentHit(message) else { throw CancellationError() }
+                return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
+            }
         }
-        guard session == generation, isCurrentHit(message) else { throw CancellationError() }
+        guard session == generation, !retracting.contains(message.id), isCurrentHit(message) else { throw CancellationError() }
         return result
     }
 

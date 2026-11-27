@@ -8,6 +8,7 @@ struct MessageRow: View {
     let active: Bool
     let image: UIImage??
     let loadImage: () async -> Void
+    let previewMemory: LinkPreviewMemory
     let loadPreview: (String) async throws -> LinkPreviewPayload
     let loadFile: () async -> TransferFile?
     let recalling: Bool
@@ -51,13 +52,10 @@ struct MessageRow: View {
             }
             Group {
                 if let text = message.text {
-                    let linked = LinkedMessageText(text)
-                    ChatText(text: linked.body, mine: mine).accessibilityIdentifier("message-text")
-                    if prefs.linkCards {
-                        ForEach(linked.cards, id: \.url) { link in
-                            SiteCard(link: link, active: active, autoLoad: prefs.autoYouTubeThumbnails, loadPreview: loadPreview)
-                        }.id(message.editSequence)
-                    }
+                    let linked = LinkedMessageText(text, previews: prefs.linkCards, videos: prefs.autoYouTubeThumbnails)
+                    LinkedChatText(linked: linked, mine: mine, message: message, memory: previewMemory,
+                                   active: active && !recalling, loadPreview: loadPreview)
+                        .id(message.editSequence)
                 } else if let file = message.file {
                     attachment(file)
                 }
@@ -112,7 +110,7 @@ struct MessageRow: View {
                 ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
             }
         }
-        .preference(key: HistoryCoverKey.self, value: history != nil && (viewing || saving.document != nil))
+        .preference(key: MessageCoverKey.self, value: viewing || editing != nil || saving.document != nil || confirmingRecall)
         .layoutValue(key: BatchImageTile.self, value: tile)
     }
 
@@ -212,7 +210,7 @@ extension MessageRow {
          inBatch: Bool, highlighted: Bool = false, history: HistoryRowActions? = nil) {
         self.init(message: message, active: visible && model.isActive && !model.localLock.locked,
                   image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
-                  loadPreview: { [session = model.sessionID] url in try await model.linkPreview(for: message, url: url, session: session) },
+                  previewMemory: model.previewMemory, loadPreview: { [session = model.sessionID] url in try await model.linkPreview(for: message, url: url, session: session) },
                   loadFile: { await model.fileForSaving(message) }, recalling: model.retracting.contains(message.id),
                   recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
