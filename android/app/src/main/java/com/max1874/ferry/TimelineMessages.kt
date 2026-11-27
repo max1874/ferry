@@ -113,12 +113,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             }
             when (message) {
                 is FerryMessage.Text -> {
-                    val loadPreview: suspend (String) -> LinkPreview = { model.loadLinkPreview(message, it, surface) }
+                    val viewport = thumbnailViewport.takeIf { !recalling && !confirm && state.activePreviewSurface == surface }
                     if (mine) Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
                         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
-                            MessageText(message, state.display, thumbnailViewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, loadPreview)
+                            MessageText(message, state.display, viewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, surface, model)
                         }
-                    } else MessageText(message, state.display, thumbnailViewport, Modifier.fillMaxWidth(), interactive, loadPreview)
+                    } else MessageText(message, state.display, viewport, Modifier.fillMaxWidth(), interactive, surface, model)
                 }
                 is FerryMessage.File -> Box {
                     Column { Attachment(message, state, tile, interactive, thumbnailViewport, load = { model.loadImage(message, surface) }, save = { save(id, message.file) }) }

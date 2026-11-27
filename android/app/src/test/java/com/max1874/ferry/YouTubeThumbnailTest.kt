@@ -6,15 +6,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -22,23 +17,14 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class YouTubeThumbnailTest {
-    private val video = SiteLink.YouTube("jNQXAC9IVRw")
+    private val video = YouTubeVideo("jNQXAC9IVRw")
     private val jpegHeader = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
 
-    @Test fun optedOutHasNoNetworkUntilTapAndOnlyOneCredentialFreeCdnRequest() = runBlocking {
+    @Test fun thumbnailMakesOneBoundedCredentialFreeCdnRequest() = runBlocking {
         val connection = Response(body = jpegHeader.inputStream())
         val urls = mutableListOf<String>()
         val loader = YouTubeThumbnail(open = { url -> urls.add(url.toString()); connection })
-        val request = CardRequest(this) { loader.jpeg(video) }
-        request.activate(automatic = false)
-        yield()
-        assertEquals(CardState.Idle, request.state.value)
-        assertTrue(urls.isEmpty())
-        request.load()
-        request.load()
-        // The transport uses real IO; await its completion rather than advancing virtual time.
-        val result = request.state.first { it != CardState.Loading }
-        assertArrayEquals(jpegHeader, (result as CardState.Ready).value)
+        assertArrayEquals(jpegHeader, loader.jpeg(video))
         assertEquals(listOf("https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg"), urls)
         assertEquals("GET", connection.requestMethod)
         assertEquals(setOf("Accept", "Accept-Encoding", "User-Agent"), connection.requestProperties.keys)
@@ -47,8 +33,6 @@ class YouTubeThumbnailTest {
         assertFalse(connection.useCaches)
         assertTrue(connection.connectTimeout in 1..8_000 && connection.readTimeout in 1..8_000)
         assertTrue(connection.closed)
-        request.release()
-        assertEquals(CardState.Idle, request.state.value)
     }
 
     @Test fun rejectsRedirectsBadTypesOversizedClaimsAndOverlongStreams() {
@@ -85,40 +69,6 @@ class YouTubeThumbnailTest {
         advanceTimeBy(8_001)
         assertTrue(fetch.await() is IOException)
         assertTrue(response.closed)
-    }
-
-    @Test fun defaultStartsOnlyOnActivationAndNeverDuplicatesAnInFlightOrReadyRequest() = runTest {
-        var calls = 0
-        val request = CardRequest(this) { ++calls }
-        request.load(); runCurrent(); assertEquals(0, calls)
-        repeat(3) { request.activate(DisplayOptions().automaticYouTubeThumbnails) }
-        runCurrent(); assertEquals(CardState.Ready(1), request.state.value)
-        request.activate(true); runCurrent(); assertEquals(1, calls)
-        request.release(); request.load(); runCurrent(); assertEquals(CardState.Idle, request.state.value)
-        request.activate(true); runCurrent(); assertEquals(CardState.Ready(2), request.state.value)
-    }
-
-    @Test fun retriesOnlyOnAnotherTapAndDiscardsLateResultsFromReleasedCards() = runTest {
-        lateinit var late: Continuation<Int>
-        var calls = 0
-        val request = CardRequest(this) {
-            if (++calls == 1) throw IOException("offline")
-            if (calls == 2) suspendCoroutine { late = it } else 3
-        }
-        request.activate(true)
-        runCurrent()
-        assertEquals(CardState.Failed, request.state.value)
-        request.release(); request.activate(true); runCurrent()
-        assertEquals(CardState.Failed, request.state.value); assertEquals(1, calls)
-        request.load()
-        runCurrent()
-        request.release()
-        request.load(); runCurrent(); assertEquals(2, calls)
-        request.activate(true)
-        runCurrent()
-        late.resume(2)
-        runCurrent()
-        assertEquals(CardState.Ready(3), request.state.value)
     }
 
     private open class Response(private val status: Int = 200, private val type: String = "image/jpeg",

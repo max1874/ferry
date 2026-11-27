@@ -123,15 +123,30 @@ class FerryClientTest {
         val body = JSONObject(connection.sent.toString(Charsets.UTF_8)); assertEquals(setOf("url"), body.keys().asSequence().toSet()); assertEquals(url, body.get("url"))
     }
 
-    @Test fun previewRejectsRepeatedTextOversizeAndNonInlineImages() {
+    @Test fun videoPostsExactOriginalAndOnlyUsesPublishedTitle() = runBlocking {
+        val url = "HTTPS://M.YOUTUBE.COM:443/watch?t=%35&v=aB_c-123456#first"
+        val connection = FakeConnection(200, """{"title":"Into the harbor","description":"ignored","image":"ignored"}""".toByteArray(), "application/json")
+        val client = FerryClient(MemoryContentStore(), openConnection = { assertEquals("/api/v1/messages/$id/link-preview", it.path); connection })
+        assertEquals(LinkPreview("Into the harbor", null, null), client.linkPreview(ServerEndpoint.parse("https://ferry.invalid"), "joined", id, url))
+        assertEquals("POST", connection.requestMethod); assertEquals("Bearer joined", connection.getRequestProperty("Authorization"))
+        assertEquals(url, JSONObject(connection.sent.toString(Charsets.UTF_8)).getString("url"))
+        for (title in listOf("", "Watch aB_c-123456", "Watch aB_c-123456 on YouTube", "YouTube", "aB_c-123456", url)) assertTrue(runCatching {
+            LinkPreview.decode(JSONObject().put("title", title).toString().toByteArray(), url)
+        }.isFailure)
+    }
+
+    @Test fun previewRejectsRepeatedTextOversizeAndDropsInvalidImagesWithoutLosingText() {
         val url = "https://example.org/harbor"
         val json = JSONObject().put("title", url).put("description", "example.org/harbor")
         assertTrue(runCatching { LinkPreview.decode(json.put("image", JSONObject.NULL).toString().toByteArray(), url) }.isFailure)
+        for (otherAddress in listOf("https://example.org/harbor?canonical", "www.example.org/ship", "Example.org")) {
+            assertTrue(runCatching { LinkPreview.decode(json.put("title", otherAddress).toString().toByteArray(), url) }.isFailure)
+        }
         json.put("title", "A real title")
         for (image in listOf("https://images.example.org/photo.png", JSONObject().put("type", "image/svg+xml").put("data", "AAAA"),
             JSONObject().put("type", "image/png").put("data", "_-00"),
             JSONObject().put("type", "image/jpeg").put("data", java.util.Base64.getEncoder().encodeToString(ByteArray(LinkPreview.MAX_IMAGE_BYTES + 1))))) {
-            assertTrue(runCatching { LinkPreview.decode(json.put("image", image).toString().toByteArray(), url) }.isFailure)
+            assertEquals(LinkPreview("A real title", null, null), LinkPreview.decode(json.put("image", image).toString().toByteArray(), url))
         }
         assertTrue(runCatching { LinkPreview.decode(ByteArray(LinkPreview.MAX_RESPONSE_BYTES + 1), url) }.isFailure)
         assertTrue(LinkPreview.validDimensions(2048, 1024)); assertTrue(!LinkPreview.validDimensions(2048, 1025))
@@ -360,6 +375,14 @@ class FerryClientTest {
         assertTrue(connection.disconnected.await(2, TimeUnit.SECONDS))
     }
 
+    @Test fun cancelingMetadataDisconnectsTheOutstandingPost() = runBlocking {
+        val connection = BlockingConnection()
+        val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+        val request = launch(Dispatchers.IO) { client.linkPreview(ServerEndpoint.parse("https://ferry.invalid"), "joined", id, "https://example.org/") }
+        assertTrue(connection.started.await(2, TimeUnit.SECONDS)); request.cancelAndJoin()
+        assertEquals("POST", connection.requestMethod); assertTrue(connection.disconnected.count == 0L)
+    }
+
     private open class FakeConnection(
         private val status: Int,
         val response: ByteArray,
@@ -382,7 +405,7 @@ class FerryClientTest {
         override fun getInputStream() = object : java.io.InputStream() {
             override fun read(): Int {
                 started.countDown()
-                disconnected.await(2, TimeUnit.SECONDS)
+                check(disconnected.await(2, TimeUnit.SECONDS)) { "Read was not disconnected on cancellation" }
                 return -1
             }
         }

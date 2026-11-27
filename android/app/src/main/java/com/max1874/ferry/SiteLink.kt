@@ -5,46 +5,32 @@ import java.net.URISyntaxException
 import java.net.URLDecoder
 import java.util.Locale
 
-internal sealed interface SiteLink {
-    val openUrl: String
-
-    data class YouTube(val id: String) : SiteLink {
-        init { require(videoId.matches(id)) }
-        override val openUrl get() = "https://www.youtube.com/watch?v=$id"
-        val thumbnailUrl get() = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-    }
-
-    data class GitHub(val owner: String, val repo: String) : SiteLink {
-        init { require(validRepo(owner, repo)) }
-        override val openUrl get() = "https://github.com/$owner/$repo"
-    }
+internal data class YouTubeVideo(val id: String) {
+    init { require(videoId.matches(id)) }
+    val thumbnailUrl get() = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
 }
 
-internal data class MessageLink(val start: Int, val end: Int, val url: String, val card: SiteLink?, val canRequestPreview: Boolean)
+internal data class MessageLink(val start: Int, val end: Int, val url: String, val video: YouTubeVideo?, val canRequestPreview: Boolean) {
+    fun enabled(display: DisplayOptions) = canRequestPreview && display.linkCards && (video == null || display.automaticYouTubeThumbnails)
+}
 private val token = Regex("[^\\s\\p{Z}\\uFEFF]+")
 private val wrappers = mapOf('(' to ')', '[' to ']', '{' to '}', '<' to '>', '"' to '"', '\'' to '\'', '“' to '”', '‘' to '’')
 private val videoId = Regex("[A-Za-z0-9_-]{11}")
-private val ownerName = Regex("[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
-private val repoName = Regex("[A-Za-z0-9_.-]{1,100}")
-private fun validRepo(owner: String, repo: String) = ownerName.matches(owner) && repoName.matches(repo) && repo != "." && repo != ".."
 
 private fun decodedParam(raw: String): String? = try { URLDecoder.decode(raw, "UTF-8") } catch (_: IllegalArgumentException) { null }
 
 private fun watchId(query: String): String? {
     val param = query.splitToSequence('&').filter { decodedParam(it.substringBefore('=')) == "v" }.singleOrNull() ?: return null
-    return decodedParam(param.substringAfter('=', ""))
+    // As on the server, an encoded key can make the query ambiguous but cannot identify a video.
+    return param.takeIf { it.startsWith("v=") }?.substringAfter('=')
 }
 
 /** Inspect the literal authority and path, not a normalized path that could hide dot segments. */
-private fun providerCard(uri: URI): SiteLink? {
+private fun youtubeVideo(uri: URI): YouTubeVideo? {
     if (!uri.scheme.equals("https", true)) return null
     val path = uri.rawPath
     val host = uri.rawAuthority.lowercase(Locale.ROOT).removeSuffix(":443")
     return when (host) {
-        "github.com" -> {
-            val parts = path.removePrefix("/").removeSuffix("/").split('/')
-            if (parts.size == 2 && validRepo(parts[0], parts[1])) SiteLink.GitHub(parts[0], parts[1]) else null
-        }
         "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be" -> {
             val id = when {
                 host == "youtu.be" -> path.removePrefix("/")
@@ -52,14 +38,14 @@ private fun providerCard(uri: URI): SiteLink? {
                 path.startsWith("/shorts/") -> path.removePrefix("/shorts/")
                 else -> null
             }
-            if (id != null && videoId.matches(id)) SiteLink.YouTube(id) else null
+            if (id != null && videoId.matches(id)) YouTubeVideo(id) else null
         }
         else -> null
     }
 }
 
 // UI eligibility only; the server validates the actual destination. Never resolve a name here.
-private val localSuffixes = setOf("localhost", "local", "localdomain", "localnet", "lan", "internal", "intranet", "corp", "home", "private", "arpa", "test", "example", "invalid", "alt", "onion")
+private val localSuffixes = setOf("localhost", "local", "localdomain", "localdomain4", "localdomain6", "localnet", "lan", "internal", "intranet", "corp", "home", "private", "arpa", "test", "example", "invalid", "alt", "onion")
 private fun URI.ordinaryPublicPage(): Boolean {
     val suffix = host.substringAfterLast('.', "").lowercase(Locale.ROOT)
     return suffix.isNotEmpty() && suffix[0] in 'a'..'z' && suffix !in localSuffixes &&
@@ -82,11 +68,8 @@ internal fun messageLinks(text: String): List<MessageLink> {
             if (url.any { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) continue
             val uri = try { URI(url) } catch (_: URISyntaxException) { continue }
             if (uri.host.isNullOrEmpty() || uri.rawUserInfo != null || uri.port > 65535 || '%' in uri.rawAuthority) continue
-            val provider = providerCard(uri)
-            add(MessageLink(match.range.first + start, match.range.first + end, url, provider, provider == null && uri.ordinaryPublicPage()))
+            add(MessageLink(match.range.first + start, match.range.first + end, url, youtubeVideo(uri), uri.ordinaryPublicPage()))
             if (size == 64) break
         }
     }
 }
-
-internal fun List<MessageLink>.localCards() = asSequence().mapNotNull { it.card }.distinctBy { it.openUrl }.take(3).toList()

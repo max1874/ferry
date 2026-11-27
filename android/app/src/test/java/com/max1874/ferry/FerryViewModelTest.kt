@@ -713,7 +713,7 @@ class FerryViewModelTest {
         val row = model.state.value.messages.single() as FerryMessage.Text
         assertEquals(replacement, row.text)
         assertEquals("Edited by Pixel", row.editLabel)
-        assertEquals(SiteLink.YouTube("jNQXAC9IVRw"), messageLinks(row.text).single().card)
+        assertEquals(YouTubeVideo("jNQXAC9IVRw"), messageLinks(row.text).single().video)
         service.messagesResult = { after, _, _ -> MessagesPage(listOf(peer), after) }
         advanceTimeBy(2_000); runCurrent()
         assertEquals(0L, service.editCursors.last()) // PUT doesn't skip intervening edits to other rows.
@@ -1178,6 +1178,33 @@ class FerryViewModelTest {
         model.openSettings(); model.updateDisplay(DisplayOptions(linkCards = false)); model.closeSettings()
         assertTrue(runCatching { model.loadLinkPreview(edited, url) }.isFailure)
         assertEquals(1, calls.size); model.disconnect()
+    }
+
+    @Test fun metadataWaitersRecheckVisibilityAndRememberEachSuccessOrFailureInThisSessionOnly() = runTest {
+        val a = "HTTPS://M.YOUTUBE.COM:443/shorts/aB_c-123456#original"
+        val b = "https://github.com/example/project"
+        val c = "https://example.org/empty"
+        val row = textMessage(1).copy(text = "$a $b $c")
+        val held = CompletableDeferred<LinkPreview>(); val calls = mutableListOf<String>()
+        val peer = FakeService().apply { previewResult = { _, raw ->
+            calls += raw; when (raw) { a -> held.await(); b -> error("no metadata"); else -> error("must not fetch") }
+        } }
+        val model = connectedTimeline(peer, row)
+        var visible = true
+        val first = async { model.loadLinkPreview(row, a) }
+        val hidden = async { runCatching { model.loadLinkPreview(row, c) { visible } } }
+        val canceled = async { model.loadLinkPreview(row, c) }
+        val second = async { model.loadLinkPreview(row, b) }
+        runCurrent(); assertEquals(listOf(a), calls); canceled.cancel(); visible = false
+        held.complete(LinkPreview("Ferry landing", null, null)); assertEquals("Ferry landing", first.await()?.title)
+        assertTrue(hidden.await().isFailure); assertNull(second.await()); assertEquals(listOf(a, b), calls)
+        repeat(4) { assertNull(model.loadLinkPreview(row, b)); assertEquals("Ferry landing", model.loadLinkPreview(row, a)?.title) }
+        model.openSettings(); model.updateDisplay(DisplayOptions(automaticYouTubeThumbnails = false)); model.closeSettings()
+        assertTrue(runCatching { model.loadLinkPreview(row, a) }.isFailure); assertNull(model.loadLinkPreview(row, b))
+        model.openSettings(); model.updateDisplay(DisplayOptions(linkCards = false)); model.closeSettings()
+        assertTrue(runCatching { model.loadLinkPreview(row, b) }.isFailure); assertEquals(listOf(a,b), calls)
+        model.openSettings(); model.updateDisplay(DisplayOptions()); model.closeSettings(); model.disconnect(); model.connect(); runCurrent()
+        model.loadLinkPreview(row, a); assertEquals(listOf(a,b,a), calls); model.disconnect()
     }
 
     @Test fun oversizedPasteModesPreserveDraftBytesAndNeverPublish() = runTest {

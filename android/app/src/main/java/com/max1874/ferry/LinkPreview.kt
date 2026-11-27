@@ -26,14 +26,29 @@ data class LinkPreview(val title: String?, val description: String?, val image: 
             require(bytes.size <= MAX_RESPONSE_BYTES)
             val json = JSONObject(bytes.toString(Charsets.UTF_8))
             val uri = URI(url)
-            val repeated = listOf(url, uri.host, uri.host.removePrefix("www."), uri.rawAuthority, uri.rawAuthority + uri.rawPath, url.substringAfter("://"))
+            val repeated = listOf(url, uri.host, uri.host.lowercase().removePrefix("www."), uri.rawAuthority, uri.rawAuthority + uri.rawPath, url.substringAfter("://"))
             fun detail(key: String, limit: Int): String? {
                 val text = (json.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-                return text.takeUnless { repeated.any { it.trimEnd('/').equals(text.trimEnd('/'), ignoreCase = true) } }?.take(limit)
+                if (repeated.any { it.trimEnd('/').equals(text.trimEnd('/'), ignoreCase = true) }) return null
+                // A canonical address from the publisher isn't useful just because the original
+                // used a different spelling, query or share URL.
+                if (text.none(Char::isWhitespace) && ('.' in text || "://" in text)) {
+                    val address = try { URI(if ("://" in text) text else "//" + text.removePrefix("//")) } catch (_: java.net.URISyntaxException) { null }
+                    if (address?.host?.contains('.') == true) return null
+                }
+                return text.take(limit)
             }
             val title = detail("title", 512)
+            val video = messageLinks(url).singleOrNull()?.video
+            if (video != null) {
+                val filler = listOf(video.id, "YouTube", "Watch ${video.id}", "Watch ${video.id} on YouTube")
+                val published = title?.takeUnless { value -> filler.any { it.equals(value, ignoreCase = true) } }
+                    ?: throw FerryProtocolException("No video title available.")
+                return LinkPreview(published, null, null)
+            }
             val description = detail("description", 2048)?.takeUnless { it.equals(title, ignoreCase = true) }
-            val image = if (json.isNull("image")) null else decodeImage(json.getJSONObject("image"))
+            // A missing or invalid optional image must not discard a published title or description.
+            val image = json.optJSONObject("image")?.let { try { decodeImage(it) } catch (_: Exception) { null } }
             if (image == null && title == null && description == null) throw FerryProtocolException("No preview information available.")
             return LinkPreview(title, description, image)
         }

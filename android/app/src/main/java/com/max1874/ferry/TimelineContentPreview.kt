@@ -65,13 +65,14 @@ internal fun TimelineContentPreview(display: DisplayOptions) {
             }
             Box(Modifier.align(Alignment.End)) {
                 SampleBubble {
-                    if (display.linkCards) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        if (display.automaticYouTubeThumbnails) SceneTile(Scene.Sail, small = true)
-                        Column {
-                            Text("YouTube · Harbor tour", style = MaterialTheme.typography.labelMedium)
-                            if (!display.automaticYouTubeThumbnails) Text("Thumbnail on tap", style = MaterialTheme.typography.bodySmall)
+                    Column {
+                        Text("https://youtu.be/HarborTour01", style = MaterialTheme.typography.bodySmall)
+                        if (display.linkCards && display.automaticYouTubeThumbnails) Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            SceneTile(Scene.Sail, small = true)
+                            Text("Sailing through the harbor", style = MaterialTheme.typography.labelMedium)
                         }
-                    } else Text("youtu.be/HarborTour01", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

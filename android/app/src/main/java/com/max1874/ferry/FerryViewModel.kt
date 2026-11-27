@@ -106,6 +106,8 @@ class FerryViewModel(
     private var cursor = 0L
     private var retractionCursor = 0L
     private var editCursor = 0L
+    private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
+    private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
     private var editJob: Job? = null
     private var searchJob: Job? = null
     private var searchRevision = 0L
@@ -578,6 +580,7 @@ class FerryViewModel(
 
     private fun removeMessage(id: String) {
         retracted.add(id)
+        metadata.forget(id); videoImages.forget(id)
         favoriteJobs.remove(id)?.cancel()
         if (mutableState.value.edit?.id == id) { editJob?.cancel(); editJob = null }
         mutableState.update { state ->
@@ -600,22 +603,32 @@ class FerryViewModel(
         PreviewSurface.Search -> message in search?.hits.orEmpty() // Search already invalidates recalled and superseded versions.
     }
 
-    /** Called in the visible card's cancellable scope. Bind both admission and completion to the live original. */
-    internal suspend fun loadLinkPreview(message: FerryMessage.Text, url: String, surface: PreviewSurface = PreviewSurface.Timeline): LinkPreview {
+    private suspend fun <T> loadLinkPart(memory: PreviewMemory<T>, message: FerryMessage.Text, url: String,
+        surface: PreviewSurface, visible: () -> Boolean, fetch: suspend (MessageLink, () -> Boolean) -> T): T? {
         val current = generation
-        fun live() = active && current == generation && state.value.let { it.display.linkCards && it.owns(surface, message) }
-        check(live() && messageLinks(message.text).any { it.url == url && it.canRequestPreview }) { "Preview no longer available." }
-        try {
-            val result = service.linkPreview(checkNotNull(endpoint), checkNotNull(token), message.id, url)
-            currentCoroutineContext().ensureActive()
-            check(live()) { "Preview no longer available." }
-            return result
-        } catch (error: FerryApiException) {
-            currentCoroutineContext().ensureActive()
-            if (live() && isUnauthorized(error)) handle(error, current, authenticated = true)
-            throw error
+        val link = messageLinks(message.text).firstOrNull { it.url == url } ?: throw CancellationException("Link changed")
+        fun live() = active && current == generation && visible() && state.value.let {
+            link.enabled(it.display) && message.id !in it.recalling && it.owns(surface, message)
+        }
+        return memory.load(message, url, ::live) { fetch(link, ::live) }
+    }
+
+    internal suspend fun loadLinkPreview(message: FerryMessage.Text, url: String, surface: PreviewSurface = PreviewSurface.Timeline,
+        visible: () -> Boolean = { true }): LinkPreview? {
+        val current = generation
+        return loadLinkPart(metadata, message, url, surface, visible) { _, live ->
+            try { service.linkPreview(checkNotNull(endpoint), checkNotNull(token), message.id, url) }
+            catch (error: FerryApiException) {
+                currentCoroutineContext().ensureActive()
+                if (live() && isUnauthorized(error)) handle(error, current, authenticated = true)
+                throw error
+            }
         }
     }
+
+    internal suspend fun loadVideoThumbnail(message: FerryMessage.Text, url: String, surface: PreviewSurface,
+        visible: () -> Boolean, load: suspend (YouTubeVideo) -> Bitmap): Bitmap? =
+        loadLinkPart(videoImages, message, url, surface, visible) { link, _ -> load(checkNotNull(link.video)) }
 
     // Fetches one image attachment. A message that already resolved -- decoded
     // or failed -- is never fetched again, and a response that outlives its
@@ -944,6 +957,7 @@ class FerryViewModel(
     /** Keep the draft, queue and picker ticket in RAM. No stale response can start more work behind the gate. */
     private fun sealOpening(keepOpening: Boolean) {
         generation++; pollRevision++
+        metadata.clear(); videoImages.clear()
         sessionJob?.cancel(); restoreJob?.cancel(); pollJob?.cancel(); sendJob?.cancel(); editJob?.cancel(); downloadJob?.cancel()
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
         auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
@@ -1096,6 +1110,7 @@ class FerryViewModel(
 
     private fun invalidateSession() {
         generation++
+        metadata.clear(); videoImages.clear()
         pick = null; pickUris = null
         auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
         closeSettings()

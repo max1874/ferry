@@ -197,11 +197,11 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Text("Timeline content", style = MaterialTheme.typography.titleMedium)
             TimelineContentPreview(display)
             Choice("Image previews", if (display.automaticImages) "Automatic" else "Tap to load", listOf("Automatic", "Tap to load")) { model.updateDisplay(display.copy(automaticImages = it == 0)) }
-            Choice("Links", if (display.linkCards) "Local cards" else "Address only", listOf("Local cards", "Address only")) { model.updateDisplay(display.copy(linkCards = it == 0)) }
-            CheckOption("Load YouTube thumbnails automatically", display.automaticYouTubeThumbnails) {
+            Choice("Links", if (display.linkCards) "Automatic previews" else "Address only", listOf("Automatic previews", "Address only")) { model.updateDisplay(display.copy(linkCards = it == 0)) }
+            CheckOption("Show YouTube video previews", display.automaticYouTubeThumbnails) {
                 model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
             }
-            Text("Video thumbnails share your IP address and the video ID with Google. For other sites, Load preview asks your Ferry server to fetch the page. Address only loads neither.", style = MaterialTheme.typography.bodySmall)
+            Text("For visible public links, your Ferry server fetches published previews. For YouTube videos, Ferry looks up the title and this device requests the thumbnail from Google, sharing your IP address and the video ID. Turn video previews off to skip both. Address only skips all link previews.", style = MaterialTheme.typography.bodySmall)
             CheckOption("Group files", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
             HorizontalDivider()
             Text("Writing and sending", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)

@@ -19,7 +19,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class YouTubeThumbnail(
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpsURLConnection },
 ) {
-    suspend fun load(video: SiteLink.YouTube): Bitmap = withContext(Dispatchers.IO) {
+    suspend fun load(video: YouTubeVideo): Bitmap = withContext(Dispatchers.IO) {
         val bytes = jpeg(video)
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
@@ -28,7 +28,7 @@ internal class YouTubeThumbnail(
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IOException("Invalid thumbnail")
     }
 
-    internal suspend fun jpeg(video: SiteLink.YouTube): ByteArray = withTimeoutOrNull(8_000L) {
+    internal suspend fun jpeg(video: YouTubeVideo): ByteArray = withTimeoutOrNull(8_000L) {
         withContext(Dispatchers.IO) {
             // Android URL connections can consult a process cookie handler. Ferry installs none;
             // fail closed rather than use an ambient cookie jar or temporarily change global state.
