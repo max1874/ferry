@@ -5,5 +5,4 @@
 #timeline-example svg { display: block; width: 64px; max-width: 100%; border-radius: 5px; }
 #timeline-example .example-link { justify-self: end; gap: 7px; border-radius: 11px 11px 4px; }
 #timeline-example .example-link svg { width: 48px; }
-#timeline-example .example-title { display: grid; }
-#timeline-example .example-title span { color: var(--muted); font-size: 12px; }
+#timeline-example .example-link > span { color: var(--muted); font-size: 12px; }

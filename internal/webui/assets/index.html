@@ -346,10 +346,13 @@
             <label>Inline images<select id="images"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
             <p>Images over 8 MiB are always shown as downloads.</p>
           </div>
-          <label>Supported links<select id="links"><option value="card">Link cards</option><option value="address">Address only</option></select></label>
           <div class="panel-copy">
-            <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Load YouTube thumbnails automatically</label></div>
-            <p id="youtube-privacy">Loading a thumbnail shares your IP address and the video ID with YouTube (i.ytimg.com). Turn this off to load thumbnails by hand. For other public websites, choose Load preview to ask your Ferry server to contact the site.</p>
+            <label>Supported links<select id="links"><option value="card">Automatic previews</option><option value="address">Address only</option></select></label>
+            <p>For visible public links, your Ferry server contacts the site for a title, description or image. The site sees your server’s IP address and the requested path and query. Address only turns off all link preview requests.</p>
+          </div>
+          <div class="panel-copy">
+            <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Show YouTube video previews</label></div>
+            <p id="youtube-privacy">For visible videos, your Ferry server asks YouTube for the title. This browser requests the thumbnail directly from i.ytimg.com, sharing your IP address and the video ID with YouTube. Turn this off to show just the video link.</p>
           </div>
           <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
         </section>

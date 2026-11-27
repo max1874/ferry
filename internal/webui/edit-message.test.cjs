@@ -37,6 +37,7 @@ async function fixture(t, api) {
   const queries = [], puts = [], pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   t.after(() => assert.deepEqual(pageErrors, []));
+  await page.context().route(u => /^https?:$/.test(u.protocol) && u.origin !== 'http://localhost', route => { pageErrors.push(route.request().url()); return route.abort(); });
   await page.route('http://localhost/**', async route => {
     const req = route.request();
     const {pathname, searchParams} = new URL(req.url());
@@ -95,7 +96,7 @@ test('Cancel and Save are separate from the ordinary draft; text, Copy, card, ed
   assert.equal(await r.locator('.sender').evaluate(el => getComputedStyle(el).position), 'absolute');
   assert.equal(await r.locator('.edited-by').getAttribute('title'), 'Edited by PC');
   assert.equal(await r.locator('.edited-by + time').count(), 1);
-  assert.equal(await r.locator('.link-preview a').getAttribute('href'), 'https://github.com/max1874/ferry');
+  assert.equal(await r.locator('a').getAttribute('href'), 'https://github.com/max1874/ferry');
   assert.equal(await r.locator('.recall-choice').getAttribute('aria-label'), `Select message from Original: ${draft}`);
   await clickMessageAction(r, 'Copy');
   assert.equal(await page.locator('body').getAttribute('data-copied'), draft);

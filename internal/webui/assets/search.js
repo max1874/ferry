@@ -43,10 +43,10 @@ function createResultList(element) {
   }
   function preferenceChanged(id) {
     if (id === 'group-files') layout.refresh();
-    if (id !== 'images' && id !== 'links') return;
+    if (!['images', 'links', 'auto-youtube-thumbnails'].includes(id)) return;
     for (const {message, body} of rows.values()) {
       if (id === 'images' && message.kind === 'file') displayFile(body, message);
-      if (id === 'links' && message.kind === 'text') renderPreviewText(body, message);
+      if (id !== 'images' && message.kind === 'text') renderPreviewText(body, message);
     }
   }
   return {rows, add, remove, clear, preferenceChanged};

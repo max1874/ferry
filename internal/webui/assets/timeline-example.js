@@ -33,12 +33,10 @@ function renderTimelineExample({images, links, 'group-files': grouped, 'auto-you
   }
   const link = bubble();
   link.classList.add('example-link');
-  if (links === 'card') {
-    if (automatic) link.append(tile('#bbd9ed', 49, 'M34 7v16H22z M36 11l8 12h-8z M20 25h26l-4 4H25z', 'Sample video thumbnail: a sailboat'));
-    const copy = element('div', 'example-title');
-    copy.append(element('span', '', 'YouTube'), element('strong', '', 'Harbor tour'));
-    if (!automatic) copy.append(element('span', '', 'Thumbnail on tap'));
-    link.append(copy);
-  } else link.textContent = 'youtu.be/HarborTour01';
+  link.append(element('span', '', 'YouTube video link'));
+  if (links === 'card' && automatic) {
+    link.append(tile('#bbd9ed', 49, 'M34 7v16H22z M36 11l8 12h-8z M20 25h26l-4 4H25z', 'Sample video thumbnail: a sailboat'),
+      element('strong', '', 'Harbor tour'));
+  }
   document.getElementById('timeline-example').replaceChildren(...send, link);
 }

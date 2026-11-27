@@ -14,7 +14,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-async function startFixture(t, onExternal) {
+async function startFixture(t, onExternal, onPreview) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
   let browser, server, stopped;
   t.after(async () => {
@@ -48,10 +48,11 @@ async function startFixture(t, onExternal) {
       errors.push(`Unexpected external request: ${route.request().url()}`);
       return route.abort();
     });
-    // The real backend may contact a website on this endpoint. Never allow a
-    // test request through, even if a regression issues it without a click.
-    await context.route('**/api/v1/messages/*/link-preview', route => {
+    // The real backend could contact a publisher here. Stub every metadata
+    // request (even malformed ones) before it reaches the loopback server.
+    await context.route(u => u.origin === url && u.pathname.endsWith('/link-preview'), route => {
       previewRequests.push(route.request());
+      if (onPreview) return onPreview(route);
       return route.fulfill({status:404, json:{error:{message:'No preview fixture'}}});
     });
     return context;
@@ -145,10 +146,11 @@ test('multiple dropped files publish in order after one Send', async t => {
   assert.deepEqual(errors, []);
 });
 
-test('only video links automatically load a thumbnail on sender and recipient', async t => {
-  const video = 'https://youtu.be/jNQXAC9IVRw';
+test('sender and recipient see useful automatic metadata and one original link per token', async t => {
+  const video = 'https://youtu.be/jNQXAC9IVRw?t=12#pier';
   const thumbnail = 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg';
-  const repo = 'https://github.com/max1874/ferry';
+  const repo = 'https://github.com/example/harbor#readme', site = 'https://example.org/pier';
+  const titles = new Map([[repo, 'Harbor notebook'], [site, 'Visitor guide'], [video, 'Sunrise at the pier']]);
   const external = [];
   const {page, peer, errors, previewRequests} = await startFixture(t, route => {
     external.push(route.request());
@@ -156,26 +158,24 @@ test('only video links automatically load a thumbnail on sender and recipient', 
     return route.fulfill({status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
       body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
     });
-  });
-  const sites = ['https://xalalau.com/', 'https://www.youtube.com/', 'https://youtube.com.example.test/watch?v=jNQXAC9IVRw'];
-  await sendText(page, `Watch this ${video}\nOther sites: ${sites.join(' and ')}`);
-  await sendText(page, repo);
-  const card = row(peer, video);
-  await row(peer, repo).locator('.link-preview a[href="https://github.com/max1874/ferry"]').waitFor();
-  await card.locator('.link-preview a[href="https://www.youtube.com/watch?v=jNQXAC9IVRw"]').waitFor();
-  assert.deepEqual(await card.locator('.message-text a').allTextContents(), [video, ...sites]);
+  }, route => route.fulfill({json:{title:titles.get(route.request().postDataJSON().url)}}));
+  const raw = `Day trip:\n${site}\n${repo}\n${video}`;
+  await sendText(page, raw);
   for (const client of [page, peer]) {
     const image = row(client, video).locator('.link-thumbnail');
     await image.waitFor(); // No click on either client.
     assert.ok(await image.evaluate(img => img.complete && img.naturalWidth === 2 && img.src.startsWith('blob:')));
-    assert.equal(await row(client, video).locator('.link-preview').count(), 1);
+    const card = row(client, video);
+    for (const text of titles.values()) await card.getByText(text, {exact:true}).waitFor();
+    assert.equal(await card.locator('.message-text').textContent(), raw);
+    assert.deepEqual(await card.locator('a').evaluateAll(as => as.map(a=>a.getAttribute('href'))), [site, repo, video]);
+    assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
+    assert.deepEqual(previewRequests.filter(r=>r.frame().page()===client).map(r=>r.postDataJSON().url), [site,repo,video]);
     const requests = external.filter(r => r.frame().page() === client);
     assert.deepEqual(requests.map(r => r.url()), [thumbnail]);
     const headers = await requests[0].allHeaders();
     for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
   }
-  assert.equal(await card.getByRole('button', {name:'Load preview'}).count(), 2); // Ordinary site and YouTube homepage.
-  assert.deepEqual(previewRequests, []);
   if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'link-cards.png')});
   assert.deepEqual(errors, []);
 });
@@ -204,7 +204,7 @@ test('editing on another device keeps identity, order and unsent drafts; cancel 
     const updated = client.locator(`article[data-message-id="${id}"]`);
     await updated.locator('.message-text').filter({hasText: after}).waitFor();
     await updated.locator('.message-text a[href="https://github.com/max1874/ferry"]').waitFor();
-    await updated.locator('.link-preview a[href="https://github.com/max1874/ferry"]').waitFor();
+    assert.equal(await updated.locator('a').count(), 1);
     assert.deepEqual(await client.locator('article.message .message-text').allTextContents(), [after, 'later message']);
   }
   assert.equal(await peer.locator('#text').inputValue(), 'unsent composer draft');
@@ -663,7 +663,7 @@ test('Settings isolates local preferences and opening lock from server admission
 });
 
 test('shared password: empty and cancel never write; only confirmed removal opens admission', async t => {
-  const {page, peer, errors} = await startFixture(t);
+  const {page, peer, errors, fixtureContext} = await startFixture(t);
   const settings = p => p.locator('#settings-button').click();
   const field = page.locator('#settings-password');
   const save = page.locator('#save-access'), remove = page.locator('#remove-access');
@@ -703,8 +703,7 @@ test('shared password: empty and cancel never write; only confirmed removal open
   assert.match(prompt, /new devices.*join without a password/i);
   assert.match(prompt, /does not change the local app lock/i);
   assert.deepEqual(writes, []);
-  const browser = page.context().browser();
-  const newcomer = await browser.newPage(); await newcomer.goto(page.url());
+  const newcomer = await (await fixtureContext()).newPage(); await newcomer.goto(page.url());
   async function tryJoin(password, expectedStatus) {
     await newcomer.locator('#access-password').fill(password);
     const result = newcomer.waitForResponse(r => r.url().endsWith('/access/join'));
@@ -727,7 +726,7 @@ test('shared password: empty and cancel never write; only confirmed removal open
   assert.equal(await field.getAttribute('placeholder'), '');
   assert.deepEqual(writes, ['change', 'remove']);
   // Brand new storage: not a previously admitted device resuming with its bearer token.
-  const fresh = await browser.newPage();
+  const fresh = await (await fixtureContext()).newPage();
   const join = fresh.waitForResponse(r => r.url().endsWith('/access/join'));
   await fresh.goto(page.url()); await fresh.locator('#composer').waitFor();
   const admitted = await join;

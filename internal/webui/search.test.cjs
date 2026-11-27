@@ -51,6 +51,7 @@ async function fixture(t, holdRequests = false) {
     if (url.origin === 'http://localhost') {
       if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
       if (p === '/api/v1/access/join') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
+      if (p === '/api/v1/messages/m41/link-preview') return route.fulfill({json:{title:'Repository handbook'}});
       const q = Object.fromEntries(url.searchParams);
       if (p === '/api/v1/search' || p === '/api/v1/messages') {
         assert.equal(req.method(), 'GET');
@@ -86,7 +87,8 @@ test('explicit local search: validate terms, render message bodies safely and pa
   assert.match(await page.locator(`${results} .match-context`).textContent(), /^Match: ….*猫 &  100%\+#\?/);
   assert.match(await page.locator(`${results} .message-head`).nth(1).textContent(), /Peer.*Edited by Editor/);
   assert.equal(await page.locator(`${results} .message-text`).first().textContent(), lateMatch);
-  await page.locator('#search-results ferry-link-preview[data-provider="github"] a').waitFor();
+  await page.locator('#search-results .message-text a').scrollIntoViewIfNeeded();
+  await page.locator('#search-results').getByText('Repository handbook',{exact:true}).waitFor();
   assert.equal(await page.locator('#search-results img').count(), 0);
   await query.fill('next query'); await kind.selectOption('file');
   await page.locator('#search-more').click(); await status(page, 'Search busy');

@@ -31,76 +31,186 @@ function sitePreviewImage({type, data}) {
   return new Blob([bytes], {type});
 }
 
-class FerrySitePreview extends HTMLElement {
-  static control({siteToken, href}, requestPreview) {
-    const site = document.createElement('ferry-site-preview');
-    // A value-labelled button next to its link leaves .message-text.textContent
-    // verbatim for Copy. Loaded metadata belongs outside the source paragraph.
-    const button = site.button = document.createElement('input');
-    button.type = 'button'; button.value = 'Load preview';
-    button.title = `Ask your Ferry server to load a preview from ${new URL(href).host}`;
-    button.addEventListener('click', () => site.load(siteToken, requestPreview));
-    site.append(button);
-    return site;
+function previewDetails(json, link) {
+  const normalize = s => s.trim().toLowerCase().replace(/\/$/, '');
+  const redundant = new Set(['', 'website', link.href, new URL(link.href).hostname, link.repo || ''].map(normalize));
+  if (link.id) for (const s of ['YouTube', link.id, `Watch ${link.id}`, `Watch ${link.id} on YouTube`]) redundant.add(normalize(s));
+  function text(value, limit) {
+    if (typeof value !== 'string') return '';
+    const s = value.trim().slice(0, limit), key = normalize(s);
+    // A canonical URL (including a different host/path) is still only an address.
+    if (redundant.has(key) || /^(?:https?:\/\/|\/\/|(?:[\w-]+\.)+[\w-]+(?=[:/?#]|$))\S*$/i.test(s)) return '';
+    redundant.add(key);
+    return s;
+  }
+  const title = text(json.title, 512), description = link.id ? '' : text(json.description, 2048);
+  let image;
+  if (!link.id && json.image) {
+    try { image = sitePreviewImage(json.image); } catch { /* The text is independent of the image. */ }
+  }
+  return {title, description, image};
+}
+
+// The server admits only one metadata read per device. The anonymous CDN has
+// a separate lane so a slow title never blocks its image (or vice versa).
+function previewLane(kind) {
+  const waiting = new Set();
+  let busy = false;
+  async function drain() {
+    if (busy) return;
+    busy = true;
+    try {
+      for (const card of waiting) {
+        waiting.delete(card);
+        if (card.eligible()) await card.load(kind, card.visit.signal);
+      }
+    } finally { busy = false; }
+  }
+  return {add(card) { waiting.add(card); void drain(); }, remove(card) { waiting.delete(card); }};
+}
+
+class FerryLinkPreview extends HTMLElement {
+  static metadata = previewLane('metadata');
+  static thumbnail = previewLane('thumbnail');
+  static owners = new WeakMap();
+  static cache = new Map(); // Session only: at most 48 bounded results (including misses), never object URLs or DOM.
+  static root = null;
+  static observer;
+
+  static forget(id) {
+    for (const [key, entry] of this.cache) if (entry.id === id) this.cache.delete(key);
+  }
+  static reset() { this.setActiveView(null); this.cache.clear(); }
+  static setActiveView(root) {
+    if (root === this.root) return;
+    this.observer?.disconnect();
+    for (const card of this.root?.querySelectorAll('ferry-link-preview') || []) card.release();
+    this.root = root;
+    if (!root) return;
+    this.observer = new IntersectionObserver((entries, observer) => {
+      if (observer !== this.observer || root !== this.root) return;
+      for (const {target, intersectionRatio} of entries) {
+        const card = this.owners.get(target);
+        if (!card) continue;
+        if (intersectionRatio >= 0.001 && !document.hidden) card.enter();
+        else card.leave();
+      }
+    }, {threshold: 0.001});
+    for (const card of root.querySelectorAll('ferry-link-preview')) card.observe();
   }
 
-  async load(token, requestPreview) {
-    if (!FerryLinkPreview.isActive(this) || this.request || this.panel) return;
-    const request = this.request = new AbortController();
-    this.button.disabled = true;
-    this.button.value = 'Loading…';
-    const fail = () => {
-      if (this.request !== request) return;
-      this.release();
-      this.button.value = 'Retry preview';
-    };
-    const timer = setTimeout(fail, 15000);
-    try {
-      // Only ask Ferry. Bound the actual response before JSON/base64 decoding.
-      const response = await requestPreview(token, request.signal);
-      if (!response.ok || response.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json') throw new Error('Preview unavailable');
-      const json = JSON.parse(await (await boundedPreviewBlob(response, 384 * 1024)).text());
-      if (this.request !== request) return;
-      const panel = this.panel = document.createElement('div');
-      panel.className = 'link-preview site-metadata';
-      const url = new URL(token);
-      const normalize = s => s.trim().toLowerCase().replace(/\/$/, '');
-      const seen = new Set(['', 'website', token, url.href, url.host, url.host + url.pathname, url.href.split('://')[1]].map(normalize));
-      for (const [value, tag, limit] of [[json.title, 'strong', 512], [json.description, 'span', 2048]]) {
-        if (typeof value !== 'string' || seen.has(normalize(value))) continue;
-        const el = document.createElement(tag);
-        el.textContent = value.trim().slice(0, limit);
-        panel.append(el);
-        seen.add(normalize(value));
-      }
-      if (json.image != null) {
-        const image = document.createElement('img');
-        image.className = 'link-thumbnail'; image.alt = 'Site preview image';
-        panel.append(image);
-        image.src = this.objectURL = URL.createObjectURL(sitePreviewImage(json.image));
-        await image.decode();
-        if (this.request !== request) return;
-      }
-      if (!panel.childElementCount) throw new Error('No preview information');
-      this.closest('.message-text').parentElement.append(panel);
-      this.button.hidden = true;
-    } catch {
-      fail();
-    } finally {
-      clearTimeout(timer);
-      if (this.request === request) this.request = null;
+  static forLink(anchor, link, message, requestPreview) {
+    const card = document.createElement('ferry-link-preview');
+    card.className = 'link-preview';
+    card.dataset.provider = link.provider || 'website';
+    Object.assign(card, {anchor, link, requestPreview, messageID: message.id,
+      key: JSON.stringify([message.id, editVersion(message), link.href])});
+    return card;
+  }
+  observe() {
+    if (FerryLinkPreview.root?.contains(this)) {
+      FerryLinkPreview.owners.set(this.anchor, this);
+      FerryLinkPreview.observer.observe(this.anchor); // The panel itself has no layout until there's useful content.
     }
   }
-
-  release() {
-    this.request?.abort(); this.request = null;
-    this.panel?.querySelector('img')?.removeAttribute('src');
-    this.panel?.remove(); this.panel = null;
-    if (this.objectURL) URL.revokeObjectURL(this.objectURL);
-    this.objectURL = '';
-    this.button.hidden = this.button.disabled = false;
-    this.button.value = 'Load preview';
+  connectedCallback() { this.observe(); }
+  disconnectedCallback() {
+    FerryLinkPreview.observer?.unobserve(this.anchor);
+    FerryLinkPreview.owners.delete(this.anchor);
+    this.release();
   }
-  disconnectedCallback() { this.release(); }
+  eligible() {
+    if (!this.visit || document.hidden || !FerryLinkPreview.root?.contains(this)) return false;
+    // The queue may have waited across a layout/scroll before the next observer delivery.
+    return [...this.anchor.getClientRects()].some(r => r.width && r.height && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth);
+  }
+  enter() {
+    if (this.visit) return;
+    this.visit = new AbortController();
+    if (!this.didMetadata) FerryLinkPreview.metadata.add(this);
+    if (this.link.id && !this.didThumbnail) FerryLinkPreview.thumbnail.add(this);
+  }
+  leave() {
+    FerryLinkPreview.metadata.remove(this);
+    FerryLinkPreview.thumbnail.remove(this);
+    this.visit?.abort(); this.visit = null;
+  }
+  release() {
+    this.leave(); this.replaceChildren();
+    if (this.objectURL) URL.revokeObjectURL(this.objectURL);
+    this.objectURL = null;
+    this.didMetadata = this.didThumbnail = false;
+  }
+
+  async read(kind, signal) {
+    if (kind === 'thumbnail') {
+      // Deliberately not authenticatedFetch. No Ferry headers, cookies, referrer, redirects or disk cache.
+      const res = await fetch(`https://i.ytimg.com/vi/${this.link.id}/hqdefault.jpg`, {
+        mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal,
+      });
+      return {image: await thumbnailJPEG(res)};
+    }
+    const res = await this.requestPreview(this.link.href, signal);
+    if (!res.ok || res.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json') throw new Error('No metadata');
+    return previewDetails(JSON.parse(await (await boundedPreviewBlob(res, 384 * 1024)).text()), this.link);
+  }
+
+  async load(kind, visit) {
+    const request = new AbortController(), signal = request.signal, abort = () => request.abort();
+    visit.addEventListener('abort', abort, {once: true});
+    const timer = setTimeout(abort, 15000);
+    try {
+      const cache = FerryLinkPreview.cache;
+      let entry = cache.get(this.key);
+      if (!entry) {
+        if (cache.size >= 48) cache.delete(cache.keys().next().value);
+        cache.set(this.key, entry = {id: this.messageID});
+      }
+      const done = kind === 'metadata' ? 'didMetadata' : 'didThumbnail';
+      const lookup = async () => {
+        if (!this.eligible() || signal.aborted) return;
+        // Record an attempt before dispatch, including failure or cancellation. Don't
+        // keep retrying private or unavailable pages on scroll, navigation or repaint.
+        entry[kind] = null;
+        this[done] = true;
+        const result = await this.read(kind, signal);
+        signal.throwIfAborted();
+        entry[kind] = result;
+      };
+      if (!(kind in entry)) {
+        // On secure origins also coordinate tabs sharing the same device token.
+        if (kind === 'metadata' && navigator.locks) await navigator.locks.request('ferry.link-preview', {signal}, lookup);
+        else await lookup();
+      }
+      signal.throwIfAborted();
+      const data = entry[kind];
+      if (!data) return;
+      this[done] = true;
+      const nodes = [];
+      for (const [tag, value] of [['strong', data.title], ['span', data.description]]) {
+        if (value) { const el = document.createElement(tag); el.textContent = value; nodes.push(el); }
+      }
+      this.prepend(...nodes);
+      if (data.image) await this.showImage(data, signal);
+    } catch { abort(); /* Cancel any unread body. The original link remains usable. */ }
+    finally { clearTimeout(timer); visit.removeEventListener('abort', abort); }
+  }
+
+  async showImage(data, signal) {
+    const image = document.createElement('img'), url = URL.createObjectURL(data.image);
+    const cancel = () => image.removeAttribute('src');
+    signal.addEventListener('abort', cancel, {once: true});
+    try {
+      image.src = url;
+      await image.decode();
+      signal.throwIfAborted();
+      image.className = 'link-thumbnail';
+      image.alt = this.link.id ? 'YouTube video thumbnail' : 'Site preview image';
+      this.append(image); this.objectURL = url;
+    } catch {
+      URL.revokeObjectURL(url);
+      if (!signal.aborted) delete data.image; // Bad raster: keep any useful text.
+    } finally { signal.removeEventListener('abort', cancel); }
+  }
 }
-customElements.define('ferry-site-preview', FerrySitePreview);
+customElements.define('ferry-link-preview', FerryLinkPreview);

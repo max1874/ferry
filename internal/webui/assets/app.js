@@ -286,16 +286,16 @@ function setAttachmentMenuOpen(open) {
   if (open) choosePhotosButton.focus();
 }
 
-function syncLinkThumbnails() {
+function syncLinkPreviews() {
   let root = null;
   if (currentDevice && localGate.open && !document.hidden && !document.querySelector('.viewer')) {
     if (!conversationElement.hidden) root = messagesElement;
     else if (!searchPage.hidden) root = document.querySelector('#search-results');
     else if (!favoritesPage.hidden) root = document.querySelector('#favorites-results');
   }
-  FerryLinkPreview.setActiveView(root, !root ? 'hidden' : preferences['auto-youtube-thumbnails'] ? 'auto' : 'manual');
+  FerryLinkPreview.setActiveView(preferences.links === 'card' ? root : null);
 }
-document.addEventListener('visibilitychange', syncLinkThumbnails);
+document.addEventListener('visibilitychange', syncLinkPreviews);
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   settingsPage.hidden = true;
@@ -310,7 +310,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   exportManager.reset();
   exportPage.hidden = true;
   closeEditor();
-  FerryLinkPreview.setActiveView(null, 'hidden');
+  FerryLinkPreview.reset();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -390,7 +390,7 @@ function selectView(view) {
   conversationElement.hidden = !timelineActive;
   // Abandon an in-flight timeline read before observers start result previews.
   for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
-  syncLinkThumbnails();
+  syncLinkPreviews();
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
   timelineButton.classList.toggle("is-active", timelineActive);
@@ -407,6 +407,7 @@ function selectView(view) {
 
 function showApp(device) {
   if (!localGate.open) return;
+  FerryLinkPreview.reset();
   favorites.reset();
   messageSearch.reset();
   exportManager.reset();
@@ -555,6 +556,7 @@ function receiveEdit(message) {
   const row = rendered.get(message.id);
   if (!row) {
     if (editVersion(message) > editVersion(pendingEdits.get(message.id))) {
+      FerryLinkPreview.forget(message.id);
       pendingEdits.set(message.id, message);
       messageSearch.invalidate(message.id, editVersion(message));
     }
@@ -567,14 +569,19 @@ function receiveEdit(message) {
 // Shared by message rows and active result views. Pass the original message text,
 // not a truncated search snippet: the server authorizes the exact source token.
 function renderPreviewText(body, message) {
-  renderMessageLinks(body, message.text, preferences.links === 'card', (url, signal) =>
-    authenticatedFetch(`/api/v1/messages/${encodeURIComponent(message.id)}/link-preview`, {
+  renderMessageLinks(body, message, preferences, async (url, signal) => {
+    const response = await authenticatedFetch(`/api/v1/messages/${encodeURIComponent(message.id)}/link-preview`, {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), cache: 'no-store', signal,
-    }));
+    });
+    signal.throwIfAborted();
+    if (response.status === 401) showAccess('This device is no longer connected.');
+    return response;
+  });
 }
 
 function displayTextVersion(row, version) {
   const {article} = row;
+  if (editVersion(row.message) < editVersion(version)) FerryLinkPreview.forget(row.message.id);
   messageSearch.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
   favorites.updateRow(row.message.id);
@@ -682,6 +689,7 @@ function renderMessage(message) {
 }
 
 function removeMessage(id) {
+  FerryLinkPreview.forget(id);
   messageSearch.invalidate(id);
   retracted.add(id);
   favorites.forget(id);
@@ -1138,14 +1146,14 @@ function openViewer(source, name, messageID) {
   const dismiss = (event) => {
     if (event.type === "keydown" && event.key !== "Escape") return;
     overlay.remove();
-    syncLinkThumbnails();
+    syncLinkPreviews();
     document.removeEventListener("keydown", dismiss);
     if (localGate.open && previous?.isConnected) previous.focus({preventScroll: true});
   };
   overlay.addEventListener("click", dismiss);
   document.addEventListener("keydown", dismiss);
   document.body.append(overlay);
-  syncLinkThumbnails();
+  syncLinkPreviews();
   save.focus({preventScroll: true});
 }
 
@@ -1859,14 +1867,12 @@ browserSettings.bind(id => {
   favorites.preferenceChanged(id);
   messageSearch.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
-  else if (id === 'auto-youtube-thumbnails') syncLinkThumbnails();
-  else if (id === 'images' || id === 'links') {
+  else if (id === 'images' || id === 'links' || id === 'auto-youtube-thumbnails') {
+    if (id === 'links') syncLinkPreviews();
     for (const {message, article} of rendered.values()) {
       const body = article.querySelector('.message-body');
       if (id === 'images' && message.kind === 'file') displayFile(body, message);
-      if (id === 'links' && message.kind === 'text') {
-        renderPreviewText(body, message);
-      }
+      if (id !== 'images' && message.kind === 'text') renderPreviewText(body, message);
     }
   }
 });

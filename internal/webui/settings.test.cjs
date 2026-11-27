@@ -36,6 +36,7 @@ async function fixture(t, before, messages = [text], site = origin) {
         return json({messages:messages.filter(m => m.sequence > after), next_cursor:messages.at(-1)?.sequence || 0, next_edit_cursor:0,
           favorite_changes:state.favorite && !favorite ? [{id:id(4),favorite:true,sequence:1}] : [], next_favorite_cursor:state.favorite ? 1 : 0});
       }
+      if (p === `/api/v1/messages/${text.id}/link-preview`) return json({title:'Repository handbook'});
       if (p === '/api/v1/messages/text') { posted.push(req.postDataJSON().text); return json({}); }
       if (p === '/api/v1/messages/file') {
         const form = await new Response(req.postDataBuffer(), {headers:{'content-type':req.headers()['content-type']}}).formData();
@@ -402,7 +403,7 @@ test('local profile, appearance, access and media settings apply to real views a
   assert.equal(requests.some(x=>x.startsWith('DELETE')),false);
   page.once('dialog',d=>d.accept()); await clickMessageAction(row(page,1),'Delete'); await row(page,1).waitFor({state:'detached'});
   const other = await (await context()).newPage(); await other.goto(origin); await row(other,1).waitFor();
-  assert.equal(await other.locator('.sidebar-brand #sidebar-name').innerText(),'Ferry'); await other.locator('ferry-link-preview').waitFor();
+  assert.equal(await other.locator('.sidebar-brand #sidebar-name').innerText(),'Ferry'); await other.getByText('Repository handbook',{exact:true}).waitFor();
 });
 
 // Synthetic paste events have no UA insertion default. If the event isn't

@@ -51,6 +51,7 @@ async function fixture(t, api) {
         polls.push(Object.fromEntries(url.searchParams));
         return route.fulfill(await api.list(polls.length));
       }
+      if (p === '/api/v1/messages/m1/link-preview') return route.fulfill({json:{description:'Repository notes'}});
       const match = p.match(/^\/api\/v1\/messages\/(\w+)\/favorite$/);
       if (match && req.method() === 'PUT') {
         assert.equal(req.headers().authorization, 'Bearer test');
@@ -83,7 +84,7 @@ test('favorite-only pages drain; stars can arrive before creations, with live ri
   feed = pageOf([], 2, [change('m2', false, 202)], 202, {edited_messages:[{...msg(1), text:'https://github.com/example/repo', edit_sequence:1, edited_by:'Editor'}], next_edit_cursor:1});
   await poll(page); await hit(page,'m1').filter({hasText:'Edited by Editor'}).waitFor();
   assert.deepEqual(await content.allTextContents(), ['https://github.com/example/repo']);
-  await hit(page, 'm1').locator('ferry-link-preview[data-provider="github"] a').waitFor();
+  await hit(page, 'm1').getByText('Repository notes', {exact:true}).waitFor();
   feed = pageOf([], 2, [change('m1',false,203),change('m2',true,201)], 203);
   await poll(page); await status(page, 'Invalid favorite changes');
   assert.equal(await content.count(), 1); // No partial merge or cursor advance.
@@ -150,7 +151,7 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
 
 // The same mounted renderer has two independent admission lists: stars and
 // server search hits. Both routes are exercised, including with live pref changes.
-for (const view of ['favorites', 'search']) test(`${view}: only admitted originals get styled bubbles, real images and deliberate site previews`, async t => {
+for (const view of ['favorites', 'search']) test(`${view}: only admitted originals get styled bubbles, real images and automatic previews`, async t => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
   const id = i => i.toString(16).padStart(32, '0'), batch = id(90);
   const attachment = (i, size, batch_id) => ({...msg(i), id:id(i), kind:'file', batch_id,
@@ -175,7 +176,7 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
     }
     if (url.pathname === `/api/v1/messages/${text.id}/link-preview`) {
       assert.equal(req.method(), 'POST'); assert.equal(req.headers().authorization, 'Bearer test');
-      sites.push(req.postDataJSON()); return {json:{title:'Synthetic guide',description:'Published details',image:null}};
+      sites.push(req.postDataJSON()); return {json:req.postDataJSON().url === video ? {title:'Harbor tour'} : {title:'Synthetic guide',description:'Published details',image:null}};
     }
     if (url.pathname === `${big.file.download_url}/link` && req.method() === 'POST') {
       tickets.push(big.id);
@@ -202,11 +203,12 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   const card = hit(text.id), group = list.locator('details.file-batch');
   await card.locator('.link-thumbnail').waitFor();
   assert.ok(await card.locator('.link-thumbnail').evaluate(img => img.complete && img.naturalWidth > 0));
-  assert.equal(await card.locator('.message-text a').first().getAttribute('href'), 'https://example.org/Guide?Q=1');
-  assert.deepEqual(sites, []);
-  await card.getByRole('button', {name:'Load preview'}).click();
-  await card.locator('.site-metadata').getByText('Synthetic guide').waitFor();
-  assert.deepEqual(sites, [{url:site}]); assert.deepEqual(thumbnails, [thumbnail]);
+  assert.equal(await card.locator('.message-text a').first().getAttribute('href'), site);
+  await card.getByText('Synthetic guide', {exact:true}).waitFor();
+  await card.getByText('Harbor tour', {exact:true}).waitFor();
+  assert.deepEqual(await card.locator('a').allTextContents(), [site, video]);
+  assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
+  assert.deepEqual(sites, [{url:site},{url:video}]); assert.deepEqual(thumbnails, [thumbnail]);
   assert.deepEqual(await list.locator('article').evaluateAll(nodes => nodes.map(n => n.dataset.messageId)), admitted.map(m=>m.id));
   assert.equal(await hit(hidden.id).count(), 0);
   assert.equal(await list.locator('button :is(a,button,input,[role=button]), input[type=checkbox]').count(), 0);
@@ -231,10 +233,11 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   assert.deepEqual(await card.evaluate(el => [getComputedStyle(el).alignItems,getComputedStyle(el.querySelector('p')).fontSize,
     getComputedStyle(el.querySelector('.message-body')).backgroundColor,getComputedStyle(el.closest('.messages')).gap]), ['flex-end','19px','rgb(20, 20, 20)','6px']);
   await pref('links','address');
-  assert.equal(await card.locator('ferry-site-preview, .link-preview').count(), 0); assert.equal(await card.locator('.message-text a').count(), 2);
+  assert.equal(await card.locator('.link-preview').count(), 0); assert.equal(await card.locator('.message-text a').count(), 2);
   await pref('auto-youtube-thumbnails',false); await pref('links','card');
-  const manual = card.getByRole('button',{name:'Load thumbnail'}); await manual.waitFor(); assert.deepEqual(thumbnails, [thumbnail]);
-  await manual.click(); await card.locator('.link-thumbnail').waitFor(); assert.equal(thumbnails.length, 2); assert.equal(sites.length, 1);
+  await card.scrollIntoViewIfNeeded(); await card.getByText('Synthetic guide',{exact:true}).waitFor();
+  assert.equal(await card.locator('[data-provider=youtube], .message-body button').count(), 0);
+  assert.deepEqual(thumbnails, [thumbnail]); assert.equal(sites.length, 2);
   await pref('group-files', false); assert.equal(await group.count(), 0);
   await pref('images','tap'); await hit(b.id).getByRole('button',{name:'Preview image'}).waitFor();
   const before = files.length;

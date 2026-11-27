@@ -56,7 +56,7 @@ test('timeline example follows local settings at 320px without navigation or req
       await section.getByLabel('Inline images').selectOption(images);
       for (const automatic of [true, false]) {
         await section.getByLabel('Supported links').selectOption('card');
-        const youtube = section.getByLabel('Load YouTube thumbnails automatically');
+        const youtube = section.getByLabel('Show YouTube video previews');
         await youtube.setChecked(automatic);
         for (const mode of ['card', 'address']) {
           await section.getByLabel('Supported links').selectOption(mode);
@@ -69,9 +69,8 @@ test('timeline example follows local settings at 320px without navigation or req
           }
           assert.equal(await youtube.isDisabled(), mode === 'address');
           assert.equal(await link.getByRole('img', {name: /Sample video thumbnail/}).count(), +(mode === 'card' && automatic));
-          assert.equal(await link.getByText('Thumbnail on tap').count(), +(mode === 'card' && !automatic));
-          assert.equal(await link.getByText('Harbor tour', {exact: true}).count(), +(mode === 'card'));
-          assert.equal(await link.getByText('youtu.be/HarborTour01', {exact: true}).count(), +(mode === 'address'));
+          assert.equal(await link.getByText('Harbor tour', {exact: true}).count(), +(mode === 'card' && automatic));
+          assert.equal(await link.getByText('YouTube video link', {exact: true}).count(), 1);
           assert.equal(await example.locator('a,button,input,[tabindex],[src],[href]').count(), 0);
           const bounds = await example.evaluate(el => {
             const {left, right, height} = el.getBoundingClientRect();
@@ -86,7 +85,7 @@ test('timeline example follows local settings at 320px without navigation or req
       }
     }
   }
-  await link.getByText('youtu.be/HarborTour01').click();
+  await link.getByText('YouTube video link').click();
   assert.equal(ctx.pages().length, 1);
   assert.equal(page.url(), origin + '/');
   assert.deepEqual(traffic.slice(boot), [origin + '/api/v1/settings/access']);
