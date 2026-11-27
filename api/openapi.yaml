@@ -203,20 +203,44 @@ paths:
         minutes are an admission window, not retention of ZIP bytes: Ferry never
         builds or stores an archive on disk. Restart invalidates outstanding links.
       responses:
-        "201":
-          description: Same-origin ZIP byte URL, not a device credential.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [url, expires_at]
-                properties:
-                  url: { type: string, pattern: '^/api/v1/export/downloads/[A-Za-z0-9_-]{43}$' }
-                  expires_at: { type: string, format: date-time }
+        "201": { $ref: "#/components/responses/ZIPLink" }
         "400": { $ref: "#/components/responses/Error", description: Request body was not empty. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error", description: Outstanding ZIP link limit reached. }
+  /api/v1/export/group-zip-link:
+    post:
+      description: |
+        Save only the original files visible in the user's selected group, never
+        the transcript or other batch members. Send their IDs and the canonical
+        batch_id returned on the file messages (not the client's upload key).
+        The entire selection must still be live in that batch. Request body limit:
+        16384 bytes. Uses the same device/archive/revision binding, two-minute
+        admission window and pool of 64 outstanding tickets as full ZIP links.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message_ids, batch_id]
+              properties:
+                batch_id: { type: string, pattern: '^[0-9a-f]{32}$' }
+                message_ids:
+                  type: array
+                  uniqueItems: true
+                  minItems: 1
+                  maxItems: 200
+                  items: { type: string, pattern: '^[0-9a-f]{32}$' }
+      responses:
+        "201": { $ref: "#/components/responses/ZIPLink" }
+        "400": { $ref: "#/components/responses/Error", description: Malformed request or empty or duplicate selection. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: Selection unavailable. No partial grant or per-member details. }
+        "413": { $ref: "#/components/responses/Error", description: Too many selected files or request body too large. }
+        "415": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error", description: Outstanding ZIP link limit reached. }
   /api/v1/export/downloads/{ticket}:
     parameters:
@@ -227,9 +251,11 @@ paths:
     get:
       security: []
       description: |
-        Streams conversation.txt and each original attachment at its directory
-        export path using ZIP Store (method 0), with ZIP64 as needed. No folder
-        picker, intermediate archive, resume, or completion receipt. A full GET
+        A full ZIP streams conversation.txt and each original attachment at its
+        directory export path. A group ZIP streams only the exact selected files
+        in increasing creation sequence, at portable paths prefixed with the file's
+        message ID to prevent collisions. Both use ZIP Store (method 0), with ZIP64
+        as needed. No folder picker, intermediate archive, resume, or completion receipt. A GET
         admitted before expiry may continue for up to 40 minutes. Only one GET
         per ticket and two archive readers per server can run concurrently.
         After output begins, a changed timeline, revoked issuer, missing/short
@@ -243,7 +269,7 @@ paths:
           content:
             application/zip: {}
         "404": { $ref: "#/components/responses/Error", description: 'Invalid, expired, stale or revoked grant, or unavailable source.' }
-        "413": { $ref: "#/components/responses/Error", description: More than 100000 live attachments; no archive is returned. }
+        "413": { $ref: "#/components/responses/Error", description: Full ZIP exceeds 100000 live attachments; no archive is returned. }
         "416": { $ref: "#/components/responses/Error", description: Range requests are unsupported. }
         "429": { $ref: "#/components/responses/Error", description: Archive reader limit reached. }
         "500": { $ref: "#/components/responses/Error" }
@@ -742,6 +768,17 @@ components:
           additionalProperties: false
       additionalProperties: false
   responses:
+    ZIPLink:
+      description: Same-origin ZIP byte URL, not a device credential.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [url, expires_at]
+            properties:
+              url: { type: string, pattern: '^/api/v1/export/downloads/[A-Za-z0-9_-]{43}$' }
+              expires_at: { type: string, format: date-time }
     Error:
       description: Request failed
       content:

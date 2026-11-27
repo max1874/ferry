@@ -92,6 +92,7 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.Handle("POST /api/v1/export/zip-link", noStore(s.requireDevice(http.HandlerFunc(s.createZIPLink))))
+	mux.Handle("POST /api/v1/export/group-zip-link", noStore(s.requireDevice(http.HandlerFunc(s.createGroupZIPLink))))
 	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
 	mux.Handle("GET /api/v1/downloads/{ticket}/status", noStore(s.requireDevice(http.HandlerFunc(s.downloadStatus))))

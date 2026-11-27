@@ -24,7 +24,12 @@ const zipLinkPath = "/api/v1/export/zip-link"
 
 func zipURL(t *testing.T, h http.Handler, token string) (string, time.Time) {
 	t.Helper()
-	r := authenticatedRequest(t, h, http.MethodPost, zipLinkPath, "", token)
+	return postZIPLink(t, h, token, zipLinkPath, "")
+}
+
+func postZIPLink(t *testing.T, h http.Handler, token, endpoint, body string) (string, time.Time) {
+	t.Helper()
+	r := authenticatedRequest(t, h, http.MethodPost, endpoint, body, token)
 	assertStatus(t, r, 201)
 	assertJSONKeys(t, r.Body.Bytes(), "ZIP link", []string{"expires_at", "url"})
 	var link struct {
