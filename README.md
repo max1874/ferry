@@ -20,13 +20,14 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 ## What this fork adds
 
-[![Harbor trip selected below the Web profile; the timeline shows three files and a reply, with Devices and Settings separate in the sidebar](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+[![Harbor trip selected below the Web avatar, with + and − beside the name; the timeline shows three files and a reply](docs/images/fork/overview.png)](docs/images/fork/overview.png)
 
 Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. LAN chat, QR joining, sending original files, viewing a single photo, recalling one message, and backing up the server were already there. Here’s what you can do in the fork that you couldn’t do in the original. **Web** means the browser app. The screenshots use example content.
 
 ### Choose a shared timeline (Web)
 
-- To keep work files separate from personal notes, click the timeline name below your avatar. Pick a timeline and choose **Open timeline**, or enter a name and choose **Add and open**. Each tab can use a different timeline.
+- Select a name from the dropdown to switch this tab to that timeline. Look below your avatar in the desktop sidebar, or beside the avatar in the header on narrow screens. Other tabs keep their own selection.
+- Two small buttons are stacked beside the name. The upper **+** lets you name and open a new timeline. The lower **−** asks you to confirm removal of the selected timeline. On **Default**, **−** stays visible but is disabled.
 - **Timeline**, **Search**, **Favorites** and **Export** use the timeline you opened. **Devices** and the shared join password apply to the whole server. Your profile and display preferences stay the same across timelines on this installation.
 - Timelines are not private rooms: anyone joined to this server can open any of them in the Web app. Use **Default** to share with older clients and the native apps; the CLI exporter reads only Default too.
 
@@ -55,8 +56,8 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 
 ### Empty one timeline (Web)
 
-- To start fresh but keep the timeline, choose **Clear history** beside **Select messages**. This recalls **all** its messages, attachments and stars for everyone, not just what you can see. To delete the named timeline itself as well, use **Remove timeline…** in the chooser. Default can be cleared but not removed.
-- [Check the timeline name and message count](docs/images/fork/clear-history.png). Type `Deletar tudo` exactly, then confirm. If the contents changed, close the dialog and review the timeline again. Other timelines and copies already downloaded or backed up are unaffected.
+- To start fresh but keep the timeline, choose **Clear history** beside **Select messages**. This recalls **all** its messages, attachments and stars for everyone, not just what you can see. To remove a named timeline as well as its contents, use **−** beside its name instead. Default can be cleared but not removed.
+- For either action, [check the timeline name and message count](docs/images/fork/clear-history.png). Type `Deletar tudo` exactly, then confirm. If the contents changed, close the dialog and review the timeline again. Other timelines and copies already downloaded or backed up are unaffected.
 
 ### Find things again
 

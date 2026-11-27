@@ -30,12 +30,12 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
     if (p === `${api}access/join`) return route.fulfill({status:201,headers,json:{token:'fixture-token', device}});
     if (call.auth !== 'Bearer fixture-token') f.errors.push('Missing authorization: '+p);
     if (p === `${api}session`) return route.fulfill({headers,json:{device}});
-    if (p === catalog && method === 'GET') return route.fulfill({json:{timelines:[...f.rooms].map(([id,name])=>({id,name}))}});
-    if (p === catalog && method === 'POST') { const id = 'f'.repeat(32), name = call.body.name; f.rooms.set(id,name); return route.fulfill({status:201,json:{id,name}}); }
     const [,id,suffix] = p.match(/^\/api\/v1\/timelines\/(default|[a-f0-9]{32})(?:\/(.*))?$/) || [,'default',p.slice(api.length)];
     let result;
     if (f.intercept) result = await f.intercept(call,id,suffix);
     if (result) return route.fulfill(result);
+    if (p === catalog && method === 'GET') return route.fulfill({json:{timelines:[...f.rooms].map(([id,name])=>({id,name}))}});
+    if (p === catalog && method === 'POST') { const id = 'f'.repeat(32), name = call.body.name; f.rooms.set(id,name); return route.fulfill({status:201,json:{id,name}}); }
     if (!f.rooms.has(id)) return route.fulfill({status:404,json:{error:{code:'timeline_not_found',message:'Room removed'}}});
     if (!suffix && method === 'GET') return route.fulfill({json:{id,name:f.rooms.get(id),revision:rev,message_count:f.counts.get(id) || 0}});
     if (!suffix && method === 'DELETE' || suffix === 'clear') {
@@ -64,10 +64,9 @@ const poll = p => p.evaluate(() => dispatchEvent(new Event('test-poll')));
 const waitText = (p, sel, s) => p.locator(sel).filter({hasText:s}).waitFor();
 const fillProof = (p,s) => p.locator('#timeline-confirmation').fill(s);
 const mutations = f => f.calls.filter(c => c.p.endsWith('/clear') || c.method === 'DELETE');
-async function choose(page, id) {
-  await page.locator('#timeline-chooser').click(); await page.locator('#timeline-select').selectOption(id);
-  await page.locator('#timeline-open').click();
-}
+const select = p => p.locator('#sidebar #timeline-chooser select#timeline-select');
+const choose = (p,id) => select(p).selectOption(id);
+const selected = p => select(p).evaluate(el => [el.value, el.selectedOptions[0]?.label]);
 
 test('named scope at 320px: all authenticated content uses the exact namespace; globals and granted URLs are not nested', async t => {
   const {page,calls,errors} = await fixture(t,{query:`?timeline=${A}`,width:320});
@@ -77,9 +76,11 @@ test('named scope at 320px: all authenticated content uses the exact namespace; 
   const box = async s => page.locator(s).boundingBox();
   const rail = await box('#sidebar'), devices = await box('#device-button'), exp = await box('#export-button'), server = await box('.sidebar-server');
   assert.equal(rail.width,56); assert.ok(devices.y > exp.y+exp.height && devices.y < server.y);
-  await page.locator('#timeline-chooser').click(); await page.locator('#timeline-select:not(:disabled)').waitFor();
-  const bounds = await box('#timeline-picker'); assert.ok(bounds.x >= 0 && bounds.x+bounds.width <= 320);
-  await page.keyboard.press('Escape'); assert.ok(await page.locator('#timeline-chooser').evaluate(el=>el === document.activeElement));
+  assert.deepEqual(await selected(page),[A,'Work']);
+  await page.locator('#timeline-new').click();
+  const bounds = await box('#timeline-picker'); assert.ok(bounds && bounds.x >= 0 && bounds.x+bounds.width <= 320);
+  await page.keyboard.press('Escape'); await page.locator('#timeline-picker').waitFor({state:'hidden'});
+  assert.ok(await page.locator('#timeline-new').evaluate(el=>el === document.activeElement));
   // Exercise the common boundary independently of presentation. Existing search,
   // group, preview, edit, gallery and export tests drive their respective callers.
   const paths = ['messages','messages/text','messages/file',`messages/${msg}`,`messages/${msg}/text`,`messages/${msg}/favorite`,
@@ -99,20 +100,59 @@ test('named scope at 320px: all authenticated content uses the exact namespace; 
   assert.ok(!errors.length && !calls.some(c=>c.p===api+'messages'));
 });
 
-test('a guarded switch discards nothing on cancel, resets cursors/queue/progress on acceptance and does not move another tab', async t => {
+test('cancel restores the native selection and draft; choosing again opens the room without moving another tab', async t => {
   const f = await fixture(t), p = f.page; await waitText(p,'#messages','Only Default');
   const peer = await f.open(''); await waitText(peer,'#messages','Only Default');
   await p.locator('#text').fill('Only in Default'); await p.locator('#file').setInputFiles({name:'only-here.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
-  p.once('dialog',d=>d.dismiss()); await choose(p,A);
+  const prompts = [];
+  p.on('dialog', d => { prompts.push(d.type()); return prompts.length === 1 ? d.dismiss() : d.accept(); });
+  await choose(p,A); assert.deepEqual(prompts,['confirm']);
+  assert.deepEqual(await selected(p),['default','Default']); assert.equal(new URL(p.url()).search,'');
   assert.equal(await p.locator('#text').inputValue(),'Only in Default'); assert.equal(await p.locator('#attachment-queue li').count(),1);
-  p.once('dialog',d=>d.accept()); await p.locator('#timeline-open').click();
-  await waitText(p,'#messages','Only Work'); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.ok(!f.calls.some(c => c.p === scope(A)+'messages'));
+  await choose(p,A); await waitText(p,'#messages','Only Work'); assert.deepEqual(prompts,['confirm','confirm']); assert.equal(new URL(p.url()).search,'?timeline='+A);
   assert.equal(await p.locator('#text').inputValue(),''); assert.equal(await p.locator('#attachment-queue li').count(),0);
-  assert.equal(await p.locator('#status').textContent(),''); assert.equal(await peer.locator('#timeline-chooser-name').textContent(),'Default');
+  assert.equal(await p.locator('#status').textContent(),''); assert.deepEqual(await selected(p),[A,'Work']);
+  assert.deepEqual(await selected(peer),['default','Default']);
   assert.ok(f.calls.some(c => c.p===scope(A)+'messages' && new URLSearchParams(c.query).get('after') === '0'));
   assert.ok(!f.calls.some(c=>c.p.endsWith('/messages/file') || c.p.endsWith('/messages/text')));
-  await p.locator('#timeline-chooser').click(); await p.locator('#timeline-name').fill('Created'); await p.locator('#timeline-add').click();
-  await waitText(p,'#timeline-chooser-name','Created'); assert.deepEqual(f.calls.find(c=>c.p === catalog && c.method === 'POST').body,{name:'Created'});
+});
+
+test('Add timeline is a separate dialog: cancel writes nothing, create errors stay in the dialog, retry opens the new room', async t => {
+  const f = await fixture(t), p = f.page; await waitText(p,'#messages','Only Default');
+  const chooser = p.locator('#sidebar #timeline-chooser'), plus = chooser.getByRole('button',{name:/add timeline/i});
+  assert.equal(await chooser.getByRole('combobox',{name:/timeline/i}).getAttribute('id'),'timeline-select');
+  assert.equal(await plus.getAttribute('id'),'timeline-new');
+  const minus = chooser.getByRole('button',{name:/remove timeline/i});
+  assert.equal(await minus.getAttribute('id'),'timeline-remove'); assert.ok(await minus.isDisabled());
+  assert.equal((await plus.innerText()).trim(),'+'); assert.match((await minus.innerText()).trim(),/^[−-]$/);
+  const picker = p.getByRole('dialog',{name:'Add timeline',exact:true});
+  const name = picker.locator('#timeline-name'), add = picker.locator('#timeline-add');
+  const creates = () => f.calls.filter(c => c.p === catalog && c.method === 'POST').map(c => c.body);
+  await plus.click(); assert.equal(await picker.getAttribute('id'),'timeline-picker');
+  await name.fill('Not shared'); await picker.locator('#timeline-picker-close').click();
+  await picker.waitFor({state:'hidden'}); assert.deepEqual(creates(),[]); assert.deepEqual(await selected(p),['default','Default']);
+  await plus.click(); assert.equal(await name.inputValue(),'');
+  await name.fill('   '); assert.ok(await add.isDisabled());
+  f.intercept = c => c.p === catalog && c.method === 'POST' ? {status:409,json:{error:{message:'Name already in use'}}} : null;
+  await name.fill('Work'); await add.click(); await waitText(p,'#timeline-picker-status','Name already in use');
+  assert.deepEqual(await selected(p),['default','Default']); assert.equal(new URL(p.url()).search,'');
+  assert.doesNotMatch(await p.locator('#timeline-switch-status').textContent(),/Name already in use/);
+  f.intercept = null; await name.fill('Created'); await name.press('Enter');
+  const created = 'f'.repeat(32); await p.waitForURL(origin+'/?timeline='+created); await p.locator('#composer').waitFor();
+  assert.deepEqual(await selected(p),[created,'Created']); assert.deepEqual(creates(),[{name:'Work'},{name:'Created'}]);
+});
+
+test('a failed catalog refresh reports inline; a later refresh updates the list without switching rooms', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
+  f.intercept = c => c.p === catalog && c.method === 'GET' ? {status:503,json:{error:{message:'Catalog unavailable'}}} : null;
+  const status = p.locator('#timeline-switch-status'), travel = select(p).locator(`option[value="${B}"]`);
+  await select(p).focus(); await status.filter({hasText:'Catalog unavailable'}).waitFor();
+  assert.ok(await p.locator('#timeline-picker').isHidden()); assert.deepEqual(await selected(p),[A,'Work']);
+  assert.equal(await travel.evaluate(el => el.label),'Travel'); assert.ok(await p.locator('#composer').isVisible());
+  f.intercept = null; f.rooms.delete(B);
+  await p.locator('#timeline-new').focus(); await select(p).focus(); await travel.waitFor({state:'detached'});
+  assert.equal(await status.textContent(),''); assert.deepEqual(await selected(p),[A,'Work']); await waitText(p,'#messages','Only Work');
 });
 
 test('clear reviews full server count, exact case and spacing, no Enter submission; cancel/late detail and conflict cannot authorize a write', async t => {
@@ -134,7 +174,7 @@ test('clear reviews full server count, exact case and spacing, no Enter submissi
   await p.locator('#text').fill('unsent stays here'); await clear.click(); await fillProof(p,'Deletar tudo'); await confirm.click();
   await waitText(p,'#recall-result','Cleared 82'); await p.locator('#messages article').waitFor({state:'detached'});
   assert.equal(await p.locator('#text').inputValue(),'unsent stays here');
-  assert.equal(mutations(f).length,2); assert.equal(await p.locator('#timeline-chooser-name').innerText(),'Work');
+  assert.equal(mutations(f).length,2); assert.deepEqual(await selected(p),[A,'Work']);
 });
 
 test('peer clear leaves an unpublished edit available for local copy only, separate from the composer', async t => {
@@ -155,8 +195,8 @@ test('peer clear leaves an unpublished edit available for local copy only, separ
 
   // Even with an empty composer, leaving this recovered edit needs a decision.
   await p.locator('#text').fill(''); p.once('dialog',d=>d.dismiss()); await choose(p,'default');
-  assert.equal(await recovery.inputValue(),'my unpublished\ncorrection');
-  p.once('dialog',d=>d.accept()); await p.locator('#timeline-open').click(); await waitText(p,'#messages','Only Default');
+  assert.equal(await recovery.inputValue(),'my unpublished\ncorrection'); assert.deepEqual(await selected(p),[A,'Work']);
+  p.once('dialog',d=>d.accept()); await choose(p,'default'); await waitText(p,'#messages','Only Default');
   assert.equal(await p.locator('#text').inputValue(),''); assert.equal(await p.locator('#timeline-drafts textarea').count(),0);
   assert.deepEqual(f.calls.filter(c=>['POST','PUT'].includes(c.method)).map(c=>c.p),[api+'access/join',catalog+'/'+A+'/clear']);
 });
@@ -215,12 +255,17 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
   ]);
 });
 
-test('permanent removal is distinct, never available for Default and requires a fresh detail', async t => {
+test('the inline minus reviews the active room with fresh detail on every attempt and stays visible but disabled on Default', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
-  await p.locator('#timeline-chooser').click(); await p.locator('#timeline-remove').click(); await waitText(p,'#timeline-confirm-summary','permanently removes');
-  await fillProof(p,'Deletar tudo'); await p.locator('#timeline-confirm').click();
-  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:'Deletar tudo',revision:rev}]]);
-  await p.locator('#timeline-chooser').click(); await p.locator('#timeline-select:not(:disabled)').waitFor(); assert.ok(await p.locator('#timeline-remove').isHidden());
+  const minus = p.locator('#sidebar #timeline-chooser #timeline-remove'); await minus.click();
+  await waitText(p,'#timeline-confirm-summary','82 messages'); await fillProof(p,'Deletar tudo'); await p.locator('#timeline-cancel').click();
+  assert.deepEqual(mutations(f),[]); assert.deepEqual(await selected(p),[A,'Work']);
+  const revision = 'd'.repeat(32);
+  f.intercept = c => c.method === 'GET' && c.p === catalog+'/'+A ? {json:{id:A,name:'Work',revision,message_count:83}} : null;
+  await minus.click(); await waitText(p,'#timeline-confirm-summary','83 messages'); await waitText(p,'#timeline-confirm-summary','permanently removes');
+  assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p,'Deletar tudo'); await p.locator('#timeline-confirm').click();
+  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:'Deletar tudo',revision}]]);
+  assert.deepEqual(await selected(p),['default','Default']); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
 });
 
 test('peer removal during upload freezes the queue, recovers drafts and requires deliberate navigation (no replay)', async t => {
@@ -229,12 +274,15 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   await p.locator('#file').setInputFiles(['one','two'].map(name=>({name,mimeType:'text/plain',buffer:Buffer.from(name)})));
   const held = deferred(); f.intercept = c => c.p === scope(A)+'messages/file' ? held.promise : null;
   await p.locator('#send').click(); await waitText(p,'#status','Sending 1 of 2');
-  await choose(p,B); await waitText(p,'#timeline-picker-status','finish'); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  await choose(p,B); await waitText(p,'#timeline-switch-status','finish');
+  assert.deepEqual(await selected(p),[A,'Work']); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.ok(await p.locator('#timeline-picker').isHidden()); assert.ok(!f.calls.some(c=>c.p === scope(B)+'messages'));
   f.rooms.delete(A); await poll(p); await waitText(p,'#timeline-problem-status','no longer available');
   held.resolve({status:201,json:{}}); assert.equal(await p.locator('#timeline-drafts textarea').inputValue(),'recover this');
   assert.deepEqual(await p.locator('#timeline-drafts a').allTextContents(),['Save queued file: one','Save queued file: two']);
   assert.equal(await p.locator('#messages article').count(),0); assert.ok(await p.locator('#composer').isHidden());
   p.once('dialog',d=>d.dismiss()); await p.locator('#timeline-default').click(); assert.ok(await p.locator('#timeline-problem').isVisible());
+  assert.equal(await select(p).inputValue(),''); assert.ok(await p.locator('#timeline-remove').isDisabled());
   assert.equal(f.calls.filter(c=>c.p.endsWith('messages/file')).length,1); assert.ok(!f.calls.some(c=>c.p === api+'messages'));
 });
 
@@ -251,9 +299,9 @@ test('a removed deep link makes no content request; opening Default requires an 
   const f = await fixture(t,{query:'?timeline='+'9'.repeat(32)}), p = f.page;
   await waitText(p,'#timeline-problem-status','no longer available'); assert.ok(await p.locator('#composer').isHidden());
   await poll(p); assert.ok(!f.calls.some(c=>c.p.includes('/messages')));
-  await p.locator('#timeline-chooser').click(); await p.locator('#timeline-select:not(:disabled)').waitFor();
-  assert.equal(await p.locator('#timeline-select').inputValue(),''); assert.ok(await p.locator('#timeline-open').isDisabled());
-  await p.locator('#timeline-select').selectOption('default'); await p.locator('#timeline-open').click(); await waitText(p,'#messages','Only Default');
+  assert.equal(await select(p).inputValue(),'');
+  const minus = p.locator('#timeline-remove'); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+  await choose(p,'default'); await waitText(p,'#messages','Only Default'); assert.deepEqual(await selected(p),['default','Default']);
 });
 
 test('malformed detail never arms a deletion; losing the device session disarms an already typed confirmation', async t => {

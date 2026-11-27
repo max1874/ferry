@@ -1630,6 +1630,7 @@ function pollServer() {
   if (!localGate.open) return;
   if (currentDevice) {
     loadMessages();
+    void timelines.refresh();
   } else if (deviceToken) {
     loadSession();
   }

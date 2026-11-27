@@ -49,9 +49,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .sidebar > div:first-child { min-height: 0; overflow-y: auto; padding: 3px; margin: -3px; }
 .sidebar-bottom { flex: none; margin-top: 8px; border-top: 1px solid var(--border); }
 .sidebar-bottom .sidebar-nav { margin-top: 8px; }
-#timeline-chooser { margin-top: 8px; border: 1px solid var(--border); cursor: pointer; }
-#timeline-chooser-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#timeline-chooser::after { content: ''; width: 6px; height: 6px; margin-inline-start: auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#timeline-chooser { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; column-gap: 5px; margin: 8px 8px 0; }
+#timeline-select { min-width: 0; width: 100%; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px; color: inherit; background-color: var(--raised); font: inherit; font-size: 14px; font-weight: 550; text-overflow: ellipsis; cursor: pointer; }
+.timeline-stepper { display: grid; gap: 2px; }
+.timeline-stepper button { display: grid; place-items: center; width: 27px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; color: inherit; background: var(--raised); font-size: 16px; line-height: 1; cursor: pointer; }
+.timeline-stepper button:hover:enabled { background: var(--soft); }
+.timeline-stepper button:disabled { opacity: .38; cursor: default; }
+#timeline-select:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+#timeline-switch-status { grid-column: 1 / -1; margin: 4px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#timeline-switch-status:empty { display: none; }
 .sidebar-item svg { width: 19px; height: 19px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .sidebar-server { position: relative; padding: 4px 8px; }
 .sidebar-server summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; border-radius: 8px; cursor: pointer; }
@@ -89,8 +95,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .timeline-dialog :focus-visible, #timeline-drafts :focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 .timeline-dialog button:disabled { opacity: .55; cursor: default; }
 .timeline-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-#timeline-create { margin-top: 16px; border-top: 1px solid var(--border); }
-#timeline-add { margin-top: 10px; }
 #timeline-drafts label { display: grid; gap: 6px; }
 #timeline-drafts a { display: block; width: fit-content; max-width: 100%; overflow-wrap: anywhere; color: inherit; }
 #composer-timeline { display: none; }
@@ -504,14 +508,18 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   .sidebar-brand { width: 44px; justify-content: center; margin-inline-start: -1px; padding: 0; }
   .sidebar-brand strong, .sidebar-item span, .sidebar-server .server-identity { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
   .sidebar-item { justify-content: center; padding: 0; }
-  #timeline-chooser::after { display: none; }
+  /* Keep names readable without widening the phone's icon rail. */
+  .has-timeline-chooser { --timeline-top: 60px; }
+  #timeline-chooser { position: fixed; inset: 0 0 auto 56px; height: var(--timeline-top); margin: 0; padding: 4px 12px; align-content: center; background: var(--base); border-bottom: 1px solid var(--border); }
+  #timeline-switch-status:not(:empty) { position: absolute; inset: 100% 0 auto; margin: 0; padding: 6px 12px; background: var(--raised); border-bottom: 1px solid var(--border); }
+  .recall-toolbar { top: var(--timeline-top, 0px); }
   #composer-timeline { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #clear-history, #select-messages { padding-inline: 8px; }
   .sidebar-server { padding: 0; }
   .sidebar-server summary { justify-content: center; }
   .server-notice { position: absolute; inset: auto auto 0 calc(100% + 8px); width: min(15rem, calc(100vw - 72px)); margin: 0; padding: 10px 14px; color: inherit; background: var(--raised); border: 1px solid var(--focus-border); border-radius: 12px; }
-  .conversation { width: calc(100% - 56px); margin-left: 56px; padding: 72px 12px 132px; }
-  .devices-page { width: calc(100% - 56px); margin-left: 56px; padding: 40px 16px 64px; }
+  .conversation { width: calc(100% - 56px); margin-left: 56px; padding: calc(72px + var(--timeline-top, 0px)) 12px 132px; }
+  .devices-page { width: calc(100% - 56px); margin-left: 56px; padding: calc(40px + var(--timeline-top, 0px)) 16px 64px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }
   .access-settings { margin-top: 28px; padding: 18px; }
