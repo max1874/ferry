@@ -10,14 +10,9 @@ import (
 
 const htmlSpace = " \t\n\r\f"
 
-// This is a reader for a conservative subset of HTML head syntax, not an HTML
-// renderer. Stop rather than search past malformed tags, an implicit body, or
-// ambiguous constructs (e.g. templates). Only complete tokens contribute.
-func readPreviewHead(data []byte, page *url.URL) (linkPreview, *url.URL) {
-	var card linkPreview
-	var titles, descriptions [3]string // Open Graph, Twitter, plain HTML
-	var images [2]string
-	base, sawBase := page, false
+// Visit only complete metadata tags in a conservative subset of HTML head
+// syntax. Stop at malformed tags, an implicit body or ambiguous constructs.
+func scanPreviewHead(data []byte, visit func(tag string, attrs map[string]string, rawTitle string)) {
 	s := strings.TrimPrefix(string(data), "\ufeff")
 scan:
 	for {
@@ -38,6 +33,43 @@ scan:
 		s = rest
 		switch tag {
 		case "html", "head", "link":
+		case "base", "meta":
+			visit(tag, attrs, "")
+		case "script", "style", "title":
+			end := rawEnd[tag].FindStringIndex(s)
+			if end == nil {
+				break scan
+			}
+			body := s[:end[0]]
+			// Don't guess the end of a script with escaped/double-escaped states.
+			if tag == "script" && strings.Contains(body, "<!--") {
+				break scan
+			}
+			tail := strings.TrimLeft(s[end[0]+2+len(tag):], htmlSpace)
+			if !strings.HasPrefix(tail, ">") {
+				break scan
+			}
+			s = tail[1:]
+			if tag == "title" {
+				visit(tag, attrs, body)
+			}
+		default:
+			break scan // includes </head>, <body>, plain text and EOF
+		}
+	}
+}
+
+func readPreviewHead(data []byte, page *url.URL) (linkPreview, *url.URL) {
+	var card linkPreview
+	var titles, descriptions [3]string // Open Graph, Twitter, plain HTML
+	var images [2]string
+	base, sawBase := page, false
+	scanPreviewHead(data, func(tag string, attrs map[string]string, rawTitle string) {
+		switch tag {
+		case "title":
+			if titles[2] == "" {
+				titles[2] = pageDetail(html.UnescapeString(rawTitle), page, 200)
+			}
 		case "base":
 			if raw, ok := attrs["href"]; ok && !sawBase {
 				sawBase = true
@@ -75,28 +107,8 @@ scan:
 				}
 				*slot = value
 			}
-		case "script", "style", "title":
-			end := rawEnd[tag].FindStringIndex(s)
-			if end == nil {
-				break scan
-			}
-			body := s[:end[0]]
-			// Don't guess the end of a script with escaped/double-escaped states.
-			if tag == "script" && strings.Contains(body, "<!--") {
-				break scan
-			}
-			tail := strings.TrimLeft(s[end[0]+2+len(tag):], htmlSpace)
-			if !strings.HasPrefix(tail, ">") {
-				break scan
-			}
-			s = tail[1:]
-			if tag == "title" && titles[2] == "" {
-				titles[2] = pageDetail(html.UnescapeString(body), page, 200)
-			}
-		default:
-			break scan // includes </head>, <body>, plain text and EOF
 		}
-	}
+	})
 	for _, title := range titles {
 		if title != "" {
 			card.Title = title

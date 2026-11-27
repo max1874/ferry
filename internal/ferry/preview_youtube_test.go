@@ -55,9 +55,6 @@ func TestYouTubeOnlyUsesRealBoundedJSONTitle(t *testing.T) {
 			t.Errorf("unexpected title %q", got)
 		}
 	}
-	if got := youtubeTitle([]byte(`{"title":"`+strings.Repeat("舟", 205)+`"}`), id); got != strings.Repeat("舟", 200) {
-		t.Fatal("title not bounded by Unicode scalars")
-	}
 }
 
 func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
@@ -96,6 +93,21 @@ func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
 			default:
 				t.Error("original query, tracking, fragment or unexpected ID sent:", r.RequestURI)
 			}
+		case "www.youtube.com/watch":
+			if r.Header.Get("Accept") != "text/html" {
+				t.Error("watch metadata is not HTML")
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			switch r.RequestURI {
+			case "/watch?v=jNQXAC9IVRw":
+				io.WriteString(w, `<meta property="og:description" content="Field notes &amp; sketches"><meta property="og:image" content="/never-request">`)
+			case "/watch?v=HarborDemo1":
+				io.WriteString(w, `<meta name="description" content="From the harbor"><title>Never use a watch title</title>`)
+			case "/watch?v=ABCDEFGHI_j":
+				http.Redirect(w, r, "https://other.com/consent", http.StatusFound)
+			default:
+				t.Error("noncanonical watch request", r.RequestURI)
+			}
 		case "www.youtube.com/":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, `<meta property="og:title" content="YouTube"><meta name="description" content="https://youtube.com/">`)
@@ -116,7 +128,7 @@ func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
 	s.readPreview = controlledPreviewPublisher(t, publisher, "xalalau.com", "www.youtube.com", "github.com").read
 	id := previewText(t, h, user.Token, home+"\n"+channelHome+" ("+video+"), "+share+" "+shorts+" "+issue)
 	// Preferences/thumbnail are client-local: no metadata I/O from sending or
-	// reading this message. A title POST is not permission to fetch a photo.
+	// reading this message. A video metadata POST never requests a photo.
 	assertStatus(t, authenticatedRequest(t, h, "GET", "/api/v1/messages", "", user.Token), 200)
 	assertStatus(t, previewPost(t, h, user.Token, id, "https://www.youtube.com/watch?v=jNQXAC9IVRw"), 404)
 	assertStatus(t, previewPost(t, h, "", id, video), 401)
@@ -124,9 +136,14 @@ func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
 		t.Fatal("egress without an authenticated exact-token POST")
 	}
 	for _, tc := range []struct {
-		raw, title string
-		calls      int32
-	}{{video, "A ferry at dawn 雪", 1}, {home, "Harbor journal", 2}, {channelHome, "", 1}, {share, "", 1}, {shorts, "", 1}, {issue, "Walking routes on the island", 1}} {
+		raw, title, description string
+		calls                   int32
+	}{
+		{video, "A ferry at dawn 雪", "Field notes & sketches", 2},
+		{home, "Harbor journal", "", 2}, {channelHome, "", "", 1},
+		{share, "", "From the harbor", 2}, {shorts, "", "", 2},
+		{issue, "Walking routes on the island", "", 1},
+	} {
 		before := calls.Load()
 		req := httptest.NewRequest("POST", "http://127.0.0.1/api/v1/messages/"+id+"/link-preview", strings.NewReader(`{"url":"`+tc.raw+`"}`))
 		req.Header.Set("Authorization", "Bearer "+user.Token)
@@ -139,7 +156,7 @@ func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
 		if got := calls.Load() - before; got != tc.calls || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: requests=%d status=%d body=%s", tc.raw, got, w.Code, w.Body.String())
 		}
-		if tc.title == "" {
+		if tc.title == "" && tc.description == "" {
 			assertStatus(t, w, 422)
 			if errorCode(t, w) != "preview_unavailable" {
 				t.Fatal(w.Body.String())
@@ -150,7 +167,7 @@ func TestLinkPreviewMixedMessageProtocol(t *testing.T) {
 		assertJSONKeys(t, w.Body.Bytes(), "link preview", []string{"title", "description", "image"})
 		var card linkPreview
 		decodeResponse(t, w, &card)
-		if card.Title != tc.title || card.Description != "" || card.Image != nil {
+		if card.Title != tc.title || card.Description != tc.description || card.Image != nil {
 			t.Fatalf("%s: %+v", tc.raw, card)
 		}
 	}

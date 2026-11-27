@@ -174,10 +174,10 @@ func TestLinkPreviewDeviceRevokedWhileReadingRequest(t *testing.T) {
 
 func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
 	for _, action := range []string{"edit", "recall", "revoke"} {
-		for _, during := range []previewKind{previewHTML, previewPhoto, previewJSON} {
+		for _, during := range []previewKind{previewHTML, previewPhoto, previewJSON, previewWatchHead} {
 			t.Run(fmt.Sprintf("%s/%s", action, during), func(t *testing.T) {
 				raw := "http://news.publicsite.com/report"
-				if during == previewJSON {
+				if during == previewJSON || during == previewWatchHead {
 					raw = "https://youtu.be/jNQXAC9IVRw?si=secret"
 				}
 				s, h, user := previewApp(t)
@@ -211,7 +211,11 @@ func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
 					want = 401
 				}
 				assertStatus(t, w, want)
-				if strings.Contains(w.Body.String(), "Old information") || n != 1 && during != previewPhoto || n != 2 && during == previewPhoto {
+				wantCalls := 1
+				if during == previewPhoto || during == previewWatchHead {
+					wantCalls = 2
+				}
+				if strings.Contains(w.Body.String(), "Old information") || n != wantCalls {
 					t.Fatal(n, w.Body.String())
 				}
 			})

@@ -157,8 +157,26 @@ func (s *server) linkPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var card linkPreview
 	if video := youtubeVideoID(page); video != "" {
-		body, _ := s.readPreview(ctx, youtubeOEmbedURL(video), previewJSON)
-		card.Title = youtubeTitle(body, video)
+		// Title first. Sequential reads keep the existing one-socket-per-slot
+		// bound. Both share a deadline leaving time for the final live check;
+		// a slow optional description gets at most two additional seconds.
+		end, _ := ctx.Deadline()
+		reserve := min(500*time.Millisecond, time.Until(end)/4)
+		fetchCtx, finish := context.WithDeadline(ctx, end.Add(-reserve))
+		defer finish()
+		watch := youtubeWatchURL(video)
+		body, _ := s.readPreview(fetchCtx, youtubeOEmbedURL(watch), previewJSON)
+		title := youtubeTitle(body, video)
+		card.Title = boundedPreviewText(title, 200)
+		if fetchCtx.Err() == nil {
+			if !allowed() {
+				return
+			}
+			headCtx, cancelHead := context.WithTimeout(fetchCtx, 2*time.Second)
+			head, _ := s.readPreview(headCtx, watch, previewWatchHead)
+			cancelHead()
+			card.Description = youtubeDescription(head, title, video)
+		}
 	} else {
 		body, _ := s.readPreview(ctx, page, previewHTML)
 		var img *url.URL

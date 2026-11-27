@@ -18,9 +18,10 @@ import (
 type previewKind string
 
 const (
-	previewHTML  previewKind = "text/html"
-	previewPhoto previewKind = "image/png, image/jpeg"
-	previewJSON  previewKind = "application/json"
+	previewHTML      previewKind = "text/html"
+	previewPhoto     previewKind = "image/png, image/jpeg"
+	previewJSON      previewKind = "application/json"
+	previewWatchHead previewKind = "youtube-watch-head" // HTML prefix only, not an Accept value
 
 	previewByteLimit = 256 << 10
 	previewJSONLimit = 16 << 10
@@ -211,7 +212,11 @@ func (web previewWeb) read(ctx context.Context, u *url.URL, kind previewKind) ([
 		return nil, ""
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	req.Header.Set("Accept", string(kind))
+	accept := string(kind)
+	if kind == previewWatchHead {
+		accept = string(previewHTML)
+	}
+	req.Header.Set("Accept", accept)
 	res, err := tr.RoundTrip(req)
 	if err != nil {
 		return nil, ""
@@ -231,9 +236,12 @@ func (web previewWeb) read(ctx context.Context, u *url.URL, kind previewKind) ([
 		if typ != "image/png" && typ != "image/jpeg" {
 			return nil, ""
 		}
-	case previewJSON, previewHTML:
-		if typ != string(kind) || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") && !strings.EqualFold(params["charset"], "us-ascii") {
+	case previewJSON, previewHTML, previewWatchHead:
+		if typ != accept || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") && !strings.EqualFold(params["charset"], "us-ascii") {
 			return nil, ""
+		}
+		if kind == previewWatchHead {
+			return readWatchHeadPrefix(res.Body), typ
 		}
 		if kind == previewJSON {
 			limit = previewJSONLimit
