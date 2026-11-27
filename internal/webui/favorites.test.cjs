@@ -230,7 +230,8 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   await card.getByText('Synthetic guide', {exact:true}).waitFor();
   assert.equal(await card.getByRole('link', {name:'Harbor tour', exact:true}).getAttribute('href'), video);
   assert.deepEqual(await card.locator('a').allTextContents(), [site, video, 'Harbor tour']);
-  assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
+  assert.equal(await card.locator('.message-body :is(button:not(.youtube-play),input,iframe)').count(), 0);
+  assert.equal(await card.getByRole('button', {name:'Play inline on YouTube'}).count(), 1);
   assert.deepEqual(sites, [{url:site},{url:video}]); assert.deepEqual(thumbnails, [thumbnail]);
   assert.deepEqual(await list.locator('article').evaluateAll(nodes => nodes.map(n => n.dataset.messageId)), admitted.map(m=>m.id));
   assert.equal(await hit(hidden.id).count(), 0);

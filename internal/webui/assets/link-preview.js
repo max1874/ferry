@@ -90,6 +90,7 @@ function renderMessageLinks(body, message, preferences, requestPreview) {
       if (cards.size === MAX_LINK_CARDS) break;
     }
   }
+  body.classList.toggle('with-video-preview', [...cards.values()].some(link => link.id));
   let at = 0;
   const nodes = [], panels = [];
   for (const link of links) {

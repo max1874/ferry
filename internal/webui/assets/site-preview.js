@@ -43,7 +43,7 @@ function previewDetails(json, link) {
     redundant.add(key);
     return s;
   }
-  const title = text(json.title, 512), description = link.id ? '' : text(json.description, 2048);
+  const title = text(json.title, 512), description = text(json.description, 2048);
   let image;
   if (!link.id && json.image) {
     try { image = sitePreviewImage(json.image); } catch { /* The text is independent of the image. */ }
@@ -136,6 +136,7 @@ class FerryLinkPreview extends HTMLElement {
     this.visit?.abort(); this.visit = null;
   }
   release() {
+    this.stopPlayer?.();
     this.leave(); this.replaceChildren();
     if (this.objectURL) URL.revokeObjectURL(this.objectURL);
     this.objectURL = null;
@@ -186,14 +187,20 @@ class FerryLinkPreview extends HTMLElement {
       const data = entry[kind];
       if (!data) return;
       this[done] = true;
-      const nodes = [];
-      for (const [tag, value] of [['strong', data.title], ['span', data.description]]) {
-        if (!value) continue;
-        const el = document.createElement(tag);
-        el.append(tag === 'strong' && this.link.id ? webAnchor(this.link.href, value) : value);
-        nodes.push(el);
+      if (data.title) {
+        const title = document.createElement('strong');
+        if (this.link.id) {
+          const original = webAnchor(this.link.href, data.title);
+          original.title = 'Open original video on YouTube';
+          title.append(original);
+        } else title.textContent = data.title;
+        this.prepend(title);
       }
-      this.prepend(...nodes);
+      if (data.description) {
+        const description = document.createElement('span');
+        description.textContent = data.description;
+        this.append(description);
+      }
       if (data.image) await this.showImage(data, signal);
     } catch { abort(); /* Cancel any unread body. The original link remains usable. */ }
     finally { clearTimeout(timer); visit.removeEventListener('abort', abort); }
@@ -209,11 +216,48 @@ class FerryLinkPreview extends HTMLElement {
       signal.throwIfAborted();
       image.className = 'link-thumbnail';
       image.alt = this.link.id ? 'YouTube video thumbnail' : 'Site preview image';
-      this.append(image); this.objectURL = url;
+      if (this.link.id) {
+        const play = document.createElement('button');
+        play.type = 'button'; play.className = 'youtube-play';
+        play.title = 'Play inline on YouTube'; play.setAttribute('aria-label', play.title);
+        play.append(image);
+        play.addEventListener('click', event => {
+          if (event.isTrusted && !document.hidden && FerryLinkPreview.root?.contains(play)) this.playVideo(play);
+        });
+        // Metadata and thumbnail finish independently, in either order.
+        this.insertBefore(play, this.querySelector('span'));
+      } else this.append(image);
+      this.objectURL = url;
     } catch {
       URL.revokeObjectURL(url);
       if (!signal.aborted) delete data.image; // Bad raster: keep any useful text.
     } finally { signal.removeEventListener('abort', cancel); }
+  }
+
+  playVideo(button) {
+    // Only reached from a thumbnail gesture. Never embed a publisher-supplied
+    // URL/HTML, original query or Ferry credentials. Limit the referrer
+    // exception (YouTube requires a client identity) to this frame's origin-only request.
+    const frame = document.createElement('iframe');
+    frame.className = 'youtube-player'; frame.title = 'YouTube video player';
+    frame.sandbox = 'allow-scripts allow-same-origin';
+    frame.allow = 'autoplay; fullscreen';
+    frame.referrerPolicy = 'strict-origin';
+    frame.src = `https://www.youtube-nocookie.com/embed/${this.link.id}?autoplay=1&playsinline=1`;
+    button.replaceWith(frame);
+    this.classList.add('is-playing');
+    frame.focus({preventScroll: true});
+
+    // Observe the player, not the original URL: in a long message these can
+    // be several screens apart. Returning never re-creates the browsing context.
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => !entry.isIntersecting) && this.stopPlayer === stop) stop();
+    });
+    const stop = () => {
+      observer.disconnect(); frame.replaceWith(button); this.classList.remove('is-playing'); this.stopPlayer = null;
+    };
+    this.stopPlayer = stop;
+    observer.observe(frame);
   }
 }
 customElements.define('ferry-link-preview', FerryLinkPreview);

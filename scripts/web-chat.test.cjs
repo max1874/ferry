@@ -176,10 +176,12 @@ test('sender and recipient see useful automatic metadata and one original link p
   const video = 'https://youtu.be/jNQXAC9IVRw?t=12#pier';
   const thumbnail = 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg';
   const repo = 'https://github.com/example/harbor#readme', site = 'https://example.org/pier';
+  const embed = 'https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?autoplay=1&playsinline=1';
   const titles = new Map([[repo, 'Harbor notebook'], [site, 'Visitor guide'], [video, 'Sunrise at the pier']]);
   const external = [];
   const {page, peer, errors, previewRequests} = await startFixture(t, route => {
     external.push(route.request());
+    if (route.request().url() === embed) return route.fulfill({contentType:'text/html', body:'<p>Offline player</p>'});
     if (route.request().url() !== thumbnail) return route.abort();
     return route.fulfill({status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
       body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
@@ -196,7 +198,8 @@ test('sender and recipient see useful automatic metadata and one original link p
     assert.equal(await card.locator('.message-text').textContent(), raw);
     assert.deepEqual(await card.locator('a').evaluateAll(as => as.map(a=>[a.textContent, a.getAttribute('href')])),
       [[site,site], [repo,repo], [video,video], [titles.get(video),video]]);
-    assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
+    assert.equal(await card.locator('.message-body :is(button:not(.youtube-play),input,iframe)').count(), 0);
+    assert.equal(await card.locator('button.youtube-play > img').count(), 1);
     assert.deepEqual(previewRequests.filter(r=>r.frame().page()===client).map(r=>r.postDataJSON().url), [site,repo,video]);
     const requests = external.filter(r => r.frame().page() === client);
     assert.deepEqual(requests.map(r => r.url()), [thumbnail]);
@@ -204,6 +207,10 @@ test('sender and recipient see useful automatic metadata and one original link p
     for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
   }
   if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'link-cards.png')});
+  // The real handler's CSP admits this player without opening script-src or connect-src.
+  await row(page,video).getByRole('button',{name:'Play inline on YouTube'}).press('Space');
+  await page.frameLocator('iframe').getByText('Offline player').waitFor();
+  assert.equal(await peer.locator('iframe').count(), 0);
   assert.deepEqual(errors, []);
 });
 
