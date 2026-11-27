@@ -247,15 +247,28 @@ private fun TimelineScreen(
 ) {
     val listState = rememberLazyListState()
     var focusedResult by rememberSaveable(state.currentDevice?.id) { mutableStateOf<String?>(null) }
+    var previousCount by remember { mutableStateOf(0) }
+    fun focusOriginal(id: String) {
+        val index = model.state.value.messages.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            focusedResult = id
+            listState.requestScrollToItem(index)
+        }
+    }
+    if (state.viewingFavorites) {
+        FavoritesScreen(state, close = model::closeFavorites, open = { id ->
+            if (model.state.value.favorites.starred(id)) {
+                focusOriginal(id)
+                model.closeFavorites()
+            }
+        }, set = model::setFavorite)
+        return
+    }
     val jump = state.search?.jump
     state.search?.takeIf { jump == null }?.let { SearchDialog(it, model) }
     LaunchedEffect(jump) {
         if (jump != null) {
-            val index = state.messages.indexOfFirst { it.id == jump.id }
-            if (index >= 0) {
-                focusedResult = jump.id
-                listState.requestScrollToItem(index)
-            }
+            focusOriginal(jump.id)
             model.finishSearchJump(jump)
         }
     }
@@ -272,7 +285,6 @@ private fun TimelineScreen(
         dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
     )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
-    var previousCount by remember { mutableStateOf(0) }
     LaunchedEffect(state.messages.size, batch != null, state.search != null) {
         val grew = state.messages.size > previousCount
         previousCount = state.messages.size
@@ -301,6 +313,7 @@ private fun TimelineScreen(
                     Text(state.currentDevice?.name ?: "Android", style = MaterialTheme.typography.labelMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                ActionButton(starIconPaths, "Favorites", enabled = state.currentDevice != null, onClick = model::openFavorites)
                 ActionButton(searchIconPaths, "Search history", enabled = state.currentDevice != null, onClick = model::openSearch)
                 if (state.messages.isNotEmpty()) {
                     TextButton(onClick = model::startRecallSelection, enabled = state.recalling.isEmpty() && !state.isSending && !state.preparingFile) { Text("Select") }
@@ -346,11 +359,12 @@ private fun TimelineScreen(
                     if (batch != null) {
                         RecallSelectionRow(message, batch, state.images[message.id]) { model.toggleRecallSelection(message.id) }
                     } else {
-                        if (message.id == focusedResult) Text("Search result", color = MaterialTheme.colorScheme.primary,
+                        if (message.id == focusedResult) Text("Original message", color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.labelLarge)
                         MessageRow(message, state.downloadingMessageId == message.id,
                             state.downloadingMessageId != null, onDownload,
                             images = state.images, onLoadImage = model::loadImage,
+                            favorites = state.favorites, onFavorite = model::setFavorite,
                             recalling = message.id in state.recalling, onRecall = { model.recall(message) },
                             onEdit = { model.beginEdit(message.id) })
                     }
@@ -435,6 +449,7 @@ private fun RecallSelectionRow(message: FerryMessage, batch: BulkRecall, bitmap:
 private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy: Boolean,
                        onDownload: (String, FerryFile) -> Unit,
                        images: Map<String, Bitmap?>, onLoadImage: (FerryMessage.File) -> Unit,
+                       favorites: Favorites, onFavorite: (String, Boolean) -> Unit,
                        recalling: Boolean, onRecall: () -> Unit, onEdit: () -> Unit) {
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall) {
@@ -475,7 +490,8 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
             }
         }
         // The offset puts the outer glyph on the content's edge.
-        Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp)) {
+        Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp), verticalAlignment = Alignment.CenterVertically) {
+            FavoriteButton(favorites, message.id, recalling, onFavorite)
             if (message is FerryMessage.Text) {
                 CopyButton(message.text)
                 ActionButton(editIconPaths, "Edit", enabled = !recalling, onClick = onEdit)
@@ -484,6 +500,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                 confirmingRecall = true
             }
         }
+        favorites.errors[message.id]?.let { ErrorText(it) }
         if (message is FerryMessage.Text) {
             remember(message.text) { firstSiteLink(message.text) }?.let { link ->
                 SiteLinkCard(link, Modifier.fillMaxWidth(if (mine) .85f else 1f))

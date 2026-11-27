@@ -205,6 +205,10 @@ paths:
           in: query
           description: Independent retraction cursor. Each requested stream is paged separately using limit.
           schema: { type: integer, minimum: 0, default: 0 }
+        - name: after_favorite
+          in: query
+          description: Opt in to favorite changes after this independent exclusive cursor. Each message contributes only its last state. Apply by ID and sequence; a recall wins over any favorite change.
+          schema: { type: integer, format: int64, minimum: 0 }
         - name: after_edit
           in: query
           description: Opt in to edits after this exclusive cursor; use 0 to start. Repeated edits to one message coalesce to its latest version. Apply edits by ID and version; recalls take precedence.
@@ -229,6 +233,15 @@ paths:
                     type: array
                     items: { type: string, pattern: '^[0-9a-f]{32}$' }
                   next_retraction_cursor: { type: integer, minimum: 0 }
+                  favorite_changes:
+                    description: Present only with after_favorite. Changes are in ascending version order and include removals (favorite = false).
+                    type: array
+                    items: { $ref: "#/components/schemas/FavoriteChange" }
+                  next_favorite_cursor:
+                    description: Present only with after_favorite. Last returned version, or the supplied cursor if empty.
+                    type: integer
+                    format: int64
+                    minimum: 0
                   edited_messages:
                     description: Present only with after_edit. Current full text messages ordered by edit_sequence ascending, up to limit. Empty when caught up.
                     type: array
@@ -262,6 +275,35 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/favorite:
+    put:
+      description: Set the shared favorite state on any current message. The last committed state wins. Repeating the same value does not allocate a new version. Removing a favorite never recalls or edits the message.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite]
+              additionalProperties: false
+              properties:
+                favorite: { type: boolean }
+      responses:
+        "200":
+          description: Acknowledged shared state. Do not use a write acknowledgement to advance the independent polling cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FavoriteChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}/text:
     put:
       description: Any connected device can edit any published text, including legacy text. Replaces the current text without retaining an edit history. Does not change message identity, sender, creation time or timeline position.
@@ -428,6 +470,14 @@ components:
       properties:
         password_required: { type: boolean }
       additionalProperties: false
+    FavoriteChange:
+      type: object
+      required: [id, favorite, sequence]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        favorite: { type: boolean }
+        sequence: { type: integer, format: int64, minimum: 0, description: Zero only in an acknowledgement for an item that was never starred. }
     ResultPage:
       type: object
       required: [messages, has_more, next_before]
@@ -458,7 +508,7 @@ components:
         sequence: { type: integer, format: int64, minimum: 1 }
         entry:
           type: string
-          description: Complete UTF-8 transcript record including trailing separator, original UTC timestamp and sender, latest editor if edited, and the full current text or original filename and exact relative path.
+          description: Complete UTF-8 transcript record including trailing separator, original UTC timestamp and sender, [★] if marked as a shared favorite, latest editor if edited, and the full current text or original filename and exact relative path.
         file: { $ref: "#/components/schemas/ExportFile" }
       additionalProperties: false
     ExportFile:

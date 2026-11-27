@@ -65,6 +65,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
+	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
@@ -465,6 +466,15 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	favoriteCursor, includeFavorites := query["after_favorite"]
+	var afterFavorite int64
+	if includeFavorites {
+		afterFavorite, err = strconv.ParseInt(favoriteCursor[0], 10, 64)
+		if len(favoriteCursor) != 1 || err != nil || afterFavorite < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_favorite must be a non-negative integer")
+			return
+		}
+	}
 	messages, nextCursor, err := s.store.ListMessages(r.Context(), after, limit)
 	if err != nil {
 		s.internalError(w, err)
@@ -482,6 +492,15 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		"next_cursor":            nextCursor,
 		"retracted_ids":          retractedIDs,
 		"next_retraction_cursor": nextRetractionCursor,
+	}
+	if includeFavorites {
+		changes, next, err := s.store.favoriteChanges(r.Context(), afterFavorite, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		page["favorite_changes"] = changes
+		page["next_favorite_cursor"] = next
 	}
 	if includeEdits {
 		edits, next, err := s.store.ListEdits(r.Context(), afterEdit, limit)

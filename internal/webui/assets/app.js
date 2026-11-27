@@ -34,6 +34,8 @@ const deviceNameInput = document.querySelector("#device-name");
 const timelineButton = document.querySelector("#timeline-button");
 const deviceButton = document.querySelector("#device-button");
 const devicesPage = document.querySelector("#devices-page");
+const favoritesButton = document.querySelector("#favorites-button");
+const favoritesPage = document.querySelector("#favorites-page");
 const searchButton = document.querySelector("#search-button");
 const searchPage = document.querySelector("#search-page");
 const exportButton = document.querySelector("#export-button");
@@ -71,7 +73,7 @@ const pendingImages = new WeakMap();
 // once; the margin still starts the fetch before the image is on screen.
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
+    if (!entry.isIntersecting || conversationElement.hidden) continue;
     imageObserver.unobserve(entry.target);
     loadMessageImage(entry.target);
   }
@@ -115,6 +117,8 @@ let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
+const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
+  session: () => currentDevice && authController.signal, put: putFavorite, reveal: focusTimelineMessage});
 const messageSearch = createMessageSearch({
   isActive: () => currentDevice && activeView === "search",
   fetchPage: (params, signal) => readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal),
@@ -136,6 +140,7 @@ const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
   edit: ["M4 20l4-1 12-12-3-3L5 16z", "M14 7l3 3"],
+  favorite: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
 
@@ -279,6 +284,8 @@ function releaseLinkThumbnails() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  favoritesPage.hidden = true;
+  favorites.reset();
   messageSearch.reset();
   searchPage.hidden = true;
   exportManager.reset();
@@ -327,11 +334,19 @@ function selectView(view) {
   activeView = view;
   if (view !== "timeline") {
     releaseLinkThumbnails();
-    if (!recallingSelection) resetMessageSelection();
+    if (view !== "favorites" && !recallingSelection) resetMessageSelection();
   }
   const connected = Boolean(currentDevice);
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
+  const favoritesActive = connected && view === "favorites";
+  if (favoritesPage.hidden === favoritesActive) {
+    favoritesPage.hidden = !favoritesActive;
+    favorites.viewChanged();
+  }
+  favoritesButton.classList.toggle("is-active", favoritesActive);
+  if (favoritesActive) favoritesButton.setAttribute("aria-current", "page");
+  else favoritesButton.removeAttribute("aria-current");
   const searchActive = connected && view === "search";
   searchPage.hidden = !searchActive;
   searchButton.classList.toggle("is-active", searchActive);
@@ -355,6 +370,7 @@ function selectView(view) {
 }
 
 function showApp(device) {
+  favorites.reset();
   messageSearch.reset();
   exportManager.reset();
   closeEditor();
@@ -409,11 +425,31 @@ async function openSearchMessage(id, sequence, signal) {
     throw new Error("This message is no longer available.");
   }
   renderMessage(message);
-  const article = rendered.get(id).article;
+  focusTimelineMessage(id);
+}
+
+function focusTimelineMessage(id) {
+  const article = rendered.get(id)?.article;
+  if (!article) return;
   selectView("timeline");
   article.tabIndex = -1;
   article.focus({preventScroll: true});
   article.scrollIntoView({block: "center"});
+}
+
+async function putFavorite(id, favorite, signal) {
+  const response = await authenticatedFetch(`/api/v1/messages/${encodeURIComponent(id)}/favorite`, {
+    method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({favorite}), signal,
+  });
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (!response.ok) {
+    const error = await responseError(response);
+    signal.throwIfAborted();
+    if (response.status === 404 && error.code === "not_found") removeMessage(id);
+    throw error;
+  }
+  return response.json();
 }
 
 function setStatus(message, error = false) {
@@ -494,6 +530,7 @@ function displayTextVersion(row, version) {
   const {article} = row;
   messageSearch.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
+  favorites.updateRow(row.message.id);
   // Keep the text node held by Copy and the existing checkbox (including its
   // selection). Replacing a link card disconnects it and revokes its thumbnail.
   const text = article.querySelector(".message-text");
@@ -567,12 +604,16 @@ function renderMessage(message) {
   choice.disabled = recallingSelection;
   if (message.kind === "file") choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${message.file.name}`);
   head.prepend(choice);
-  actions.append(retractControl(message.id));
+  const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
+  star.classList.add("favorite-action");
+  star.addEventListener("click", () => favorites.toggle(row, star));
+  actions.append(star, retractControl(message.id));
   article.append(head, body, actions);
   rendered.set(message.id, row);
   const pending = pendingEdits.get(message.id);
   pendingEdits.delete(message.id);
   if (message.kind === "text") displayTextVersion(row, editVersion(pending) > editVersion(message) ? pending : message);
+  else favorites.updateRow(message.id);
   // Poll pages normally append. A search jump can fill a gap or arrive ahead
   // of a poll; keep both sources in creation order without rebuilding rows.
   let prev = messagesElement.lastElementChild;
@@ -587,6 +628,7 @@ function renderMessage(message) {
 function removeMessage(id) {
   messageSearch.invalidate(id);
   retracted.add(id);
+  favorites.forget(id);
   pendingEdits.delete(id);
   const article = rendered.get(id)?.article;
   if (editor?.row.message.id === id) {
@@ -763,7 +805,7 @@ function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
-  selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:disabled"));
+  selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
   const count = checkedMessages().length;
@@ -1104,7 +1146,7 @@ async function loadMessages() {
   loadingGeneration = generation;
   let more = false;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}${favorites.query()}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -1127,6 +1169,7 @@ async function loadMessages() {
     for (const id of recalls) removeMessage(id);
     for (const message of edits) receiveEdit(message);
     for (const message of payload.messages) renderMessage(message);
+    more = favorites.readPage(payload, MESSAGE_PAGE_SIZE, more) || more;
     if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
     if (editor) refreshEditor();
     cursor = payload.next_cursor;
@@ -1140,6 +1183,7 @@ async function loadMessages() {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
     connectionError = error.message;
+    favorites.failed(connectionError);
     renderStatus();
     return;
   } finally {
@@ -1332,6 +1376,7 @@ async function loadDevices() {
 
 timelineButton.addEventListener("click", () => selectView("timeline"));
 
+favoritesButton.addEventListener("click", () => selectView("favorites"));
 searchButton.addEventListener("click", () => {
   selectView("search");
   document.querySelector("#search-query").focus();

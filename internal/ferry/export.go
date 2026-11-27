@@ -114,7 +114,8 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 		return exportPage{}, errExportChanged
 	}
 
-	rows, err := tx.QueryContext(ctx, selectMessage+`WHERE m.sequence > ?
+	rows, err := tx.QueryContext(ctx, `SELECT `+messageColumns+`, COALESCE(f.favorite,0)`+messageFrom+`
+		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.sequence > ?
 		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
 		ORDER BY m.sequence LIMIT ?`, after, limit+1)
 	if err != nil {
@@ -126,11 +127,12 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 			page.HasMore = true
 			continue // lookahead only; the next page owns this row
 		}
-		message, _, err := scanMessage(rows)
+		var favorite bool
+		message, _, err := scanMessage(rows, &favorite)
 		if err != nil {
 			return exportPage{}, err
 		}
-		page.Items = append(page.Items, transcriptItem(message))
+		page.Items = append(page.Items, transcriptItem(message, favorite))
 		page.NextCursor = message.Sequence
 	}
 	if err := rows.Err(); err != nil {
@@ -139,9 +141,12 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 	return page, tx.Commit()
 }
 
-func transcriptItem(m Message) exportItem {
+func transcriptItem(m Message, favorite bool) exportItem {
 	item := exportItem{ID: m.ID, Sequence: m.Sequence}
 	header := "[" + m.CreatedAt + "] " + m.SenderName
+	if favorite {
+		header += " [★]"
+	}
 	if m.EditedBy != "" {
 		header += " (edited by " + m.EditedBy + ")"
 	}

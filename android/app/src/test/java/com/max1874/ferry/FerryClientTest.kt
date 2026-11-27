@@ -84,6 +84,33 @@ class FerryClientTest {
         assertEquals(SearchPage(emptyList(), 0), FerryJson.searchPage("""{"messages":[],"has_more":false,"next_before":0}""".toByteArray(), 0))
     }
 
+    @Test fun authenticatedFavoriteUsesExplicitBooleanAndAnOptionalIndependentPollCursor() = runBlocking {
+        val server = ServerEndpoint.parse("http://ferry.local")
+        var response = ""
+        var url = ""
+        lateinit var connection: FakeConnection
+        val client = FerryClient(MemoryContentStore(), openConnection = {
+            url = it.toString(); FakeConnection(200, response.toByteArray(), "application/json").also { c -> connection = c }
+        })
+        for (wanted in listOf(false, true)) {
+            val sequence = if (wanted) 7L else 0L
+            response = """{"id":"$id","favorite":$wanted,"sequence":$sequence}"""
+            assertEquals(FavoriteChange(id, wanted, sequence), client.setFavorite(server, "secret", id, wanted))
+            assertEquals("http://ferry.local/api/v1/messages/$id/favorite", url)
+            assertEquals("PUT", connection.requestMethod); assertEquals("Bearer secret", connection.getRequestProperty("Authorization"))
+            val body = JSONObject(connection.sent.toString(Charsets.UTF_8))
+            assertEquals(setOf("favorite"), body.keys().asSequence().toSet()); assertEquals(wanted, body.get("favorite"))
+        }
+        for (bad in listOf(response.replace(id, "0".repeat(32)), response.replace("true", "false"), response.replace(":7", ":0"))) {
+            response = bad
+            assertTrue(runCatching { client.setFavorite(server, "secret", id, true) }.exceptionOrNull() is FerryProtocolException)
+        }
+        response = """{"messages":[],"next_cursor":5,"favorite_changes":[],"next_favorite_cursor":8}"""
+        assertEquals(8L, client.messages(server, "secret", 5, 4, 3, afterFavorite = 8).nextFavoriteCursor)
+        assertEquals("http://ferry.local/api/v1/messages?after=5&after_retraction=4&after_edit=3&after_favorite=8&limit=2", url)
+        assertEquals("GET", connection.requestMethod); assertEquals("Bearer secret", connection.getRequestProperty("Authorization"))
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

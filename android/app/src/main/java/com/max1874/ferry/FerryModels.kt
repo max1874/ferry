@@ -64,9 +64,11 @@ sealed interface FerryMessage {
 }
 
 data class AccessClaim(val device: FerryDevice, val token: String)
+data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
-                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long = 0)
+                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long = 0,
+                        val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
 
 class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
@@ -114,7 +116,19 @@ object FerryJson {
         if (editCursor < (edited.lastOrNull()?.editSequence ?: 0L) || edited.zipWithNext().any { (a, b) -> a.editSequence >= b.editSequence }) {
             throw FerryProtocolException("Invalid edit cursor or ordering")
         }
-        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor)
+        val favoriteCursor = if (root.has("next_favorite_cursor")) integer(root, "next_favorite_cursor") else null
+        if ((favoriteCursor != null) != root.has("favorite_changes")) throw FerryProtocolException("Incomplete favorite stream")
+        val favorites = if (favoriteCursor == null) emptyList() else {
+            val rows = root.getJSONArray("favorite_changes")
+            if (rows.length() > MESSAGE_PAGE_LIMIT) throw FerryProtocolException("Oversized favorite page")
+            List(rows.length()) { favorite(rows.getJSONObject(it)) }.also { changes ->
+                if (favoriteCursor < (changes.lastOrNull()?.sequence ?: 0L) || changes.any { it.sequence == 0L } ||
+                    changes.zipWithNext().any { (a, b) -> a.sequence >= b.sequence } || changes.distinctBy { it.id }.size != changes.size) {
+                    throw FerryProtocolException("Invalid favorite cursor or ordering")
+                }
+            }
+        }
+        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor, favorites, favoriteCursor)
     }
 
     fun searchPage(bytes: ByteArray, before: Long): SearchPage = decode(bytes) { root ->
@@ -151,6 +165,24 @@ object FerryJson {
         .put("device_name", deviceName)
         .put("password", password)
         .toString().toByteArray(Charsets.UTF_8)
+
+    fun favoriteBody(favorite: Boolean): ByteArray = JSONObject().put("favorite", favorite).toString().toByteArray(Charsets.UTF_8)
+
+    fun favorite(bytes: ByteArray): FavoriteChange = decode(bytes, ::favorite)
+
+    private fun favorite(value: JSONObject): FavoriteChange {
+        val id = requiredString(value, "id").also(::requireId)
+        val starred = value.get("favorite") as? Boolean ?: throw FerryProtocolException("Invalid favorite state")
+        val sequence = integer(value, "sequence")
+        if (sequence < 0 || (sequence == 0L && starred)) throw FerryProtocolException("Invalid favorite version")
+        return FavoriteChange(id, starred, sequence)
+    }
+
+    private fun integer(value: JSONObject, key: String): Long = when (val number = value.get(key)) {
+        is Long -> number
+        is Int -> number.toLong()
+        else -> throw FerryProtocolException("Invalid $key")
+    }
 
     fun textBody(text: String): ByteArray = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
 
@@ -209,7 +241,7 @@ object FerryJson {
         return result
     }
 
-    private fun requireId(value: String) {
+    internal fun requireId(value: String) {
         if (!idPattern.matches(value)) throw FerryProtocolException("Invalid Ferry ID")
     }
 

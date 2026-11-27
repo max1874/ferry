@@ -114,7 +114,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, exportSchema); err != nil {
+	if _, err := transaction.ExecContext(ctx, exportSchema+favoritesSchema); err != nil {
 		return fmt.Errorf("initialize export metadata: %w", err)
 	}
 	columns := []struct {
@@ -572,10 +572,12 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	}, nil
 }
 
-const selectMessage = `SELECT m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
+const messageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, '')
-    FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, '')`
+
+const messageFrom = ` FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
+const selectMessage = `SELECT ` + messageColumns + messageFrom
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
 	messages, err := s.queryMessages(ctx, selectMessage+`WHERE m.sequence > ? ORDER BY m.sequence LIMIT ?`, after, limit)
@@ -760,7 +762,7 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanMessage(row rowScanner) (Message, string, error) {
+func scanMessage(row rowScanner, extra ...any) (Message, string, error) {
 	var (
 		message        Message
 		kind           string
@@ -772,7 +774,7 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		fileSize       sql.NullInt64
 		blobName       sql.NullString
 	)
-	if err := row.Scan(
+	columns := []any{
 		&message.Sequence,
 		&message.ID,
 		&kind,
@@ -787,7 +789,8 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		&message.CreatedAt,
 		&message.EditSequence,
 		&message.EditedBy,
-	); err != nil {
+	}
+	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err
 	}
 	var err error

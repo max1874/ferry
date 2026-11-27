@@ -61,6 +61,21 @@ class FerryJsonTest {
         assertThrows(FerryProtocolException::class.java) { page(legacy) }
     }
 
+    @Test fun favoritesDistinguishAbsentStreamFromEmptyAndValidateVersions() {
+        val yes = """{"id":"$id1","favorite":true,"sequence":4}"""
+        val no = """{"id":"$id2","favorite":false,"sequence":7}"""
+        fun page(fields: String) = FerryJson.messages("""{"messages":[],"next_cursor":0$fields}""".toByteArray())
+        fun fields(rows: String, next: Long) = """, "favorite_changes":[$rows], "next_favorite_cursor":$next"""
+        assertEquals(null, page("").nextFavoriteCursor); assertEquals(0L, page(fields("", 0)).nextFavoriteCursor)
+        val supported = page(fields("$yes,$no", 7))
+        assertEquals(listOf(FavoriteChange(id1, true, 4), FavoriteChange(id2, false, 7)), supported.favoriteChanges)
+        for (bad in listOf(fields("$no,$yes", 7), fields("$yes,$no", 4), fields(no.replace(":7", ":0"), 0),
+            fields(yes.replace("true", "\"true\""), 4), fields(yes.replace(":4", ":4.5"), 4), fields(yes.replace(id1, "bad"), 4),
+            """, "next_favorite_cursor":0""", """, "favorite_changes":[]""")) {
+            assertThrows(FerryProtocolException::class.java) { page(bad) }
+        }
+    }
+
     @Test fun convertsMalformedErrorBodiesToBoundedGenericError() {
         val error = FerryJson.error("not-json".toByteArray(), 502)
         assertEquals(502, error.status)

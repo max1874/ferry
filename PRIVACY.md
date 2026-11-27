@@ -23,6 +23,7 @@ The apps do not read your clipboard in the background or include analytics, adve
 The Server stores what is needed to show the shared timeline:
 
 - the current text of each message and uploaded files as sent, with each file's name, type and size. The original send time and sender device's name, kind and ID remain on the message. Edited text also records the last editor's device name and an edit sequence for synchronization. Ferry does not offer a revision history; editing cannot change copies or backups made earlier;
+- the shared favorite state for marked or previously unmarked messages and its synchronization version. Favorites are visible to all joined devices, not private to the device that set them;
 - for each joined device, its name, its kind, when it joined, and a hash of its token;
 - a verifier for the optional shared access password.
 

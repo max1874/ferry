@@ -132,6 +132,8 @@ Choose **Recall** on a message and confirm to remove it from the server and upda
 
 **Search** in the Web or Android client looks through the server's entire current timeline, not just the visible rows. Enter part of a message, URL or original filename, or choose a type: **Text**, **Links**, **Images**, or **Files** (non-image attachments). Results are newest first. Open a result to jump to the original conversation context. Edits replace old text in search; recalled items do not appear in a new search. File contents are not indexed.
 
+**Favorites** is a shared list, not a private bookmark folder. Star a text or attachment on Web or Android and open Favorites on another connected device to see it. Removing the star only removes the item from Favorites; the original stays in the timeline. Recalling a message removes it from both. The next folder export marks starred items with `[★]` in `conversa.txt` without downloading their attachments again.
+
 ## Export a readable copy of the chat
 
 Open the export manager on Web or Android and choose a destination folder. It writes one `Ferry-<archive_id>/conversa.txt` plus the original attachments in `files/`, **not a ZIP**. The text file contains timestamps, senders, current message text and relative attachment paths. IDs in filenames keep two attachments with the same name separate.

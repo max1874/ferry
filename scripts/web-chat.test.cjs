@@ -325,6 +325,28 @@ test('full-history search finds an old original and a filename without losing th
   assert.deepEqual(errors, []);
 });
 
+test('favorites synchronize across joined browsers and removing a star keeps the original attachment', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await peer.locator('#file').setInputFiles({name: 'keep-me.txt', mimeType: 'text/plain', buffer: Buffer.from('original bytes')});
+  await peer.locator('#send').click();
+  const file = row(page, 'keep-me.txt');
+  await file.getByRole('button', {name: 'Add to favorites', exact: true}).click();
+  await row(peer, 'keep-me.txt').getByRole('button', {name: 'Remove from favorites', exact: true}).waitFor();
+  await page.locator('#text').fill('draft stays here');
+  await page.locator('#favorites-button').click();
+  await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor();
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'shared-favorites.png')});
+  await peer.reload();
+  await row(peer, 'keep-me.txt').getByRole('button', {name: 'Remove from favorites', exact: true}).click();
+  await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor({state: 'detached'});
+  await page.locator('#timeline-button').click();
+  await file.getByRole('button', {name: 'Add to favorites', exact: true}).waitFor();
+  assert.equal(await page.locator('#text').inputValue(), 'draft stays here');
+  const saving = page.waitForEvent('download'); await file.getByRole('button', {name: /keep-me\.txt/}).click();
+  assert.equal(await readFile(await (await saving).path(), 'utf8'), 'original bytes');
+  assert.deepEqual(errors, []);
+});
+
 async function checksum(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
