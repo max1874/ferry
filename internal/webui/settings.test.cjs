@@ -10,7 +10,7 @@ const id = n => n.toString(16).padStart(32, '0');
 const batch = id(31);
 const file = (n, type, group) => ({id:id(n), sequence:n, kind:'file', sender_name:'Peer', created_at:'2026-11-01T12:00:00Z',
   batch_id:group, file:{name:`part-${n}`, size:png.length, media_type:type, download_url:`/api/v1/files/${id(n)}`}});
-const text = {id:id(1), sequence:1, kind:'text', text:'https://youtu.be/jNQXAC9IVRw', sender_name:'Peer', created_at:'2026-11-01T12:00:00Z'};
+const text = {id:id(1), sequence:1, kind:'text', text:'https://github.com/max1874/ferry', sender_name:'Peer', created_at:'2026-11-01T12:00:00Z'};
 
 async function fixture(t, before, messages = [text], site = origin) {
   const browser = await chromium.launch({executablePath:process.env.FERRY_CHROMIUM});

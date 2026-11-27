@@ -2,7 +2,7 @@
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
   const defaults = {'profile-name': '', 'profile-photo': '', theme: 'system', 'text-size': 'standard', density: 'comfortable',
-    images: 'auto', links: 'card', 'group-files': true, 'offer-long-paste': true, 'long-paste': 'ask', 'enter-mode': 'enter'};
+    images: 'auto', links: 'card', 'auto-youtube-thumbnails': true, 'group-files': true, 'offer-long-paste': true, 'long-paste': 'ask', 'enter-mode': 'enter'};
   const values = {...defaults};
   const $ = id => document.getElementById(id);
   const notice = text => { $('preferences-status').textContent = text; };
@@ -36,9 +36,11 @@ const browserSettings = (() => {
       $('sidebar-name').parentElement.title = value || 'Ferry';
     }
     if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
+    if (id === 'links') $('auto-youtube-thumbnails').disabled = value === 'address';
     if (id === 'offer-long-paste') $('long-paste').disabled = !value;
     if (id === 'text-size') document.documentElement.dataset.textSize = value;
     if (id === 'density') document.documentElement.dataset.density = value;
+    if (['images', 'group-files', 'links', 'auto-youtube-thumbnails'].includes(id)) renderTimelineExample(values);
     if (old !== value) onChange?.(id);
   }
   function load(id) {
@@ -61,23 +63,6 @@ const browserSettings = (() => {
       apply(id, value);
       notice('Saved in this browser.');
     } catch { apply(id, values[id]); notice('This setting could not be saved in this browser.'); }
-  }
-  // Inspect the encoded dimensions before decoding. A small compressed file can
-  // still describe a huge bitmap. Do not trust a filename or picker MIME type.
-  function rasterHeader(b) {
-    const word = i => b[i] * 256 + b[i + 1];
-    if (b.length >= 24 && [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82].every((v,i) => b[i] === v)) {
-      return {type: 'image/png', width: word(16) * 65536 + word(18), height: word(20) * 65536 + word(22)};
-    }
-    if (word(0) !== 0xffd8) return null;
-    for (let i = 2; b[i] === 255;) {
-      while (b[i] === 255) i++;
-      const marker = b[i++], length = word(i);
-      if (!(length >= 2) || i + length > b.length || marker === 0xda || marker === 0xd9) break;
-      if ([0xc0,0xc1,0xc2].includes(marker) && length >= 8) return {type: 'image/jpeg', height: word(i + 3), width: word(i + 5)};
-      i += length;
-    }
-    return null;
   }
   async function photoData(file) {
     if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo no larger than 2 MiB.');

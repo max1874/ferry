@@ -9,12 +9,15 @@
     <link rel="icon" type="image/png" sizes="64x64" href="/ferry-icon-64.png">
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
     <link rel="stylesheet" href="/app.css">
+    <link rel="stylesheet" href="/timeline-example.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/link-preview.js" defer></script>
+    <script src="/site-preview.js" defer></script>
     <script src="/export.js" defer></script>
     <script src="/search.js" defer></script>
     <script src="/favorites.js" defer></script>
     <script src="/local-lock.js" defer></script>
+    <script src="/timeline-example.js" defer></script>
     <script src="/settings.js" defer></script>
     <script src="/local-gate.js" defer></script>
     <script src="/file-batches.js" defer></script>
@@ -172,7 +175,7 @@
         <h2 id="search-heading" hidden></h2>
         <p id="search-status" role="status"></p>
         <fieldset id="search-actions" aria-label="Search results">
-          <ol id="search-results"></ol>
+          <div class="messages" id="search-results"></div>
           <button class="secondary" id="search-more" type="button" hidden>More results</button>
         </fieldset>
       </div>
@@ -183,7 +186,7 @@
         <header class="devices-head"><p>Ferry timeline</p><h1>Favorites</h1></header>
         <p>Star a message in the timeline to save it here for all connected devices.</p>
         <p id="favorites-status" role="status"></p>
-        <ol id="favorites-results" aria-label="Favorite messages"></ol>
+        <section class="messages" id="favorites-results" aria-label="Favorite messages"></section>
       </div>
     </main>
 
@@ -294,10 +297,15 @@
         </section>
         <section class="access-settings" aria-labelledby="display-title">
           <h2 id="display-title">Timeline content</h2>
+          <figure class="appearance-preview timeline-example" aria-labelledby="timeline-example-caption">
+            <figcaption id="timeline-example-caption">Sample send · 2 photos</figcaption>
+            <div id="timeline-example"></div>
+          </figure>
           <label>Inline images<select id="images"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
           <p>Images over 8 MiB are always shown as downloads.</p>
-          <label>Supported links<select id="links"><option value="card">Site card</option><option value="address">Address only</option></select></label>
-          <p>Site cards are created locally. YouTube thumbnails load only when you request them.</p>
+          <label>Supported links<select id="links"><option value="card">Link cards</option><option value="address">Address only</option></select></label>
+          <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Load YouTube thumbnails automatically</label></div>
+          <p id="youtube-privacy">Loading a thumbnail shares your IP address and the video ID with YouTube (i.ytimg.com). Turn this off to load thumbnails by hand. For other public websites, choose Load preview to ask your Ferry server to contact the site.</p>
           <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
         </section>
         <section class="access-settings" aria-labelledby="composer-title">

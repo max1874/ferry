@@ -14,7 +14,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-async function startFixture(t) {
+async function startFixture(t, onExternal) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
   let browser, server, stopped;
   t.after(async () => {
@@ -39,15 +39,31 @@ async function startFixture(t) {
   }
   browser = await chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM});
   const errors = [];
-  async function join() {
+  const previewRequests = [];
+  async function fixtureContext() {
     const context = await browser.newContext({viewport: {width: 1280, height: 840}});
-    const page = await context.newPage();
+    // Fail closed on both clients, including popups. Only the local server is live.
+    await context.route(u => /^https?:$/.test(u.protocol) && u.origin !== url, route => {
+      if (onExternal) return onExternal(route);
+      errors.push(`Unexpected external request: ${route.request().url()}`);
+      return route.abort();
+    });
+    // The real backend may contact a website on this endpoint. Never allow a
+    // test request through, even if a regression issues it without a click.
+    await context.route('**/api/v1/messages/*/link-preview', route => {
+      previewRequests.push(route.request());
+      return route.fulfill({status:404, json:{error:{message:'No preview fixture'}}});
+    });
+    return context;
+  }
+  async function join() {
+    const page = await (await fixtureContext()).newPage();
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(url);
     await page.locator('#composer').waitFor();
     return page;
   }
-  return { page: await join(), peer: await join(), errors };
+  return { page: await join(), peer: await join(), errors, previewRequests, fixtureContext };
 }
 
 async function sendText(page, value) {
@@ -129,31 +145,37 @@ test('multiple dropped files publish in order after one Send', async t => {
   assert.deepEqual(errors, []);
 });
 
-test('site cards are local until the recipient requests a YouTube thumbnail', async t => {
-  const {page, peer, errors} = await startFixture(t);
+test('only video links automatically load a thumbnail on sender and recipient', async t => {
   const video = 'https://youtu.be/jNQXAC9IVRw';
+  const thumbnail = 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg';
   const repo = 'https://github.com/max1874/ferry';
   const external = [];
-  peer.on('request', req => { if (req.url().startsWith('https:')) external.push(req); });
-  // Local 2x2 JPEG. Opt in to the live CDN probe explicitly; the normal test is offline.
-  if (!process.env.FERRY_LIVE_THUMBNAIL) await peer.route('https://i.ytimg.com/**', route => route.fulfill({
-    status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
-    body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
-  }));
-  const sites = ['https://xalalau.com/', 'https://www.youtube.com/'];
+  const {page, peer, errors, previewRequests} = await startFixture(t, route => {
+    external.push(route.request());
+    if (route.request().url() !== thumbnail) return route.abort();
+    return route.fulfill({status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
+      body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
+    });
+  });
+  const sites = ['https://xalalau.com/', 'https://www.youtube.com/', 'https://youtube.com.example.test/watch?v=jNQXAC9IVRw'];
   await sendText(page, `Watch this ${video}\nOther sites: ${sites.join(' and ')}`);
   await sendText(page, repo);
   const card = row(peer, video);
   await row(peer, repo).locator('.link-preview a[href="https://github.com/max1874/ferry"]').waitFor();
   await card.locator('.link-preview a[href="https://www.youtube.com/watch?v=jNQXAC9IVRw"]').waitFor();
   assert.deepEqual(await card.locator('.message-text a').allTextContents(), [video, ...sites]);
-  assert.deepEqual(await card.locator('.link-preview[data-provider="website"] a').evaluateAll(as => as.map(a => a.href)), sites);
-  assert.equal(external.length, 0);
-  await card.getByRole('button', {name: /load.*thumbnail/i}).click();
-  await peer.waitForFunction(() => [...document.querySelectorAll('article img')].some(img => img.complete && img.naturalWidth > 0));
-  assert.deepEqual(external.map(req => req.url()), ['https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg']);
-  const headers = await external[0].allHeaders();
-  for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
+  for (const client of [page, peer]) {
+    const image = row(client, video).locator('.link-thumbnail');
+    await image.waitFor(); // No click on either client.
+    assert.ok(await image.evaluate(img => img.complete && img.naturalWidth === 2 && img.src.startsWith('blob:')));
+    assert.equal(await row(client, video).locator('.link-preview').count(), 1);
+    const requests = external.filter(r => r.frame().page() === client);
+    assert.deepEqual(requests.map(r => r.url()), [thumbnail]);
+    const headers = await requests[0].allHeaders();
+    for (const header of ['authorization', 'cookie', 'referer']) assert.equal(headers[header], undefined);
+  }
+  assert.equal(await card.getByRole('button', {name:'Load preview'}).count(), 2); // Ordinary site and YouTube homepage.
+  assert.deepEqual(previewRequests, []);
   if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'link-cards.png')});
   assert.deepEqual(errors, []);
 });
@@ -379,6 +401,45 @@ test('Download all: one server transfer at a time, transcript then every attachm
   assert.equal(outstanding, 0); assert.deepEqual(errors, []);
 });
 
+test('Search and Favorites show the original bytes in a filtered photo mosaic, not the rest of the send', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  // Synthesize the images locally; the third member is neither a hit nor a star.
+  const photos = await peer.evaluate(() => ['match-blue.png', 'unrelated.png', 'match-red.png'].map((name,i) => {
+    const c = document.createElement('canvas'); c.width = 12 + i; c.height = 9;
+    const ctx = c.getContext('2d'); ctx.fillStyle = ['blue','green','red'][i]; ctx.fillRect(0,0,c.width,c.height);
+    return {name, data:c.toDataURL().split(',')[1]};
+  }));
+  await peer.locator('#photo').setInputFiles(photos.map(({name,data})=>({name,mimeType:'image/png',buffer:Buffer.from(data,'base64')})));
+  await peer.locator('#send').click();
+  const photo = (root,name) => root.locator('article.message').filter({has:page.locator(`.message-image img[alt="${name}"]`)});
+  const chat = page.locator('#messages'), ids = [];
+  for (const {name} of [photos[2],photos[0]]) {
+    const original = photo(chat,name); await original.locator('figure:not(.is-loading)').waitFor();
+    ids.push(await original.getAttribute('data-message-id'));
+    await clickMessageAction(original,'Add to favorites');
+    await original.locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
+  }
+  await page.locator('#text').fill('unsent');
+  for (const view of ['favorites','search']) {
+    await page.locator(`#${view}-button`).click();
+    if (view === 'search') { await page.locator('#search-query').fill('match-'); await page.locator('#search-submit').click(); }
+    const list = page.locator(`#${view}-results`), mosaic = list.locator('.file-batch[open] .batch-photos');
+    await mosaic.locator('figure:not(.is-loading)').nth(1).waitFor();
+    assert.deepEqual(await list.locator('article').evaluateAll(els => els.map(el=>el.dataset.messageId)), ids);
+    assert.deepEqual(await mosaic.locator('img').evaluateAll(imgs => imgs.map(img => [img.alt,img.naturalWidth,getComputedStyle(img).objectFit])),
+      [2,0].map(i=>[photos[i].name,12+i,'cover']));
+    // Use the actual viewer Save, not fetch(blob:…), which the server's CSP disallows.
+    await photo(list,photos[2].name).locator('img').click();
+    const saving = page.waitForEvent('download'); await page.locator('.viewer-save').click();
+    assert.deepEqual(await readFile(await (await saving).path()), Buffer.from(photos[2].data,'base64'));
+    await page.keyboard.press('Escape');
+    await photo(list,photos[0].name).getByRole('button',{name:'Go to message'}).click();
+    await page.locator(`#messages article[data-message-id="${ids[1]}"]:focus`).waitFor();
+    assert.equal(await page.locator('#text').inputValue(),'unsent');
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('full-history search finds an old original and a filename without losing the draft', async t => {
   const {page, peer, errors} = await startFixture(t);
   await sendText(peer, 'São Paulo — oldest reference');
@@ -396,7 +457,7 @@ test('full-history search finds an old original and a filename without losing th
   });
   await page.locator('#text').fill('keep draft');
   await page.locator('#search-button').click();
-  const query = page.locator('#search-query'), hits = page.locator('#search-results li');
+  const query = page.locator('#search-query'), hits = page.locator('#search-results .message-result');
   await query.fill('sÃO PAULO'); await query.press('Enter');
   await hits.nth(19).waitFor();
   assert.equal(await hits.count(), 20);
@@ -443,7 +504,7 @@ test('favorites synchronize across joined browsers and removing a star keeps the
 });
 
 test('Settings isolates local preferences and opening lock from server admission', async t => {
-  const {page, peer, errors} = await startFixture(t);
+  const {page, peer, errors, fixtureContext} = await startFixture(t);
   await sendText(peer, 'private settings fixture');
   await page.locator('#device-button').click();
   assert.equal(await page.locator('#devices-page #save-access').count(), 0);

@@ -8,7 +8,7 @@ const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const msg = (sequence, text = `Text ${sequence}`) => ({id: `m${sequence}`, sequence, kind: 'text', text,
   sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z'});
 const edited = (m, text, version) => ({...m, text, edit_sequence: version, edited_by: 'Editor'});
-const file = {...msg(42), kind: 'file', file: {name: '<img src=x>.png', size: 40, media_type: 'image/png'}};
+const file = {...msg(42), kind: 'file', file: {name: '<img src=x>.png', size: 9 * 1024 * 1024, media_type: 'image/png'}};
 const hits = (messages, more = false) => ({json: {messages, has_more: more, next_before: more ? messages.at(-1).sequence : 0}});
 const feed = (messages, cursor, changes = {}) => ({messages, next_cursor: cursor, next_edit_cursor: 0, ...changes});
 const status = (p, text) => p.locator('#search-status').filter({hasText: text}).waitFor();
@@ -68,7 +68,7 @@ async function fixture(t, holdRequests = false) {
   return {page, state, searches, lookups, polls};
 }
 
-test('explicit local search: validate terms, render inert summaries and page the submitted query even after input changes', async t => {
+test('explicit local search: validate terms, render message bodies safely and page the submitted query even after input changes', async t => {
   const {page, state, searches} = await fixture(t);
   await page.locator('#search-button').click();
   const query = page.locator('#search-query'), kind = page.locator('#search-kind');
@@ -77,15 +77,17 @@ test('explicit local search: validate terms, render inert summaries and page the
   await query.fill('猫'.repeat(86)); await submit(page); await status(page, '256 UTF-8 bytes');
   assert.deepEqual(searches, []);
   const term = 'Σ猫 &  100%+#?';
-  const lateMatch = 'outside the snippet '.repeat(30) + term.replace('Σ', 'ς') + ' https://youtu.be/jNQXAC9IVRw';
+  const lateMatch = 'outside the snippet '.repeat(30) + term.replace('Σ', 'ς') + ' https://github.com/example/repo';
   const first = [file, edited(msg(41), lateMatch, 2), ...Array.from({length: 18}, (_, i) => msg(40-i))];
   let next = {status: 503, json: {error: {message: 'Search busy'}}};
   state.search = q => q.before === '0' ? hits(first, true) : next;
   await query.fill(term); await submit(page); await status(page, '20 shown');
-  assert.equal(await page.locator(`${results} .result-snippet`).first().textContent(), file.file.name);
-  assert.match(await page.locator(`${results} .result-snippet`).nth(1).textContent(), /^….*猫 &  100%\+#\?/);
-  assert.match(await page.locator(`${results} .result-meta`).nth(1).textContent(), /Peer.*Edited by Editor/);
-  assert.equal(await page.locator('#search-results img, #search-results a, #search-results ferry-link-preview').count(), 0);
+  assert.equal(await page.locator(`${results} .file-title`).textContent(), file.file.name);
+  assert.match(await page.locator(`${results} .match-context`).textContent(), /^Match: ….*猫 &  100%\+#\?/);
+  assert.match(await page.locator(`${results} .message-head`).nth(1).textContent(), /Peer.*Edited by Editor/);
+  assert.equal(await page.locator(`${results} .message-text`).first().textContent(), lateMatch);
+  await page.locator('#search-results ferry-link-preview[data-provider="github"] a').waitFor();
+  assert.equal(await page.locator('#search-results img').count(), 0);
   await query.fill('next query'); await kind.selectOption('file');
   await page.locator('#search-more').click(); await status(page, 'Search busy');
   assert.equal(await page.locator(results).count(), 20);
@@ -116,7 +118,7 @@ test('an unloaded old hit opens its current original in order without losing dra
   state.locate = () => ({status: 503, json: {error: {message: 'Read failed'}}});
   await page.locator('#search-button').click(); await page.locator('#search-query').fill('hit'); await submit(page);
   await open(page, old.id); await status(page, 'Read failed');
-  assert.equal(await page.locator('article[data-message-id="m12"]').count(), 0);
+  assert.equal(await page.locator('#messages article[data-message-id="m12"]').count(), 0);
   state.locate = () => ({json: {messages: [current]}});
   await open(page, old.id);
   const target = page.locator('#messages article[data-message-id="m12"]:focus');
@@ -150,6 +152,19 @@ test('recalls and edits invalidate hits, including stale pages received after th
   assert.equal(await page.locator(results).count(), 0);
   assert.equal(await page.locator('#conversation').isVisible(), false);
   assert.deepEqual(await page.locator('article.message .message-text').allTextContents(), ['Text 250']);
+});
+
+test('an observed edit invalidates an old hit even while its original lookup is pending', async t => {
+  const {page, state} = await fixture(t, true), old = msg(5,'match');
+  state.search = () => hits([old]);
+  await page.locator('#search-button').click(); await page.locator('#search-query').fill('match'); await submit(page);
+  await open(page, old.id); await status(page,'Finding the message');
+  state.feed = feed([],250,{edited_messages:[edited(old,'unrelated',2)], next_edit_cursor:2});
+  await poll(page); await page.locator(results).waitFor({state:'detached'});
+  await page.evaluate(body => window.dispatchEvent(new CustomEvent('test-release',{detail:{body,status:200}})), {messages:[old]});
+  await status(page,'no longer available');
+  assert.equal(await page.locator('#conversation').isVisible(), false);
+  assert.equal(await page.locator('#messages article[data-message-id="m5"]').count(), 0);
 });
 
 test('replacing a search, leaving during a jump and losing the session cancel the old work', async t => {

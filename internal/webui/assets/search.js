@@ -1,40 +1,67 @@
-// Result lists show inert summaries. Only the timeline owns message controls,
-// attachment observers and link cards. All message/user content is plain text.
-function messageResultRow(message, query, open) {
-  const row = document.createElement("li");
-  row.className = "message-result";
-  row.dataset.messageId = message.id;
-  const meta = document.createElement("div");
-  meta.className = "result-meta";
-  const time = document.createElement("time");
-  time.dateTime = message.created_at;
-  time.textContent = new Date(message.created_at).toLocaleString();
-  meta.append(message.sender_name, " · ", time);
-  if (message.edited_by) meta.append(` · Edited by ${message.edited_by}`);
-  const snippet = document.createElement("p");
-  snippet.className = "result-snippet";
-  if (message.kind === "file") {
-    snippet.textContent = message.file.name;
-  } else {
-    // Center enough context on a late match, rather than always truncating
-    // before the words the user is trying to find.
-    const text = message.text;
-    // Unicode simple folding, without changing the original string's offsets.
-    const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = query ? text.search(new RegExp(literal, "iu")) : 0;
-    let start = Math.max(0, match - 48);
-    let end = Math.min(text.length, start + Math.max(180, query.length + 96));
-    if (start && /[\uDC00-\uDFFF]/.test(text[start])) start--;
-    if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) end++;
-    snippet.textContent = (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
+// Each result surface owns only the originals admitted by its own stream. Never
+// import a timeline batch: another member may not be starred or match the query.
+function createResultList(element) {
+  const rows = new Map();
+  const layout = fileBatchLayout(element, () => preferences['group-files'], {newestFirst: true});
+
+  function add(message, open, query = '') {
+    const row = messageFrame(message);
+    row.article.classList.add('message-result');
+    if (message.kind === 'text') {
+      paintTextMessage(row.article, message);
+      const context = lateMatchContext(message.text, query);
+      if (context) {
+        const note = document.createElement('small');
+        note.className = 'match-context'; note.textContent = `Match: ${context}`;
+        row.body.before(note);
+      }
+    }
+    const controls = row.controls = document.createElement('div');
+    controls.className = 'result-controls';
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'secondary go-to-message'; go.textContent = 'Go to message';
+    go.addEventListener('click', open);
+    controls.append(go); row.article.append(controls);
+    rows.set(message.id, row);
+    layout.add(row);
+    return row;
   }
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "secondary go-to-message";
-  button.textContent = "Go to message";
-  button.addEventListener("click", open);
-  row.append(meta, snippet, button);
-  return row;
+
+  function release(row) {
+    for (const figure of row.article.querySelectorAll('.message-image')) disposeFigure(figure);
+  }
+  function remove(id) {
+    const row = rows.get(id);
+    if (!row) return;
+    release(row); row.article.remove();
+    layout.removed(row); rows.delete(id);
+  }
+  function clear() {
+    layout.reset();
+    for (const row of rows.values()) release(row);
+    rows.clear(); element.replaceChildren(); // Disconnect site cards and thumbnails too.
+  }
+  function preferenceChanged(id) {
+    if (id === 'group-files') layout.refresh();
+    if (id !== 'images' && id !== 'links') return;
+    for (const {message, body} of rows.values()) {
+      if (id === 'images' && message.kind === 'file') displayFile(body, message);
+      if (id === 'links' && message.kind === 'text') renderPreviewText(body, message);
+    }
+  }
+  return {rows, add, remove, clear, preferenceChanged};
+}
+
+// Help locate a late hit without truncating the actual message/link tokens.
+function lateMatchContext(text, query) {
+  if (!query || text.length <= 180) return '';
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = text.search(new RegExp(literal, 'iu'));
+  if (match < 132) return '';
+  let start = match - 48, end = Math.min(text.length, match + query.length + 48);
+  if (/[\uDC00-\uDFFF]/.test(text[start])) start--;
+  if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) end++;
+  return '…' + text.slice(start, end) + (end < text.length ? '…' : '');
 }
 
 function validSearchMessage(m) {
@@ -46,7 +73,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
   const form = document.querySelector("#search-form");
   const query = document.querySelector("#search-query"), kind = document.querySelector("#search-kind");
   const heading = document.querySelector("#search-heading"), status = document.querySelector("#search-status");
-  const actions = document.querySelector("#search-actions"), results = document.querySelector("#search-results");
+  const actions = document.querySelector("#search-actions"), results = createResultList(document.querySelector("#search-results"));
   const more = document.querySelector("#search-more");
   let submitted = null;
 
@@ -54,7 +81,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
     const s = submitted;
     actions.disabled = Boolean(s?.busy);
     more.hidden = !s?.next;
-    status.textContent = s ? [s.notice || (s.rows.size || s.changed ? `${s.rows.size} shown, newest first.` : "No matching messages."),
+    status.textContent = s ? [s.notice || (results.rows.size || s.changed ? `${results.rows.size} shown, newest first.` : "No matching messages."),
       s.changed ? "The timeline changed. Search again to refresh these results." : ""].filter(Boolean).join(" ") :
       "Enter text or choose a message type, then search.";
   }
@@ -62,7 +89,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
   function leave() {
     submitted?.controller.abort();
     submitted = null;
-    results.replaceChildren();
+    results.clear();
     heading.hidden = true;
     heading.textContent = "";
     render();
@@ -105,11 +132,9 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
       if (page.next_before > previous) throw new Error("Invalid search cursor. Try searching again.");
       for (const m of page.messages) {
         if (isStale(m)) { s.changed = true; continue; }
-        if (s.rows.has(m.id)) continue;
+        if (results.rows.has(m.id)) continue;
         const {id, sequence} = m;
-        const node = messageResultRow(m, s.q, () => action(s, "Finding the message in the timeline…", signal => goToMessage(id, sequence, signal)));
-        s.rows.set(m.id, {node, version: m.edit_sequence || 0});
-        results.append(node);
+        results.add(m, () => action(s, "Finding the message in the timeline…", signal => goToMessage(id, sequence, signal)), s.q);
       }
       s.next = page.has_more ? page.next_before : 0;
     });
@@ -125,7 +150,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
       query.focus();
       return;
     }
-    const s = submitted = {q, kind: kind.value, next: 0, rows: new Map(), controller: new AbortController()};
+    const s = submitted = {q, kind: kind.value, next: 0, controller: new AbortController()};
     heading.textContent = `Results: ${kind.selectedOptions[0].textContent}${q ? ` · “${q}”` : ""}`;
     heading.hidden = false;
     void load(s, 0);
@@ -135,13 +160,12 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
   // Never guess server matching rules after edits. Drop an observed stale
   // hit, and let the user submit again for the authoritative current set.
   function invalidate(id, version = Infinity) {
-    const hit = submitted?.rows.get(id);
-    if (!hit || version <= hit.version) return;
-    hit.node.remove();
-    submitted.rows.delete(id);
+    const hit = results.rows.get(id);
+    if (!hit || version <= editVersion(hit.message)) return;
+    results.remove(id);
     submitted.changed = true;
     render();
   }
   render();
-  return {leave, reset() { leave(); form.reset(); }, invalidate};
+  return {leave, reset() { leave(); form.reset(); }, invalidate, has: id => results.rows.has(id), preferenceChanged: results.preferenceChanged};
 }

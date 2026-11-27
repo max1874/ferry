@@ -70,7 +70,8 @@ func TestMessagesUseCompactUserBubbles(t *testing.T) {
 		`body.className = "message-body"`,
 		`sourceIcon.className = "message-source-icon"`,
 		`article.classList.toggle("is-current-device", message.is_current_device === true)`,
-		`article.append(head, body, actions)`,
+		`article.append(head, body)`, // Shared message presentation; only timeline articles add the context actions.
+		`article.append(actions)`,
 	} {
 		if !strings.Contains(javascript, contract) {
 			t.Errorf("app.js does not contain bubble contract %q", contract)

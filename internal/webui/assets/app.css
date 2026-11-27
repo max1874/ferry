@@ -141,6 +141,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .link-preview strong { color: var(--muted); font-size: 12px; }
 .link-preview a { color: inherit; text-underline-offset: 2px; }
 .link-preview small { color: var(--muted); }
+ferry-site-preview input { margin-inline-start: .4em; padding: 2px 8px; background: var(--raised); color: inherit; border: 1px solid var(--focus-border); border-radius: 8px; font: inherit; font-size: .85em; cursor: pointer; }
+.site-metadata strong { color: inherit; font-size: inherit; }
 .link-preview button { min-height: 32px; font-size: 13px; }
 .link-thumbnail { display: block; width: 240px; max-width: 100%; height: auto; border-radius: 8px; }
 .messages:not(.supports-edit) .edit-action, .messages.is-editing .edit-action { display: none; }
@@ -270,11 +272,15 @@ textarea:disabled { color: var(--faint); }
 .access-settings output { min-height: 18px; }
 #search-kind { justify-self: start; min-height: 40px; padding: 0 12px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; }
 #search-heading { margin: 24px 0 8px; overflow-wrap: anywhere; font-size: 18px; }
-#search-status, #favorites-status, .result-meta { color: var(--muted); font-size: 13px; }
+#search-status, #favorites-status, .match-context { color: var(--muted); font-size: 13px; }
 #search-actions { min-width: 0; margin: 0; padding: 0; border: 0; }
-#search-results, #favorites-results { margin: 0; padding: 0; list-style: none; }
-.message-result { padding: 14px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
-.result-snippet { margin: 6px 0 10px; white-space: pre-wrap; }
+#search-results, #favorites-results { width: 100%; }
+#search-more { margin-top: 16px; }
+.match-context { max-width: 90%; margin: 0 8px 6px; overflow-wrap: anywhere; }
+.result-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.result-controls button { min-height: 32px; padding: 3px 9px; font-size: 12px; }
+.result-controls .unstar { padding-inline: 7px; }
+.unstar svg { width: 15px; height: 15px; fill: currentColor; }
 article.message:focus { outline: none; }
 article.message:focus-visible .message-body { outline: 2px solid var(--muted); outline-offset: 2px; }
 #export-status { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

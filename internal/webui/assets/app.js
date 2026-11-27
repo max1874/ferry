@@ -70,14 +70,16 @@ const connectStatus = document.querySelector("#connect-status");
 const connectHint = document.querySelector("#connect-hint");
 const connectQR = document.querySelector("#connect-qr");
 
-const messageImages = new Map();
+// Each mounted figure owns its URL and request, not the original message ID:
+// the timeline and a result may both display that same original.
+const messageImages = new WeakMap();
 const pendingImages = new WeakMap();
-const imageRequests = new WeakMap();
+const imageRequests = new Map();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (!entry.isIntersecting || conversationElement.hidden || !entry.target.isConnected || entry.target.closest('details:not([open])')) continue;
+    if (!entry.isIntersecting || !entry.target.isConnected || entry.target.closest('[hidden], details:not([open])')) continue;
     imageObserver.unobserve(entry.target);
     loadMessageImage(entry.target);
   }
@@ -227,9 +229,7 @@ function resetTimeline() {
   retracted.clear();
   rendered.clear();
   batches.reset();
-  for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
-  messageImages.clear();
-  imageObserver.disconnect();
+  for (const figure of messagesElement.querySelectorAll('.message-image')) disposeFigure(figure);
   messagesElement.replaceChildren();
   resetMessageSelection();
   welcome.hidden = false;
@@ -289,9 +289,16 @@ function setAttachmentMenuOpen(open) {
   if (open) choosePhotosButton.focus();
 }
 
-function releaseLinkThumbnails() {
-  for (const card of messagesElement.querySelectorAll("ferry-link-preview")) card.releaseThumbnail();
+function syncLinkThumbnails() {
+  let root = null;
+  if (currentDevice && localGate.open && !document.hidden && !document.querySelector('.viewer')) {
+    if (!conversationElement.hidden) root = messagesElement;
+    else if (!searchPage.hidden) root = document.querySelector('#search-results');
+    else if (!favoritesPage.hidden) root = document.querySelector('#favorites-results');
+  }
+  FerryLinkPreview.setActiveView(root, !root ? 'hidden' : preferences['auto-youtube-thumbnails'] ? 'auto' : 'manual');
 }
+document.addEventListener('visibilitychange', syncLinkThumbnails);
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   settingsPage.hidden = true;
@@ -305,7 +312,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   exportManager.reset();
   exportPage.hidden = true;
   closeEditor();
-  releaseLinkThumbnails();
+  FerryLinkPreview.setActiveView(null, 'hidden');
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -353,7 +360,6 @@ function selectView(view) {
   activeView = view;
   if (view !== "timeline") {
     contextActions.close();
-    releaseLinkThumbnails();
     if (view !== 'favorites' && view !== 'settings' && !recallingSelection) resetMessageSelection();
   }
   const connected = Boolean(currentDevice);
@@ -384,6 +390,9 @@ function selectView(view) {
   if (exportActive) exportButton.setAttribute("aria-current", "page");
   else exportButton.removeAttribute("aria-current");
   conversationElement.hidden = !timelineActive;
+  // Abandon an in-flight timeline read before observers start result previews.
+  for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
+  syncLinkThumbnails();
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
   timelineButton.classList.toggle("is-active", timelineActive);
@@ -447,7 +456,7 @@ async function openSearchMessage(id, sequence, signal) {
     throw new Error("Invalid timeline response. Try again.");
   }
   const message = page.messages[0];
-  if (message?.id !== id || message.sequence !== sequence || retracted.has(id)) {
+  if (!messageSearch.has(id) || message?.id !== id || message.sequence !== sequence || retracted.has(id)) {
     messageSearch.invalidate(id);
     throw new Error("This message is no longer available.");
   }
@@ -553,17 +562,26 @@ function receiveEdit(message) {
   }
 }
 
+// Shared by message rows and active result views. Pass the original message text,
+// not a truncated search snippet: the server authorizes the exact source token.
+function renderPreviewText(body, message) {
+  renderMessageLinks(body, message.text, preferences.links === 'card', (url, signal) =>
+    authenticatedFetch(`/api/v1/messages/${encodeURIComponent(message.id)}/link-preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), cache: 'no-store', signal,
+    }));
+}
+
 function displayTextVersion(row, version) {
   const {article} = row;
   messageSearch.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
   favorites.updateRow(row.message.id);
-  // The paragraph stays the raw text source for Copy; cards are siblings, not
-  // part of that text. Replacing cards disconnects pending or decoded thumbnails.
-  const text = article.querySelector(".message-text");
-  const links = messageLinks(version.text);
-  renderLinkedText(text, version.text, links);
-  FerryLinkPreview.replaceCards(text.parentElement, preferences.links === 'card' ? links : []);
+  paintTextMessage(article, row.message);
+  article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
+}
+
+function paintTextMessage(article, version) {
+  renderPreviewText(article.querySelector('.message-body'), version);
   const marker = article.querySelector(".edited-by");
   marker.hidden = !editVersion(version);
   marker.textContent = marker.hidden ? '' : 'Edited';
@@ -574,22 +592,14 @@ function displayTextVersion(row, version) {
     detail.textContent = ` by ${version.edited_by}`;
     marker.append(detail);
   }
-  article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
 }
 
-function renderMessage(message) {
-  if (retracted.has(message.id)) return;
-  if (rendered.has(message.id)) { receiveEdit(message); return; }
-  welcome.hidden = true;
-
+// Only presentation is shared. Each surface wires its own applicable actions.
+function messageFrame(message) {
   const article = document.createElement("article");
   article.className = "message";
-  article.tabIndex = 0;
-  article.setAttribute('aria-describedby', 'message-actions-hint');
-  article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   article.classList.toggle("is-current-device", message.is_current_device === true);
   article.dataset.messageId = message.id;
-  const row = {article, message};
 
   const body = document.createElement("div");
   body.className = "message-body";
@@ -607,26 +617,41 @@ function renderMessage(message) {
   time.className = "time";
   time.dateTime = message.created_at;
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  time.title = new Date(message.created_at).toLocaleString();
   head.append(sourceIcon, time);
+  if (message.kind === 'text') {
+    const text = document.createElement('p');
+    text.className = 'message-text';
+    body.append(text);
+    const marker = document.createElement('span');
+    marker.className = 'edited-by';
+    time.before(marker);
+  } else if (message.kind === 'file') displayFile(body, message);
+  article.append(head, body);
+  return {article, message, head, body};
+}
 
+function renderMessage(message) {
+  if (retracted.has(message.id)) return;
+  if (rendered.has(message.id)) { receiveEdit(message); return; }
+  welcome.hidden = true;
+  const row = messageFrame(message);
+  const {article, head, body} = row;
+  article.tabIndex = 0;
+  article.setAttribute('aria-describedby', 'message-actions-hint');
+  article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement("div");
   actions.className = "message-actions";
   actions.hidden = true;
   actions.setAttribute('role', 'group');
   actions.setAttribute('aria-label', 'Message actions');
   if (message.kind === "text") {
-    const text = document.createElement("p");
-    text.className = "message-text";
-    body.append(text);
-    const marker = document.createElement("span");
-    marker.className = "edited-by";
-    time.before(marker);
+    const text = body.querySelector('.message-text');
     const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
     edit.classList.add("edit-action");
     edit.addEventListener("click", () => openEditor(row));
     actions.append(copyControl(text), edit);
   } else if (message.kind === "file") {
-    displayFile(body, message);
     const save = actionButton("Save file", ACTION_ICON_PATHS.save);
     save.addEventListener("click", () => downloadMessageFile(message));
     actions.append(save);
@@ -644,7 +669,7 @@ function renderMessage(message) {
   star.classList.add("favorite-action");
   star.addEventListener("click", () => favorites.toggle(row, star));
   actions.append(star, retractControl(message.id));
-  article.append(head, body, actions);
+  article.append(actions);
   rendered.set(message.id, row);
   const pending = pendingEdits.get(message.id);
   pendingEdits.delete(message.id);
@@ -670,12 +695,6 @@ function removeMessage(id) {
   for (const figure of article?.querySelectorAll("figure") || []) disposeFigure(figure);
   article?.remove();
   if (article) batches.removed(rendered.get(id));
-  const objectURL = messageImages.get(id);
-  if (objectURL) {
-    document.querySelector(`.viewer[data-message-id="${id}"]`)?.dispatchEvent(new Event("click"));
-    URL.revokeObjectURL(objectURL);
-    messageImages.delete(id);
-  }
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0;
@@ -959,7 +978,7 @@ function fileCard(message) {
   link.type = "button";
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    downloadMessageFile(message);
+    downloadMessageFile(message, link);
   });
   const icon = document.createElement("span");
   icon.className = "file-icon";
@@ -978,22 +997,23 @@ function fileCard(message) {
 }
 
 // The bytes need the device token, so an <img src> pointing at the download URL
-// would come back 401. Every image is fetched, turned into an object URL and
-// revoked when the timeline resets.
+// would come back 401. Release the fetch, viewer and URL with their owning figure.
 function disposeFigure(figure) {
   pendingImages.delete(figure);
   imageObserver.unobserve(figure);
   imageRequests.get(figure)?.abort();
+  const url = messageImages.get(figure);
+  if (url) {
+    const viewer = document.querySelector('.viewer');
+    if (viewer?.querySelector('img').src === url) viewer.click();
+    URL.revokeObjectURL(url);
+    messageImages.delete(figure);
+  }
 }
 
 function displayFile(body, message) {
   const old = body.querySelector('figure');
   if (old) disposeFigure(old);
-  const url = messageImages.get(message.id);
-  if (url) {
-    document.querySelector(`.viewer[data-message-id="${message.id}"]`)?.click();
-    URL.revokeObjectURL(url); messageImages.delete(message.id);
-  }
   body.classList.remove('has-image');
   body.replaceChildren();
   function preview(manual) {
@@ -1030,7 +1050,7 @@ function imageAttachment(message) {
 // an answer has to be queued again or it stays a loading placeholder for good.
 async function loadMessageImage(figure) {
   const message = pendingImages.get(figure);
-  if (!message || imageRequests.has(figure) || retracted.has(message.id) || !localGate.open) return;
+  if (!message || imageRequests.has(figure) || retracted.has(message.id) || !localGate.open || figure.closest('[hidden]')) return;
   const generation = authGeneration;
   const authSignal = authController.signal;
   const request = new AbortController();
@@ -1047,12 +1067,14 @@ async function loadMessageImage(figure) {
   try {
     const response = await authenticatedFetch(messageFilePath(message), { cache: "no-store", signal: request.signal });
     if (generation !== authGeneration) return retryMessageImage(figure);
+    request.signal.throwIfAborted();
     if (!response.ok) throw new Error(await readError(response));
     const blob = await boundedPreviewBlob(response, MAX_IMAGE_PREVIEW_BYTES);
     if (generation !== authGeneration) return retryMessageImage(figure);
-    if (retracted.has(message.id) || !figure.isConnected || request.signal.aborted) return;
+    request.signal.throwIfAborted();
+    if (retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
     const objectURL = URL.createObjectURL(blob);
-    messageImages.set(message.id, objectURL);
+    messageImages.set(figure, objectURL);
     const image = figure.querySelector("img");
     image.addEventListener("load", () => {
       figure.classList.remove("is-loading");
@@ -1063,14 +1085,14 @@ async function loadMessageImage(figure) {
     image.setAttribute('role', 'button');
     image.setAttribute('aria-label', `View or save ${message.file.name}`);
     image.addEventListener('keydown', event => {
-      if (!selectingMessages && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
+      if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
     });
     image.addEventListener("click", () => openViewer(objectURL, message.file.name, message.id));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
     // it is on screen under the new connection.
-    if (!timedOut && (generation !== authGeneration || error.name === "AbortError")) return retryMessageImage(figure);
+    if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) return retryMessageImage(figure);
     fallBackToFileCard(figure, message);
   } finally {
     clearTimeout(timer);
@@ -1085,6 +1107,8 @@ function retryMessageImage(figure) {
 
 // The bubble tightened its padding for an image; a card needs it back.
 function fallBackToFileCard(figure, message) {
+  if (!pendingImages.has(figure)) return;
+  disposeFigure(figure);
   figure.closest(".message-body")?.classList.remove("has-image");
   figure.replaceWith(fileCard(message));
 }
@@ -1112,12 +1136,14 @@ function openViewer(source, name, messageID) {
   const dismiss = (event) => {
     if (event.type === "keydown" && event.key !== "Escape") return;
     overlay.remove();
+    syncLinkThumbnails();
     document.removeEventListener("keydown", dismiss);
     if (localGate.open && previous?.isConnected) previous.focus({preventScroll: true});
   };
   overlay.addEventListener("click", dismiss);
   document.addEventListener("keydown", dismiss);
   document.body.append(overlay);
+  syncLinkThumbnails();
   save.focus({preventScroll: true});
 }
 
@@ -1202,21 +1228,25 @@ async function responseError(response) {
 // blob: URL to the system and find no app for it. The Server instead issues a
 // short-lived link that needs no Bearer header, and the browser navigates to
 // it, so its own downloader (or the system browser it hands off to) saves it.
-async function downloadMessageFile(message) {
+async function downloadMessageFile(message, trigger) {
   const generation = authGeneration;
+  const current = () => generation === authGeneration && !retracted.has(message.id) &&
+    (!trigger || trigger.isConnected && !trigger.closest('[hidden]'));
+  const result = trigger?.closest('.message-result');
+  result?.querySelector('.download-error')?.remove();
   activityStatus = "Downloading…";
   sendError = "";
   renderStatus();
   try {
     const response = await authenticatedFetch(`${messageFilePath(message)}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
-    if (generation !== authGeneration) return;
+    if (!current()) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
       return;
     }
     if (!response.ok) throw new Error(await readError(response));
     const link = await response.json();
-    if (generation !== authGeneration) return;
+    if (!current()) return;
     const download = document.createElement("a");
     download.href = link.url;
     download.download = message.file.name;
@@ -1224,8 +1254,13 @@ async function downloadMessageFile(message) {
     download.click();
     download.remove();
   } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
-    sendError = error.message;
+    if (!current() || error.name === "AbortError") return;
+    if (result) {
+      const note = document.createElement('small');
+      note.className = 'download-error'; note.setAttribute('role', 'status');
+      note.textContent = `Could not download: ${error.message}`;
+      result.append(note);
+    } else sendError = error.message;
   } finally {
     if (generation === authGeneration) {
       activityStatus = "";
@@ -1272,7 +1307,10 @@ async function loadMessages() {
     connectionElement.textContent = "Local";
     connectionError = "";
     renderStatus();
-    if (activeView === "timeline" && nearBottom && !selectingMessages && !editor && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    if (activeView === "timeline" && nearBottom && !selectingMessages && !editor && payload.messages.length > 0) {
+      // Jump over a backlog: animating past old cards would trigger their visibility observers.
+      window.scrollTo({top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "instant"});
+    }
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
@@ -1788,13 +1826,16 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
+  favorites.preferenceChanged(id);
+  messageSearch.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
+  else if (id === 'auto-youtube-thumbnails') syncLinkThumbnails();
   else if (id === 'images' || id === 'links') {
     for (const {message, article} of rendered.values()) {
       const body = article.querySelector('.message-body');
       if (id === 'images' && message.kind === 'file') displayFile(body, message);
       if (id === 'links' && message.kind === 'text') {
-        FerryLinkPreview.replaceCards(body, preferences.links === 'card' ? messageLinks(message.text) : []);
+        renderPreviewText(body, message);
       }
     }
   }

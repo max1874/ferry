@@ -1,14 +1,15 @@
 // A batch owns presentation, never message state. Keep the original articles,
 // controls and IDs; only a canonical batch_id from the server identifies a send.
-function fileBatchLayout(timeline, grouping) {
+function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
   const groups = new Map();
+  const order = node => (newestFirst ? -1 : 1) * Number(node.dataset.sequence);
   function key(row) {
     const {kind, batch_id} = row.message;
     return kind === 'file' && typeof batch_id === 'string' && /^[a-f0-9]{32}$/.test(batch_id) ? batch_id : null;
   }
   function insert(container, node) {
     let prev = container.lastElementChild;
-    while (prev && Number(prev.dataset.sequence) > Number(node.dataset.sequence)) prev = prev.previousElementSibling;
+    while (prev && order(prev) > order(node)) prev = prev.previousElementSibling;
     if (prev) prev.after(node); else container.prepend(node);
   }
   function restoreFocus(active) {
@@ -78,9 +79,9 @@ function fileBatchLayout(timeline, grouping) {
       const {line, photos, files, meta, count} = group.view;
       sizeMosaic(photos);
       const photo = photos.firstElementChild, file = files.firstElementChild;
-      const first = !file || (photo && Number(photo.dataset.sequence) < Number(file.dataset.sequence)) ? photo : file;
-      // Anchor the bubble and its single timestamp to the earliest remaining
-      // member, even when a Search jump fills in an older part of this send.
+      const first = !file || (photo && order(photo) < order(file)) ? photo : file;
+      // Anchor to the first remaining member in this view's order (newest
+      // matching/starred member in result views; earliest send in chat).
       if (line.dataset.sequence !== first.dataset.sequence) {
         line.dataset.sequence = first.dataset.sequence;
         line.remove();

@@ -9,7 +9,7 @@ const msg = i => ({id: `m${i}`, sequence: i, kind: 'text', text: `Message ${i}`,
 const change = (id, favorite, sequence) => ({id, favorite, sequence});
 const pageOf = (messages, next_cursor, favorite_changes, next_favorite_cursor, extra = {}) => ({json: {
   messages, next_cursor, favorite_changes, next_favorite_cursor, next_edit_cursor: 0, ...extra}});
-const row = (p,id) => p.locator(`article[data-message-id="${id}"]`);
+const row = (p,id) => p.locator(`#messages article[data-message-id="${id}"]`);
 const hit = (p,id) => p.locator(`#favorites-results [data-message-id="${id}"]`);
 const starName = on => on ? 'Remove from favorites' : 'Add to favorites';
 const toggle = (p,id,on) => clickMessageAction(row(p,id), starName(on));
@@ -36,8 +36,13 @@ async function fixture(t, api) {
       window.addEventListener('test-poll', fn); return 0;
     };
   });
-  await page.route('**/*', async route => {
+  if (api.before) await page.addInitScript(api.before);
+  await page.context().route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
+    if (api.extra) {
+      const reply = await api.extra(req, url);
+      if (reply) return route.fulfill(reply);
+    }
     if (url.origin === 'http://localhost') {
       if (p === '/api/v1/access') return route.fulfill({json:{password_required:false}});
       if (p === '/api/v1/access/join') return route.fulfill({json:{token:'test', device:{name:'PC'}}});
@@ -62,7 +67,7 @@ async function fixture(t, api) {
   return {page, polls, writes};
 }
 
-test('favorite-only pages drain; stars can arrive before creations, with live inert results and distinct catch-up/error/empty states', async t => {
+test('favorite-only pages drain; stars can arrive before creations, with live rich results and distinct catch-up/error/empty states', async t => {
   const first = deferred(), second = deferred();
   let feed;
   const {page, polls} = await fixture(t, {list: n => n === 1 ? first.promise : n === 2 ? second.promise : feed});
@@ -71,23 +76,23 @@ test('favorite-only pages drain; stars can arrive before creations, with live in
   const draining = page.waitForRequest(r => new URL(r.url()).searchParams.get('after_favorite') === '200');
   first.resolve(pageOf([msg(1)], 1, batch, 200)); await draining;
   await status(page, 'Catching up');
-  const image = {...msg(2), kind:'file', file:{name:'<img src=x>.png', media_type:'image/png', size:10}};
+  const image = {...msg(2), kind:'file', file:{name:'<img src=x>.png', media_type:'image/png', size:8*1024*1024+1}};
   second.resolve(pageOf([image], 2, [change('m1', true, 201)], 201)); await status(page, '2 favorites');
-  const snippets = page.locator('#favorites-results .result-snippet');
-  assert.deepEqual(await snippets.allTextContents(), [image.file.name, 'Message 1']);
-  feed = pageOf([], 2, [change('m2', false, 202)], 202, {edited_messages:[{...msg(1), text:'https://youtu.be/jNQXAC9IVRw', edit_sequence:1, edited_by:'Editor'}], next_edit_cursor:1});
+  const content = page.locator('#favorites-results :is(.file-title, .message-text)');
+  assert.deepEqual(await content.allTextContents(), [image.file.name, 'Message 1']);
+  feed = pageOf([], 2, [change('m2', false, 202)], 202, {edited_messages:[{...msg(1), text:'https://github.com/example/repo', edit_sequence:1, edited_by:'Editor'}], next_edit_cursor:1});
   await poll(page); await hit(page,'m1').filter({hasText:'Edited by Editor'}).waitFor();
-  assert.deepEqual(await snippets.allTextContents(), ['https://youtu.be/jNQXAC9IVRw']);
-  assert.equal(await page.locator('#favorites-results img, #favorites-results a, #favorites-results ferry-link-preview').count(), 0);
+  assert.deepEqual(await content.allTextContents(), ['https://github.com/example/repo']);
+  await hit(page, 'm1').locator('ferry-link-preview[data-provider="github"] a').waitFor();
   feed = pageOf([], 2, [change('m1',false,203),change('m2',true,201)], 203);
   await poll(page); await status(page, 'Invalid favorite changes');
-  assert.equal(await snippets.count(), 1); // No partial merge or cursor advance.
+  assert.equal(await content.count(), 1); // No partial merge or cursor advance.
   feed = {status:503, json:{error:{message:'Offline now'}}};
   await poll(page); await status(page, 'Could not sync favorites: Offline now');
-  assert.equal(await snippets.count(), 1);
+  assert.equal(await content.count(), 1);
   feed = pageOf([], 2, [change('m1', true, 203)], 203, {retracted_ids:['m1'], next_retraction_cursor:1});
   await poll(page); await status(page, 'No favorites yet');
-  assert.equal(await snippets.count(), 0);
+  assert.equal(await content.count(), 0);
   assert.deepEqual(polls.map(q => q.after_favorite), ['0','200','201','202','202','202']);
 });
 
@@ -141,6 +146,142 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
   oldSession.resolve({json:change('m2',true,10)});
   await page.locator('#favorites-button').click(); await status(page,'No favorites yet');
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0','7','0']);
+});
+
+// The same mounted renderer has two independent admission lists: stars and
+// server search hits. Both routes are exercised, including with live pref changes.
+for (const view of ['favorites', 'search']) test(`${view}: only admitted originals get styled bubbles, real images and deliberate site previews`, async t => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
+  const id = i => i.toString(16).padStart(32, '0'), batch = id(90);
+  const attachment = (i, size, batch_id) => ({...msg(i), id:id(i), kind:'file', batch_id,
+    file:{name:`photo-${i}.png`, media_type:'image/png', size, download_url:`/api/v1/files/${id(i)}`}});
+  const site = 'HTTPS://Example.ORG:443/Guide?Q=1', video = 'https://youtu.be/fixtureABCD';
+  const a = attachment(1, 8*1024*1024, batch), hidden = attachment(2, png.length, batch), b = attachment(3, png.length, batch);
+  const broken = attachment(4, png.length), big = attachment(5, 8*1024*1024 + 1);
+  const text = {...msg(6), text:`Keep ${site} and ${video}`, is_current_device:true};
+  const admitted = [text, big, broken, b, a], thumbnail = 'https://i.ytimg.com/vi/fixtureABCD/hqdefault.jpg';
+  let feed = pageOf([a], 1, [], 0), jpeg;
+  const files = [], thumbnails = [], sites = [], tickets = [];
+  const {page, writes} = await fixture(t, {list: () => feed, put: () => ({json:change(b.id,false,6)}), extra(req,url) {
+    if (req.url() === thumbnail) {
+      thumbnails.push(req.url());
+      for (const key of ['authorization', 'cookie', 'referer']) assert.equal(req.headers()[key], undefined);
+      return {body:jpeg, headers:{'content-type':'image/jpeg','access-control-allow-origin':'*'}};
+    }
+    if (url.origin !== 'http://localhost') return;
+    if (url.pathname === '/api/v1/search') return {json:{messages:admitted,next_before:0,has_more:false}};
+    if (url.pathname === '/api/v1/messages' && url.searchParams.get('limit') === '1') {
+      assert.equal(url.searchParams.get('after'), '0'); return {json:{messages:[a]}};
+    }
+    if (url.pathname === `/api/v1/messages/${text.id}/link-preview`) {
+      assert.equal(req.method(), 'POST'); assert.equal(req.headers().authorization, 'Bearer test');
+      sites.push(req.postDataJSON()); return {json:{title:'Synthetic guide',description:'Published details',image:null}};
+    }
+    if (url.pathname === `${big.file.download_url}/link` && req.method() === 'POST') {
+      tickets.push(big.id);
+      return tickets.length === 1 ? {status:503,json:{error:{message:'Offline'}}} : {json:{url:'/fixture-download'}};
+    }
+    if (url.pathname === '/fixture-download') return {body:png,headers:{'content-disposition':'attachment; filename="photo-5.png"'}};
+    if (url.pathname.startsWith('/api/v1/files/') && req.method() === 'GET') {
+      files.push(url.pathname); assert.equal(req.headers().authorization, 'Bearer test');
+      return url.pathname === broken.file.download_url ? {status:503,body:'Busy'} : {contentType:'image/png',body:png};
+    }
+  }});
+  jpeg = Buffer.from(await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]), 'base64');
+  const img = locator => locator.locator('figure:not(.is-loading) img');
+  await img(row(page,a.id)).waitFor();
+  const originalURL = await img(row(page,a.id)).getAttribute('src');
+  const bytes = url => page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())), url);
+  await page.locator('#text').fill('still a draft');
+  await page.locator(`#${view}-button`).click();
+  const changes = admitted.map((m,i) => change(m.id,true,i+1));
+  feed = pageOf([hidden,b,broken,big,text], 6, changes, changes.length);
+  await poll(page);
+  if (view === 'search') { await page.locator('#search-query').fill('fixture'); await page.locator('#search-submit').click(); }
+  const list = page.locator(`#${view}-results`), hit = id => list.locator(`article[data-message-id="${id}"]`);
+  const card = hit(text.id), group = list.locator('details.file-batch');
+  await card.locator('.link-thumbnail').waitFor();
+  assert.ok(await card.locator('.link-thumbnail').evaluate(img => img.complete && img.naturalWidth > 0));
+  assert.equal(await card.locator('.message-text a').first().getAttribute('href'), 'https://example.org/Guide?Q=1');
+  assert.deepEqual(sites, []);
+  await card.getByRole('button', {name:'Load preview'}).click();
+  await card.locator('.site-metadata').getByText('Synthetic guide').waitFor();
+  assert.deepEqual(sites, [{url:site}]); assert.deepEqual(thumbnails, [thumbnail]);
+  assert.deepEqual(await list.locator('article').evaluateAll(nodes => nodes.map(n => n.dataset.messageId)), admitted.map(m=>m.id));
+  assert.equal(await hit(hidden.id).count(), 0);
+  assert.equal(await list.locator('button :is(a,button,input,[role=button]), input[type=checkbox]').count(), 0);
+  await group.locator('summary').getByText('2 files').waitFor();
+  await img(hit(b.id)).waitFor(); await img(hit(a.id)).waitFor();
+  assert.ok(await img(hit(a.id)).evaluate(img => img.complete && img.naturalWidth === 1 && img.getBoundingClientRect().width > 1 && getComputedStyle(img).objectFit === 'cover'));
+  const resultURL = await img(hit(a.id)).getAttribute('src');
+  assert.notEqual(resultURL, originalURL); assert.deepEqual(await bytes(originalURL), [...png]); assert.deepEqual(await bytes(resultURL), [...png]);
+  await hit(broken.id).locator('.file-card').waitFor(); await hit(big.id).locator('.file-card').waitFor();
+  assert.equal(await hit(big.id).locator('figure,.preview-image').count(), 0);
+  assert.deepEqual(tickets, []); // Even the failed preview did not mint a download.
+  await hit(big.id).locator('.file-card').click(); await hit(big.id).getByRole('status').filter({hasText:'Offline'}).waitFor();
+  const saving = page.waitForEvent('download'); await hit(big.id).locator('.file-card').click();
+  assert.equal((await saving).suggestedFilename(), big.file.name);
+  assert.deepEqual(files.slice().sort(), [a,a,b,broken].map(m=>m.file.download_url).sort()); // No duplicate or unrelated hidden timeline GET.
+  // Storage events from another tab update the mounted results, without a reload/requery.
+  const pref = (id,value) => page.evaluate(({id,value}) => {
+    const key = 'ferry.web.v1.' + id;
+    localStorage.setItem(key,JSON.stringify(value)); dispatchEvent(new StorageEvent('storage',{key, storageArea:localStorage}));
+  }, {id,value});
+  await pref('text-size','large'); await pref('density','compact'); await pref('theme','dark');
+  assert.deepEqual(await card.evaluate(el => [getComputedStyle(el).alignItems,getComputedStyle(el.querySelector('p')).fontSize,
+    getComputedStyle(el.querySelector('.message-body')).backgroundColor,getComputedStyle(el.closest('.messages')).gap]), ['flex-end','19px','rgb(20, 20, 20)','6px']);
+  await pref('links','address');
+  assert.equal(await card.locator('ferry-site-preview, .link-preview').count(), 0); assert.equal(await card.locator('.message-text a').count(), 2);
+  await pref('auto-youtube-thumbnails',false); await pref('links','card');
+  const manual = card.getByRole('button',{name:'Load thumbnail'}); await manual.waitFor(); assert.deepEqual(thumbnails, [thumbnail]);
+  await manual.click(); await card.locator('.link-thumbnail').waitFor(); assert.equal(thumbnails.length, 2); assert.equal(sites.length, 1);
+  await pref('group-files', false); assert.equal(await group.count(), 0);
+  await pref('images','tap'); await hit(b.id).getByRole('button',{name:'Preview image'}).waitFor();
+  const before = files.length;
+  await hit(b.id).getByRole('button',{name:'Preview image'}).click(); await img(hit(b.id)).waitFor();
+  assert.deepEqual(files.slice(before), [b.file.download_url]);
+  await img(hit(b.id)).press('Enter'); await page.locator('.viewer img').waitFor();
+  await page.keyboard.press('Escape'); await pref('group-files',true);
+  if (view === 'favorites') {
+    await hit(b.id).getByRole('button',{name:'Remove from favorites'}).click(); await hit(b.id).waitFor({state:'detached'});
+    assert.equal(await group.count(), 0); assert.deepEqual(writes, [[b.id,false]]);
+  }
+  await hit(a.id).getByRole('button',{name:'Go to message'}).click(); await page.locator(`#messages article[data-message-id="${a.id}"]:focus`).waitFor();
+  assert.equal(await page.locator('#text').inputValue(), 'still a draft'); assert.equal(await list.locator('article').count(), 0);
+  assert.equal(await page.locator('#messages .recall-choice:checked').count(), 0);
+});
+
+test('navigation aborts a hidden figure; unstar closes only its viewer, and locking defeats late bytes', async t => {
+  const id = 'a'.repeat(32), image = {...msg(1),id,kind:'file',file:{name:'fixture.png',size:68,media_type:'image/png',download_url:`/api/v1/files/${id}`}};
+  let feed = pageOf([image],1,[change(id,true,1)],1);
+  const {page} = await fixture(t,{list:()=>feed,before:() => {
+    const fetch = window.fetch, reads = [];
+    window.addEventListener('finish-read', event => reads[event.detail]());
+    window.fetch = (url, opts) => String(url).includes('/api/v1/files/') ? new Promise(resolve => {
+      // Simulate a transport delivering bytes after its consumer was cancelled.
+      const index = reads.length;
+      opts.signal.addEventListener('abort', () => { document.body.dataset.abortedRead = index; });
+      reads.push(() => resolve(new Response(Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII='),c=>c.charCodeAt(0)),{headers:{'content-type':'image/png'}})));
+      document.body.dataset.reads = reads.length;
+    }) : fetch(url,opts);
+  }});
+  const finish = i => page.evaluate(detail => window.dispatchEvent(new CustomEvent('finish-read',{detail})),i);
+  await page.waitForFunction(()=>document.body.dataset.reads === '1');
+  await page.locator('#favorites-button').click(); await page.waitForFunction(()=>document.body.dataset.reads === '2' && document.body.dataset.abortedRead === '0');
+  await finish(1); await hit(page,id).locator('figure:not(.is-loading) img').click();
+  const src = await page.locator('.viewer img').getAttribute('src');
+  feed = pageOf([],1,[change(id,false,2)],2); await poll(page); await status(page,'No favorites');
+  assert.equal(await page.locator('.viewer').count(), 0);
+  assert.equal(await page.evaluate(src=>fetch(src).then(()=>true,()=>false),src),false);
+  await finish(0);
+  await page.locator('#timeline-button').click(); await page.waitForFunction(()=>document.body.dataset.reads === '3');
+  await finish(2); await row(page,id).locator('figure:not(.is-loading) img').waitFor();
+  await page.locator('#favorites-button').click();
+  feed = pageOf([],1,[change(id,true,3)],3); await poll(page); await page.waitForFunction(()=>document.body.dataset.reads === '4');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  assert.ok(await page.evaluate(()=>document.body.dataset.abortedRead === '3' && document.querySelector('#app-shell').hidden));
+  await finish(3);
+  assert.equal(await page.locator('.message-image, .viewer, #favorites-results article').count(), 0);
 });
 
 test('a server without both extension fields remains usable and is not probed on every poll', async t => {
