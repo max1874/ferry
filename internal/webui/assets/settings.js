@@ -22,18 +22,24 @@ const browserSettings = (() => {
     }
     return Array.from($(id).options).some(opt => opt.value === value);
   }
+  function showPhoto(value) {
+    $('sidebar-photo').src = value || '/ferry-icon-64.png';
+    $('profile-preview').src = value || '/ferry-icon-256.png';
+    $('profile-preview').alt = value ? 'Local profile photo' : 'Default Ferry icon';
+  }
   function apply(id, value) {
     const old = values[id];
     values[id] = value;
     if (id === 'profile-photo') {
       ++photoRevision;
-      $('sidebar-photo').src = value || '/ferry-icon-64.png';
+      showPhoto(value);
       $('remove-photo').disabled = !value;
     } else if (typeof value === 'boolean') $(id).checked = value;
     else if ($(id).value !== value) $(id).value = value;
     if (id === 'profile-name') {
-      $('sidebar-name').textContent = value || 'Ferry';
-      $('sidebar-name').parentElement.title = value || 'Ferry';
+      const name = value.trim() || 'Ferry';
+      $('sidebar-name').textContent = name;
+      $('profile-button').title = `${name} — Open local profile settings`;
     }
     if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
     if (id === 'links') $('auto-youtube-thumbnails').disabled = value === 'address';
@@ -90,6 +96,14 @@ const browserSettings = (() => {
       if (id === 'profile-photo') continue;
       $(id).addEventListener('change', () => save(id, typeof defaults[id] === 'boolean' ? $(id).checked : $(id).value.trim()));
     }
+    for (const image of [$('sidebar-photo'), $('profile-preview')]) image.addEventListener('error', () => {
+      // A damaged stored PNG may still have a valid header. Keep it removable.
+      if (image.getAttribute('src') === values['profile-photo'] && image.complete && !image.naturalWidth) {
+        showPhoto('');
+        notice('The saved profile photo could not be displayed.');
+      }
+    });
+    $('choose-profile-photo').addEventListener('click', () => $('profile-photo').click());
     $('profile-photo').addEventListener('change', async event => {
       const file = event.target.files[0]; event.target.value = '';
       if (!file) return;

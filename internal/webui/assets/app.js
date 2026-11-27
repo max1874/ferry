@@ -1549,6 +1549,14 @@ async function openDevices() {
 }
 
 settingsButton.addEventListener('click', () => selectView('settings'));
+document.querySelector('#profile-button').addEventListener('click', () => {
+  if (!localGate.open || !currentDevice) return;
+  // Re-entering Settings would clear password drafts and re-read shared policy.
+  if (settingsPage.hidden) selectView('settings');
+  if (settingsPage.hidden) return; // Checking the local lock can close the shell.
+  document.querySelector('#profile-title').focus();
+  document.querySelector('#local-profile').scrollIntoView({block: 'nearest'});
+});
 
 function createSharedAccessSettings() {
   const form = document.querySelector('#shared-access-settings');

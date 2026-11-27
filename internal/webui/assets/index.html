@@ -37,10 +37,10 @@
     <div id="app-shell" hidden>
     <aside class="sidebar" id="sidebar" aria-label="Ferry navigation" hidden>
       <div>
-        <div class="sidebar-brand" aria-label="Local profile">
+        <button class="sidebar-brand" id="profile-button" type="button" aria-controls="local-profile" title="Ferry — Open local profile settings">
           <img id="sidebar-photo" class="brand-mark" src="/ferry-icon-64.png" alt="">
-          <strong id="sidebar-name">Ferry</strong>
-        </div>
+          <strong id="sidebar-name">Ferry</strong><span class="sr-only"> — Open local profile settings</span>
+        </button>
         <nav class="sidebar-nav">
           <button class="sidebar-item is-active" id="timeline-button" type="button" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 3z"></path></svg>
@@ -278,38 +278,54 @@
     <main class="devices-page" id="settings-page" hidden>
       <div class="devices-content">
         <header class="devices-head"><p>This browser</p><h1>Settings</h1></header>
-        <section class="access-settings" aria-labelledby="profile-title">
-          <h2 id="profile-title">Local profile</h2>
-          <p>Shown in this browser only. This does not rename your connected device or change the sender shown on messages.</p>
-          <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
-          <label>Choose a photo (PNG or JPEG, up to 2 MiB)<input type="file" id="profile-photo" accept="image/png,image/jpeg"></label>
-          <button class="secondary" id="remove-photo" type="button">Remove photo</button>
+        <section class="access-settings" id="local-profile" aria-labelledby="profile-title">
+          <div class="panel-copy">
+            <h2 id="profile-title" tabindex="-1">Local profile</h2>
+            <p>Shown in this browser only. This does not rename your connected device or change the sender shown on messages.</p>
+          </div>
+          <div class="profile-identity">
+            <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
+            <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
+          </div>
+          <div class="panel-copy">
+            <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
+            <div class="settings-buttons">
+              <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint">Choose photo</button>
+              <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
+              <button class="secondary" id="remove-photo" type="button">Remove photo</button>
+            </div>
+          </div>
         </section>
-        <form class="access-settings" id="lock-settings">
-          <h2>Local app lock</h2>
-          <p>Require a password when opening Ferry in this browser. This does not encrypt data or protect the server. Clearing site data removes the local lock.</p>
-          <p id="lock-state"></p>
-          <div class="password-row">
-            <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
-            <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
-            <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
-          </div>
-          <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
-          <output id="lock-status" role="status"></output>
-        </form>
-        <form class="access-settings" id="shared-access-settings" aria-labelledby="access-password-title">
-          <div>
-            <h2 id="access-password-title">Shared access password</h2>
-            <p>This password is for new devices joining the server. It does not lock this browser.</p>
-          </div>
-          <div class="password-row">
-            <label>Shared password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password" required disabled></label>
-            <button class="secondary" id="remove-access" type="button" aria-label="Remove shared password" hidden>Remove</button>
-          </div>
-          <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
-          <output id="access-settings-status" role="status"></output>
-          <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
-        </form>
+        <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
+          <h2 id="authentication-title">Authentication</h2>
+          <form id="lock-settings" aria-labelledby="local-lock-title">
+            <div class="panel-copy">
+              <h3 id="local-lock-title">Local app lock</h3>
+              <p>Locks Ferry in this browser only. It does not encrypt data or protect the server. Clearing site data removes the lock.</p>
+            </div>
+            <p id="lock-state"></p>
+            <div class="password-row">
+              <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
+              <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
+              <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
+            </div>
+            <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
+            <output id="lock-status" role="status"></output>
+          </form>
+          <form id="shared-access-settings" aria-labelledby="access-password-title">
+            <div class="panel-copy">
+              <h3 id="access-password-title">Shared access password</h3>
+              <p>Required for new devices to join the server when set. It does not lock this browser.</p>
+            </div>
+            <div class="password-row">
+              <label>Shared password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password" required disabled></label>
+              <button class="secondary" id="remove-access" type="button" aria-label="Remove shared password" hidden>Remove</button>
+            </div>
+            <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
+            <output id="access-settings-status" role="status"></output>
+            <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
+          </form>
+        </section>
         <section class="access-settings" aria-labelledby="appearance-title">
           <h2 id="appearance-title">Appearance</h2>
           <figure class="appearance-preview" aria-labelledby="appearance-preview-label">
