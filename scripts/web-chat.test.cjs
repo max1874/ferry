@@ -329,6 +329,56 @@ test('a browser without a folder picker downloads an English transcript and the 
   assert.deepEqual(errors, []);
 });
 
+test('Download all: one server transfer at a time, transcript then every attachment across manifest pages', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  // Leave one file on the first manifest page and two on the next.
+  await peer.evaluate(async () => {
+    const headers = {'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`};
+    for (let i = 1; i <= 24; i++) {
+      const response = await fetch('/api/v1/messages/text', {headers, method: 'POST', body: JSON.stringify({text: `note ${i} · 🛳`})});
+      if (!response.ok) throw Error(`Could not seed export: ${response.status}`);
+    }
+  });
+  const bodies = [Buffer.from([0, 255, 10, 13]), Buffer.alloc(0), Buffer.from('last')];
+  const names = ['same.bin', 'same.bin', 'last.bin'];
+  await peer.locator('#file').setInputFiles(bodies.map((buffer, i) => ({buffer, name: names[i], mimeType: 'application/octet-stream'})));
+  await peer.locator('#send').click(); await row(peer, 'last.bin').waitFor();
+  await page.bringToFront();
+  const downloads = [], events = [], manifest = [];
+  page.on('download', d => downloads.push(d));
+  page.on('request', req => {
+    const match = new URL(req.url()).pathname.match(/^\/api\/v1\/files\/([0-9a-f]{32})\/link$/);
+    if (match && req.method() === 'POST') events.push({id: match[1]});
+  });
+  page.on('response', r => {
+    const url = new URL(r.url());
+    if (url.pathname === '/api/v1/export') manifest.push(r);
+    if (url.pathname.endsWith('/link')) events.push({link: r});
+    if (url.pathname.endsWith('/status') && url.pathname.startsWith('/api/v1/downloads/')) events.push({status: r});
+  });
+  await page.locator('#export-button').click(); await page.locator('#export-prepare').click();
+  await page.locator('#export-status').filter({hasText: '3 attachments'}).waitFor();
+  const entries = (await Promise.all(manifest.map(r => r.json()))).flatMap(p => p.items);
+  assert.equal(entries.length, 27);
+  assert.deepEqual(events, []); assert.deepEqual(downloads, []);
+  await page.getByRole('button', {name: 'Download all', exact: true}).click();
+  await page.locator('#export-status').filter({hasText: '3 of 3 attachments sent by the server'}).waitFor();
+  assert.deepEqual(downloads.map(d => d.suggestedFilename()), ['conversation.txt', ...names]);
+  const actual = await Promise.all(downloads.map(async d => readFile(await d.path())));
+  assert.deepEqual(actual, [Buffer.from(entries.map(e => e.entry).join('')), ...bodies]);
+  assert.deepEqual(events.filter(e => e.id).map(e => e.id), entries.filter(e => e.file).map(e => e.id));
+  let outstanding = 0, currentTicket = null;
+  for (const {id, link, status} of events) {
+    if (id) assert.equal(++outstanding, 1, 'Minted a ticket before the preceding transfer was sent');
+    if (link) currentTicket = (await link.json()).url;
+    if (status) {
+      assert.equal(new URL(status.url()).pathname, `${currentTicket}/status`);
+      if ((await status.json()).state === 'sent') outstanding--;
+    }
+  }
+  assert.equal(outstanding, 0); assert.deepEqual(errors, []);
+});
+
 test('full-history search finds an old original and a filename without losing the draft', async t => {
   const {page, peer, errors} = await startFixture(t);
   await sendText(peer, 'São Paulo — oldest reference');

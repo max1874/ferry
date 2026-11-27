@@ -197,20 +197,25 @@
             <p>Choose the same parent next time in this browser to refresh the transcript and download only missing attachments. Files already saved stay on your computer after recall.</p>
           </div>
           <button class="secondary" id="export-start" type="button">Choose folder and export</button>
-          <div id="export-help" hidden>
-            <p>Without a writable folder, you can download the transcript and choose attachments one at a time. Your browser names and saves each download. Ferry cannot verify what was saved or skip previous downloads.</p>
+          <div id="export-help">
+            <p>Browser downloads need no folder. Download all requests conversation.txt first, then each attachment separately. Keep this tab visible and allow multiple downloads from this site if your browser asks. You can also choose individual files.</p>
+            <p>Check your browser’s downloads for saved or blocked files. Ferry can check whether the server sent an attachment, not whether your browser saved it. Starting over may download another copy.</p>
             <p>For a verified folder export on plain HTTP, use ferry-export on your computer.</p>
           </div>
-          <button class="secondary" id="export-prepare" type="button" hidden>Prepare browser downloads</button>
+          <button class="secondary" id="export-prepare" type="button">Prepare browser downloads</button>
           <button class="secondary" id="export-cancel" type="button" hidden>Cancel export</button>
           <output id="export-status" role="status"></output>
-          <fieldset id="export-downloads" hidden>
-            <legend>Individual downloads</legend>
-            <button class="secondary" id="export-transcript" type="button">Download conversation.txt</button>
-            <p>Attachments download under their original names, not the files/ paths in the transcript.</p>
-            <ol id="export-files" aria-label="Attachment downloads"></ol>
-            <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
-          </fieldset>
+          <div id="export-downloads" hidden>
+            <button class="secondary" id="export-all" type="button">Download all</button>
+            <button class="secondary" id="export-stop" type="button" hidden>Stop queue</button>
+            <fieldset id="export-individual">
+              <legend>Individual downloads</legend>
+              <button class="secondary" id="export-transcript" type="button">Download conversation.txt</button>
+              <p>Attachments download under their original names, not the files/ paths in the transcript.</p>
+              <ol id="export-files" aria-label="Attachment downloads"></ol>
+              <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
+            </fieldset>
+          </div>
           <section id="export-batch" aria-labelledby="export-batch-title" hidden>
             <h2 id="export-batch-title">Attachments in this batch</h2>
             <ol id="export-queue"></ol>

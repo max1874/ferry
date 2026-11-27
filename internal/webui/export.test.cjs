@@ -74,6 +74,11 @@ async function fixture(t, {insecure = false, redeem} = {}) {
   await context.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (url.origin !== origin) { requests.push(req.url()); return route.abort(); }
+    if (p.startsWith('/api/v1/downloads/') && p.endsWith('/status')) {
+      assert.equal(req.method(), 'GET');
+      assert.equal(req.headers().authorization, 'Bearer test');
+      return route.fulfill(await state.data.get(p)());
+    }
     if (server && p.startsWith('/api/v1/downloads/')) return route.continue();
     if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
@@ -344,6 +349,79 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   assert.equal(await page.locator('#export-status a').count(), 0);
 });
 
+test('Download all waits for sent; Stop aborts the wait and resume observes the same ticket', {timeout: 30000}, async t => {
+  const a = attachment(1, 1), b = attachment(2, 1), c = attachment(3, 1);
+  const ticket = n => '/api/v1/downloads/' + String(n).repeat(43);
+  const redeemed = [], downloads = [];
+  const {page, state, requests} = await fixture(t, {redeem(req, res) {
+    redeemed.push([req.url, req.headers.authorization]);
+    res.writeHead(200, {'Content-Disposition':'attachment; filename="same.bin"'}); res.end('a');
+  }});
+  page.on('download', d => downloads.push(d.suggestedFilename()));
+  await page.addScriptTag({content: "indexedDB.open = () => { throw Error('Ordinary downloads must not write receipts'); };"});
+  state.items = [a, b, c]; state.pageSize = 1;
+  const post = f => f.file.download_url + '/link';
+  let polls = 0, release, notifyHeld, minted = 0;
+  const thirdPoll = new Promise(resolve => { notifyHeld = resolve; });
+  for (const file of state.items) state.data.set(post(file), () => ({status: 201, json: {url: ticket(++minted)}}));
+  const held = new Promise(resolve => { release = resolve; });
+  state.data.set(ticket(1) + '/status', async () => {
+    if (++polls === 3) { notifyHeld(); await held; }
+    return {json: {state: polls === 1 ? 'pending' : polls === 2 ? 'streaming' : 'sent'}};
+  });
+  await prepare(page); await wait(page, '3 attachments');
+  assert.deepEqual(requests, []); assert.deepEqual(downloads, []);
+  await page.locator('#export-all').evaluate(button => { button.click(); button.click(); });
+  await thirdPoll;
+  assert.deepEqual(requests, [post(a)]);
+  assert.deepEqual(downloads, ['conversation.txt', 'same.bin']);
+  await page.getByRole('button', {name: 'Stop queue'}).click();
+  await wait(page, 'may still finish'); release();
+  assert.match(await page.locator('#export-status').textContent(), /0 of 3 attachments sent/);
+  state.data.set(ticket(2) + '/status', () => ({json: {state: 'failed'}}));
+  await page.getByRole('button', {name: 'Resume queue'}).click();
+  await wait(page, 'There may be a partial download');
+  assert.deepEqual(requests, [post(a), post(b)]);
+  assert.ok(polls >= 4, 'Resume must recheck the held ticket');
+  state.data.set(ticket(3) + '/status', () => { state.rev = 'after-recall'; return {json: {state: 'sent'}}; });
+  await page.getByRole('button', {name: 'Retry current attachment'}).click();
+  await wait(page, 'timeline changed');
+  assert.match(await page.locator('#export-status').textContent(), /2 of 3 attachments sent/);
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  assert.deepEqual(requests, [post(a), post(b), post(b)]); // No ticket for c on a stale list.
+  assert.deepEqual(redeemed, [1, 2, 3].map(n => [ticket(n), undefined]));
+  assert.deepEqual(downloads, ['conversation.txt', 'same.bin', 'same.bin', 'same.bin']);
+});
+
+test('blocked automatic download pauses with a usable same-ticket link; no automatic retry on uncertain status', async t => {
+  const ticket = '/api/v1/downloads/' + 'Z'.repeat(43), a = attachment(1, 1);
+  const redeemed = [];
+  const {page, state, requests} = await fixture(t, {redeem(req, res) {
+    redeemed.push(req.url);
+    res.writeHead(200, {'Content-Disposition':'attachment; filename="same.bin"'}); res.end('z');
+  }});
+  state.items = [a];
+  const post = a.file.download_url + '/link';
+  state.data.set(post, () => ({status: 201, json: {url: ticket}}));
+  state.data.set(ticket + '/status', () => ({json: {state: 'pending'}}));
+  await page.evaluate(() => document.addEventListener('click', e => {
+    if (!e.isTrusted && e.target.pathname?.startsWith('/api/v1/downloads/')) e.preventDefault();
+  }));
+  await prepare(page); await page.getByRole('button', {name: 'Download all'}).click();
+  await wait(page, 'no full transfer confirmed');
+  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, []);
+  await checkDownload(page, page.locator('#export-status a'), a.file.name, Buffer.from('z'));
+  state.data.set(ticket + '/status', () => ({status: 503, json: {}}));
+  await page.getByRole('button', {name: 'Check transfer & continue'}).click();
+  await wait(page, 'Transfer outcome unknown');
+  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, [ticket]);
+  state.data.set(ticket + '/status', () => ({json: {state: 'sent'}}));
+  await page.getByRole('button', {name: 'Check transfer & continue'}).click();
+  await wait(page, 'Queue finished');
+  assert.match(await page.locator('#export-status').textContent(), /1 of 1 attachments sent by the server/);
+  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, [ticket]);
+});
+
 test('a changing or oversized transcript is not offered partially; large attachment lists expand on request', async t => {
   const {page, state, requests} = await fixture(t, {insecure: true});
   const text = 'x'.repeat(65536);
@@ -355,10 +433,59 @@ test('a changing or oversized transcript is not offered partially; large attachm
   await prepare(page); await wait(page, '51 attachments');
   assert.equal(await page.locator('#export-transcript').isDisabled(), true);
   assert.match(await page.locator('#export-transcript').textContent(), /exceeds 32 MiB/);
+  assert.equal(await page.locator('#export-all').textContent(), 'Download attachments only');
   assert.equal(await page.locator('#export-files button').count(), 50);
+  assert.deepEqual(requests, []);
+  // An attachments-only queue consumes manifest IDs, not rendered buttons.
+  // Here the downloader is a spy; the integrated test checks original bytes.
+  const attachments = state.items.filter(i => i.file);
+  const tickets = attachments.map(item => '/api/v1/downloads/' + item.id.padStart(43, 'A'));
+  attachments.forEach((item, i) => {
+    state.data.set(item.file.download_url + '/link', () => ({status: 201, json: {url: tickets[i]}}));
+    state.data.set(tickets[i] + '/status', () => ({json: {state: 'sent'}}));
+  });
+  await page.evaluate(() => {
+    window.handoffs = [];
+    document.addEventListener('click', e => {
+      if (e.target.tagName === 'A') { window.handoffs.push(e.target.pathname); e.preventDefault(); }
+    });
+  });
+  await page.locator('#export-all').click(); await wait(page, 'Queue finished');
+  assert.deepEqual(requests, attachments.map(i => i.file.download_url + '/link'));
+  assert.deepEqual(await page.evaluate(() => window.handoffs), tickets);
   await page.locator('#export-more').click();
   assert.equal(await page.locator('#export-files button').count(), 51);
-  assert.deepEqual(requests, []);
+});
+
+test('hide, switch, and revoked status reads stop a browser queue before its next ticket', {timeout: 30000}, async t => {
+  const {page, state, requests} = await fixture(t, {insecure: true});
+  await page.evaluate(() => document.addEventListener('click', e => { if (e.target.tagName === 'A') e.preventDefault(); }));
+  const [a, b] = [attachment(1, 0), attachment(2, 0)]; state.items = [a, b];
+  const ticket = '/api/v1/downloads/' + 'A'.repeat(43), post = a.file.download_url + '/link';
+  state.data.set(post, () => ({status: 201, json: {url: ticket}}));
+  for (const action of ['switch', 'hide', 'revoke']) {
+    let finish, notify;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const polling = new Promise(resolve => { notify = resolve; });
+    state.data.set(ticket + '/status', () => { notify(); return pending; });
+    await prepare(page); await page.locator('#export-all').click(); await polling;
+    if (action === 'switch') {
+      await page.locator('#timeline-button').click(); await page.locator('#export-button').click();
+    } else if (action === 'hide') {
+      // Simulate the visibility transition in the app's JS world (not the
+      // driver's isolated document wrapper).
+      await page.addScriptTag({content: `Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+        document.dispatchEvent(new Event('visibilitychange')); delete document.hidden;`});
+    }
+    if (action === 'revoke') {
+      finish({status: 401, json: {}}); await page.getByText('This device is no longer connected.').waitFor();
+    } else {
+      assert.match(await page.locator('#export-status').textContent(), /already handed to your browser may still finish/, action);
+      finish({json: {state: 'sent'}});
+    }
+    assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  }
+  assert.deepEqual(requests, [post, post, post]);
 });
 
 test('folder permission failure offers explicit downloads; malformed manifest or ticket never navigates', async t => {

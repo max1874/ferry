@@ -228,19 +228,19 @@ const FerryExport = (() => {
   function manifest(get, signal) {
     let after = 0, snapshot;
     const seen = new Set();
-    async function next() {
-      if (signal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
+    async function next(checkSignal = signal) {
+      if (checkSignal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
       const params = new URLSearchParams({after, limit: 25});
       if (snapshot) params.set('revision', snapshot.revision);
-      const response = await get(`/api/v1/export?${params}`, signal);
+      const response = await get(`/api/v1/export?${params}`, checkSignal);
       const page = validate(await response.json(), after, snapshot, seen);
-      if (signal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
+      if (checkSignal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
       snapshot ??= {archive_id: page.archive_id, revision: page.revision};
       after = page.next_cursor;
       return page;
     }
-    return {next, async verify() {
-      const end = await next();
+    return {next, async verify(checkSignal) {
+      const end = await next(checkSignal);
       if (end.items.length || end.has_more) throw new Error('Inconsistent final export page.');
     }};
   }
@@ -323,11 +323,11 @@ const FerryExport = (() => {
 
   // Only the transcript is assembled locally. Never fetch attachment bytes or
   // mint a ticket while preparing the list, even for a zero-byte attachment.
-  async function prepareDownloads(pages) {
+  async function prepareDownloads(pages, signal) {
     const files = [], maxTranscriptBytes = 32 * 1024 * 1024;
     let parts = [], size = 0;
     for (;;) {
-      const page = await pages.next();
+      const page = await bounded(signal, s => pages.next(s));
       if (parts) {
         const part = new Blob(page.items.map(item => item.entry)); // UTF-8, no newline conversion
         size += part.size;
@@ -339,17 +339,74 @@ const FerryExport = (() => {
       }
       if (!page.has_more) break;
     }
-    await pages.verify();
+    await bounded(signal, s => pages.verify(s));
     return {files, transcript: parts && new Blob(parts, {type: 'text/plain;charset=utf-8'})};
+  }
+
+  async function ticketFor(file, request, signal) {
+    const response = await request(`/api/v1/files/${file.id}/link`, signal, 'POST');
+    const {url} = await response.json();
+    if (typeof url !== 'string' || !/^\/api\/v1\/downloads\/[A-Za-z0-9_-]{43}$/.test(url)) throw new Error('Invalid download link.');
+    return url;
+  }
+
+  function downloadLink(url, name) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.textContent = `Download ${name}`;
+    return link;
+  }
+
+  function handOff(link) {
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  }
+
+  function delay(ms, signal) {
+    return new Promise((resolve, reject) => {
+      const stop = () => { clearTimeout(timer); reject(new Error('Queue stopped.')); };
+      const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, ms);
+      if (signal.aborted) stop(); else signal.addEventListener('abort', stop, {once: true});
+    });
+  }
+
+  // Bound the request *and* its JSON body. Cancelling a wait never cancels a
+  // browser-managed download or implies that its bytes didn't reach disk.
+  async function bounded(signal, operation) {
+    const controller = new AbortController(), abort = () => controller.abort();
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once: true});
+    const timer = setTimeout(abort, 15000);
+    try { return await operation(controller.signal); }
+    catch (error) { if (controller.signal.aborted && !signal.aborted) throw new Error('Request timed out.'); throw error; }
+    finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+  }
+
+  async function waitForTransfer(url, request, signal, current) {
+    const since = performance.now();
+    // The status request is the gate. A delay merely spaces out polls on an
+    // unfinished transfer; it must never authorize another download.
+    for (let interval = 500; !signal.aborted && current(); interval = Math.min(3000, interval * 1.5)) {
+      const {state} = await bounded(signal, async s => (await request(`${url}/status`, s)).json());
+      if (state === 'sent' || state === 'failed') return state;
+      if (state !== 'pending' && state !== 'streaming') throw new Error('Unrecognized transfer status.');
+      const elapsed = performance.now() - since;
+      if (state === 'pending' && elapsed >= 12000) return state;
+      if (elapsed >= 45 * 60 * 1000) throw new Error('Timed out waiting for the transfer. It may still finish.');
+      await delay(interval, signal);
+    }
+    throw new Error('Queue stopped.');
   }
 
   function manager({session, request}) {
     const start = document.querySelector('#export-start'), cancel = document.querySelector('#export-cancel');
-    const status = document.querySelector('#export-status'), help = document.querySelector('#export-help');
+    const status = document.querySelector('#export-status');
     const batch = document.querySelector('#export-batch'), queue = document.querySelector('#export-queue');
     const prepare = document.querySelector('#export-prepare'), downloads = document.querySelector('#export-downloads');
     const transcript = document.querySelector('#export-transcript'), files = document.querySelector('#export-files');
     const more = document.querySelector('#export-more');
+    const all = document.querySelector('#export-all'), stopQueue = document.querySelector('#export-stop');
+    const individual = document.querySelector('#export-individual');
     function showBatch(items) {
       const rows = new Map();
       queue.replaceChildren();
@@ -368,8 +425,6 @@ const FerryExport = (() => {
       typeof navigator.locks?.request === 'function' && typeof AbortSignal.prototype.throwIfAborted === 'function' &&
       'indexedDB' in window && !!crypto.subtle;
     document.querySelector('#export-folder').hidden = start.hidden = start.disabled = !supported;
-    function offerDownloads(offer) { help.hidden = prepare.hidden = !offer; }
-    offerDownloads(!supported);
 
     function begin(browser) {
       const identity = session();
@@ -384,12 +439,13 @@ const FerryExport = (() => {
     }
     function finish(job) {
       if (active !== job) return;
+      job.abortQueue?.();
       job.controller.abort();
       job.identity.removeEventListener('abort', stop);
       if (job.url) URL.revokeObjectURL(job.url);
       downloads.hidden = true;
       files.replaceChildren();
-      transcript.onclick = more.onclick = null;
+      transcript.onclick = more.onclick = all.onclick = stopQueue.onclick = null;
       active = null;
       start.disabled = !supported;
       prepare.disabled = false;
@@ -399,10 +455,11 @@ const FerryExport = (() => {
     function stop() {
       if (!active) return;
       if (!active.browser) return active.controller.abort(); // Let the writer unwind before releasing the lock.
+      const summary = active.queueSummary?.();
       finish(active);
-      status.textContent = 'Download list closed.';
+      status.textContent = summary ? `Download list closed. ${summary} Requests already handed to your browser may still finish. Check its downloads before starting over.` : 'Download list closed.';
     }
-    function reset() { stop(); offerDownloads(!supported); showBatch([]); status.textContent = ''; start.textContent = 'Choose folder and export'; }
+    function reset() { stop(); showBatch([]); status.textContent = ''; start.textContent = 'Choose folder and export'; }
     cancel.addEventListener('click', stop);
     document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
     window.addEventListener('pagehide', stop);
@@ -410,7 +467,6 @@ const FerryExport = (() => {
       const job = supported && begin(false);
       if (!job) return;
       const {identity, signal} = job;
-      offerDownloads(false);
       status.textContent = 'Choose the parent folder.';
       const report = text => { if (!signal.aborted) status.textContent = text; };
       try {
@@ -426,12 +482,94 @@ const FerryExport = (() => {
         start.textContent = 'Update export';
       } catch (error) {
         if (!identity.aborted) {
-          offerDownloads(true);
           status.textContent = signal.aborted || error.name === 'AbortError' ? 'Export cancelled. Retry in the same parent folder to continue.' : `Export stopped: ${error.message}`;
           start.textContent = 'Retry export';
         }
       } finally { finish(job); }
     });
+    // Keep just the current ticket, even while paused. Resuming observes it;
+    // it must not hand it off twice or advance based on a timer or click.
+    function configureQueue(job, list, pages, current, discard) {
+      let sent = 0, transcriptRequested = false, ticket = null, attempt = null, started = false;
+      const count = list.files.length;
+      const summary = () => `${transcriptRequested ? 'Transcript requested. ' : ''}Confirmed: ${sent} of ${count} attachments sent by the server.`;
+      const progress = file => `Attachment ${sent + 1} of ${count}: ${file.name}`;
+      job.queueSummary = () => started && summary();
+      job.abortQueue = () => { attempt?.abort(); attempt = null; };
+      function pause(reason, action) {
+        job.abortQueue();
+        stopQueue.hidden = true;
+        all.hidden = false;
+        all.textContent = action;
+        status.textContent = `${reason} ${summary()} Check your browser’s downloads; Ferry cannot verify saved files.`;
+      }
+      individual.disabled = all.hidden = false;
+      stopQueue.hidden = true;
+      all.disabled = !job.url && !count;
+      all.textContent = job.url ? 'Download all' : 'Download attachments only';
+      stopQueue.onclick = () => {
+        if (!attempt) return;
+        pause(`Queue stopped.${ticket ? ` ${progress(list.files[sent])} may still finish.` : ''}`, 'Resume queue');
+      };
+      all.onclick = async () => {
+        if (!current() || attempt || all.disabled) return;
+        started = true;
+        attempt = new AbortController();
+        const {signal} = attempt;
+        const live = () => !signal.aborted && current();
+        all.hidden = individual.disabled = true;
+        stopQueue.hidden = false;
+        async function verify() {
+          try { await bounded(signal, s => pages.verify(s)); }
+          catch (error) { if (live()) discard(error); return false; }
+          return live();
+        }
+        try {
+          // Clear any previous manual link before a revision check or retry.
+          status.textContent = `Checking the download list… ${summary()}`;
+          if (job.url && !transcriptRequested) {
+            if (!await verify()) return;
+            handOff(downloadLink(job.url, 'conversation.txt'));
+            transcriptRequested = true;
+          }
+          while (sent < count) {
+            const file = list.files[sent];
+            status.textContent = `${progress(file)} · ${summary()}`;
+            if (!await verify()) return;
+            if (!ticket) {
+              const url = await bounded(signal, s => ticketFor(file, request, s));
+              if (!live()) return;
+              ticket = url;
+              handOff(downloadLink(url, file.name));
+            }
+            const state = await waitForTransfer(ticket, request, signal, current);
+            if (!live()) return;
+            if (state === 'sent') { sent++; ticket = null; continue; }
+            if (state === 'failed') {
+              ticket = null; // Only the user's explicit retry can mint a replacement.
+              pause(`${progress(file)}: transfer failed. There may be a partial download.`, 'Retry current attachment');
+            } else if (await verify()) {
+              pause(`${progress(file)}: no full transfer confirmed. Allow multiple downloads from this site.`, 'Check transfer & continue');
+              // A real link for browsers requiring a user gesture. Same ticket;
+              // Ferry still checks the file and issuing device on redemption.
+              status.append(' If it is missing, use ', downloadLink(ticket, file.name), ', then check the transfer to continue.');
+            }
+            return;
+          }
+          job.abortQueue();
+          stopQueue.hidden = true;
+          individual.disabled = false;
+          all.disabled = true;
+          status.textContent = `Queue finished. ${summary()} Check your browser’s downloads to see what was saved.`;
+        } catch (error) {
+          if (live()) {
+            const item = list.files[sent] ? `${progress(list.files[sent])}: ` : '';
+            pause(`${item}${error.message}${ticket ? ' Transfer outcome unknown. If the ticket expired, close the list and choose only missing files.' : ''}`,
+              ticket ? 'Check transfer & continue' : 'Retry current download');
+          }
+        }
+      };
+    }
     prepare.addEventListener('click', async () => {
       const job = begin(true);
       if (!job) return;
@@ -439,50 +577,43 @@ const FerryExport = (() => {
       const current = () => !signal.aborted && !document.hidden && session() === job.identity;
       function discard(error) {
         if (!current()) return;
+        const summary = job.queueSummary?.();
         finish(job);
-        status.textContent = `Downloads unavailable: ${error.message} Prepare the list again.`;
+        status.textContent = `Downloads unavailable: ${error.message} ${summary ? summary + ' Check your browser’s downloads before starting over.' : 'Prepare the list again.'}`;
       }
       async function downloadOne(file) {
-        if (!current() || downloads.disabled) return;
-        downloads.disabled = true;
+        if (!current() || individual.disabled) return;
+        const allDisabled = all.disabled;
+        individual.disabled = all.disabled = true;
         const name = file?.name ?? 'conversation.txt';
         status.textContent = `Requesting ${name}…`;
         // A prepared list can sit open across edits, recalls or revocation.
-        try { await pages.verify(); } catch (error) { discard(error); return; }
+        try { await bounded(signal, s => pages.verify(s)); } catch (error) { discard(error); return; }
         try {
           if (!current()) return;
-          let url = job.url;
-          if (file) {
-            const response = await request(`/api/v1/files/${file.id}/link`, signal, 'POST');
-            ({url} = await response.json());
-            if (typeof url !== 'string' || !/^\/api\/v1\/downloads\/[A-Za-z0-9_-]{43}$/.test(url)) throw new Error('Invalid download link.');
-          }
+          const url = file ? await bounded(signal, s => ticketFor(file, request, s)) : job.url;
           if (!current()) return;
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = name;
+          const link = downloadLink(url, name);
           if (navigator.userActivation?.isActive) {
-            document.body.append(link);
-            link.click();
-            link.remove();
+            handOff(link);
             status.textContent = `Download requested: ${name}. Check your browser’s downloads.`;
           } else {
             // A slow revision check/ticket can outlive the click. Don't ask
             // the browser to allow automatic downloads; offer a real link.
-            link.textContent = `Download ${name}`;
             status.replaceChildren('Ready: ', link, '. If the link expires, choose the file again.');
           }
         } catch (error) {
           if (current()) status.textContent = `Could not request ${name}: ${error.message} Try again.`;
-        } finally { if (current()) downloads.disabled = false; }
+        } finally { if (current()) { individual.disabled = false; all.disabled = allDisabled; } }
       }
       status.textContent = 'Reading the timeline for browser downloads…';
       try {
-        const list = await prepareDownloads(pages);
+        const list = await prepareDownloads(pages, signal);
         if (!current()) return;
         if (list.transcript) job.url = URL.createObjectURL(list.transcript);
         transcript.disabled = !job.url;
         transcript.textContent = job.url ? 'Download conversation.txt' : 'Transcript exceeds 32 MiB. Use ferry-export for the transcript.';
+        configureQueue(job, list, pages, current, discard);
         transcript.onclick = () => downloadOne();
         function showMore() {
           const offset = files.childElementCount;
@@ -499,9 +630,9 @@ const FerryExport = (() => {
         }
         more.onclick = showMore;
         showMore();
-        downloads.disabled = downloads.hidden = false;
+        downloads.hidden = false;
         cancel.textContent = 'Close download list';
-        status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. Choose what to download.`;
+        status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. ${job.url ? 'Choose what to download.' : 'Only attachments are available here; the transcript exceeds 32 MiB.'}`;
       } catch (error) { discard(error); }
     });
     return {stop, reset};
