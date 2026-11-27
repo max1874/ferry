@@ -9,7 +9,7 @@ struct Device: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case id, name, createdAt = "created_at" }
 }
 
-struct FileInfo: Codable, Equatable, Sendable {
+nonisolated struct FileInfo: Codable, Equatable, Sendable {
     let name: String
     let mediaType: String
     let size: Int64
@@ -22,7 +22,7 @@ struct FileInfo: Codable, Equatable, Sendable {
     }
 }
 
-struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
+nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case text, file }
 
     let id: String
@@ -72,6 +72,7 @@ struct FavoriteChange: Decodable, Sendable { let id: String; let favorite: Bool;
 struct MessagesPage: Decodable, Sendable {
     let edits: [MessagePayload]
     let favorites: [FavoriteChange]
+    let supportsFavorites: Bool
     let nextEditCursor: Int64
     let nextFavoriteCursor: Int64
     let messages: [MessagePayload]
@@ -88,7 +89,7 @@ struct MessagesPage: Decodable, Sendable {
     }
 
     init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0) {
-        self.edits = []; self.favorites = []
+        self.edits = []; self.favorites = []; self.supportsFavorites = true
         self.nextEditCursor = 0; self.nextFavoriteCursor = 0
         self.messages = messages
         self.nextCursor = nextCursor
@@ -98,6 +99,7 @@ struct MessagesPage: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        supportsFavorites = values.contains(.nextFavoriteCursor) && values.contains(.favorites)
         edits = try values.decodeIfPresent([MessagePayload].self, forKey: .edits) ?? []
         favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
         nextEditCursor = try values.decodeIfPresent(Int64.self, forKey: .nextEditCursor) ?? 0
@@ -114,11 +116,13 @@ struct APIErrorEnvelope: Decodable, Sendable {
     let error: Detail
 }
 
-struct SelectedFile: Identifiable, Equatable, Sendable {
+nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     let id = UUID()
     var batchID: String?
     var assignedToSend = false
-    nonisolated static let maximumBytes: Int64 = 64 << 20
+    nonisolated static let maximumBytes = TransferIO.fileLimit
+    // Provider snapshots must outlive presentation, retries, and any in-flight upload.
+    private var ownedFile: TransferFile?
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released
@@ -135,7 +139,8 @@ struct SelectedFile: Identifiable, Equatable, Sendable {
     /// and every client previews a file only when it says `image/*`.
     let mediaType: String
 
-    nonisolated init(url: URL, name: String, size: Int64) {
+    nonisolated init(url: URL, name: String, size: Int64, owner: TransferFile? = nil) {
+        ownedFile = owner
         contents = .file(url)
         self.name = name
         self.size = size

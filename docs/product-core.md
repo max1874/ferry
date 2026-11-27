@@ -20,6 +20,8 @@
 
 ## Core actions
 
+The Android chat features below are also the target for the native iOS source, using iOS pickers, security-scoped folders and foreground transfers. The iOS port's source coverage is not evidence of an Apple build or device acceptance. The physical-keyboard Enter preference is Web-only.
+
 1. **Decided**: the user deliberately sends a piece of text or a file. Picking or dropping multiple files into the Web or Android timeline queues them. Only Send publishes them, one timeline item per file; retry must not resend files already acknowledged. The current Web, Android and server builds accept each file through 512 MiB inclusive; the limit is independent of whether the client can display it inline.
 2. **Decided**: other connected devices see it in the same timeline.
 3. **Decided**: the user copies the text, or previews and downloads the file. Web and Android recognize supported YouTube and GitHub links locally; they must not contact third parties on message receipt. Loading a YouTube thumbnail is a separate, explicit action.

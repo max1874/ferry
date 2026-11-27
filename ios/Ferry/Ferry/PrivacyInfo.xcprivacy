@@ -3,7 +3,9 @@
 <!--
 Keep in line with PRIVACY.md and the App Store privacy answers ("Data Not Collected"): the app sends
 data only to the Ferry Server the user enters, never to the developer. UserDefaults holds that Server
-address for this app alone (CA92.1).
+address, local preferences and picked-folder bookmark for this app alone (CA92.1).
+Export compares file identity and timestamps in its private storage and a user-picked folder
+only to verify receipt ownership and concurrent changes. The metadata stays on device.
 -->
 <plist version="1.0">
 <dict>
@@ -21,6 +23,15 @@ address for this app alone (CA92.1).
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>3B52.1</string>
+				<string>C617.1</string>
 			</array>
 		</dict>
 	</array>

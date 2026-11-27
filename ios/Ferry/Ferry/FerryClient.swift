@@ -2,22 +2,24 @@ import Foundation
 import UIKit
 
 @MainActor
-protocol FerryServicing {
+protocol FerryServicing: Sendable {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?, limit: Int) async throws -> MessagesPage
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
     func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
-    func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
-    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
+    func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile
+    func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data
 }
 
 struct FerryClient: FerryServicing {
-    enum ClientError: LocalizedError, Equatable {
+    nonisolated enum ClientError: LocalizedError, Equatable {
         case unauthorized
         case rejected(String)
         case invalidResponse
@@ -46,8 +48,8 @@ struct FerryClient: FerryServicing {
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0,
-                  afterEdit: Int64? = nil, afterFavorite: Int64? = nil) async throws -> MessagesPage {
-        var query = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: "200"),
+                  afterEdit: Int64? = nil, afterFavorite: Int64? = nil, limit: Int = 200) async throws -> MessagesPage {
+        var query = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit)),
                      URLQueryItem(name: "after_retraction", value: String(afterRetraction))]
         if let afterEdit { query.append(URLQueryItem(name: "after_edit", value: String(afterEdit))) }
         if let afterFavorite { query.append(URLQueryItem(name: "after_favorite", value: String(afterFavorite))) }
@@ -72,7 +74,9 @@ struct FerryClient: FerryServicing {
 
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
         struct Receipt: Decodable { let retracted_id: String }
-        let _: Receipt = try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)", method: "DELETE", token: token)
+        guard ArchivePage.validID(id) else { throw ClientError.invalidResponse }
+        let receipt: Receipt = try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)", method: "DELETE", token: token)
+        guard receipt.retracted_id == id else { throw ClientError.invalidResponse }
     }
 
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
@@ -80,58 +84,41 @@ struct FerryClient: FerryServicing {
                        body: try JSONSerialization.data(withJSONObject: ["text": text]))
     }
 
+    func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
+        let header = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(file.name))\"\r\nContent-Type: \(safeMediaType(file.mediaType))\r\n\r\n".utf8)
+        return try await TransferIO.multipart(file, header: header, trailer: Data("\r\n--\(boundary)--\r\n".utf8))
+    }
+
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
-        let data: Data
-        switch file.contents {
-        case .pasted(let pasted):
-            guard pasted.count <= SelectedFile.maximumBytes else { throw ClientError.rejected("Files must be 64 MB or smaller.") }
-            data = pasted
-        case .file(let url):
-            data = try await read(url)
-        }
-        try Task.checkCancellation()
         let boundary = "Ferry-\(UUID().uuidString)"
-        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(file.name))\"\r\nContent-Type: \(safeMediaType(file.mediaType))\r\n\r\n".utf8)
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        return try await json(endpoint: endpoint, path: "/api/v1/messages/file", method: "POST", token: token,
-                              body: body, contentType: "multipart/form-data; boundary=\(boundary)", batchID: file.batchID)
+        let body = try await multipartBody(file, boundary: boundary)
+        defer { withExtendedLifetime(body) {} }
+        try Task.checkCancellation()
+        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/file"), token: token)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
+        let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: NoTransferRedirect())
+        let message: MessagePayload = try decode(data, response, authenticated: true)
+        guard message.file?.size == file.size else { throw ClientError.invalidResponse }; return message
     }
 
-    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
-        var request = URLRequest(url: endpoint.url(path: path, queryItems: []))
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        return try await Self.boundedPreview(session: session, request: request, limit: FileInfo.previewLimit)
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        try await LibraryAPI(endpoint: endpoint, token: token, session: session).search(term, kind: kind, before: before)
     }
 
-    @concurrent private static func boundedPreview(session: URLSession, request: URLRequest, limit: Int) async throws -> Data {
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
-        if response.statusCode == 401 { throw ClientError.unauthorized }
-        guard response.statusCode == 200, response.expectedContentLength <= limit else { throw ClientError.invalidResponse }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < limit else { throw ClientError.rejected("Image exceeds the preview limit.") }
-            data.append(byte)
-        }
-        return data
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {
+        try await LibraryAPI(endpoint: endpoint, token: token, session: session).manifest(after: after, revision: revision)
     }
 
-    /// Attachment bytes, not JSON: `download_url` is a server-supplied path and
-    /// the endpoint owns the origin, so a message cannot point the App at a
-    /// different host.
-    func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
-        var request = URLRequest(url: endpoint.url(path: path, queryItems: []))
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
-        guard (200..<300).contains(response.statusCode) else {
-            if response.statusCode == 401 { throw ClientError.unauthorized }
-            throw ClientError.invalidResponse
-        }
-        return data
+    func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile {
+        try await LibraryAPI(endpoint: endpoint, token: token, session: session).download(id: id, path: file.downloadURL, name: file.name, size: file.size)
+    }
+
+    func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data {
+        guard file.canPreview else { throw ClientError.rejected("Save this file to view it.") }
+        let source = try await download(endpoint: endpoint, token: token, id: id, file: file)
+        return try withExtendedLifetime(source) { try Data(contentsOf: source.url, options: .mappedIfSafe) }
     }
 
     private func json<T: Decodable>(endpoint: ServerEndpoint, path: String, method: String = "GET", token: String?,
@@ -147,38 +134,18 @@ struct FerryClient: FerryServicing {
         if let batchID { request.setValue(batchID, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         if let deviceKind { request.setValue(deviceKind, forHTTPHeaderField: "X-Ferry-Device-Kind") }
         let (data, response) = try await session.data(for: request)
+        return try decode(data, response, authenticated: token != nil)
+    }
+
+    private func decode<T: Decodable>(_ data: Data, _ response: URLResponse, authenticated: Bool) throws -> T {
         guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else {
-            if response.statusCode == 401, token != nil { throw ClientError.unauthorized }
+            if response.statusCode == 401, authenticated { throw ClientError.unauthorized }
             if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) { throw ClientError.rejected(envelope.error.message) }
             throw ClientError.invalidResponse
         }
         do { return try JSONDecoder().decode(T.self, from: data) }
         catch { throw ClientError.invalidResponse }
-    }
-
-    private func read(_ url: URL) async throws -> Data {
-        let readTask = Task.detached(priority: .userInitiated) {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            var data = Data()
-            while true {
-                try Task.checkCancellation()
-                guard let chunk = try handle.read(upToCount: 256 << 10), !chunk.isEmpty else { break }
-                guard data.count + chunk.count <= SelectedFile.maximumBytes else {
-                    throw ClientError.rejected("Files must be 64 MB or smaller.")
-                }
-                data.append(chunk)
-            }
-            return data
-        }
-        return try await withTaskCancellationHandler {
-            try await readTask.value
-        } onCancel: {
-            readTask.cancel()
-        }
     }
 
     /// A media type goes into a multipart header line, so anything that could

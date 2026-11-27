@@ -202,7 +202,7 @@ final class FerryTests: XCTestCase {
         model.selectFile(fileURL)
 
         XCTAssertNil(model.selectedFile)
-        XCTAssertEqual(model.sendError, "Files must be 64 MB or smaller.")
+        XCTAssertEqual(model.sendError, "Files must be 512 MiB or smaller.")
     }
 
     func testSendFailureSurvivesAHealthyMessagePoll() async throws {
@@ -343,7 +343,7 @@ final class FerryTests: XCTestCase {
             )
             XCTFail("Expected the actual byte count to be rejected")
         } catch {
-            XCTAssertEqual(error as? FerryClient.ClientError, .rejected("Files must be 64 MB or smaller."))
+            XCTAssertEqual(error.localizedDescription, "Files must be 512 MiB or smaller.")
         }
     }
 
@@ -360,22 +360,20 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.draft, "kept")
 
         let client = FerryClient(session: URLSession(configuration: configuration()))
+        // URLProtocol need not expose an uploadTask(fromFile:) body on the request.
+        // Inspect the same disk envelope that the client gives URLSession instead.
+        let selected = try XCTUnwrap(model.selectedFile)
+        let envelope = try await client.multipartBody(selected, boundary: "test-boundary")
+        let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
+        let body = try withExtendedLifetime(envelope) { try Data(contentsOf: envelope.url) }
+        XCTAssertNotNil(body.range(of: header))
+        let size = selected.size
         URLStub.handler = { request in
-            let stream = try XCTUnwrap(request.httpBodyStream)
-            stream.open()
-            defer { stream.close() }
-            var body = Data()
-            var buffer = [UInt8](repeating: 0, count: 1024)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                body.append(buffer, count: count)
-            }
-            let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
-            XCTAssertNotNil(body.range(of: header))
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data;") == true)
             let response = Data("""
             {"id":"m1","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
-             "file":{"name":"image.png","media_type":"image/png","size":68,"download_url":"/api/v1/files/f1"}}
+             "file":{"name":"image.png","media_type":"image/png","size":\(size),"download_url":"/api/v1/files/f1"}}
             """.utf8)
             return (HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!, response)
         }
@@ -462,7 +460,7 @@ final class FerryTests: XCTestCase {
         await model.connect()
         let message = try decodeImageMessage()
 
-        let data = await model.fileData(for: message)
+        let data = await model.fileForSaving(message)
 
         XCTAssertNil(data)
         XCTAssertEqual(model.sendError, FerryClient.ClientError.invalidResponse.errorDescription)
@@ -475,7 +473,7 @@ final class FerryTests: XCTestCase {
         await model.connect()
         let message = try decodeImageMessage()
 
-        let save = Task { await model.fileData(for: message) }
+        let save = Task { await model.fileForSaving(message) }
         await waitUntil { service.isLoading }
         model.disconnect()
         service.release()
@@ -540,14 +538,22 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 private protocol ScriptedServiceAPI: FerryServicing {
+    func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
 }
 
 private extension ScriptedServiceAPI {
-    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
-        try await attachment(endpoint: endpoint, token: token, path: path)
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults { throw FerryClient.ClientError.invalidResponse }
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage { throw FerryClient.ClientError.invalidResponse }
+    func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile {
+        let data = try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+        let result = try TransferFile(name: file.name)
+        try data.write(to: result.url); return result
     }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?) async throws -> MessagesPage {
+    func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data {
+        try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+    }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?, limit: Int) async throws -> MessagesPage {
         try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction)
     }
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload {

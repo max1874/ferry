@@ -1,0 +1,120 @@
+import Foundation
+
+nonisolated enum HistoryFilter: String, CaseIterable, Sendable {
+    case all, text, link, image, file
+    var label: String {
+        switch self { case .all: "All"; case .text: "Text"; case .link: "Links"; case .image: "Images"; case .file: "Files" }
+    }
+}
+
+nonisolated struct HistoryResults: Decodable, Sendable {
+    let messages: [MessagePayload]
+    let next_before: Int64
+    let has_more: Bool
+}
+
+nonisolated struct ArchivePage: Decodable, Sendable {
+    let archive_id: String
+    let revision: String
+    let next_cursor: Int64
+    let has_more: Bool
+    let items: [Item]
+    nonisolated struct Item: Decodable, Sendable {
+        let id: String
+        let sequence: Int64
+        let entry: String
+        let file: File?
+    }
+    nonisolated struct File: Decodable, Sendable {
+        let name: String
+        let path: String
+        let download_url: String
+        let size: Int64
+    }
+    static func validID(_ id: String) -> Bool {
+        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    // Mirror the server's ASCII component: one substitution per Unicode scalar,
+    // not per grapheme/UTF-16 code unit. Never pass the manifest path to open().
+    static func basename(_ name: String) -> String {
+        var leaf = name.unicodeScalars.map { s -> String in
+            let c = s.value
+            return (65...90).contains(c) || (97...122).contains(c) || (48...57).contains(c) || [45,46,95].contains(c) ? String(s) : "_"
+        }.joined().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if leaf.count > 120 {
+            let suffix = leaf.lastIndex(of: ".").map { String(leaf[$0...]) } ?? ""
+            let ext = suffix.count <= 16 ? suffix : ""
+            leaf = String(leaf.prefix(120 - ext.count))
+            while leaf.last == "." { leaf.removeLast() }
+            leaf += ext
+        }
+        return leaf.isEmpty ? "file" : leaf
+    }
+
+    func validate(after: Int64, revision pinned: String?) throws {
+        let bad = TransferIssue("Invalid export manifest. No transcript published.")
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~-")
+        guard Self.validID(archive_id), !revision.isEmpty, revision.unicodeScalars.allSatisfy(allowed.contains),
+              pinned == nil || pinned == revision, items.count <= 16, !has_more || !items.isEmpty else { throw bad }
+        var cursor = after
+        for item in items {
+            guard Self.validID(item.id), item.sequence > cursor else { throw bad }
+            cursor = item.sequence
+            if let file = item.file {
+                let leaf = item.id + "-" + Self.basename(file.name)
+                guard !["", ".", ".."].contains(file.name), !file.name.contains("/"), !file.name.contains("\\"),
+                      !file.name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
+                      file.path == "files/" + leaf, file.download_url == "/api/v1/files/" + item.id,
+                      (0...TransferIO.fileLimit).contains(file.size) else { throw bad }
+            }
+        }
+        guard next_cursor == cursor else { throw bad }
+    }
+}
+
+// No token, address, preferences, or device credentials enter an archive receipt.
+// A client is created inside AppModel's foreground session gate, never from a view.
+struct LibraryAPI {
+    let endpoint: ServerEndpoint
+    let token: String
+    let session: URLSession
+
+    private func page<T: Decodable>(_ path: String, _ query: [URLQueryItem], as: T.Type) async throws -> T {
+        // URLComponents leaves '+' unescaped, whereas Go decodes it as a space.
+        var parts = URLComponents(url: endpoint.url(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = parts.url else { throw FerryClient.ClientError.invalidResponse }
+        let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(url, token: token), session: session,
+                                                   name: "page", limit: 8 << 20)
+        return try withExtendedLifetime(file) { try JSONDecoder().decode(T.self, from: Data(contentsOf: file.url)) }
+    }
+
+    func search(_ input: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.utf8.count <= 256, !term.isEmpty || kind != .all, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
+        let result = try await page("/api/v1/search", [.init(name: "q", value: term), .init(name: "kind", value: kind.rawValue),
+            .init(name: "before", value: String(before)), .init(name: "limit", value: "16")], as: HistoryResults.self)
+        var upper: Int64? = before == 0 ? nil : before, ids = Set<String>()
+        for row in result.messages {
+            guard ArchivePage.validID(row.id), ids.insert(row.id).inserted, row.sequence > 0, upper.map({ row.sequence < $0 }) ?? true else { throw FerryClient.ClientError.invalidResponse }
+            upper = row.sequence
+        }
+        guard result.messages.count <= 16, result.has_more ? (!result.messages.isEmpty && result.next_before == upper) : result.next_before == 0 else { throw FerryClient.ClientError.invalidResponse }
+        return result
+    }
+
+    func manifest(after: Int64, revision: String?) async throws -> ArchivePage {
+        var query: [URLQueryItem] = [.init(name: "after", value: String(after)), .init(name: "limit", value: "16")]
+        if let revision { query.append(.init(name: "revision", value: revision)) }
+        let result = try await page("/api/v1/export", query, as: ArchivePage.self)
+        try result.validate(after: after, revision: revision)
+        return result
+    }
+
+    func download(id: String, path: String, name: String, size: Int64) async throws -> TransferFile {
+        guard ArchivePage.validID(id), path == "/api/v1/files/" + id, (0...TransferIO.fileLimit).contains(size) else { throw FerryClient.ClientError.invalidResponse }
+        return try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: path), token: token), session: session,
+                                               name: name, limit: TransferIO.fileLimit, expected: size)
+    }
+}

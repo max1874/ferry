@@ -7,7 +7,7 @@ struct MessageRow: View {
     let active: Bool
     let image: UIImage??
     let loadImage: () async -> Void
-    let loadFile: () async -> Data?
+    let loadFile: () async -> TransferFile?
     let recalling: Bool
     let recall: () async -> Void
     let favorite: Bool
@@ -198,7 +198,7 @@ private struct EditMessageView: View {
 
 private struct FileCard: View {
     let file: FileInfo
-    let load: () async -> Data?
+    let load: () async -> TransferFile?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -219,7 +219,7 @@ private struct FileCard: View {
 private struct ImageViewer: View {
     let image: UIImage
     let name: String
-    let load: () async -> Data?
+    let load: () async -> TransferFile?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -242,48 +242,40 @@ private struct ImageViewer: View {
     }
 }
 
-/// Fetches the attachment on demand and hands it to the system exporter. The
-/// bytes live only until the export finishes, so saving a large file does not
-/// grow the session's footprint.
 private struct SaveControl: View {
     let name: String
-    let load: () async -> Data?
-    @State private var exporting = false
-    @State private var document: ExportedFile?
-    @State private var saving = false
-
+    let load: () async -> TransferFile?
+    @State private var document: TransferFile?
+    @State private var fetch: Task<Void, Never>?
     var body: some View {
-        Button(saving ? "Saving…" : "Save", systemImage: "square.and.arrow.down") {
-            saving = true
-            Task {
-                defer { saving = false }
-                guard let data = await load() else { return }
-                document = ExportedFile(data: data)
-                exporting = true
+        Button(fetch == nil ? "Save" : "Cancel download", systemImage: "square.and.arrow.down") {
+            if let fetch { fetch.cancel(); return }
+            fetch = Task {
+                defer { fetch = nil }
+                if let file = await load(), !Task.isCancelled { document = file }
             }
         }
         .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
-        .disabled(saving).accessibilityIdentifier("save-file")
-        .fileExporter(isPresented: $exporting, document: document,
-                      contentTypes: ExportedFile.writableContentTypes, defaultFilename: name) { _ in
-            document = nil
-        }
+        .accessibilityLabel(fetch == nil ? "Save \(name)" : "Cancel download of \(name)")
+        .accessibilityIdentifier("save-file")
+        .onDisappear { fetch?.cancel() }
+        .sheet(item: $document) { file in DocumentSavePicker(file: file) { document = nil } }
     }
 }
 
-private struct ExportedFile: FileDocument {
-    // Export opaque original bytes. The original filename supplies the extension;
-    // the exporter uses this document's supported types instead of inferring a format.
-    static var readableContentTypes: [UTType] { [.data] }
-    let data: Data
-
-    init(data: Data) { self.data = data }
-
-    init(configuration: ReadConfiguration) throws {
-        data = configuration.file.regularFileContents ?? Data()
+private struct DocumentSavePicker: UIViewControllerRepresentable {
+    let file: TransferFile
+    let finish: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+        picker.delegate = context.coordinator; return picker
     }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let finish: () -> Void
+        init(_ finish: @escaping () -> Void) { self.finish = finish }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish() }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish() }
     }
 }

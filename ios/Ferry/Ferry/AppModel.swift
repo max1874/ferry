@@ -34,6 +34,10 @@ final class AppModel {
     private(set) var favorites: [String: FavoriteChange] = [:]
     private var editCursor: Int64 = 0
     private var favoriteCursor: Int64 = 0
+    private(set) var supportsFavorites: Bool?
+    private(set) var historyCaughtUp = false
+    private(set) var stoppingQueue = false
+    private var foregroundJobs: [UUID: () -> Void] = [:]
     private(set) var statusMessage: String?
     private(set) var sendError: String?
     private(set) var credentialWarning: String?
@@ -53,6 +57,7 @@ final class AppModel {
     private var retracted: Set<String> = []
     private(set) var retracting: Set<String> = []
     private var generation = UUID()
+    var sessionID: UUID { generation }
     private var loadingImages: [String: UUID] = [:]
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
@@ -119,6 +124,7 @@ final class AppModel {
             return
         }
         let current = generation
+        stoppingQueue = false
         // Tag unassigned entries only. A retry keeps its original membership,
         // even if new files were queued after a partial failure.
         let count = files.filter { !$0.assignedToSend }.count
@@ -136,6 +142,7 @@ final class AppModel {
             if current == generation {
                 sendTask = nil
                 isSending = false
+                stoppingQueue = false
             }
         }
         do {
@@ -148,7 +155,7 @@ final class AppModel {
                 if sentDraftRevision == draftRevision { draft = "" }
             } else {
                 for id in sending {
-                    guard isActive, current == generation, !Task.isCancelled else { return }
+                    guard isActive, current == generation, !Task.isCancelled, !stoppingQueue else { return }
                     guard let file = files.first(where: { $0.id == id }) else { continue }
                     let task = Task { try await client.sendFile(endpoint: endpoint, token: token, file: file) }
                     sendTask = task
@@ -167,29 +174,32 @@ final class AppModel {
             if error as? FerryClient.ClientError == .unauthorized {
                 handle(error, generation: current)
             } else {
-                sendError = error.localizedDescription
-                if error is URLError || error as? FerryClient.ClientError == .invalidResponse { phase = .offline }
+                let uncertain = error is URLError || error as? FerryClient.ClientError == .invalidResponse
+                if !sending.isEmpty, let remaining = files.first {
+                    sendError = "Could not confirm \(remaining.name): \(error.localizedDescription)" + (uncertain ? " Check the timeline before retrying." : "")
+                } else { sendError = error.localizedDescription }
+                if uncertain { phase = .offline }
             }
         }
     }
 
     func retract(_ message: MessagePayload) async {
-        guard isActive, !localLock.locked, !retracting.contains(message.id), let endpoint, let token else { return }
         let current = generation
-        retracting.insert(message.id)
         sendError = nil
-        defer { if current == generation { retracting.remove(message.id) } }
-        do {
-            try await client.retract(endpoint: endpoint, token: token, id: message.id)
-            guard current == generation else { return }
-            removeMessage(message.id)
-        } catch is CancellationError {
-            return
-        } catch {
-            guard current == generation else { return }
-            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
-            else { sendError = "Could not recall message: \(error.localizedDescription)" }
-        }
+        do { try await recallOne(message.id) }
+        catch is CancellationError { }
+        catch { if current == generation { sendError = "Could not recall message: \(error.localizedDescription)" } }
+    }
+
+    func recallOne(_ id: String) async throws {
+        if retracted.contains(id) { return }
+        guard !retracting.contains(id) else { throw TransferIssue("Recall is already in progress.") }
+        let current = generation
+        retracting.insert(id)
+        defer { if current == generation { retracting.remove(id) } }
+        try await foreground { try await $0.retract(endpoint: $1, token: $2, id: id) }
+        guard current == generation else { throw CancellationError() }
+        removeMessage(id)
     }
 
     private func removeMessage(_ id: String) {
@@ -199,7 +209,23 @@ final class AppModel {
         favorites.removeValue(forKey: id)
     }
 
+    func stopQueueAfterCurrent() { stoppingQueue = true }
+
+    func canQueue(_ count: Int) -> Bool {
+        guard isActive, !localLock.locked else { return false }
+        guard count > 0, count <= TransferIO.queueLimit - files.count else {
+            sendError = "Queue up to 16 files. No files added."; return false
+        }
+        return true
+    }
+
+    func queueSnapshot(_ file: SelectedFile) {
+        guard !isSending, canQueue(1) else { return }
+        files.append(file); sendError = nil
+    }
+
     func selectFiles(_ urls: [URL]) {
+        guard !urls.isEmpty, canQueue(urls.count) else { return }
         var failures: [String] = []
         for url in urls {
             selectFile(url)
@@ -209,12 +235,14 @@ final class AppModel {
     }
 
     func selectFile(_ url: URL) {
+        guard canQueue(1) else { return }
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey])
-            let size = Int64(values.fileSize ?? 0)
-            guard size <= SelectedFile.maximumBytes else { throw FerryClient.ClientError.rejected("Files must be 64 MB or smaller.") }
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey, .isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true, let length = values.fileSize else { throw TransferIssue("Choose a readable file, not a folder.") }
+            let size = Int64(length)
+            guard (0...SelectedFile.maximumBytes).contains(size) else { throw TransferIO.tooLarge }
             files.append(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
             sendError = nil
         } catch { sendError = error.localizedDescription }
@@ -222,8 +250,9 @@ final class AppModel {
 
     /// Pasted content joins the same foreground queue as picked documents.
     func pasteImage(_ image: PastedImage) {
-        guard Int64(image.data.count) <= SelectedFile.maximumBytes else {
-            sendError = "Files must be 64 MB or smaller."
+        guard canQueue(1) else { return }
+        guard Int64(image.data.count) <= TransferIO.pasteLimit else {
+            sendError = "Pasted images must be 64 MiB or smaller."
             return
         }
         files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
@@ -231,8 +260,9 @@ final class AppModel {
     }
 
     func queueTextFile(_ text: String) {
-        guard text.utf8.count <= SelectedFile.maximumBytes else {
-            sendError = "Files must be 64 MB or smaller."
+        guard canQueue(1) else { return }
+        guard text.utf8.count <= TransferIO.pasteLimit else {
+            sendError = "Pasted text files must be 64 MiB or smaller."
             return
         }
         let name = "paste-\(UUID().uuidString.prefix(8).lowercased()).txt"
@@ -267,8 +297,13 @@ final class AppModel {
             if phase == .connected || phase == .offline { startPolling() }
             else { Task { await start() } }
         } else {
+            foregroundJobs.values.forEach { $0() }
             pollTask?.cancel()
             pollTask = nil
+            if isSending && !files.isEmpty {
+                stoppingQueue = true
+                sendError = "Send interrupted. Check the timeline before retrying the remaining files."
+            }
             sendTask?.cancel()
         }
     }
@@ -300,7 +335,7 @@ final class AppModel {
         loadingImages[message.id] = ticket
         defer { if loadingImages[message.id] == ticket { loadingImages.removeValue(forKey: message.id) } }
         do {
-            let data = try await client.imagePreview(endpoint: endpoint, token: token, path: file.downloadURL)
+            let data = try await client.imagePreview(endpoint: endpoint, token: token, id: message.id, file: file)
             guard current == generation, loadingImages[message.id] == ticket, !retracted.contains(message.id) else { return }
             try Task.checkCancellation()
             images[message.id] = .some(data.count <= FileInfo.previewLimit ? ImageSample.decode(data, maxPixel: 1600) : nil)
@@ -312,14 +347,14 @@ final class AppModel {
         }
     }
 
-    /// Attachment bytes for saving. Unlike `loadImage` this is not cached: a
-    /// file is fetched when the user asks to save it and released with the
-    /// export, so a 64 MB attachment does not sit in memory for the session.
-    func fileData(for message: MessagePayload) async -> Data? {
-        guard isActive, !localLock.locked, let file = message.file, let endpoint, let token else { return nil }
+    /// Only the native save picker retains this file; the timeline never caches it.
+    func fileForSaving(_ message: MessagePayload) async -> TransferFile? {
+        guard let file = message.file else { return nil }
         let current = generation
         do {
-            let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+            let data = try await foreground { client, endpoint, token in
+                try await client.download(endpoint: endpoint, token: token, id: message.id, file: file)
+            }
             guard current == generation, !retracted.contains(message.id) else { return nil }
             return data
         } catch {
@@ -334,6 +369,8 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        foregroundJobs.values.forEach { $0() }
+        historyCaughtUp = false; supportsFavorites = nil; stoppingQueue = false
         pollTask?.cancel()
         pollTask = nil
         sendTask?.cancel()
@@ -392,8 +429,10 @@ final class AppModel {
         guard isActive, !localLock.locked, current == generation, let endpoint, let token else { return }
         do {
             let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor,
-                                                 afterEdit: editCursor, afterFavorite: favoriteCursor)
+                                                 afterEdit: editCursor, afterFavorite: favoriteCursor, limit: 200)
             guard current == generation else { return }
+            supportsFavorites = page.supportsFavorites
+            historyCaughtUp = page.messages.count < 200 && page.favorites.count < 200
             page.retractedIDs.forEach(removeMessage)
             page.messages.forEach(append)
             page.edits.forEach(append)
@@ -419,6 +458,76 @@ final class AppModel {
         }
         messages.append(message)
         messages.sort { $0.sequence < $1.sequence }
+    }
+
+    // Child tasks are registered before their first suspension. Both the owning
+    // view and session/foreground lifecycle can stop a transfer or history read.
+    private func foreground<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+        let id = UUID(), sessionID = generation
+        try Task.checkCancellation()
+        let task = Task {
+            try Task.checkCancellation()
+            guard sessionID == generation else { throw CancellationError() }
+            return try await inSession { endpoint, token in try await work(client, endpoint, token) }
+        }
+        foregroundJobs[id] = { task.cancel() }
+        defer { foregroundJobs.removeValue(forKey: id) }
+        let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        guard !task.isCancelled, !Task.isCancelled, isActive, generation == sessionID else { throw CancellationError() }
+        return result
+    }
+
+    func search(_ term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+    }
+
+    func isCurrentHit(_ hit: MessagePayload) -> Bool {
+        !retracted.contains(hit.id) && (messages.first(where: { $0.id == hit.id })?.editSequence ?? 0) <= hit.editSequence
+    }
+
+    func locate(_ hit: MessagePayload) async throws -> MessagePayload {
+        guard hit.sequence > 0 else { throw FerryClient.ClientError.invalidResponse }
+        let current = generation, recallCursor = retractionCursor
+        let page = try await foreground { client, endpoint, token in
+            try await client.messages(endpoint: endpoint, token: token, after: hit.sequence - 1, afterRetraction: recallCursor, afterEdit: nil, afterFavorite: nil, limit: 1)
+        }
+        guard current == generation, !Task.isCancelled else { throw CancellationError() }
+        page.retractedIDs.forEach(removeMessage)
+        guard !retracted.contains(hit.id), let original = page.messages.first, original.id == hit.id, original.sequence == hit.sequence else {
+            throw TransferIssue("That message is no longer available. Refresh the results.")
+        }
+        append(original) // Never advance the independent background poll cursors for a jump.
+        return original
+    }
+
+    // iOS document-picker URLs carry implicit scope; macOS-only bookmark
+    // options are not needed. Never persist an active grant or start a transfer here.
+    func rememberExportFolder(_ url: URL, session: UUID) throws {
+        guard generation == session, !localLock.locked, let endpoint else { throw CancellationError() }
+        guard url.startAccessingSecurityScopedResource() else { throw TransferIssue("Folder access expired. Choose the folder again.") }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        defaults.set(data, forKey: "ferry.export.folder:" + endpoint.origin)
+    }
+
+    func exportFolder() throws -> URL? {
+        guard !localLock.locked, let endpoint, let data = defaults.data(forKey: "ferry.export.folder:" + endpoint.origin) else { return nil }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard !stale else { throw TransferIssue("Saved folder access expired. Choose the folder again.") }
+        return url
+    }
+
+    func export(folder: URL, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
+        try await foreground { client, endpoint, token in
+            try await ArchiveExport.shared.run(folder: folder) { after, revision in
+                try await client.manifest(endpoint: endpoint, token: token, after: after, revision: revision)
+            } fetch: { id, file in
+                // This is a private spool. The manifest owns the eventual public name.
+                let info = FileInfo(name: "attachment", mediaType: "application/octet-stream", size: file.size, downloadURL: file.download_url)
+                return try await client.download(endpoint: endpoint, token: token, id: id, file: info)
+            } progress: { progress($0) }
+        }
     }
 
     private func mergeFavorite(_ change: FavoriteChange) {
