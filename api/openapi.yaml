@@ -277,7 +277,19 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}/link-preview:
     post:
-      description: Only on explicit user request. Read a public HTTP(S) page linked in the current text and optionally one same-origin JPEG or PNG. No redirects, credentials, remote thumbnail service or cache. A bare homepage is eligible. On failure keep the original link usable.
+      description: |
+        Clients may request a visible link in the active view when link cards are enabled.
+        The server verifies the exact original token in the live message before fetching
+        and before returning results. For a recognized literal HTTPS YouTube watch,
+        shorts or youtu.be link it requests only the public title from YouTube oEmbed,
+        using the canonical video ID, not the original query or fragment. No video
+        page, embed HTML or thumbnail is fetched. Other eligible public HTTP(S) pages,
+        including bare homepages, use published HTML metadata and optionally one
+        same-origin JPEG or PNG. No redirects, Ferry credentials or preview cache.
+        Address-only mode makes no requests. Disabling YouTube previews suppresses
+        both the title request and the independent anonymous client thumbnail request
+        for videos. If either is unavailable the other may still be shown; keep the
+        original link usable even when neither is available.
       parameters:
         - name: message_id
           in: path
@@ -295,7 +307,7 @@ paths:
                 url: { type: string, description: Exact original HTTP(S) token from the stored text, not a normalized href. }
       responses:
         "200":
-          description: Uncached display data. Text fields may be empty; never render them as HTML.
+          description: Uncached display data. For a recognized video, only title is populated (description is empty and image is null). Never render text as HTML.
           content:
             application/json:
               schema:

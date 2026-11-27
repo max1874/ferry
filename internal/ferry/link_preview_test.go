@@ -48,7 +48,7 @@ func previewPost(t *testing.T, h http.Handler, token, id, raw string) *httptest.
 	return authenticatedRequest(t, h, "POST", "/api/v1/messages/"+id+"/link-preview", string(b), token)
 }
 
-func TestLinkPreviewExplicitHomepage(t *testing.T) {
+func TestLinkPreviewHomepage(t *testing.T) {
 	for _, home := range []string{"https://xalalau.com/", "https://www.youtube.com/"} {
 		t.Run(home, func(t *testing.T) {
 			s, h, user := previewApp(t)
@@ -57,12 +57,12 @@ func TestLinkPreviewExplicitHomepage(t *testing.T) {
 				t.Fatal(err)
 			}
 			var calls []string
-			s.readPreview = func(ctx context.Context, u *url.URL, image bool) ([]byte, string) {
+			s.readPreview = func(ctx context.Context, u *url.URL, kind previewKind) ([]byte, string) {
 				if _, ok := ctx.Deadline(); !ok {
 					t.Fatal("unbounded fetch")
 				}
 				calls = append(calls, u.String())
-				if image {
+				if kind == previewPhoto {
 					return photo.Bytes(), "image/png"
 				}
 				return []byte(`<!doctype html><html><head><title>Fallback</title>
@@ -92,7 +92,7 @@ func TestLinkPreviewExplicitHomepage(t *testing.T) {
 			if fmt.Sprint(calls) != fmt.Sprint([]string{home, home + "images/picks.png"}) || w.Header().Get("Cache-Control") != "no-store" {
 				t.Fatal(calls, w.Header())
 			}
-			s.readPreview = func(context.Context, *url.URL, bool) ([]byte, string) {
+			s.readPreview = func(context.Context, *url.URL, previewKind) ([]byte, string) {
 				return []byte("<title>" + strings.TrimSuffix(home, "/") + "</title><body>not metadata"), "text/html"
 			}
 			assertStatus(t, previewPost(t, h, user.Token, id, home), 422) // no stale card or invented host title
@@ -102,7 +102,10 @@ func TestLinkPreviewExplicitHomepage(t *testing.T) {
 
 func TestLinkPreviewRequiresLiveExactTokenBeforeFetch(t *testing.T) {
 	s, h, user := previewApp(t)
-	s.readPreview = func(context.Context, *url.URL, bool) ([]byte, string) { t.Fatal("unexpected network"); return nil, "" }
+	s.readPreview = func(context.Context, *url.URL, previewKind) ([]byte, string) {
+		t.Fatal("unexpected network")
+		return nil, ""
+	}
 	const raw = "https://news.publicsite.com/page"
 	id := previewText(t, h, user.Token, `Read https://other.publicsite.com/?q=`+raw+` not `+raw+`-new`)
 	path := "/api/v1/messages/" + id + "/link-preview"
@@ -150,7 +153,7 @@ func (b *previewRequestBody) Read(p []byte) (int, error) {
 func TestLinkPreviewDeviceRevokedWhileReadingRequest(t *testing.T) {
 	s, h, user := previewApp(t)
 	peer := previewJoin(t, h)
-	const raw = "https://news.publicsite.com/"
+	const raw = "https://youtu.be/jNQXAC9IVRw"
 	id := previewText(t, h, user.Token, raw)
 	body := &previewRequestBody{strings.NewReader(`{"url":"` + raw + `"}`), func() {
 		if err := s.store.DeleteDevice(t.Context(), peer.Device.ID, user.Device.ID); err != nil {
@@ -160,7 +163,7 @@ func TestLinkPreviewDeviceRevokedWhileReadingRequest(t *testing.T) {
 	req := httptest.NewRequest("POST", "http://127.0.0.1/api/v1/messages/"+id+"/link-preview", body)
 	req.Header.Set("Authorization", "Bearer "+user.Token)
 	req.Header.Set("Content-Type", "application/json")
-	s.readPreview = func(context.Context, *url.URL, bool) ([]byte, string) {
+	s.readPreview = func(context.Context, *url.URL, previewKind) ([]byte, string) {
 		t.Fatal("network after revocation")
 		return nil, ""
 	}
@@ -170,17 +173,20 @@ func TestLinkPreviewDeviceRevokedWhileReadingRequest(t *testing.T) {
 }
 
 func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
-	const raw = "http://news.publicsite.com/report"
 	for _, action := range []string{"edit", "recall", "revoke"} {
-		for _, duringImage := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/image=%v", action, duringImage), func(t *testing.T) {
+		for _, during := range []previewKind{previewHTML, previewPhoto, previewJSON} {
+			t.Run(fmt.Sprintf("%s/%s", action, during), func(t *testing.T) {
+				raw := "http://news.publicsite.com/report"
+				if during == previewJSON {
+					raw = "https://youtu.be/jNQXAC9IVRw?si=secret"
+				}
 				s, h, user := previewApp(t)
 				peer := previewJoin(t, h)
 				id := previewText(t, h, peer.Token, raw)
 				n := 0
-				s.readPreview = func(ctx context.Context, _ *url.URL, img bool) ([]byte, string) {
+				s.readPreview = func(ctx context.Context, _ *url.URL, kind previewKind) ([]byte, string) {
 					n++
-					if img == duringImage {
+					if kind == during {
 						var err error
 						switch action {
 						case "edit":
@@ -194,6 +200,9 @@ func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+					if kind == previewJSON {
+						return []byte(`{"title":"Old information"}`), "application/json"
+					}
 					return []byte(`<title>Old information</title><meta property=og:image content=/image>`), "text/html"
 				}
 				w := previewPost(t, h, user.Token, id, raw)
@@ -202,7 +211,7 @@ func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
 					want = 401
 				}
 				assertStatus(t, w, want)
-				if strings.Contains(w.Body.String(), "Old information") || n != 1 && !duringImage || n != 2 && duringImage {
+				if strings.Contains(w.Body.String(), "Old information") || n != 1 && during != previewPhoto || n != 2 && during == previewPhoto {
 					t.Fatal(n, w.Body.String())
 				}
 			})
@@ -213,9 +222,10 @@ func TestLinkPreviewRechecksBeforeImageAndPublication(t *testing.T) {
 func TestLinkPreviewConcurrencyAndCancellation(t *testing.T) {
 	s, h, user := previewApp(t)
 	const raw = "http://news.publicsite.com/"
-	id := previewText(t, h, user.Token, raw)
+	const video = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+	id := previewText(t, h, user.Token, raw+" "+video)
 	started := make(chan struct{}, 4)
-	s.readPreview = func(ctx context.Context, _ *url.URL, _ bool) ([]byte, string) {
+	s.readPreview = func(ctx context.Context, _ *url.URL, _ previewKind) ([]byte, string) {
 		started <- struct{}{}
 		<-ctx.Done()
 		return nil, ""
@@ -223,9 +233,13 @@ func TestLinkPreviewConcurrencyAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{}, 4)
-	for range 4 {
+	for i := range 4 {
+		first, second := raw, video
+		if i%2 == 1 {
+			first, second = second, first
+		}
 		peer := previewJoin(t, h)
-		req := httptest.NewRequestWithContext(ctx, "POST", "http://127.0.0.1/api/v1/messages/"+id+"/link-preview", strings.NewReader(`{"url":"`+raw+`"}`))
+		req := httptest.NewRequestWithContext(ctx, "POST", "http://127.0.0.1/api/v1/messages/"+id+"/link-preview", strings.NewReader(`{"url":"`+first+`"}`))
 		req.Header.Set("Authorization", "Bearer "+peer.Token)
 		req.Header.Set("Content-Type", "application/json")
 		go func() { h.ServeHTTP(httptest.NewRecorder(), req); done <- struct{}{} }()
@@ -234,7 +248,7 @@ func TestLinkPreviewConcurrencyAndCancellation(t *testing.T) {
 		case <-time.After(time.Second * 2):
 			t.Fatal("fetch did not start")
 		}
-		assertStatus(t, previewPost(t, h, peer.Token, id, raw), 429)
+		assertStatus(t, previewPost(t, h, peer.Token, id, second), 429)
 	}
 	assertStatus(t, previewPost(t, h, user.Token, id, raw), 429)
 	cancel()
@@ -245,7 +259,7 @@ func TestLinkPreviewConcurrencyAndCancellation(t *testing.T) {
 			t.Fatal("cancel did not release work")
 		}
 	}
-	s.readPreview = func(context.Context, *url.URL, bool) ([]byte, string) {
+	s.readPreview = func(context.Context, *url.URL, previewKind) ([]byte, string) {
 		return []byte(`<title>Available again</title>`), "text/html"
 	}
 	w := previewPost(t, h, user.Token, id, raw)

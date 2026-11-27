@@ -2,6 +2,8 @@ package ferry
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"mime"
 	"net"
@@ -13,7 +15,16 @@ import (
 	"unicode"
 )
 
-const previewByteLimit = 256 << 10
+type previewKind string
+
+const (
+	previewHTML  previewKind = "text/html"
+	previewPhoto previewKind = "image/png, image/jpeg"
+	previewJSON  previewKind = "application/json"
+
+	previewByteLimit = 256 << 10
+	previewJSONLimit = 16 << 10
+)
 
 // One request, one resolution, one pinned socket. No default transport,
 // proxy, cookie jar, redirect handling, shared connection pool or client headers.
@@ -21,6 +32,7 @@ type previewWeb struct {
 	lookup     func(context.Context, string, string) ([]netip.Addr, error)
 	interfaces func() ([]net.Addr, error)
 	dial       func(context.Context, string, string) (net.Conn, error)
+	roots      *x509.CertPool // nil: system roots; package tests trust only their controlled TLS publisher.
 }
 
 func publicPreviewWeb() previewWeb {
@@ -173,9 +185,9 @@ func previewImageURL(page *url.URL, raw string) *url.URL {
 	return img
 }
 
-// Only the HTML prefix is interesting, even on large pages. Images must be
-// complete. Failures (including non-200 and redirect responses) are opaque.
-func (web previewWeb) read(ctx context.Context, u *url.URL, image bool) ([]byte, string) {
+// Only HTML may be read as a prefix. JSON and images must fit in full.
+// RoundTrip performs a single request and never follows Location.
+func (web previewWeb) read(ctx context.Context, u *url.URL, kind previewKind) ([]byte, string) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ip, ok := web.destination(ctx, u.Hostname())
@@ -191,6 +203,7 @@ func (web previewWeb) read(ctx context.Context, u *url.URL, image bool) ([]byte,
 		DialContext:       func(_ context.Context, _, _ string) (net.Conn, error) { return web.dial(ctx, "tcp", addr) },
 		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10,
 		TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
+		TLSClientConfig: &tls.Config{RootCAs: web.roots},
 	}
 	defer tr.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -198,11 +211,7 @@ func (web previewWeb) read(ctx context.Context, u *url.URL, image bool) ([]byte,
 		return nil, ""
 	}
 	req.Header.Set("Accept-Encoding", "identity")
-	if image {
-		req.Header.Set("Accept", "image/png, image/jpeg")
-	} else {
-		req.Header.Set("Accept", "text/html")
-	}
+	req.Header.Set("Accept", string(kind))
 	res, err := tr.RoundTrip(req)
 	if err != nil {
 		return nil, ""
@@ -217,16 +226,30 @@ func (web previewWeb) read(ctx context.Context, u *url.URL, image bool) ([]byte,
 		return nil, ""
 	}
 	limit := int64(previewByteLimit)
-	if image {
-		if typ != "image/png" && typ != "image/jpeg" || res.ContentLength > limit {
+	switch kind {
+	case previewPhoto:
+		if typ != "image/png" && typ != "image/jpeg" {
 			return nil, ""
 		}
-		limit++
-	} else if typ != "text/html" || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") && !strings.EqualFold(params["charset"], "us-ascii") {
+	case previewJSON, previewHTML:
+		if typ != string(kind) || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") && !strings.EqualFold(params["charset"], "us-ascii") {
+			return nil, ""
+		}
+		if kind == previewJSON {
+			limit = previewJSONLimit
+		}
+	default:
 		return nil, ""
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit))
-	if err != nil || len(data) > previewByteLimit {
+	readLimit := limit
+	if kind != previewHTML {
+		if res.ContentLength > limit {
+			return nil, ""
+		}
+		readLimit++ // distinguish exactly-at-limit from an incomplete prefix
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, readLimit))
+	if err != nil || int64(len(data)) > limit {
 		return nil, ""
 	}
 	return data, typ

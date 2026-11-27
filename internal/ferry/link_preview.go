@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -154,14 +155,21 @@ func (s *server) linkPreview(w http.ResponseWriter, r *http.Request) {
 	if !allowed() {
 		return
 	}
-	body, _ := s.readPreview(ctx, page, false)
-	card, img := readPreviewHead(body, page)
-	if img != nil {
-		if !allowed() {
-			return
+	var card linkPreview
+	if video := youtubeVideoID(page); video != "" {
+		body, _ := s.readPreview(ctx, youtubeOEmbedURL(video), previewJSON)
+		card.Title = youtubeTitle(body, video)
+	} else {
+		body, _ := s.readPreview(ctx, page, previewHTML)
+		var img *url.URL
+		card, img = readPreviewHead(body, page)
+		if img != nil {
+			if !allowed() {
+				return
+			}
+			data, typ := s.readPreview(ctx, img, previewPhoto)
+			card.Image = decodePreviewImage(data, typ)
 		}
-		data, typ := s.readPreview(ctx, img, true)
-		card.Image = decodePreviewImage(data, typ)
 	}
 	if !allowed() {
 		return

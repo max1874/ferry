@@ -31,7 +31,7 @@ type server struct {
 	accessMu    sync.Mutex
 	now         func() time.Time
 	links       downloadLinks
-	readPreview func(context.Context, *url.URL, bool) ([]byte, string)
+	readPreview func(context.Context, *url.URL, previewKind) ([]byte, string)
 	previews    previewSlots
 }
 

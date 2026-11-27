@@ -49,6 +49,24 @@ func TestPreviewHeadReadsMetadataNotMarkupLookalikes(t *testing.T) {
 	}
 }
 
+func TestPreviewHeadKeepsUsefulAlternatives(t *testing.T) {
+	page := previewURL("https://www.xalalau.com/")
+	const head = `<meta property=og:title content='https://xalalau.com/'>
+		<meta property=og:title content='Walking the shoreline'>
+		<meta property=og:description content='Walking the shoreline'>
+		<meta name=description content='Field notes from xalalau.com'>`
+	card, _ := readPreviewHead([]byte(head), page)
+	if card.Title != "Walking the shoreline" || card.Description != "Field notes from xalalau.com" {
+		t.Fatalf("discarded useful published text: %+v", card)
+	}
+	for _, label := range []string{"www.xalalau.com", "Xalalau", "HTTPS://xalalau.com", "xalalau.com/"} {
+		card, _ := readPreviewHead([]byte("<title>"+label+"</title>"), page)
+		if card.Title != "" {
+			t.Errorf("repeated address as %q", card.Title)
+		}
+	}
+}
+
 func TestPreviewDetailLimitsUnicodeScalars(t *testing.T) {
 	page := previewURL("https://news.publicsite.com/")
 	for _, tc := range []struct {

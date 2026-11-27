@@ -52,23 +52,27 @@ scan:
 			}
 			value := html.UnescapeString(attrs["content"])
 			var slot *string
+			limit := 0
 			switch strings.ToLower(html.UnescapeString(key)) {
 			case "og:title":
-				slot = &titles[0]
+				slot, limit = &titles[0], 200
 			case "twitter:title":
-				slot = &titles[1]
+				slot, limit = &titles[1], 200
 			case "og:description":
-				slot = &descriptions[0]
+				slot, limit = &descriptions[0], 400
 			case "twitter:description":
-				slot = &descriptions[1]
+				slot, limit = &descriptions[1], 400
 			case "description":
-				slot = &descriptions[2]
+				slot, limit = &descriptions[2], 400
 			case "og:image", "og:image:url":
 				slot = &images[0]
 			case "twitter:image", "twitter:image:src":
 				slot = &images[1]
 			}
 			if slot != nil && *slot == "" {
+				if limit != 0 {
+					value = pageDetail(value, page, limit)
+				}
 				*slot = value
 			}
 		case "script", "style", "title":
@@ -87,16 +91,23 @@ scan:
 			}
 			s = tail[1:]
 			if tag == "title" && titles[2] == "" {
-				titles[2] = html.UnescapeString(body)
+				titles[2] = pageDetail(html.UnescapeString(body), page, 200)
 			}
 		default:
 			break scan // includes </head>, <body>, plain text and EOF
 		}
 	}
-	card.Title = previewDetail(titles, page, 200)
-	card.Description = previewDetail(descriptions, page, 400)
-	if strings.EqualFold(card.Title, card.Description) {
-		card.Description = ""
+	for _, title := range titles {
+		if title != "" {
+			card.Title = title
+			break
+		}
+	}
+	for _, desc := range descriptions {
+		if desc != "" && !strings.EqualFold(desc, card.Title) {
+			card.Description = desc
+			break
+		}
 	}
 	for _, raw := range images {
 		raw = strings.Trim(raw, " ")
@@ -175,22 +186,47 @@ func headTag(s string) (string, map[string]string, string) {
 	}
 }
 
-func previewDetail(values [3]string, page *url.URL, limit int) string {
-	for _, raw := range values {
-		text := strings.Join(strings.FieldsFunc(raw, func(r rune) bool {
-			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-		}), " ")
-		trim := strings.TrimRight(text, "/")
-		if trim == "" || strings.EqualFold(trim, page.Host) || strings.EqualFold(trim, page.Scheme+"://"+page.Host) ||
-			strings.EqualFold(trim, strings.TrimPrefix(page.Host, "www.")) ||
-			strings.EqualFold(trim, strings.TrimRight(page.String(), "/")) || strings.EqualFold(trim, strings.TrimRight(page.Host+page.RequestURI(), "/")) {
-			continue
-		}
-		runes := []rune(text)
-		if len(runes) > limit {
-			runes = runes[:limit]
-		}
-		return string(runes)
+func plainPreviewText(raw string) string {
+	return strings.Join(strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+}
+
+func boundedPreviewText(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) > limit {
+		runes = runes[:limit]
 	}
-	return ""
+	return string(runes)
+}
+
+// An address (including a scheme-less host/path) isn't a second line of
+// metadata. Don't reject actual prose that merely mentions an address.
+func addressOnly(text string) bool {
+	if strings.Contains(text, " ") {
+		return false
+	}
+	u, err := url.Parse(text)
+	if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		return true
+	}
+	u, err = url.Parse("//" + strings.TrimPrefix(text, "//"))
+	return err == nil && publicHostname(strings.ToLower(u.Hostname()))
+}
+
+func pageDetail(raw string, page *url.URL, limit int) string {
+	text := plainPreviewText(raw)
+	trim := strings.TrimRight(text, "/")
+	host := strings.TrimPrefix(page.Host, "www.")
+	if trim == "" || strings.EqualFold(trim, page.Host) || strings.EqualFold(trim, host) ||
+		strings.EqualFold(trim, strings.TrimRight(page.Host+page.RequestURI(), "/")) || addressOnly(text) {
+		return ""
+	}
+	// On a bare homepage, the same single name as the visible domain adds
+	// nothing (e.g. YouTube at www.youtube.com). Keep descriptive site titles.
+	if label, tld, ok := strings.Cut(host, "."); ok && !strings.Contains(tld, ".") &&
+		(page.Path == "" || page.Path == "/") && strings.EqualFold(trim, label) {
+		return ""
+	}
+	return boundedPreviewText(text, limit)
 }

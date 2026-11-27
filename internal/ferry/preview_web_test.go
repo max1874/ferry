@@ -81,7 +81,7 @@ func TestPreviewDestinationRejectsEverySpecialOrLocalAnswer(t *testing.T) {
 				t.Error("dial with mixed answer set")
 				return nil, errors.New("denied")
 			}
-			if data, _ := web.read(t.Context(), previewURL("http://news.publicsite.com/"), false); data != nil {
+			if data, _ := web.read(t.Context(), previewURL("http://news.publicsite.com/"), previewHTML); data != nil {
 				t.Fatal("returned data")
 			}
 		})
@@ -142,23 +142,28 @@ func TestPreviewHTTPReadBoundsAndFailures(t *testing.T) {
 	const raw = "http://news.publicsite.com/"
 	for _, tc := range []struct {
 		name, response string
-		image          bool
+		kind           previewKind
 		size           int
 	}{
-		{"page prefix", previewHTTP(200, "Content-Type: text/html\r\n", strings.Repeat("x", previewByteLimit+1024)), false, previewByteLimit},
-		{"unknown-length image too large", previewHTTP(200, "Content-Type: image/jpeg\r\n", strings.Repeat("a", previewByteLimit+1)), true, 0},
-		{"exactly at limit", previewHTTP(200, "Content-Type: image/png\r\n", strings.Repeat("a", previewByteLimit)), true, previewByteLimit},
-		{"redirect", previewHTTP(302, "Location: /new\r\nContent-Type: text/html\r\n", "<title>not a preview</title>"), false, 0},
-		{"upstream error", previewHTTP(404, "Content-Type: text/html\r\n", "<title>server error detail</title>"), false, 0},
-		{"wrong type", previewHTTP(200, "Content-Type: application/octet-stream\r\n", "<title>x</title>"), false, 0},
-		{"unsupported coding", previewHTTP(200, "Content-Encoding: br\r\nContent-Type: text/html\r\n", "fake"), false, 0},
-		{"unsupported image type", previewHTTP(200, "Content-Type: image/svg+xml\r\n", "image"), true, 0},
-		{"excess headers", previewHTTP(200, "Content-Type: text/html\r\nX-Data: "+strings.Repeat("a", 40<<10)+"\r\n", "<title>x</title>"), false, 0},
+		{"page prefix", previewHTTP(200, "Content-Type: text/html\r\n", strings.Repeat("x", previewByteLimit+1024)), previewHTML, previewByteLimit},
+		{"unknown-length image too large", previewHTTP(200, "Content-Type: image/jpeg\r\n", strings.Repeat("a", previewByteLimit+1)), previewPhoto, 0},
+		{"exactly at limit", previewHTTP(200, "Content-Type: image/png\r\n", strings.Repeat("a", previewByteLimit)), previewPhoto, previewByteLimit},
+		{"redirect", previewHTTP(302, "Location: /new\r\nContent-Type: text/html\r\n", "<title>not a preview</title>"), previewHTML, 0},
+		{"upstream error", previewHTTP(404, "Content-Type: text/html\r\n", "<title>server error detail</title>"), previewHTML, 0},
+		{"wrong type", previewHTTP(200, "Content-Type: application/octet-stream\r\n", "<title>x</title>"), previewHTML, 0},
+		{"unsupported coding", previewHTTP(200, "Content-Encoding: br\r\nContent-Type: text/html\r\n", "fake"), previewHTML, 0},
+		{"unsupported image type", previewHTTP(200, "Content-Type: image/svg+xml\r\n", "image"), previewPhoto, 0},
+		{"excess headers", previewHTTP(200, "Content-Type: text/html\r\nX-Data: "+strings.Repeat("a", 40<<10)+"\r\n", "<title>x</title>"), previewHTML, 0},
+		{"complete JSON", previewHTTP(200, "Content-Type: application/json; charset=UTF-8\r\n", strings.Repeat("x", previewJSONLimit)), previewJSON, previewJSONLimit},
+		{"oversize JSON, unknown length", previewHTTP(200, "Content-Type: application/json\r\n", strings.Repeat("x", previewJSONLimit+1)), previewJSON, 0},
+		{"HTML not oEmbed", previewHTTP(200, "Content-Type: text/html\r\n", `{"title":"wrong MIME"}`), previewJSON, 0},
+		{"oEmbed charset", previewHTTP(200, "Content-Type: application/json; charset=utf-16\r\n", "{}"), previewJSON, 0},
+		{"oEmbed encoding", previewHTTP(200, "Content-Type: application/json\r\nContent-Encoding: gzip\r\n", "{}"), previewJSON, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := 0
 			web := previewPipe(t, func() []netip.Addr { n++; return []netip.Addr{netip.MustParseAddr("8.8.8.8")} }, func(r *http.Request) string { return tc.response })
-			data, _ := web.read(t.Context(), previewURL(raw), tc.image)
+			data, _ := web.read(t.Context(), previewURL(raw), tc.kind)
 			if len(data) != tc.size || n != 1 {
 				t.Fatalf("read %d bytes, %d resolutions", len(data), n)
 			}
