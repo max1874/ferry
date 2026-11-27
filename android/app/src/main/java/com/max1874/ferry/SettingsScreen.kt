@@ -152,7 +152,7 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             var alias by remember(display.alias) { mutableStateOf(display.alias) }
             OutlinedTextField(alias, { if (it.length <= 64) alias = it }, label = { Text("Display alias") }, singleLine = true)
             TextButton({ model.updateDisplay(display.copy(alias = alias.trim())) }, enabled = alias != display.alias) { Text("Save alias") }
-            Row {
+            FlowRow {
                 OutlinedButton(pickPhoto) { Text("Choose header photo") }
                 if (display.photo != null) TextButton({ model.updateDisplay(display.copy(photo = null)) }) { Text("Remove photo") }
             }
