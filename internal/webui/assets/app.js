@@ -34,6 +34,8 @@ const deviceNameInput = document.querySelector("#device-name");
 const timelineButton = document.querySelector("#timeline-button");
 const deviceButton = document.querySelector("#device-button");
 const devicesPage = document.querySelector("#devices-page");
+const searchButton = document.querySelector("#search-button");
+const searchPage = document.querySelector("#search-page");
 const exportButton = document.querySelector("#export-button");
 const exportPage = document.querySelector("#export-page");
 const exportManager = FerryExport.manager({
@@ -113,6 +115,12 @@ let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
+const messageSearch = createMessageSearch({
+  isActive: () => currentDevice && activeView === "search",
+  fetchPage: (params, signal) => readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal),
+  isStale: m => retracted.has(m.id) || editVersion(rendered.get(m.id)?.message || pendingEdits.get(m.id)) > editVersion(m),
+  goToMessage: openSearchMessage,
+});
 
 const DEVICE_ICON_PATHS = Object.freeze({
   iphone: ["M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"],
@@ -271,6 +279,8 @@ function releaseLinkThumbnails() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  messageSearch.reset();
+  searchPage.hidden = true;
   exportManager.reset();
   exportPage.hidden = true;
   closeEditor();
@@ -313,6 +323,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (activeView === "search" && view !== "search") messageSearch.leave();
   activeView = view;
   if (view !== "timeline") {
     releaseLinkThumbnails();
@@ -321,6 +332,11 @@ function selectView(view) {
   const connected = Boolean(currentDevice);
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
+  const searchActive = connected && view === "search";
+  searchPage.hidden = !searchActive;
+  searchButton.classList.toggle("is-active", searchActive);
+  if (searchActive) searchButton.setAttribute("aria-current", "page");
+  else searchButton.removeAttribute("aria-current");
   const exportActive = connected && view === "export";
   if (!exportActive) exportManager.stop();
   exportPage.hidden = !exportActive;
@@ -339,6 +355,7 @@ function selectView(view) {
 }
 
 function showApp(device) {
+  messageSearch.reset();
   exportManager.reset();
   closeEditor();
   authController.abort();
@@ -367,6 +384,36 @@ function authenticatedFetch(resource, options = {}) {
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
   return fetch(url.href, { ...options, headers, mode: "same-origin", redirect: "error" });
+}
+
+async function readSearchJSON(path, signal) {
+  const response = await authenticatedFetch(path, {cache: "no-store", signal});
+  // A late 401 for an abandoned query must not disconnect a new session.
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (!response.ok) throw await responseError(response);
+  return response.json();
+}
+
+async function openSearchMessage(id, sequence, signal) {
+  // Re-read this exact creation position: a hit may predate a recall or edit,
+  // or be outside the loaded timeline. This read never advances poll cursors.
+  const page = await readSearchJSON(`/api/v1/messages?after=${sequence - 1}&limit=1`, signal);
+  signal.throwIfAborted();
+  if (!Array.isArray(page?.messages) || page.messages.length > 1 || (page.messages.length && !validSearchMessage(page.messages[0]))) {
+    throw new Error("Invalid timeline response. Try again.");
+  }
+  const message = page.messages[0];
+  if (message?.id !== id || message.sequence !== sequence || retracted.has(id)) {
+    messageSearch.invalidate(id);
+    throw new Error("This message is no longer available.");
+  }
+  renderMessage(message);
+  const article = rendered.get(id).article;
+  selectView("timeline");
+  article.tabIndex = -1;
+  article.focus({preventScroll: true});
+  article.scrollIntoView({block: "center"});
 }
 
 function setStatus(message, error = false) {
@@ -433,7 +480,10 @@ function receiveEdit(message) {
   if (message.kind !== "text" || typeof message.text !== "string" || !editVersion(message) || retracted.has(message.id)) return;
   const row = rendered.get(message.id);
   if (!row) {
-    if (editVersion(message) > editVersion(pendingEdits.get(message.id))) pendingEdits.set(message.id, message);
+    if (editVersion(message) > editVersion(pendingEdits.get(message.id))) {
+      pendingEdits.set(message.id, message);
+      messageSearch.invalidate(message.id, editVersion(message));
+    }
   } else if (row.message.kind === "text" && editVersion(message) > editVersion(row.message)) {
     displayTextVersion(row, message);
     if (editor?.row === row) refreshEditor();
@@ -442,6 +492,7 @@ function receiveEdit(message) {
 
 function displayTextVersion(row, version) {
   const {article} = row;
+  messageSearch.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
   // Keep the text node held by Copy and the existing checkbox (including its
   // selection). Replacing a link card disconnects it and revokes its thumbnail.
@@ -522,11 +573,19 @@ function renderMessage(message) {
   const pending = pendingEdits.get(message.id);
   pendingEdits.delete(message.id);
   if (message.kind === "text") displayTextVersion(row, editVersion(pending) > editVersion(message) ? pending : message);
-  messagesElement.append(article);
+  // Poll pages normally append. A search jump can fill a gap or arrive ahead
+  // of a poll; keep both sources in creation order without rebuilding rows.
+  let prev = messagesElement.lastElementChild;
+  while (prev && rendered.get(prev.dataset.messageId).message.sequence > message.sequence) {
+    prev = prev.previousElementSibling;
+  }
+  if (prev) prev.after(article);
+  else messagesElement.prepend(article);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
 function removeMessage(id) {
+  messageSearch.invalidate(id);
   retracted.add(id);
   pendingEdits.delete(id);
   const article = rendered.get(id)?.article;
@@ -1044,7 +1103,6 @@ async function loadMessages() {
   const generation = authGeneration;
   loadingGeneration = generation;
   let more = false;
-  const nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
   try {
     const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
@@ -1064,6 +1122,8 @@ async function loadMessages() {
     more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
       (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
       (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
+    const nearBottom = activeView === "timeline" && !document.activeElement?.matches("article.message") &&
+      window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
     for (const id of recalls) removeMessage(id);
     for (const message of edits) receiveEdit(message);
     for (const message of payload.messages) renderMessage(message);
@@ -1272,6 +1332,10 @@ async function loadDevices() {
 
 timelineButton.addEventListener("click", () => selectView("timeline"));
 
+searchButton.addEventListener("click", () => {
+  selectView("search");
+  document.querySelector("#search-query").focus();
+});
 exportButton.addEventListener("click", () => selectView("export"));
 window.addEventListener("storage", event => {
   if ((event.key === null || event.key === "ferry_device_token") && deviceToken && readStoredToken() !== deviceToken) {

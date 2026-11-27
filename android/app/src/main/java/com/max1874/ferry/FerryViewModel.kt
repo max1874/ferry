@@ -53,6 +53,7 @@ data class FerryUiState(
     val recalling: Set<String> = emptySet(),
     val edit: MessageEdit? = null,
     val bulkRecall: BulkRecall? = null,
+    val search: ChatSearch? = null,
     val export: ExportPanel? = null,
     val downloadingMessageId: String? = null,
     val statusMessage: String? = null,
@@ -95,6 +96,8 @@ class FerryViewModel(
     private var retractionCursor = 0L
     private var editCursor = 0L
     private var editJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchRevision = 0L
     private val retracted = mutableSetOf<String>()
     private var generation = 0L
     private var draftRevision = 0L
@@ -533,7 +536,10 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, images = state.images - id, bulkRecall = batch, edit = state.edit?.takeUnless { it.id == id })
+            val search = state.search?.invalidate(id)?.let {
+                if (it.jump?.id == id) it.copy(jump = null, error = "That message is no longer available.") else it
+            }
+            state.copy(messages = messages, images = state.images - id, search = search, bulkRecall = batch, edit = state.edit?.takeUnless { it.id == id })
         }
     }
 
@@ -602,6 +608,96 @@ class FerryViewModel(
                 if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) }
             }
         }
+    }
+
+    fun openSearch() {
+        val state = mutableState.value
+        if (!active || state.currentDevice == null || state.search != null || state.edit != null || state.bulkRecall != null || state.export != null) return
+        mutableState.update { it.copy(search = ChatSearch()) }
+    }
+
+    private fun cancelSearchRequest() {
+        searchRevision++
+        searchJob?.cancel()
+        searchJob = null
+    }
+
+    fun closeSearch() {
+        cancelSearchRequest()
+        mutableState.update { it.copy(search = null) }
+    }
+
+    fun updateSearch(query: SearchQuery) {
+        val panel = mutableState.value.search ?: return
+        if (panel.query == query) return
+        cancelSearchRequest()
+        mutableState.update { it.copy(search = ChatSearch(query)) }
+    }
+
+    private fun <T> searchRequest(panel: ChatSearch, fetch: suspend (ServerEndpoint, String) -> T,
+                                  apply: (T, ChatSearch, Long) -> Unit) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        if (!active) return
+        cancelSearchRequest()
+        val current = generation
+        val request = searchRevision
+        mutableState.update { it.copy(search = panel) }
+        searchJob = scope.launch {
+            try {
+                val result = fetch(parsed, credential)
+                if (current != generation || request != searchRevision) return@launch
+                apply(result, mutableState.value.search ?: return@launch, request)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else if (request == searchRevision) mutableState.update { it.copy(search = it.search?.copy(
+                    loading = false, locating = null, error = readable(error))) }
+            }
+        }
+    }
+
+    fun search(more: Boolean = false) {
+        val panel = mutableState.value.search ?: return
+        if (panel.busy || panel.query.validation != null || (more && panel.nextBefore == 0L)) return
+        val before = if (more) panel.nextBefore else 0L
+        val start = if (more) panel else ChatSearch(panel.query)
+        searchRequest(start.copy(loading = true, error = null), { server, credential ->
+            service.search(server, credential, panel.query, before)
+        }) { page, live, _ ->
+            val messages = mutableState.value.messages
+            val hits = page.messages.filter { row -> row.id !in retracted && !(row is FerryMessage.Text &&
+                messages.any { it is FerryMessage.Text && it.id == row.id && it.editSequence > row.editSequence })
+            }.map { it.hit(live.query.term) }
+            mutableState.update { it.copy(search = live.copy(hits = (live.hits + hits).distinctBy { hit -> hit.id },
+                nextBefore = page.nextBefore, loading = false, searched = true, changed = live.changed || hits.size < page.messages.size)) }
+        }
+    }
+
+    fun goToSearchHit(hit: SearchHit) {
+        val panel = mutableState.value.search ?: return
+        if (panel.busy || hit !in panel.hits) return
+        // Fetch the current original even when the poller has not reached it yet. This targeted read
+        // must not advance the poller's cursors: the intervening messages and changes still matter.
+        searchRequest(panel.copy(locating = hit.id, error = null), { server, credential ->
+            service.messages(server, credential, hit.sequence - 1, retractionCursor, editCursor)
+        }) { page, _, request ->
+            page.retractedIds.forEach(::removeMessage)
+            val target = page.messages.firstOrNull { it.id == hit.id && it.sequence == hit.sequence }
+            if (target == null || hit.id in retracted) {
+                removeMessage(hit.id)
+                throw FerryProtocolException("That message is no longer available.")
+            }
+            page.messages.forEach(::mergeMessage)
+            page.editedMessages.forEach(::mergeMessage)
+            mutableState.update { it.copy(search = it.search?.copy(locating = null, jump = SearchJump(hit.id, request))) }
+        }
+    }
+
+    fun finishSearchJump(jump: SearchJump) {
+        if (mutableState.value.search?.jump == jump) closeSearch()
     }
 
     fun openExport() {
@@ -695,6 +791,10 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            if (mutableState.value.search?.busy == true) {
+                cancelSearchRequest()
+                mutableState.update { it.copy(search = it.search?.copy(loading = false, locating = null, error = "Search interrupted. Try again.")) }
+            }
             stopExport()
             stopUploads()
             if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
@@ -726,6 +826,7 @@ class FerryViewModel(
 
     private fun invalidateSession() {
         generation++
+        closeSearch()
         pickerTicket = null
         sessionJob?.cancel(); sessionJob = null
         restoreJob?.cancel(); restoreJob = null
@@ -817,7 +918,9 @@ class FerryViewModel(
 
     private fun mergeMessage(message: FerryMessage) {
         if (message.id in retracted) return
-        mutableState.update { state ->
+        mutableState.update { previous ->
+            val search = if (message is FerryMessage.Text) previous.search?.invalidate(message.id, message.editSequence) else previous.search
+            val state = if (search === previous.search) previous else previous.copy(search = search)
             val index = state.messages.indexOfFirst { it.id == message.id }
             if (index < 0) state.copy(messages = (state.messages + message).sortedBy { it.sequence })
             else {

@@ -56,6 +56,34 @@ class FerryClientTest {
         assertEquals("Pixel", result.editedBy)
     }
 
+    @Test fun searchEncodesLiteralTermsAndTypesAndDecodesNormalMessagesNewestFirst() = runBlocking {
+        val second = "0".repeat(32)
+        val text = """{"id":"$id","sequence":9,"kind":"text","sender_name":"Mac","sender_kind":"mac","created_at":"2026-08-30T10:00:00Z","text":"a URL"}"""
+        val file = """{"id":"$second","sequence":3,"kind":"file","sender_name":"Pixel","sender_kind":"android","created_at":"2026-08-30T10:00:00Z","file":{"name":"100%.txt","media_type":"text/plain","size":0,"download_url":"/api/v1/files/$second"}}"""
+        val body = """{"messages":[$text,$file],"has_more":true,"next_before":3}"""
+        val connection = FakeConnection(200, body.toByteArray(), "application/json")
+        val endpoint = ServerEndpoint.parse("http://ferry.local")
+        var url = ""
+        val client = FerryClient(MemoryContentStore(), openConnection = { url = it.toString(); connection })
+        val page = client.search(endpoint, "device-token", SearchQuery(" α &+%?# "), 0)
+        assertEquals("http://ferry.local/api/v1/search?q=%CE%B1%20%26%2B%25%3F%23&kind=all&before=0&limit=2", url)
+        assertEquals("GET", connection.requestMethod); assertEquals("Bearer device-token", connection.getRequestProperty("Authorization"))
+        assertEquals(listOf(id, second), page.messages.map { it.id }); assertEquals(3L, page.nextBefore)
+        assertEquals("100%.txt", page.messages.last().hit("").snippet)
+        listOf(SearchKind.TEXT, SearchKind.LINK, SearchKind.IMAGE, SearchKind.FILE).forEach { kind ->
+            assertEquals("q=&kind=${kind.wire}&before=3&limit=2", SearchQuery(kind = kind).parameters(3))
+        }
+        assertTrue(SearchQuery("  ").validation != null); assertTrue(SearchQuery("\uD800").validation != null)
+        assertEquals(null, SearchQuery("😀".repeat(64)).validation); assertTrue(SearchQuery("😀".repeat(65)).validation != null)
+        for ((invalid, before) in listOf(body to 9L, body.replace("$text,$file", "$file,$text") to 0L,
+            body.replace("$text,$file", "$text,$file,$file") to 0L, body.replace("true", "false") to 0L,
+            body.replace("true", "\"true\"") to 0L, body.replace("next_before\":3", "next_before\":1") to 0L,
+            """{"messages":[],"has_more":true,"next_before":0}""" to 0L)) {
+            assertTrue(runCatching { FerryJson.searchPage(invalid.toByteArray(), before) }.exceptionOrNull() is FerryProtocolException)
+        }
+        assertEquals(SearchPage(emptyList(), 0), FerryJson.searchPage("""{"messages":[],"has_more":false,"next_before":0}""".toByteArray(), 0))
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

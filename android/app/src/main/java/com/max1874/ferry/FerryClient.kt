@@ -20,6 +20,7 @@ import java.util.UUID
 interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
+    suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
@@ -52,6 +53,9 @@ class FerryClient(
 
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
         FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
+
+    override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
+        FerryJson.searchPage(jsonRequest(endpoint.url("/api/v1/search", query.parameters(before)), "GET", token), before)
 
     override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
         require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0)

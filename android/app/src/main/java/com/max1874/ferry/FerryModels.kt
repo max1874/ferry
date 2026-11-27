@@ -117,6 +117,25 @@ object FerryJson {
         MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor)
     }
 
+    fun searchPage(bytes: ByteArray, before: Long): SearchPage = decode(bytes) { root ->
+        val rows = root.getJSONArray("messages")
+        if (rows.length() > MESSAGE_PAGE_LIMIT) throw FerryProtocolException("Oversized search page")
+        val messages = List(rows.length()) { message(rows.getJSONObject(it)) }
+        val more = root.get("has_more") as? Boolean ?: throw FerryProtocolException("Invalid search continuation")
+        val next = when (val value = root.get("next_before")) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> throw FerryProtocolException("Invalid search cursor")
+        }
+        if ((before != 0L && messages.any { it.sequence >= before }) ||
+            messages.zipWithNext().any { (a, b) -> a.sequence <= b.sequence } ||
+            messages.distinctBy { it.id }.size != messages.size ||
+            (more && next != messages.lastOrNull()?.sequence) || (!more && next != 0L)) {
+            throw FerryProtocolException("Invalid search ordering or cursor")
+        }
+        SearchPage(messages, next)
+    }
+
     fun message(bytes: ByteArray): FerryMessage = decode(bytes, ::message)
 
     fun error(bytes: ByteArray, status: Int): FerryApiException {

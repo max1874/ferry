@@ -128,6 +128,10 @@ Any joined browser can turn on the shared password in **Devices → Access passw
 
 Choose **Recall** on a message and confirm to remove it from the server and updated devices. Any joined device can recall any message without a time limit; existing copies, downloads and backups remain outside recall.
 
+## Find something you saved
+
+**Search** in the Web or Android client looks through the server's entire current timeline, not just the visible rows. Enter part of a message, URL or original filename, or choose a type: **Text**, **Links**, **Images**, or **Files** (non-image attachments). Results are newest first. Open a result to jump to the original conversation context. Edits replace old text in search; recalled items do not appear in a new search. File contents are not indexed.
+
 ## Export a readable copy of the chat
 
 Open the export manager on Web or Android and choose a destination folder. It writes one `Ferry-<archive_id>/conversa.txt` plus the original attachments in `files/`, **not a ZIP**. The text file contains timestamps, senders, current message text and relative attachment paths. IDs in filenames keep two attachments with the same name separate.

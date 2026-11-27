@@ -246,6 +246,19 @@ private fun TimelineScreen(
     onDownload: (String, FerryFile) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    var focusedResult by rememberSaveable(state.currentDevice?.id) { mutableStateOf<String?>(null) }
+    val jump = state.search?.jump
+    state.search?.takeIf { jump == null }?.let { SearchDialog(it, model) }
+    LaunchedEffect(jump) {
+        if (jump != null) {
+            val index = state.messages.indexOfFirst { it.id == jump.id }
+            if (index >= 0) {
+                focusedResult = jump.id
+                listState.requestScrollToItem(index)
+            }
+            model.finishSearchJump(jump)
+        }
+    }
     state.export?.let { ExportDialog(it, model) }
     val batch = state.bulkRecall
     val editor = state.edit
@@ -260,10 +273,11 @@ private fun TimelineScreen(
     )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     var previousCount by remember { mutableStateOf(0) }
-    LaunchedEffect(state.messages.size, batch != null) {
+    LaunchedEffect(state.messages.size, batch != null, state.search != null) {
         val grew = state.messages.size > previousCount
         previousCount = state.messages.size
-        if (batch == null && grew) listState.animateScrollToItem(state.messages.lastIndex)
+        if (focusedResult != null && state.messages.none { it.id == focusedResult }) focusedResult = null
+        if (batch == null && state.search == null && focusedResult == null && grew) listState.animateScrollToItem(state.messages.lastIndex)
     }
     if (batch?.phase == BulkRecallPhase.CONFIRMING) {
         AlertDialog(
@@ -287,6 +301,7 @@ private fun TimelineScreen(
                     Text(state.currentDevice?.name ?: "Android", style = MaterialTheme.typography.labelMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                ActionButton(searchIconPaths, "Search history", enabled = state.currentDevice != null, onClick = model::openSearch)
                 if (state.messages.isNotEmpty()) {
                     TextButton(onClick = model::startRecallSelection, enabled = state.recalling.isEmpty() && !state.isSending && !state.preparingFile) { Text("Select") }
                 }
@@ -307,6 +322,12 @@ private fun TimelineScreen(
                 }
             }
         }
+        if (focusedResult != null && batch == null && state.messages.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Viewing history", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                TextButton(onClick = { focusedResult = null; listState.requestScrollToItem(state.messages.lastIndex) }) { Text("Go to latest") }
+            }
+        }
         if (state.messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -325,6 +346,8 @@ private fun TimelineScreen(
                     if (batch != null) {
                         RecallSelectionRow(message, batch, state.images[message.id]) { model.toggleRecallSelection(message.id) }
                     } else {
+                        if (message.id == focusedResult) Text("Search result", color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge)
                         MessageRow(message, state.downloadingMessageId == message.id,
                             state.downloadingMessageId != null, onDownload,
                             images = state.images, onLoadImage = model::loadImage,

@@ -134,6 +134,33 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/search:
+    get:
+      description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Subsequent pages reflect the current history, not a snapshot.
+      parameters:
+        - name: q
+          in: query
+          description: Trimmed query, at most 256 UTF-8 bytes. Required unless kind is not all.
+          schema: { type: string }
+        - name: kind
+          in: query
+          description: Links are texts containing an HTTP(S) URL. Files excludes images.
+          schema: { type: string, enum: [all, text, link, image, file], default: all }
+        - name: before
+          in: query
+          description: Exclusive result sequence; zero starts with the newest.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: Current matches, newest first, with zero next_before on the final page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResultPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/export:
     get:
       description: |
@@ -400,6 +427,16 @@ components:
       required: [password_required]
       properties:
         password_required: { type: boolean }
+      additionalProperties: false
+    ResultPage:
+      type: object
+      required: [messages, has_more, next_before]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/Message" }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64, minimum: 0 }
       additionalProperties: false
     ExportPage:
       type: object

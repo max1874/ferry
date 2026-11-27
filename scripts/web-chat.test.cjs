@@ -287,6 +287,44 @@ test('folder export is resumable: zero repeated downloads and one up-to-date tra
   assert.deepEqual(errors, []);
 });
 
+test('full-history search finds an old original and a filename without losing the draft', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await sendText(peer, 'São Paulo — oldest reference');
+  await peer.locator('#file').setInputFiles({name: 'São Paulo.txt', mimeType: 'text/plain', buffer: Buffer.from('other content')});
+  await peer.locator('#send').click();
+  await row(peer, 'São Paulo.txt').waitFor();
+  // Move the original behind both a full timeline page and a full search page.
+  await peer.evaluate(async () => {
+    const headers = {'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`};
+    for (let i = 0; i < 201; i++) {
+      const text = i < 20 ? `São Paulo note ${i}` : `unrelated newer item ${i}`;
+      const resp = await fetch('/api/v1/messages/text', {method: 'POST', headers, body: JSON.stringify({text})});
+      if (!resp.ok) throw Error(`Could not seed history: ${resp.status}`);
+    }
+  });
+  await page.locator('#text').fill('keep draft');
+  await page.locator('#search-button').click();
+  const query = page.locator('#search-query'), hits = page.locator('#search-results li');
+  await query.fill('sÃO PAULO'); await query.press('Enter');
+  await hits.nth(19).waitFor();
+  assert.equal(await hits.count(), 20);
+  await page.locator('#search-more').click();
+  await hits.filter({hasText: 'oldest reference'}).waitFor();
+  assert.equal(await hits.count(), 22);
+  await page.locator('#search-kind').selectOption('file'); await query.press('Enter');
+  await hits.filter({hasText: 'São Paulo.txt'}).waitFor();
+  assert.equal(await hits.count(), 1);
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'history-search.png')});
+  await hits.getByRole('button', {name: 'Go to message'}).click();
+  const target = row(page, 'São Paulo.txt'); await target.waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('article.message')].some(el => {
+    if (!el.textContent.includes('São Paulo.txt')) return false;
+    const box = el.getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight && box.height > 0;
+  }));
+  assert.equal(await page.locator('#text').inputValue(), 'keep draft');
+  assert.deepEqual(errors, []);
+});
+
 async function checksum(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);

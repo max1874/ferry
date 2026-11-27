@@ -866,6 +866,121 @@ class FerryViewModelTest {
         model.finishExportPick(stale, "wrong session"); assertEquals("picked", dest.chosen); model.disconnect()
     }
 
+    @Test fun searchPagesAndRetriesUseTheirOwnCursorAndOpenAnUnloadedOriginalWithoutLosingTheDraft() = runTest {
+        val calls = mutableListOf<Long>()
+        val service = FakeService().apply { searchResult = { query, before ->
+            assertEquals(SearchQuery("", SearchKind.TEXT), query)
+            calls += before
+            when {
+                before == 0L -> SearchPage(listOf(textMessage(10), textMessage(8)), 8)
+                calls.size == 2 -> throw FerryApiException(503, "offline", "Try later")
+                else -> SearchPage(listOf(textMessage(6)), 0)
+            }
+        } }
+        val model = connectedTimeline(service, textMessage(1), textMessage(2))
+        model.updateDraft("unsent"); model.pick("attachment"); runCurrent()
+        val files = model.state.value.files
+        model.openSearch(); model.search(); runCurrent(); assertTrue(calls.isEmpty())
+        model.updateSearch(SearchQuery(kind = SearchKind.TEXT)); model.search(); model.search(); runCurrent()
+        model.search(more = true); runCurrent()
+        assertEquals("Try later", model.state.value.search?.error)
+        assertEquals(listOf("m10", "m8"), model.state.value.search!!.hits.map { it.id })
+        model.search(more = true); runCurrent(); model.search(more = true); runCurrent()
+        assertEquals(listOf(0L, 8L, 8L), calls)
+        val hits = model.state.value.search!!.hits
+        assertEquals(listOf("m10", "m8", "m6"), hits.map { it.id })
+        assertEquals(listOf("m1", "m2"), model.state.value.messages.map { it.id })
+        val current = textMessage(6).copy(text = "updated original", editSequence = 4)
+        service.messagesResult = { after, _, _ -> if (after == 5L) MessagesPage(listOf(current, textMessage(7)), 7)
+            else MessagesPage(emptyList(), after) }
+        model.goToSearchHit(hits.last()); runCurrent()
+        val jump = model.state.value.search!!.jump!!
+        assertEquals(current, model.state.value.messages.single { it.id == jump.id })
+        model.finishSearchJump(jump); assertNull(model.state.value.search)
+        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(5L, 2L), service.messageCursors.takeLast(2))
+        assertEquals("unsent", model.state.value.draft); assertEquals(files, model.state.value.files)
+        model.disconnect()
+    }
+
+    @Test fun obsoleteQueryClosedPanelAndLateNavigationCannotChangeTheNextSearch() = runTest {
+        lateinit var late: Continuation<SearchPage>
+        val service = FakeService().apply { searchResult = { _, _ -> suspendCoroutine { late = it } } }
+        val model = connectedTimeline(service)
+        model.openSearch(); model.updateSearch(SearchQuery("old")); model.search(); runCurrent()
+        val oldQuery = late
+        model.updateSearch(SearchQuery(kind = SearchKind.IMAGE)); model.search(); runCurrent()
+        val closed = late
+        model.closeSearch(); model.openSearch(); model.updateSearch(SearchQuery("new"))
+        service.searchResult = { _, _ -> SearchPage(listOf(textMessage(9)), 0) }
+        model.search(); runCurrent()
+        val live = model.state.value.search!!
+        oldQuery.resume(SearchPage(listOf(textMessage(2)), 0)); closed.resumeWith(Result.failure(Exception("late"))); runCurrent()
+        assertEquals(live, model.state.value.search)
+        lateinit var locate: Continuation<MessagesPage>
+        service.messagesResult = { _, _, _ -> suspendCoroutine { locate = it } }
+        model.goToSearchHit(live.hits.single()); runCurrent(); model.updateSearch(SearchQuery("different"))
+        locate.resume(MessagesPage(listOf(textMessage(9)), 9)); runCurrent()
+        assertTrue(model.state.value.messages.isEmpty()); assertEquals(ChatSearch(SearchQuery("different")), model.state.value.search)
+        model.disconnect()
+    }
+
+    @Test fun editsAndRecallsBeatSearchResponsesAndMissingOriginalDoesNotJump() = runTest {
+        val service = FakeService()
+        val model = connectedTimeline(service)
+        val stale = textMessage(2)
+        val current = stale.copy(text = "does not match", editSequence = 7)
+        val response = CompletableDeferred<SearchPage>()
+        service.searchResult = { _, _ -> response.await() }
+        model.openSearch(); model.updateSearch(SearchQuery("Text")); model.search(); runCurrent()
+        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, listOf("m3"), 1, listOf(current), 7) }
+        advanceTimeBy(2_000); runCurrent()
+        response.complete(SearchPage(listOf(textMessage(3), stale), 2)); runCurrent()
+        assertTrue(model.state.value.search!!.hits.isEmpty()); assertTrue(model.state.value.search!!.changed)
+        service.searchResult = { _, _ -> SearchPage(listOf(textMessage(1)), 0) }
+        model.search(more = true); runCurrent()
+        model.goToSearchHit(model.state.value.search!!.hits.single()); runCurrent()
+        assertNull(model.state.value.search!!.jump); assertTrue(model.state.value.search!!.hits.isEmpty())
+        assertTrue(model.state.value.search!!.error!!.contains("no longer available"))
+        model.disconnect()
+    }
+
+    @Test fun backgroundedPaginationIgnoresLateCompletionAndKeepsTheCursorForForegroundRetry() = runTest {
+        lateinit var late: Continuation<SearchPage>
+        val service = FakeService().apply { searchResult = { _, before ->
+            if (before == 0L) SearchPage(listOf(textMessage(4), textMessage(3)), 3)
+            else suspendCoroutine { late = it }
+        } }
+        val model = connectedTimeline(service)
+        model.openSearch(); model.updateSearch(SearchQuery("text")); model.search(); runCurrent()
+        model.search(more = true); runCurrent(); model.setActive(false)
+        late.resume(SearchPage(listOf(textMessage(2)), 0)); runCurrent()
+        val paused = model.state.value.search!!
+        assertEquals(listOf("m4", "m3"), paused.hits.map { it.id }); assertEquals(3L, paused.nextBefore)
+        assertTrue(!paused.busy && paused.error != null)
+        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, listOf("m4"), 1,
+            listOf(textMessage(3).copy(text = "replacement", editSequence = 8)), 8) }
+        model.setActive(true); runCurrent(); assertTrue(model.state.value.search!!.hits.isEmpty())
+        service.searchResult = { _, before -> assertEquals(3L, before); SearchPage(emptyList(), 0) }
+        model.search(more = true); runCurrent()
+        assertNull(model.state.value.search!!.error); assertEquals(0L, model.state.value.search!!.nextBefore)
+        model.disconnect()
+    }
+
+    @Test fun searchRevocationClearsSessionButLate401FromPreviousSessionCannotRevokeNewCredential() = runTest {
+        lateinit var late: Continuation<SearchPage>
+        val service = FakeService().apply { searchResult = { _, _ -> suspendCoroutine { late = it } } }
+        val model = connectedTimeline(service, textMessage(1))
+        model.openSearch(); model.updateSearch(SearchQuery("private")); model.search(); runCurrent()
+        model.disconnect(); model.connect(); runCurrent(); model.openSearch()
+        val expired = FerryApiException(401, "invalid_token", "expired")
+        late.resumeWith(Result.failure(expired)); runCurrent()
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase); assertEquals(ChatSearch(), model.state.value.search)
+        model.updateSearch(SearchQuery("new")); model.search(); runCurrent()
+        late.resumeWith(Result.failure(expired)); runCurrent()
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase); assertNull(model.state.value.search)
+        assertTrue(model.state.value.messages.isEmpty())
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -921,6 +1036,8 @@ class FerryViewModelTest {
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
+        var searchResult: suspend (SearchQuery, Long) -> SearchPage = { _, _ -> error("unexpected search") }
+        override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long) = searchResult(query, before)
         var attachmentCalls = 0
         val messageCursors = mutableListOf<Long>()
         val editCursors = mutableListOf<Long>()

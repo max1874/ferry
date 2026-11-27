@@ -585,8 +585,8 @@ func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Mes
 	return messages, after, err
 }
 
-func (s *Store) queryMessages(ctx context.Context, query string, after int64, limit int) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, query, after, limit)
+func (s *Store) queryMessages(ctx context.Context, query string, args ...any) ([]Message, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query messages: %w", err)
 	}
