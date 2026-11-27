@@ -77,6 +77,19 @@ const allHidden = async p => {
   for (const s of ['#app-shell','#access','#conversation','#sidebar','#settings-page']) assert.equal(await p.locator(s).isVisible(), false, s);
 };
 
+test('writing preferences and the unavailable interface language belong to distinct Settings sections', async t => {
+  const {page} = await fixture(t);
+  await settings(page);
+  const writing = page.getByRole('region', {name:'Writing and sending', exact:true});
+  const general = page.getByRole('region', {name:'General', exact:true});
+  assert.equal(await writing.getByLabel('Offer .txt for long pasted text').isChecked(), true);
+  assert.equal(await writing.getByLabel('Physical keyboard').isEnabled(), true);
+  assert.equal(await writing.getByText('Language — TO-DO', {exact:true}).count(), 0);
+  const language = general.getByRole('combobox', {name:'Language — TO-DO'});
+  assert.equal(await language.isDisabled(), true);
+  assert.deepEqual(await language.locator('option:checked').allTextContents(), ['English']);
+});
+
 test('a local lock precedes every startup including a fresh tab and cache restore; another tab cannot keep a stale session', async t => {
   const {page,ctx,requests,context} = await fixture(t);
   await row(page,1).waitFor();

@@ -56,10 +56,12 @@ struct SettingsView: View {
                 if prefs.offerTextFile {
                     Picker("Long paste", selection: prefs.$askBeforeQueue) { Text("Ask before queuing").tag(true); Text("Queue directly").tag(false) }
                 }
-            } header: { Text("Composer") } footer: {
+            } header: { Text("Writing and sending") } footer: {
                 Text("Over 65,536 UTF-8 bytes, a paste can become a queued file. Only Send publishes it. Search matches a .txt filename, not the text inside. With this off, shorten oversized text before sending.")
             }
-            LabeledContent("Language — TO-DO", value: "English").foregroundStyle(.secondary).disabled(true)
+            Section("General") {
+                LabeledContent("Language — TO-DO", value: "English").foregroundStyle(.secondary).disabled(true)
+            }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")
