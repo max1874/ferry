@@ -50,7 +50,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .sidebar-server summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; border-radius: 8px; cursor: pointer; }
 .sidebar-server summary::-webkit-details-marker { display: none; }
 .sidebar-server summary:focus-visible { outline: 2px solid var(--muted); }
-.server-notice { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.server-notice { margin: 2px 0 0 40px; color: var(--muted); font-size: .625rem; line-height: 1.45; }
 .sidebar-server img { width: 30px; height: 30px; border-radius: 50%; }
 .sidebar-server strong, .sidebar-server span { min-width: 0; display: block; }
 .sidebar-server strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }

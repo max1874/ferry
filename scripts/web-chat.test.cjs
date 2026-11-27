@@ -94,12 +94,14 @@ test('server notice stays on the rail and the idle or active composer stays near
   const gap = () => page.locator('#composer').evaluate(e => innerHeight - e.getBoundingClientRect().bottom);
   await page.locator('#welcome-guide').waitFor();
   assert.ok(await note.isVisible()); assert.equal(await note.innerText(), 'Your data stays on this Ferry server.');
+  const noticeSize = () => note.evaluate(e => getComputedStyle(e).fontSize);
+  assert.equal(await noticeSize(), '10px');
   assert.equal(await status.innerText(), ''); assert.equal(await status.isVisible(), false);
   assert.ok(await gap() <= 10, 'empty chat composer is at the bottom');
   await sendText(page, 'A compact composer');
   await page.setViewportSize({width:320, height:650});
   await note.waitFor({state:'hidden'}); const toggle = details.locator('summary');
-  await toggle.focus(); await toggle.press('Enter'); await note.waitFor();
+  await toggle.focus(); await toggle.press('Enter'); await note.waitFor(); assert.equal(await noticeSize(), '10px');
   const box = await note.boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= 320);
   await toggle.press('Escape'); await note.waitFor({state:'hidden'});
   const before = await gap(); assert.ok(before >= 0 && before <= 10);
