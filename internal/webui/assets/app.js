@@ -147,6 +147,7 @@ const DEVICE_ICON_PATHS = Object.freeze({
 const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
+  save: ["M12 3v12m-5-5 5 5 5-5", "M4 16v4h16v-4"],
   edit: ["M4 20l4-1 12-12-3-3L5 16z", "M14 7l3 3"],
   favorite: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
@@ -626,6 +627,9 @@ function renderMessage(message) {
     actions.append(copyControl(text), edit);
   } else if (message.kind === "file") {
     displayFile(body, message);
+    const save = actionButton("Save file", ACTION_ICON_PATHS.save);
+    save.addEventListener("click", () => downloadMessageFile(message));
+    actions.append(save);
   } else {
     return;
   }

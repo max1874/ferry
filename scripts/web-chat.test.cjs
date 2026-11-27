@@ -121,7 +121,8 @@ test('multiple dropped files publish in order after one Send', async t => {
   await row(peer, files[1].name).waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), files.map(file => file.name));
   const saving = peer.waitForEvent('download');
-  await row(peer, files[1].name).locator('.file-card').click();
+  await clickMessageAction(row(peer, files[1].name), 'Save file');
+  assert.equal(await peer.locator('#messages').getByRole('checkbox').count(), 0);
   const downloaded = await saving;
   assert.equal(downloaded.suggestedFilename(), files[1].name);
   assert.equal(await readFile(await downloaded.path(), 'utf8'), files[1].text);
