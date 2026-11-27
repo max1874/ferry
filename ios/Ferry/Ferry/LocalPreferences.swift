@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Only the header reads the profile. In particular these keys never feed the
+// The profile is local display state. In particular these keys never feed the
 // join payload, message attribution, or the shared access settings request.
 struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.profile.alias") var alias = ""
@@ -26,6 +26,23 @@ struct LocalPreferences: DynamicProperty {
     }
     enum TextSize: String { case small, standard, large
         var font: Font { switch self { case .small: .subheadline; case .standard: .body; case .large: .title3 } }
+    }
+}
+
+struct LocalProfileAvatar: View {
+    let photo: Data
+    let size: CGFloat
+
+    var body: some View {
+        let image = photo.isEmpty ? nil : UIImage(data: photo)
+        Circle().fill(.quaternary).frame(width: size, height: size)
+            .overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                else { Image(systemName: "person.fill").font(.system(size: size * 0.55)).foregroundStyle(.secondary) }
+            }
+            .clipShape(Circle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(image == nil ? "No profile photo" : "Local profile photo")
     }
 }
 

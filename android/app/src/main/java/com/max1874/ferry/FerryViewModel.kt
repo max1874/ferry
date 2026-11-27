@@ -993,6 +993,12 @@ class FerryViewModel(
         } catch (error: Exception) { settingsNotice(readable(error)) }
     }
 
+    fun removeHeaderPhoto() {
+        // A replacement picked just before Remove may still be decoding on IO.
+        photoJob?.cancel()
+        updateDisplay(state.value.display.copy(photo = null))
+    }
+
     fun openSettings() {
         if (state.value.locked || !active) return
         mutableState.update { it.copy(access = AccessPanel(), settingsMessage = null, lockError = null) }
@@ -1061,7 +1067,7 @@ class FerryViewModel(
                         val photo = withContext(ioDispatcher) { contentStore.open(uri).use(::headerPhoto) }
                         updateDisplay(state.value.display.copy(photo = photo))
                     } catch (error: CancellationException) { throw error }
-                    catch (error: Exception) { settingsNotice(readable(error)) }
+                    catch (error: Exception) { currentCoroutineContext().ensureActive(); settingsNotice(readable(error)) }
                 }
             }
         }

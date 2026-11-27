@@ -12,7 +12,8 @@ struct RootView: View {
             else if model.phase == .setup || model.phase == .connecting {
                 NavigationStack {
                     AccessView(model: model)
-                        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsLink(model: model) } }
+                        .settingsDestination(model: model)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsLink() } }
                 }
             } else { TimelineView(model: model) }
         }
@@ -21,10 +22,17 @@ struct RootView: View {
     }
 }
 
+enum SettingsRoute: Hashable { case settings }
+
+extension View {
+    func settingsDestination(model: AppModel) -> some View {
+        navigationDestination(for: SettingsRoute.self) { _ in SettingsView(model: model) }
+    }
+}
+
 struct SettingsLink: View {
-    let model: AppModel
     var body: some View {
-        NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
+        NavigationLink(value: SettingsRoute.settings) { Label("Settings", systemImage: "gearshape") }
     }
 }
 

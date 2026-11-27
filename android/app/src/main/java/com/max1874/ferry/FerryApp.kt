@@ -1,7 +1,6 @@
 package com.max1874.ferry
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,8 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.onSizeChanged
@@ -248,12 +246,12 @@ private fun TimelineScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batch == null) {
-                Text("Ferry", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(8.dp))
-                remember(state.display.photo) { state.display.photo?.let(::decodeHeaderPhoto) }?.let {
-                    Image(it.asImageBitmap(), null, Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                }
-                Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterEnd) {
+                IconButton(onClick = model::openSettings, modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = "Open profile settings"
+                }) { LocalProfileAvatar(state.display.photo, 36.dp, decorative = true) }
+                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text("Ferry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                     Text(state.display.alias.ifBlank { state.currentDevice?.name ?: "Android" }, style = MaterialTheme.typography.labelMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

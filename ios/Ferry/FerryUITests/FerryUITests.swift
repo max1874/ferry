@@ -14,9 +14,10 @@ final class FerryUITests: XCTestCase {
         replace(app.secureTextFields["access-password"], with: password)
         app.buttons["connect-device"].tap()
 
-        let currentDevice = app.staticTexts["current-device"]
+        let currentDevice = app.buttons["current-device"]
         XCTAssertTrue(currentDevice.waitForExistence(timeout: 10))
-        XCTAssertEqual(currentDevice.label, "iPhone 17 Pro")
+        XCTAssertEqual(currentDevice.label, "Open profile settings")
+        XCTAssertEqual(currentDevice.value as? String, "iPhone 17 Pro")
 
         let input = app.textViews["message-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 3))
@@ -39,9 +40,10 @@ final class FerryUITests: XCTestCase {
         replace(app.secureTextFields["access-password"], with: password)
         app.buttons["connect-device"].tap()
 
-        let currentDevice = app.staticTexts["current-device"]
+        let currentDevice = app.buttons["current-device"]
         XCTAssertTrue(currentDevice.waitForExistence(timeout: 10))
-        XCTAssertEqual(currentDevice.label, "iPhone UI Test")
+        XCTAssertEqual(currentDevice.label, "Open profile settings")
+        XCTAssertEqual(currentDevice.value as? String, "iPhone UI Test")
         let input = app.textViews["message-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 3))
         input.tap()

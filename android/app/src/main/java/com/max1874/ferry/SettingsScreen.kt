@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
@@ -134,6 +136,32 @@ private fun AppearancePreview(display: DisplayOptions) {
 }
 
 @Composable
+private fun AuthenticationSettings(state: FerryUiState, panel: AccessPanel, model: FerryViewModel) {
+    Column(Modifier.fillMaxWidth().semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Authentication", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        Text("Local app lock", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
+        key(state.serverAddress, state.currentDevice?.id, state.lockConfigured) {
+            LocalPasswordControl(state.lockConfigured, state.lockBusy, model::changeLock)
+        }
+        if (state.lockBusy) Text("Checking…")
+        state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        HorizontalDivider()
+        Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Text("This password controls new devices joining the server. It does not lock this app.")
+        Text(state.serverAddress)
+        if (state.currentDevice == null) Text("Connect to a server to manage access.") else {
+            Text(when { panel.busy -> "Checking server…"; panel.required == null -> "Access setting unavailable"; panel.required -> "Join password enabled"; else -> "No join password" })
+            panel.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            TextButton({ model.requestAccess() }, enabled = !panel.busy) { Text("Refresh access") }
+            panel.required?.let { configured -> key(state.serverAddress, state.currentDevice.id, configured) {
+                SharedPasswordControl(configured, model)
+            } }
+        }
+    }
+}
+
+@Composable
 internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhoto: () -> Unit) {
     val display = state.display; val panel = state.access ?: return
     LaunchedEffect(state.currentDevice?.id) {
@@ -147,30 +175,24 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
         }
         state.settingsMessage?.let { Text(it) }
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("On this device", style = MaterialTheme.typography.titleMedium)
-            Text("Your display alias and photo appear only in this header. Sent messages keep their device name.")
+            Text("Local profile", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            LocalProfileAvatar(display.photo, 96.dp)
+            Text("Your alias and photo stay on this device. Sent messages keep their device name.")
             var alias by remember(display.alias) { mutableStateOf(display.alias) }
             OutlinedTextField(alias, { if (it.length <= 64) alias = it }, label = { Text("Display alias") }, singleLine = true)
             TextButton({ model.updateDisplay(display.copy(alias = alias.trim())) }, enabled = alias != display.alias) { Text("Save alias") }
             FlowRow {
                 OutlinedButton(pickPhoto) { Text("Choose header photo") }
-                if (display.photo != null) TextButton({ model.updateDisplay(display.copy(photo = null)) }) { Text("Remove photo") }
+                if (display.photo != null) TextButton(model::removeHeaderPhoto) { Text("Remove photo") }
             }
             HorizontalDivider()
-            Text("Local opening password", style = MaterialTheme.typography.titleMedium)
-            Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
-            key(state.serverAddress, state.currentDevice?.id, state.lockConfigured) {
-                LocalPasswordControl(state.lockConfigured, state.lockBusy, model::changeLock)
-            }
-            if (state.lockBusy) Text("Checking…")
-            state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            AuthenticationSettings(state, panel, model)
             HorizontalDivider()
             Text("Appearance", style = MaterialTheme.typography.titleMedium)
             Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }
             Choice("Message text size", display.size.name, MessageSize.entries.map { it.name }) { model.updateDisplay(display.copy(size = MessageSize.entries[it])) }
             Choice("Message spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
             AppearancePreview(display)
-            TextButton({}, enabled = false) { Text("Language — TO-DO") }
             HorizontalDivider()
             Text("Timeline content", style = MaterialTheme.typography.titleMedium)
             TimelineContentPreview(display)
@@ -181,6 +203,8 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             }
             Text("Video thumbnails share your IP address and the video ID with Google. For other sites, Load preview asks your Ferry server to fetch the page. Address only loads neither.", style = MaterialTheme.typography.bodySmall)
             CheckOption("Group files", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
+            HorizontalDivider()
+            Text("Writing and sending", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             CheckOption("Offer .txt for long pastes", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
             if (display.offerTextFile) {
                 val pasteChoices = listOf("Ask first", "Queue .txt directly")
@@ -188,17 +212,8 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             }
             Text("Over 64 KiB, offer to queue pasted text as a .txt file or queue it directly. Only Send publishes it. Search finds the filename, not the contents.")
             HorizontalDivider()
-            Text("Shared server access", style = MaterialTheme.typography.titleMedium)
-            Text("This password controls new devices joining the server. It does not lock this app.")
-            Text(state.serverAddress)
-            if (state.currentDevice == null) Text("Connect to a server to manage access.") else {
-                Text(when { panel.busy -> "Checking server…"; panel.required == null -> "Access setting unavailable"; panel.required -> "Join password enabled"; else -> "No join password" })
-                panel.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton({ model.requestAccess() }, enabled = !panel.busy) { Text("Refresh access") }
-                panel.required?.let { configured -> key(state.serverAddress, state.currentDevice.id, configured) {
-                    SharedPasswordControl(configured, model)
-                } }
-            }
+            Text("General", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            TextButton({}, enabled = false) { Text("Language — TO-DO: English") }
             Spacer(Modifier.height(16.dp))
         }
     }

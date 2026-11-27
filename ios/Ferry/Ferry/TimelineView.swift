@@ -66,6 +66,7 @@ struct TimelineView: View {
     @State private var pendingPaste: LongTextPaste?
     @State private var decidingPaste = false
     @State private var tool: HistoryTool?
+    @State private var path: [SettingsRoute] = []
     @State private var collapsed = Set<String>()
     @State private var memberJump: String?
     @State private var selection = MessageSelection()
@@ -82,7 +83,7 @@ struct TimelineView: View {
     private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
@@ -102,7 +103,7 @@ struct TimelineView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 .onDrop(of: QueuePreparation.dropTypes, isTargeted: $hovering) { providers in
-                    guard tool == nil, !selection.active else { return false }
+                    guard path.isEmpty, tool == nil, !selection.active else { return false }
                     return prep.drop(providers, model: model)
                 }
                 .overlay(alignment: .top) {
@@ -142,6 +143,8 @@ struct TimelineView: View {
                     }
                 }
             }
+            .settingsDestination(model: model)
+            .onChange(of: path) { if !path.isEmpty { composerFocused = false } }
             .navigationTitle("FerryDrop")
             .toolbar {
                 if selection.active {
@@ -184,17 +187,22 @@ struct TimelineView: View {
 
     @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            Label {
-                Text(prefs.alias.isEmpty ? model.currentDevice?.name ?? "Device" : prefs.alias).lineLimit(1)
-            } icon: {
-                if !prefs.photo.isEmpty, let photo = UIImage(data: prefs.photo) {
-                    Image(uiImage: photo).resizable().scaledToFill().frame(width: 26, height: 26).clipShape(Circle())
-                } else { Image(systemName: "iphone") }
+            let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = alias.isEmpty ? model.currentDevice?.name ?? "Device" : alias
+            NavigationLink(value: SettingsRoute.settings) {
+                HStack(spacing: 4) {
+                    LocalProfileAvatar(photo: prefs.photo, size: 36)
+                    Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                .frame(minWidth: 44, maxWidth: 148, minHeight: 44)
+                .contentShape(.rect)
             }
-            .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+            .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
+            .accessibilityIdentifier("current-device")
         }
         ToolbarItem(placement: .topBarLeading) {
             Menu {
+                SettingsLink()
                 Button("Search history", systemImage: "magnifyingglass") { tool = .search }
                 Button("Favorites", systemImage: "star") { tool = .favorites }
                 Button("Export conversation", systemImage: "folder") { tool = .export }
@@ -205,7 +213,6 @@ struct TimelineView: View {
                 }.disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
             } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
         }
-        ToolbarItem(placement: .topBarTrailing) { SettingsLink(model: model) }
     }
 
     private func consumePicks() {
@@ -216,7 +223,7 @@ struct TimelineView: View {
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
-            MessageRow(model: model, message: member, visible: tool == nil && !importingFile && !pickingMedia,
+            MessageRow(model: model, message: member, visible: path.isEmpty && tool == nil && !importingFile && !pickingMedia,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onChange(of: memberJump, initial: true) { _, id in
                     guard id == member.id else { return }

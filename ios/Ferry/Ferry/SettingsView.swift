@@ -10,6 +10,8 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
+                LocalProfileAvatar(photo: prefs.photo, size: 96)
+                    .frame(maxWidth: .infinity).padding(.vertical, 4)
                 TextField("Display name", text: Binding(get: { prefs.alias }, set: { value in
                     // Bound bytes as well as visible characters (combining marks).
                     var bytes = value.utf8.prefix(64)
@@ -20,10 +22,17 @@ struct SettingsView: View {
                 if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data() } }
                 if let photoError { Text(photoError).foregroundStyle(.red) }
             } header: { Text("Local profile") } footer: {
-                Text("Shown only in this device’s header. This does not change your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
+                Text("Your name and photo stay on this device. This does not change your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
-            LocalLockSection(lock: model.localLock)
-            if model.currentDevice != nil { SharedAccessSection(model: model, session: model.sessionID) }
+            Section("Authentication") {
+                AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
+                    LocalLockControls(lock: model.localLock)
+                }
+                AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
+                    if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
+                    else { Text("Connect to a server to manage access.").font(.footnote) }
+                }
+            }
             Section("Appearance") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)
@@ -72,7 +81,21 @@ struct SettingsView: View {
     }
 }
 
-private struct LocalLockSection: View {
+private struct AuthenticationGroup<Controls: View>: View {
+    let title: LocalizedStringKey
+    let purpose: LocalizedStringKey
+    @ViewBuilder var controls: () -> Controls
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(purpose).font(.footnote).foregroundStyle(.secondary)
+            controls()
+        }
+    }
+}
+
+private struct LocalLockControls: View {
     let lock: LocalLock
     private enum Step { case edit, authorizeChange(String), authorizeRemoval }
     @Environment(\.scenePhase) private var scenePhase
@@ -87,30 +110,26 @@ private struct LocalLockSection: View {
     private var blankReplacement: Bool { entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(label).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    SecureField(label, text: $entry, prompt: lock.enabled ? Text(verbatim: "********") : nil)
-                        .textContentType(needsCurrent ? .password : .newPassword)
-                    if lock.enabled {
-                        Button("Remove", role: .destructive, action: remove)
-                            .disabled(removing && entry.isEmpty).accessibilityLabel("Remove local password")
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                SecureField(label, text: $entry, prompt: lock.enabled ? Text(verbatim: "********") : nil)
+                    .textContentType(needsCurrent ? .password : .newPassword)
+                if lock.enabled {
+                    Button("Remove", role: .destructive, action: remove)
+                        .disabled(removing && entry.isEmpty).accessibilityLabel("Remove local password")
                 }
-                if !removing {
-                    Button(lock.enabled ? "Change local password" : "Set local password", action: change)
-                        .disabled(needsCurrent ? entry.isEmpty : blankReplacement)
-                }
-                if needsCurrent { Button("Cancel", role: .cancel) { reset() } }
-                if !feedback.isEmpty { Text(feedback).font(.footnote) }
             }
-            .buttonStyle(.borderless).disabled(operation != nil)
-            .onDisappear { reset() }
-            .onChange(of: scenePhase) { _, phase in if phase == .background { reset() } }
-        } header: { Text("Local app lock") } footer: {
-            Text("Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.")
+            if !removing {
+                Button(lock.enabled ? "Change local password" : "Set local password", action: change)
+                    .disabled(needsCurrent ? entry.isEmpty : blankReplacement)
+            }
+            if needsCurrent { Button("Cancel", role: .cancel) { reset() } }
+            if !feedback.isEmpty { Text(feedback).font(.footnote) }
         }
+        .buttonStyle(.borderless).disabled(operation != nil)
+        .onDisappear { reset() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { reset() } }
     }
 
     private func change() {
@@ -154,7 +173,7 @@ private struct LocalLockSection: View {
     }
 }
 
-private struct SharedAccessSection: View {
+private struct SharedAccessControls: View {
     let model: AppModel
     let session: UUID
     @Environment(\.scenePhase) private var scenePhase
@@ -167,17 +186,13 @@ private struct SharedAccessSection: View {
     private var blank: Bool { password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        Section {
-            controls.disabled(operation != nil)
-                .onAppear { request(nil) }
-                .onDisappear { reset() }
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .background { reset() }
-                    else if phase == .active && required == nil { request(nil) }
-                }
-        } header: { Text("Shared access password") } footer: {
-            Text("Server setting for new devices, separate from this device’s local lock.")
-        }
+        controls.disabled(operation != nil)
+            .onAppear { request(nil) }
+            .onDisappear { reset() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { reset() }
+                else if phase == .active && required == nil { request(nil) }
+            }
     }
 
     private var controls: some View {
