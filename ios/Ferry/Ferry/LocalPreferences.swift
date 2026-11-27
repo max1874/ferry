@@ -14,6 +14,7 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.compact") var compact = false
     @AppStorage("ferry.display.autoImages") var autoImages = true
     @AppStorage("ferry.display.linkCards") var linkCards = true
+    @AppStorage("ferry.display.autoYouTubeThumbnails") var autoYouTubeThumbnails = true
     @AppStorage("ferry.display.groupFiles") var groupFiles = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true
@@ -34,13 +35,13 @@ extension FileInfo {
 }
 
 enum ImageSample {
-    static func decode(_ data: Data, maxPixel: Int, profile: Bool = false) -> UIImage? {
+    static func decode(_ data: Data, maxPixel: Int, rasterTypes: Set<String>? = nil) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0, width <= 64_000_000 / height else { return nil }
-        if profile {
-            guard let type = CGImageSourceGetType(source) as String?, [UTType.png.identifier, UTType.jpeg.identifier].contains(type),
+        if let rasterTypes {
+            guard let type = CGImageSourceGetType(source) as String?, rasterTypes.contains(type),
                   width <= 4096, height <= 4096 else { return nil }
         }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -58,7 +59,7 @@ enum ImageSample {
         guard try handle.seekToEnd() <= maxBytes else { throw FerryClient.ClientError.rejected("Choose a photo up to 2 MiB.") }
         try handle.seek(toOffset: 0)
         guard let data = try handle.read(upToCount: maxBytes + 1), data.count <= maxBytes,
-              let photo = decode(data, maxPixel: 128, profile: true)?.jpegData(compressionQuality: 0.85), photo.count <= 64 << 10 else {
+              let photo = decode(data, maxPixel: 128, rasterTypes: [UTType.png.identifier, UTType.jpeg.identifier])?.jpegData(compressionQuality: 0.85), photo.count <= 64 << 10 else {
             throw FerryClient.ClientError.rejected("Choose a PNG or JPEG up to 4096 pixels on each side.")
         }
         return photo // store a small re-encode, never the original or its metadata

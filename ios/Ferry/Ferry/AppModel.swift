@@ -327,7 +327,7 @@ final class AppModel {
     /// a response that outlives its session is discarded rather than written
     /// into the timeline that replaced it.
     func loadImage(for message: MessagePayload) async {
-        guard isActive, !localLock.locked, let file = message.file, file.canPreview else { return }
+        guard !Task.isCancelled, isActive, !localLock.locked, !retracted.contains(message.id), let file = message.file, file.canPreview else { return }
         guard images[message.id] == nil else { return }
         guard let endpoint, let token else { return }
         let current = generation
@@ -345,6 +345,15 @@ final class AppModel {
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             else { images[message.id] = .some(nil) }
         }
+    }
+
+    // Search can render a server result before the poller has reached the original.
+    // Dropping the rows cancels their tasks; also revoke late results and release their cache.
+    func releaseSearchImages() {
+        guard !images.isEmpty || !loadingImages.isEmpty else { return }
+        let timeline = Set(messages.map(\.id))
+        for id in Array(loadingImages.keys) where !timeline.contains(id) { loadingImages.removeValue(forKey: id) }
+        for id in Array(images.keys) where !timeline.contains(id) { images.removeValue(forKey: id) }
     }
 
     /// Only the native save picker retains this file; the timeline never caches it.
@@ -554,10 +563,19 @@ final class AppModel {
         } catch is CancellationError { } catch { if current == generation { sendError = error.localizedDescription } }
     }
 
-    func sharedAccess(password: String?) async throws -> Bool {
-        let policy = try await inSession { endpoint, token in
-            try await client.accessPolicy(endpoint: endpoint, token: token, password: password)
+    func linkPreview(for message: MessagePayload, url: String, session: UUID) async throws -> LinkPreviewPayload {
+        // A search hit may predate the loaded timeline. Reject known edits/recalls;
+        // the server checks that the exact token still belongs to the live message.
+        let result = try await foreground { client, endpoint, token in
+            guard session == self.generation, self.isCurrentHit(message) else { throw CancellationError() }
+            return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
         }
+        guard session == generation, isCurrentHit(message) else { throw CancellationError() }
+        return result
+    }
+
+    func sharedAccess(password: String?) async throws -> Bool {
+        let policy = try await foreground { try await $0.accessPolicy(endpoint: $1, token: $2, password: password) }
         return policy.password_required
     }
 

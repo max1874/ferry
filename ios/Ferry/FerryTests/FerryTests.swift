@@ -11,6 +11,82 @@ final class FerryTests: XCTestCase {
         XCTAssertThrowsError(try ServerEndpoint("http://example.com/admin"))
     }
 
+    func testConfiguredLocalPasswordCannotBeChangedOrRemovedWithPlaceholder() async throws {
+        let suite = "FerryTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let lock = LocalLock(defaults: defaults)
+        try await lock.configure(current: "", replacement: "first password")
+        let attempts: [String?] = ["replacement", nil]
+        for replacement in attempts {
+            do {
+                try await lock.configure(current: "********", replacement: replacement)
+                XCTFail("The presentation mask is not the current password")
+            } catch { XCTAssertTrue(lock.enabled) }
+        }
+        try await lock.configure(current: "first password", replacement: "replacement")
+        try await lock.configure(current: "replacement", replacement: nil)
+        XCTAssertFalse(lock.enabled)
+    }
+
+    func testLinkCardsKeepExactGenericTokenAndLeaveLocalAddressesInline() {
+        let token = "HTTPS://www.Example.com:443/news/%2f?q=A+B#top"
+        let text = "Read (<\(token)>), http://printer.local/jobs https://www.youtube.com/ https://youtu.be/ABCDEFGHI_j"
+        let linked = LinkedMessageText(text)
+        XCTAssertEqual(String(linked.body.characters), text)
+        XCTAssertEqual(linked.body.runs.compactMap { $0.link }.count, 4)
+        guard linked.cards.count == 3 else { return XCTFail("Expected three cards") }
+        guard case .website(let original) = linked.cards[0].kind else { return XCTFail("Expected preview offer") }
+        XCTAssertEqual(original, token)
+        XCTAssertTrue(linked.cards[1].isWebsite, "The YouTube home page is not a video")
+        guard case .video(let id) = linked.cards[2].kind else { return XCTFail("Expected video card") }
+        XCTAssertEqual(id, "ABCDEFGHI_j")
+    }
+
+    func testPublicHomepagesOfferManualPreviewAndShortsUseVideoCard() throws {
+        for token in ["https://xalalau.com/", "https://xalalau.com", "https://youtube.com/"] {
+            let link = try XCTUnwrap(LocalSiteLink.describe(token[...]))
+            guard case .website(let original) = link.card?.kind else { return XCTFail("Missing homepage offer: \(token)") }
+            XCTAssertEqual(original, token)
+        }
+        let shorts = LinkedMessageText("https://youtube.com/shorts/ABCDEFGHI_j")
+        guard case .video(let id) = shorts.cards.first?.kind else { return XCTFail("Expected Shorts video card") }
+        XCTAssertEqual(id, "ABCDEFGHI_j")
+    }
+
+    func testLinkPreviewUsesMessageEndpointAndOriginalToken() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        let id = String(repeating: "a", count: 32), token = "https://example.com/%2f?q=A+B#top"
+        URLStub.handler = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8080/api/v1/messages/\(id)/link-preview")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token")
+            let json: Any
+            if let body = request.httpBody { json = try JSONSerialization.jsonObject(with: body) }
+            else {
+                let stream = try XCTUnwrap(request.httpBodyStream); stream.open(); defer { stream.close() }
+                json = try JSONSerialization.jsonObject(with: stream, options: [])
+            }
+            XCTAssertEqual(json as? [String: String], ["url": token])
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"title":"Ferry times","description":"Next departure","image":null}"#.utf8))
+        }
+        let payload = try await client.linkPreview(endpoint: ServerEndpoint("http://127.0.0.1:8080"), token: "device-token", id: id, url: token)
+        XCTAssertEqual(try payload.content(for: token).title, "Ferry times")
+    }
+
+    func testLinkPreviewRequiresMeaningfulContentAndBoundsEmbeddedImages() throws {
+        let token = "https://example.com/", png = Self.onePixelPNG.base64EncodedString()
+        func imageOnly(_ type: String, _ data: String) throws -> LinkPreviewContent {
+            try LinkPreviewPayload(title: token, description: " ", image: .init(type: type, data: data)).content(for: token)
+        }
+        XCTAssertNotNil(try imageOnly("image/png", png).image)
+        XCTAssertThrowsError(try imageOnly("image/jpeg", png))
+        XCTAssertThrowsError(try imageOnly("image/png", "https://example.com/image.png"))
+        XCTAssertThrowsError(try imageOnly("image/png", (Self.onePixelPNG + Data(count: 256 << 10)).base64EncodedString()))
+        XCTAssertThrowsError(try LinkPreviewPayload(title: "Website", description: token, image: nil).content(for: token))
+    }
+
     func testChangingServerDoesNotSendPreviousServersPassword() async {
         let service = ScriptedService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -543,6 +619,7 @@ private protocol ScriptedServiceAPI: FerryServicing {
 }
 
 private extension ScriptedServiceAPI {
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload { throw FerryClient.ClientError.invalidResponse }
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults { throw FerryClient.ClientError.invalidResponse }
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage { throw FerryClient.ClientError.invalidResponse }
     func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile {

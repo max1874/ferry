@@ -8,6 +8,7 @@ struct MessageRow: View {
     let active: Bool
     let image: UIImage??
     let loadImage: () async -> Void
+    let loadPreview: (String) async throws -> LinkPreviewPayload
     let loadFile: () async -> TransferFile?
     let recalling: Bool
     let recall: () async -> Void
@@ -15,6 +16,7 @@ struct MessageRow: View {
     let setFavorite: (Bool) async -> Void
     let edit: (MessagePayload, String) async throws -> Void
     let selection: MessageSelection
+    var history: HistoryRowActions?
     var inBatch = false
     var highlighted = false
     var prefs = LocalPreferences()
@@ -25,6 +27,7 @@ struct MessageRow: View {
     @State private var confirmingRecall = false
     @State private var copied = false
     @State private var viewing = false
+    @State private var imageVisible = false
 
     private var isImage: Bool { message.file?.canPreview == true }
 
@@ -51,7 +54,9 @@ struct MessageRow: View {
                     let linked = LinkedMessageText(text)
                     ChatText(text: linked.body, mine: mine).accessibilityIdentifier("message-text")
                     if prefs.linkCards {
-                        ForEach(linked.cards, id: \.url) { SiteCard(link: $0) }
+                        ForEach(linked.cards, id: \.url) { link in
+                            SiteCard(link: link, active: active, autoLoad: prefs.autoYouTubeThumbnails, loadPreview: loadPreview)
+                        }.id(message.editSequence)
                     }
                 } else if let file = message.file {
                     attachment(file)
@@ -59,7 +64,15 @@ struct MessageRow: View {
             }
             .font(prefs.textSize.font)
             .padding(mine ? .leading : .trailing, mine && !inBatch ? 56 : 0)
-            if favorite { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
+            if let history {
+                HStack {
+                    Button("Go to message", action: history.locate)
+                    if let remove = history.removeFavorite {
+                        Button("Remove favorite", systemImage: "star.fill", action: remove)
+                            .labelStyle(.iconOnly).disabled(recalling)
+                    }
+                }.font(.caption).buttonStyle(.borderless).disabled(history.busy)
+            } else if favorite { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
             if copied { Text("Copied").font(.caption) }
             if saving.busy { ProgressView("Downloading…").font(.caption) }
             if let error = selection.failures[message.id] { Text(error).font(.caption).foregroundStyle(.red) }
@@ -99,6 +112,7 @@ struct MessageRow: View {
                 ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
             }
         }
+        .preference(key: HistoryCoverKey.self, value: history != nil && (viewing || saving.document != nil))
         .layoutValue(key: BatchImageTile.self, value: tile)
     }
 
@@ -133,7 +147,8 @@ struct MessageRow: View {
                 RoundedRectangle(cornerRadius: 12).fill(.quaternary)
                     .aspectRatio(inBatch ? 1 : 1.5, contentMode: .fit).frame(maxWidth: inBatch ? .infinity : 176)
                     .overlay { ProgressView() }.accessibilityLabel("Loading \(file.name)")
-                    .task(id: active) { if active { await loadImage() } }
+                    .onScrollVisibilityChange(threshold: 0.01) { imageVisible = $0 }
+                    .task(id: active && imageVisible) { if active && imageVisible { await loadImage() } }
             }
         } else { fileButton(file) }
     }
@@ -152,6 +167,10 @@ struct MessageRow: View {
     }
 
     @ViewBuilder private var actions: some View {
+        if history == nil { timelineActions }
+    }
+
+    @ViewBuilder private var timelineActions: some View {
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
             Button("Edit", systemImage: "pencil") { editing = message }.accessibilityIdentifier("edit-message")
@@ -184,6 +203,20 @@ struct MessageRow: View {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation { copied = false }
         }
+    }
+}
+
+extension MessageRow {
+    // All three surfaces bind the same live data, preview requests and file-saving behavior.
+    init(model: AppModel, message: MessagePayload, visible: Bool, selection: MessageSelection,
+         inBatch: Bool, highlighted: Bool = false, history: HistoryRowActions? = nil) {
+        self.init(message: message, active: visible && model.isActive && !model.localLock.locked,
+                  image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
+                  loadPreview: { [session = model.sessionID] url in try await model.linkPreview(for: message, url: url, session: session) },
+                  loadFile: { await model.fileForSaving(message) }, recalling: model.retracting.contains(message.id),
+                  recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
+                  setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
+                  selection: selection, history: history, inBatch: inBatch, highlighted: highlighted)
     }
 }
 

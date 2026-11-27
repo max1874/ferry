@@ -16,6 +16,7 @@ protocol FerryServicing: Sendable {
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile
     func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
 }
 
 struct FerryClient: FerryServicing {
@@ -64,6 +65,17 @@ struct FerryClient: FerryServicing {
     func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
         try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)/favorite", method: "PUT", token: token,
                        body: try JSONSerialization.data(withJSONObject: ["favorite": value]))
+    }
+
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
+        guard ArchivePage.validID(id), url.utf8.count <= 4096 else { throw ClientError.invalidResponse }
+        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/\(id)/link-preview"), token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["url": url])
+        // Bound the envelope (including base64) on the wire, even without Content-Length.
+        let response = try await ForegroundHTTP.fetch(request, session: session, name: "preview", limit: 384 << 10)
+        return try withExtendedLifetime(response) { try JSONDecoder().decode(LinkPreviewPayload.self, from: Data(contentsOf: response.url)) }
     }
 
     // nil reads the policy; an explicitly empty password removes the shared join barrier.

@@ -23,7 +23,7 @@ struct SettingsView: View {
                 Text("Shown only in this device’s header. This does not change your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
             LocalLockSection(lock: model.localLock)
-            if model.currentDevice != nil { SharedAccessSection(model: model) }
+            if model.currentDevice != nil { SharedAccessSection(model: model, session: model.sessionID) }
             Section("Appearance") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)
@@ -41,11 +41,15 @@ struct SettingsView: View {
                 Picker("Timeline spacing", selection: prefs.$compact) { Text("Comfortable").tag(false); Text("Compact").tag(true) }
             }
             Section {
+                TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
+                                       linkCards: prefs.linkCards, automaticThumbnails: prefs.autoYouTubeThumbnails)
                 Picker("Inline images", selection: prefs.$autoImages) { Text("Automatic").tag(true); Text("Tap to preview").tag(false) }
                 Picker("Supported links", selection: prefs.$linkCards) { Text("Site card").tag(true); Text("Address only").tag(false) }
+                Toggle("Load YouTube thumbnails automatically", isOn: prefs.$autoYouTubeThumbnails)
+                    .disabled(!prefs.linkCards)
                 Toggle("Group files from the same Send", isOn: prefs.$groupFiles)
             } header: { Text("Timeline content") } footer: {
-                Text("Images over 8 MiB remain downloads. Website cards are created locally. YouTube thumbnails load only on request.")
+                Text("Images over 8 MiB remain downloads. Loading a YouTube thumbnail shares your IP address and the video ID with i.ytimg.com. Turn automatic loading off to load by tap. For other websites, Load preview asks your Ferry server to fetch the page. Address only makes no preview requests.")
             }
             Section {
                 Toggle("Offer .txt for long pastes", isOn: prefs.$offerTextFile)
@@ -57,6 +61,7 @@ struct SettingsView: View {
             }
             LabeledContent("Language — TO-DO", value: "English").foregroundStyle(.secondary).disabled(true)
         }
+        .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             do { prefs.photo = try ImageSample.profilePhoto(result.get()); photoError = nil }
@@ -67,72 +72,156 @@ struct SettingsView: View {
 
 private struct LocalLockSection: View {
     let lock: LocalLock
-    @State private var current = ""
-    @State private var replacement = ""
+    private enum Step { case edit, authorizeChange(String), authorizeRemoval }
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var step = Step.edit
+    @State private var entry = ""
     @State private var feedback = ""
-    @State private var busy = false
+    @State private var operation: Task<Void, Never>?
+
+    private var needsCurrent: Bool { if case .edit = step { false } else { true } }
+    private var removing: Bool { if case .authorizeRemoval = step { true } else { false } }
+    private var label: String { needsCurrent ? "Current local password" : "New local password" }
+    private var blankReplacement: Bool { entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         Section {
-            if lock.enabled {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Current local password").font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        SecureField("Current local password", text: $current, prompt: Text(verbatim: "********"))
-                            .textContentType(.password)
-                        Button("Remove", role: .destructive) { save(nil) }
-                            .buttonStyle(.borderless).disabled(current.isEmpty)
-                            .accessibilityLabel("Remove local password")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(label).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    SecureField(label, text: $entry, prompt: lock.enabled ? Text(verbatim: "********") : nil)
+                        .textContentType(needsCurrent ? .password : .newPassword)
+                    if lock.enabled {
+                        Button("Remove", role: .destructive, action: remove)
+                            .disabled(removing && entry.isEmpty).accessibilityLabel("Remove local password")
                     }
                 }
+                if !removing {
+                    Button(lock.enabled ? "Change local password" : "Set local password", action: change)
+                        .disabled(needsCurrent ? entry.isEmpty : blankReplacement)
+                }
+                if needsCurrent { Button("Cancel", role: .cancel) { reset() } }
+                if !feedback.isEmpty { Text(feedback).font(.footnote) }
             }
-            SecureField("New local password", text: $replacement)
-            Button(lock.enabled ? "Change local password" : "Set local password") { save(replacement) }
-                .disabled(replacement.isEmpty || (lock.enabled && current.isEmpty))
-            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+            .buttonStyle(.borderless).disabled(operation != nil)
+            .onDisappear { reset() }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { reset() } }
         } header: { Text("Local app lock") } footer: {
             Text("Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.")
         }
-        .disabled(busy)
     }
 
-    private func save(_ password: String?) {
-        busy = true
-        Task {
-            defer { busy = false; current = ""; replacement = "" }
-            do { try await lock.configure(current: current, replacement: password); feedback = lock.enabled ? "Local lock enabled." : "Local lock disabled." }
-            catch { feedback = error.localizedDescription }
+    private func change() {
+        switch step {
+        case .edit:
+            guard !blankReplacement else { return }
+            if lock.enabled { step = .authorizeChange(entry); entry = ""; feedback = "Enter your current password to confirm the change." }
+            else { apply(current: "", replacement: entry) }
+        case .authorizeChange(let replacement):
+            if !entry.isEmpty { apply(current: entry, replacement: replacement) }
+        case .authorizeRemoval: break
         }
+    }
+
+    private func remove() {
+        guard lock.enabled else { return }
+        if removing {
+            if !entry.isEmpty { apply(current: entry, replacement: nil) }
+        } else { step = .authorizeRemoval; entry = ""; feedback = "Enter your current password to remove the local lock." }
+    }
+
+    private func apply(current: String, replacement: String?) {
+        guard operation == nil else { return }
+        entry = ""; step = .edit; feedback = ""
+        operation = Task {
+            do {
+                try Task.checkCancellation()
+                try await lock.configure(current: current, replacement: replacement)
+                try Task.checkCancellation()
+                feedback = lock.enabled ? "Local lock enabled." : "Local lock disabled."
+            } catch {
+                guard !Task.isCancelled else { return }
+                feedback = error.localizedDescription
+            }
+            operation = nil
+        }
+    }
+
+    private func reset() {
+        operation?.cancel(); operation = nil; step = .edit; entry = ""; feedback = ""
     }
 }
 
 private struct SharedAccessSection: View {
     let model: AppModel
+    let session: UUID
+    @Environment(\.scenePhase) private var scenePhase
     @State private var required: Bool?
     @State private var password = ""
     @State private var feedback = ""
-    @State private var busy = false
+    @State private var operation: Task<Void, Never>?
+    @State private var confirmingRemoval = false
+
+    private var blank: Bool { password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         Section {
-            if let required { Text(required ? "New devices need a password." : "New devices may join without a password.") }
-            SecureField("New shared access password", text: $password)
-            Button("Save access setting") { Task { await request(password) } }.disabled(required == nil)
-            if required == nil && !busy { Button("Read access setting") { Task { await request(nil) } } }
-            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+            controls.disabled(operation != nil)
+                .onAppear { request(nil) }
+                .onDisappear { reset() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { reset() }
+                    else if phase == .active && required == nil { request(nil) }
+                }
         } header: { Text("Shared access password") } footer: {
-            Text("Server setting for all new devices, separate from this app’s local lock. Save an empty password to allow joining without one.")
+            Text("Server setting for new devices, separate from this device’s local lock.")
         }
-        .disabled(busy)
-        .task { await request(nil) }
     }
 
-    private func request(_ value: String?) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        do { required = try await model.sharedAccess(password: value); password = ""; feedback = value == nil ? "" : "Saved on server." }
-        catch { feedback = error.localizedDescription }
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let required {
+                Text(required ? "New devices need a password." : "New devices may join without a password.")
+                HStack {
+                    SecureField("New shared access password", text: $password, prompt: required ? Text(verbatim: "********") : nil)
+                        .textContentType(.newPassword)
+                    if required {
+                        Button("Remove", role: .destructive) { password = ""; confirmingRemoval = true }
+                            .accessibilityLabel("Remove shared access password")
+                            .confirmationDialog("Remove the shared access password?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                                Button("Remove shared password", role: .destructive) { if self.required == true { request("") } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: { Text("New devices will be able to join without a password. This does not change this device’s local lock.") }
+                    }
+                }
+                Button(required ? "Change" : "Set") { if !blank { request(password) } }.disabled(blank)
+            } else if operation != nil { ProgressView("Reading access setting…") }
+            else { Button("Read access setting") { request(nil) } }
+            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+        }.buttonStyle(.borderless)
+    }
+
+    private func reset() {
+        operation?.cancel(); operation = nil; confirmingRemoval = false
+        required = nil; password = ""; feedback = ""
+    }
+
+    private func request(_ value: String?) {
+        guard operation == nil, value == nil || required != nil else { return }
+        password = ""; feedback = ""
+        operation = Task {
+            do {
+                try Task.checkCancellation()
+                guard session == model.sessionID else { throw CancellationError() }
+                let confirmed = try await model.sharedAccess(password: value)
+                try Task.checkCancellation()
+                required = confirmed; password = ""; feedback = value == nil ? "" : "Saved on server."
+            } catch {
+                guard !Task.isCancelled else { return }
+                required = nil; password = ""; feedback = error.localizedDescription
+            }
+            operation = nil
+        }
     }
 }
 

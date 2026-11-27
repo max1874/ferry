@@ -6,30 +6,27 @@ enum HistoryTool: String, Identifiable {
     var id: Self { self }
 }
 
-private struct HistorySummary: View {
-    let message: MessagePayload
-    var term = ""
-    private var snippet: String {
-        if let file = message.file { return file.name }
-        let text = message.text ?? ""
-        let match = term.isEmpty ? nil : text.range(of: term, options: .caseInsensitive)
-        let start = match.flatMap { text.index($0.lowerBound, offsetBy: -36, limitedBy: text.startIndex) } ?? text.startIndex
-        let tail = text[start...].prefix(max(180, term.count + 72))
-        return (start == text.startIndex ? "" : "…") + String(tail).replacingOccurrences(of: "\n", with: " ") + (tail.endIndex == text.endIndex ? "" : "…")
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            MessageMetadata(message: message, includeDate: true)
-            Text(verbatim: snippet).lineLimit(3)
-        }.accessibilityElement(children: .combine)
-    }
+struct HistoryRowActions {
+    let busy: Bool
+    let locate: () -> Void
+    let removeFavorite: (() -> Void)?
+}
+
+// An original-file picker or image viewer covers the whole history surface, not just its row.
+struct HistoryCoverKey: PreferenceKey {
+    nonisolated static let defaultValue = false
+    nonisolated static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 struct HistoryBrowser: View {
     let model: AppModel
     let favoritesOnly: Bool
+    let selection: MessageSelection
     let jump: (MessagePayload) -> Void
     @Environment(\.dismiss) private var dismiss
+    var prefs = LocalPreferences()
+    @State private var collapsed = Set<String>()
+    @State private var covered = false
     @State private var term = ""
     @State private var kind = HistoryFilter.all
     @State private var hits: [MessagePayload] = []
@@ -47,52 +44,62 @@ struct HistoryBrowser: View {
     }
     var body: some View {
         NavigationStack {
-            List {
-                if favoritesOnly {
-                    Text("Shared across this Ferry server. Removing a star keeps the original message.").font(.callout)
-                    if model.supportsFavorites == false { Text("Update your Ferry server to use shared favorites.") }
-                    else if !model.historyCaughtUp { Text("Syncing favorites and message history…") }
-                    else if rows.isEmpty { Text("No favorites yet. Star a message to find it here.") }
-                } else {
-                    Section("Search all message history") {
-                        TextField("Message text, link or filename", text: $term).textInputAutocapitalization(.never)
-                            .autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { search(more: false) } }
-                        Picker("Filter", selection: $kind) { ForEach(HistoryFilter.allCases, id: \.self) { Text($0.label).tag($0) } }
-                        Button("Search", systemImage: "magnifyingglass") { search(more: false) }.disabled(!valid || job != nil)
-                        if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
-                    }
-                    if rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
-                    if searched && hits.isEmpty { Text("No matching messages.") }
-                }
-                if model.phase == .offline { Text(model.statusMessage ?? "Server offline").foregroundStyle(.orange) }
-                if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
-                if job != nil { ProgressView("Loading…") }
-                ForEach(rows) { row in
-                    HStack {
-                        Button { locate(row) } label: {
-                            VStack(alignment: .leading) { HistorySummary(message: row, term: term); Text("Go to message").font(.caption) }
-                        }.buttonStyle(.borderless).disabled(job != nil)
-                        Spacer()
-                        if favoritesOnly {
-                            Button("Remove favorite", systemImage: "star.fill") {
-                                run {
-                                    await model.favorite(row, value: false)
-                                    if model.favorites[row.id]?.favorite == true { throw TransferIssue(model.sendError ?? "Could not remove favorite.") }
-                                }
-                            }.labelStyle(.iconOnly).buttonStyle(.borderless).disabled(job != nil)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
+                    controls
+                    ForEach(TimelineBlock.collect(rows, grouped: prefs.groupFiles)) { block in
+                        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
+                            MessageRow(model: model, message: member, visible: !covered, selection: selection, inBatch: grouped,
+                                       history: HistoryRowActions(busy: job != nil, locate: { locate(member) },
+                                                                  removeFavorite: favoritesOnly ? { unstar(member) } : nil))
                         }
                     }
+                    if !favoritesOnly && before > 0 { Button("More results") { search(more: true) }.disabled(job != nil) }
                 }
-                if !favoritesOnly && before > 0 { Button("More results") { search(more: true) }.disabled(job != nil) }
+                .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
+            .onPreferenceChange(HistoryCoverKey.self) { covered = $0 }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .onChange(of: term) { reset() }.onChange(of: kind) { reset() }
-            .onDisappear { reset() }
+            .onDisappear { ticket = UUID(); job?.cancel(); job = nil }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if favoritesOnly {
+            Text("Shared across this Ferry server. Removing a star keeps the original message.").font(.callout)
+            if model.supportsFavorites == false { Text("Update your Ferry server to use shared favorites.") }
+            else if !model.historyCaughtUp { Text("Syncing favorites and message history…") }
+            else if rows.isEmpty { Text("No favorites yet. Star a message to find it here.") }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Search all message history").font(.headline)
+                TextField("Message text, link or filename", text: $term).textInputAutocapitalization(.never)
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { search(more: false) } }
+                HStack {
+                    Picker("Filter", selection: $kind) { ForEach(HistoryFilter.allCases, id: \.self) { Text($0.label).tag($0) } }
+                    Button("Search", systemImage: "magnifyingglass") { search(more: false) }.disabled(!valid || job != nil)
+                }
+                if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
+            }
+            if rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
+            if searched && hits.isEmpty { Text("No matching messages.") }
+        }
+        if model.phase == .offline { Text(model.statusMessage ?? "Server offline").foregroundStyle(.orange) }
+        if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
+        if job != nil { ProgressView("Loading…") }
+    }
+
+    private func unstar(_ row: MessagePayload) {
+        run {
+            await model.favorite(row, value: false)
+            if model.favorites[row.id]?.favorite == true { throw TransferIssue(model.sendError ?? "Could not remove favorite.") }
         }
     }
     private func reset() {
-        ticket = UUID(); job?.cancel(); job = nil; hits = []; before = 0; searched = false; issue = ""
+        if !hits.isEmpty { model.releaseSearchImages() }
+        ticket = UUID(); job?.cancel(); job = nil; hits = []; before = 0; searched = false; issue = ""; collapsed = []
     }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard job == nil else { return }
@@ -106,7 +113,7 @@ struct HistoryBrowser: View {
     private func search(more: Bool) {
         guard valid, job == nil else { return }
         let cursor = more ? before : 0, q = term, filter = kind
-        if !more { hits = []; before = 0; searched = false }
+        if !more { reset() }
         run {
             let page = try await model.search(q, kind: filter, before: cursor)
             try Task.checkCancellation()
@@ -116,7 +123,13 @@ struct HistoryBrowser: View {
         }
     }
     private func locate(_ row: MessagePayload) {
-        run { let original = try await model.locate(row); try Task.checkCancellation(); jump(original); dismiss() }
+        guard rows.contains(row) else { return }
+        run {
+            let original = try await model.locate(row)
+            try Task.checkCancellation()
+            if favoritesOnly && model.favorites[row.id]?.favorite != true { throw TransferIssue("That favorite was removed.") }
+            jump(original); dismiss()
+        }
     }
 }
 

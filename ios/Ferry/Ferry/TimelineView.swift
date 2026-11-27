@@ -3,7 +3,7 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-private struct TimelineBlock: Identifiable {
+struct TimelineBlock: Identifiable {
     let id: String
     var members: [MessagePayload]
 
@@ -18,6 +18,43 @@ private struct TimelineBlock: Identifiable {
             } else { result.append(Self(id: message.id, members: [message])) }
         }
         return result
+    }
+}
+
+// The caller supplies an already-filtered block. Layout never looks up other batch members.
+struct TimelineBlockView<Member: View>: View {
+    let block: TimelineBlock
+    @Binding var collapsed: Set<String>
+    let selection: MessageSelection
+    @ViewBuilder var row: (MessagePayload, Bool) -> Member
+
+    var body: some View {
+        let first = block.members[0]
+        if block.id == first.id { row(first, false) }
+        else {
+            let grouped = block.members.count > 1, open = !collapsed.contains(block.id)
+            VStack(spacing: 8) {
+                if grouped {
+                    Button {
+                        if !collapsed.insert(block.id).inserted { collapsed.remove(block.id) }
+                    } label: {
+                        HStack {
+                            Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
+                            Spacer(); MessageMetadata(message: first)
+                        }
+                    }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+                        .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
+                }
+                if !grouped || open {
+                    BatchLayout {
+                        ForEach(block.members) { member in row(member, grouped).id(member.id) }
+                    }
+                }
+            }
+            .padding(grouped ? 10 : 0)
+            .background(grouped ? Color(.secondarySystemBackground) : .clear, in: .rect(cornerRadius: 18))
+            .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? 24 : 0)
+        }
     }
 }
 
@@ -57,6 +94,7 @@ struct TimelineView: View {
                             blockView(block, proxy: proxy).id(block.id)
                         }
                     }
+                    .id(model.sessionID)
                     .frame(maxWidth: 760)
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
@@ -83,6 +121,7 @@ struct TimelineView: View {
                     }
                 }
                 .sheet(item: $tool, onDismiss: {
+                    model.releaseSearchImages()
                     guard let target = pendingJump else { return }
                     pendingJump = nil
                     guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
@@ -96,7 +135,7 @@ struct TimelineView: View {
                 }) { tool in
                     switch tool {
                     case .search, .favorites:
-                        HistoryBrowser(model: model, favoritesOnly: tool == .favorites) { target in
+                        HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
                             if let group = target.batchID { collapsed.remove("batch:" + group) }; pendingJump = target
                         }
                     case .export: ArchiveExportView(model: model)
@@ -175,47 +214,15 @@ struct TimelineView: View {
         if !media.isEmpty { prep.photos(media, model: model); media = [] }
     }
 
-    @ViewBuilder private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
-        let first = block.members[0]
-        if block.id == first.id { row(first) }
-        else {
-            let grouped = block.members.count > 1, open = !collapsed.contains(block.id)
-            VStack(spacing: 8) {
-                if grouped {
-                    Button {
-                        if !collapsed.insert(block.id).inserted { collapsed.remove(block.id) }
-                    } label: {
-                        HStack {
-                            Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
-                            Spacer(); MessageMetadata(message: first)
-                        }
-                    }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
-                        .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
+    private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
+        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
+            MessageRow(model: model, message: member, visible: tool == nil && !importingFile && !pickingMedia,
+                       selection: selection, inBatch: grouped, highlighted: readingID == member.id)
+                .onChange(of: memberJump, initial: true) { _, id in
+                    guard id == member.id else { return }
+                    memberJump = nil; proxy.scrollTo(member.id, anchor: .center)
                 }
-                if !grouped || open {
-                    BatchLayout {
-                        ForEach(block.members) { member in
-                            row(member, inBatch: grouped).id(member.id)
-                                .onChange(of: memberJump, initial: true) { _, id in
-                                    guard id == member.id else { return }
-                                    memberJump = nil; proxy.scrollTo(member.id, anchor: .center)
-                                }
-                        }
-                    }
-                }
-            }
-            .padding(grouped ? 10 : 0)
-            .background(grouped ? Color(.secondarySystemBackground) : .clear, in: .rect(cornerRadius: 18))
-            .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? 24 : 0)
         }
-    }
-
-    private func row(_ message: MessagePayload, inBatch: Bool = false) -> some View {
-        MessageRow(message: message, active: model.isActive, image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
-                   loadFile: { await model.fileForSaving(message) }, recalling: model.retracting.contains(message.id),
-                   recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
-                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
-                   selection: selection, inBatch: inBatch, highlighted: readingID == message.id)
     }
 
     private func handlePaste(_ paste: LongTextPaste) {
