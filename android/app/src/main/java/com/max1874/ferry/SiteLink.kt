@@ -1,10 +1,14 @@
 package com.max1874.ferry
 
+import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLDecoder
 import java.util.Locale
 
 internal sealed interface SiteLink {
     val openUrl: String
+
+    data class Website(override val openUrl: String, val address: String) : SiteLink
 
     data class YouTube(val id: String) : SiteLink {
         init { require(videoId.matches(id)) }
@@ -18,8 +22,9 @@ internal sealed interface SiteLink {
     }
 }
 
+internal data class MessageLink(val start: Int, val end: Int, val url: String, val card: SiteLink)
 private val token = Regex("[^\\s\\p{Z}\\uFEFF]+")
-private val httpsUrl = Regex("[Hh][Tt][Tt][Pp][Ss]://([^/?#]+)(/[^?#]*)(?:\\?([^#]*))?(?:#.*)?")
+private val wrappers = mapOf('(' to ')', '[' to ']', '{' to '}', '<' to '>', '"' to '"', '\'' to '\'', '“' to '”', '‘' to '’')
 private val videoId = Regex("[A-Za-z0-9_-]{11}")
 private val ownerName = Regex("[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
 private val repoName = Regex("[A-Za-z0-9_.-]{1,100}")
@@ -32,15 +37,12 @@ private fun watchId(query: String): String? {
     return decodedParam(param.substringAfter('=', ""))
 }
 
-/** Check the literal authority and path before any URL normalization. Only validated IDs leave this parser. */
-internal fun firstSiteLink(text: String): SiteLink? = token.findAll(text).firstNotNullOfOrNull { match ->
-    val value = match.value
-    if (!value.startsWith("https://", ignoreCase = true)) return@firstNotNullOfOrNull null
-    if (value.any { it == '\\' || it.code < 32 || it.code == 127 }) return@firstNotNullOfOrNull null
-    val url = httpsUrl.matchEntire(value) ?: return@firstNotNullOfOrNull null
-    val host = url.groupValues[1].lowercase(Locale.ROOT).removeSuffix(":443")
-    val path = url.groupValues[2]
-    when (host) {
+/** Inspect the literal authority and path, not a normalized path that could hide dot segments. */
+private fun providerCard(uri: URI): SiteLink? {
+    if (!uri.scheme.equals("https", true)) return null
+    val path = uri.rawPath
+    val host = uri.rawAuthority.lowercase(Locale.ROOT).removeSuffix(":443")
+    return when (host) {
         "github.com" -> {
             val parts = path.removePrefix("/").removeSuffix("/").split('/')
             if (parts.size == 2 && validRepo(parts[0], parts[1])) SiteLink.GitHub(parts[0], parts[1]) else null
@@ -48,7 +50,7 @@ internal fun firstSiteLink(text: String): SiteLink? = token.findAll(text).firstN
         "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be" -> {
             val id = when {
                 host == "youtu.be" -> path.removePrefix("/")
-                path == "/watch" -> watchId(url.groupValues[3])
+                path == "/watch" -> watchId(uri.rawQuery.orEmpty())
                 path.startsWith("/shorts/") -> path.removePrefix("/shorts/")
                 else -> null
             }
@@ -57,3 +59,29 @@ internal fun firstSiteLink(text: String): SiteLink? = token.findAll(text).firstN
         else -> null
     }
 }
+
+/** UTF-16 offsets point into the unchanged message. Parsing cannot resolve a host or fetch metadata. */
+internal fun messageLinks(text: String): List<MessageLink> {
+    if (text.length > FerryJson.MAX_TEXT_BYTES) return emptyList()
+    return buildList {
+        for (match in token.findAll(text)) {
+            val word = match.value
+            if (word.length > 4096) continue
+            var start = 0; var end = word.length
+            while (start < end && word[start] in wrappers) start++
+            if (!word.startsWith("https://", start, true) && !word.startsWith("http://", start, true)) continue
+            while (end > start && word[end - 1] in ".,;!?" && !(word[end - 1] == '.' && word[end - 2] in "/.")) end--
+            for (i in start - 1 downTo 0) if (word[end - 1] == wrappers[word[i]]) end--
+            val url = word.substring(start, end)
+            if (url.any { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) continue
+            val uri = try { URI(url) } catch (_: URISyntaxException) { continue }
+            if (uri.host.isNullOrEmpty() || uri.rawUserInfo != null || uri.port > 65535 || '%' in uri.rawAuthority) continue
+            val address = uri.rawAuthority + uri.rawPath.takeUnless { it == "/" }.orEmpty()
+            val card = providerCard(uri) ?: SiteLink.Website(url, if (address.length > 120) address.take(119) + "…" else address)
+            add(MessageLink(match.range.first + start, match.range.first + end, url, card))
+            if (size == 64) break
+        }
+    }
+}
+
+internal fun List<MessageLink>.localCards() = asSequence().map { it.card }.distinctBy { it.openUrl }.take(3).toList()

@@ -726,7 +726,7 @@ class FerryViewModelTest {
         val row = model.state.value.messages.single() as FerryMessage.Text
         assertEquals(replacement, row.text)
         assertEquals("Edited by Pixel", row.editLabel)
-        assertEquals(SiteLink.YouTube("jNQXAC9IVRw"), firstSiteLink(row.text))
+        assertEquals(SiteLink.YouTube("jNQXAC9IVRw"), messageLinks(row.text).single().card)
         service.messagesResult = { after, _, _ -> MessagesPage(listOf(peer), after) }
         advanceTimeBy(2_000); runCurrent()
         assertEquals(0L, service.editCursors.last()) // PUT doesn't skip intervening edits to other rows.

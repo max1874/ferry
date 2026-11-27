@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -16,9 +19,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-private fun Secret(label: String, value: String, set: (String) -> Unit) {
-    // No rememberSaveable, SavedStateHandle, preferences, or server binding for local passwords.
-    OutlinedTextField(value, set, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+private fun Secret(label: String, value: String, configured: Boolean = false, set: (String) -> Unit) {
+    // Keep the hint visible even when unfocused. It is never a field value.
+    if (configured) Text(label, style = MaterialTheme.typography.labelLarge)
+    OutlinedTextField(value, set, Modifier.fillMaxWidth().then(if (configured) Modifier.semantics { contentDescription = label } else Modifier),
+        label = if (configured) null else { { Text(label) } }, placeholder = if (configured) { { Text("********") } } else null, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         visualTransformation = PasswordVisualTransformation())
 }
@@ -61,6 +66,22 @@ private fun CheckOption(label: String, selected: Boolean, set: (Boolean) -> Unit
 }
 
 @Composable
+private fun AppearancePreview(display: DisplayOptions) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("Appearance preview", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("The ferry leaves at noon.", fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+            Spacer(Modifier.height(display.spacing.gap.dp))
+            Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+                Text("I’ll bring the map.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhoto: () -> Unit) {
     val display = state.display; val panel = state.access ?: return
     LaunchedEffect(state.currentDevice?.id) {
@@ -88,13 +109,13 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
             var current by remember { mutableStateOf("") }; var next by remember { mutableStateOf("") }
             var repeat by remember { mutableStateOf("") }
-            if (state.lockConfigured) Secret("Current local password", current) { current = it }
+            if (state.lockConfigured) Secret("Current local password", current, configured = true) { current = it }
             Secret("New local password", next) { next = it }; Secret("Confirm new local password", repeat) { repeat = it }
             val ready = !state.lockBusy && (!state.lockConfigured || current.isNotEmpty())
             Row {
                 TextButton({ model.changeLock(current, next); current = ""; next = ""; repeat = "" },
                     enabled = ready && next.isNotEmpty() && next == repeat) { Text(if (state.lockConfigured) "Change lock" else "Set lock") }
-                if (state.lockConfigured) TextButton({ model.changeLock(current, null); current = ""; next = ""; repeat = "" }, enabled = ready) { Text("Disable lock") }
+                if (state.lockConfigured) TextButton({ model.changeLock(current, null); current = ""; next = ""; repeat = "" }, enabled = ready) { Text("Remove") }
             }
             if (state.lockBusy) Text("Checking…")
             state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -103,12 +124,8 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }
             Choice("Message text size", display.size.name, MessageSize.entries.map { it.name }) { model.updateDisplay(display.copy(size = MessageSize.entries[it])) }
             Choice("Message spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
+            AppearancePreview(display)
             TextButton({}, enabled = false) { Text("Language — TO-DO") }
-            Text("Inline actions", style = MaterialTheme.typography.titleMedium)
-            Text("Unchecked actions remain available in More.")
-            for (action in InlineAction.entries) CheckOption(action.name, action in display.actions) {
-                model.updateDisplay(display.copy(actions = if (it) display.actions + action else display.actions - action))
-            }
             Choice("Image previews", if (display.automaticImages) "Automatic" else "Tap to load", listOf("Automatic", "Tap to load")) { model.updateDisplay(display.copy(automaticImages = it == 0)) }
             Choice("Links", if (display.linkCards) "Local cards" else "Address only", listOf("Local cards", "Address only")) { model.updateDisplay(display.copy(linkCards = it == 0)) }
             CheckOption("Group files", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }

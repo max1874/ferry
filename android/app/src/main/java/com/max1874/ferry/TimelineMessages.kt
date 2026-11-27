@@ -1,0 +1,224 @@
+package com.max1874.ferry
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.window.Dialog
+
+@Composable
+internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: FerryViewModel,
+                         save: (String, FerryFile) -> Unit, focus: String?, reveal: String?, revealed: () -> Unit,
+                         expanded: Boolean, toggle: () -> Unit) {
+    val mine = row.members.first().isCurrentDevice
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Surface(Modifier.fillMaxWidth(.94f), shape = MaterialTheme.shapes.large, tonalElevation = 2.dp) {
+            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
+                    .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val first = row.members.first()
+                    OriginIcon(first)
+                    TimeLabel(first)
+                    Text("${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
+                    Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
+                }
+                if (expanded) {
+                    // Eligibility uses the same size limit, opt-in and failed-decode result as a standalone file.
+                    val (photos, files) = row.members.partition { it.file.canPreviewInline && state.display.automaticImages &&
+                        !(state.images.containsKey(it.id) && state.images[it.id] == null) }
+                    if (photos.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val columns = if (maxWidth < 220.dp) 1 else 2
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (line in photos.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (file in line) key(file.id) { Box(Modifier.weight(1f)) {
+                                    MessageRow(file, state, model, save, focus == file.id, grouped = true, tile = true,
+                                        onReveal = revealed.takeIf { reveal == file.id })
+                                } }
+                            }
+                        }
+                    }
+                    for (file in files) key(file.id) { MessageRow(file, state, model, save, focus == file.id, grouped = true,
+                        onReveal = revealed.takeIf { reveal == file.id }) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit,
+                        focused: Boolean, grouped: Boolean = false, tile: Boolean = false, onReveal: (() -> Unit)? = null) {
+    val id = message.id
+    val mine = message.isCurrentDevice
+    val batch = state.bulkRecall
+    val interactive = batch == null
+    val selected = id in batch?.selectedIds.orEmpty()
+    val recalling = id in state.recalling
+    var menu by remember(id, interactive) { mutableStateOf<Offset?>(null) }
+    var confirm by remember(id) { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val requester = remember { BringIntoViewRequester() }
+    if (focused && onReveal != null) LaunchedEffect(id) {
+        // The lazy list jumps to the album first; then reveal this specific member, only once.
+        withFrameNanos { }
+        requester.bringIntoView()
+        onReveal()
+    }
+    if (confirm && interactive) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete this message?") },
+        text = { Text("Remove it from the server and all devices. Copies, saved or in-progress downloads, and backups will remain.") },
+        confirmButton = { TextButton({ confirm = false; model.recall(message) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } })
+    val interaction = if (batch == null) Modifier.messageContext { menu = it } else
+        Modifier.toggleable(selected, enabled = batch.phase == BulkRecallPhase.SELECTING, role = Role.Checkbox) { model.toggleRecallSelection(id) }
+    Box(Modifier.fillMaxWidth().bringIntoViewRequester(requester).then(interaction)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine && !grouped) Alignment.End else Alignment.Start) {
+            if (focused) Text("Original message", color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge)
+            if (!grouped) Row(verticalAlignment = Alignment.CenterVertically) {
+                OriginIcon(message)
+                (message as? FerryMessage.Text)?.editLabel?.let { editor ->
+                    Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor }, style = MaterialTheme.typography.labelSmall)
+                }
+                TimeLabel(message)
+                SelectionSlot(batch, selected)
+            }
+            when (message) {
+                is FerryMessage.Text -> if (mine) {
+                    Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
+                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
+                            MessageText(message, state.display, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive)
+                        }
+                    }
+                } else MessageText(message, state.display, Modifier.fillMaxWidth(), interactive)
+                is FerryMessage.File -> Box {
+                    Column { Attachment(message, state, tile, interactive, load = { model.loadImage(message) }, save = { save(id, message.file) }) }
+                    if (grouped && batch != null) {
+                        // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
+                        Box(Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd)) {
+                            Row(Modifier.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small), verticalAlignment = Alignment.CenterVertically) {
+                                TimeLabel(message)
+                                SelectionSlot(batch, selected)
+                            }
+                        }
+                    }
+                }
+            }
+            if (recalling) Text("Deleting…", style = MaterialTheme.typography.labelSmall)
+            if (id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
+            state.favorites.errors[id]?.let { ErrorText(it) }
+            batch?.failures?.get(id)?.let { ErrorText(it) }
+        }
+        menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
+            DropdownMenu(true, { menu = null }) {
+                if (message is FerryMessage.Text) {
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
+                    DropdownMenuItem({ Text("Edit") }, { menu = null; model.beginEdit(id) }, enabled = !recalling)
+                } else if (message is FerryMessage.File) {
+                    DropdownMenuItem({ Text("Save file") }, { menu = null; save(id, message.file) }, enabled = state.downloadingMessageId == null)
+                }
+                val stars = state.favorites
+                if (stars.pollCursor != null) DropdownMenuItem({ Text(if (stars.starred(id)) "Remove from favorites" else "Add to favorites") },
+                    { menu = null; model.setFavorite(id, !stars.starred(id)) }, enabled = !recalling && stars.canSet(id))
+                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirm = true }, enabled = !recalling)
+            }
+        } }
+    }
+}
+
+@Composable
+private fun TimeLabel(message: FerryMessage) = Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp),
+    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun SelectionSlot(batch: BulkRecall?, selected: Boolean) {
+    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+        if (batch != null) Checkbox(selected, onCheckedChange = null, enabled = batch.phase == BulkRecallPhase.SELECTING)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OriginIcon(message: FerryMessage) {
+    val label = "${message.senderName} · ${message.senderKind.wire}"
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val tip = rememberTooltipState()
+    LaunchedEffect(hovered) { if (hovered) tip.show() else tip.dismiss() }
+    // Hover shows the origin; touch holds belong to the message, not the tooltip.
+    TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } },
+        state = tip, enableUserInput = false, focusable = false) {
+        DeviceIcon(message.senderKind, MaterialTheme.colorScheme.onSurfaceVariant,
+            Modifier.hoverable(source).semantics { contentDescription = label }, size = 16.dp)
+    }
+}
+
+@Composable
+private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, load: () -> Unit, save: () -> Unit) {
+    val file = message.file
+    var viewing by remember(message.id) { mutableStateOf(false) }
+    var tapped by remember(message.id, state.display.automaticImages) { mutableStateOf(false) }
+    val preview = file.canPreviewInline && (state.display.automaticImages || tapped)
+    val resolved = message.id in state.images
+    val bitmap = state.images[message.id]
+    val saveEnabled = state.downloadingMessageId == null
+    val imageSize = if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp)
+    when {
+        preview && bitmap != null -> {
+            Image(bitmap.asImageBitmap(), file.name, imageSize.clip(MaterialTheme.shapes.medium)
+                .then(if (interactive) Modifier.clickable(onClickLabel = "View image") { viewing = true } else Modifier),
+                contentScale = if (tile) ContentScale.Crop else ContentScale.Fit)
+            if (viewing && interactive) Dialog(onDismissRequest = { viewing = false }) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Image(bitmap.asImageBitmap(), file.name, Modifier.fillMaxWidth().clickable { viewing = false }, contentScale = ContentScale.Fit)
+                    TextButton({ viewing = false; save() }, enabled = saveEnabled) { Text("Save file") }
+                }
+            }
+        }
+        preview && !resolved -> {
+            LaunchedEffect(message.id) { load() }
+            Surface(modifier = if (tile) imageSize else Modifier.size(176.dp, 118.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 1.dp) {
+                Box(contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "Loading preview of ${file.name}" }) }
+            }
+        }
+        else -> {
+            val tapToLoad = file.canPreviewInline && !preview
+            val action = if (!interactive) Modifier else if (tapToLoad) Modifier.clickable(onClickLabel = "Load image preview") { tapped = true }
+                else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
+            Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StrokeIcon(fileIconPaths, MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(byteCount(file.size), style = MaterialTheme.typography.bodySmall)
+                        if (tapToLoad) Text("Tap to load image", style = MaterialTheme.typography.labelSmall)
+                        if (preview && resolved) Text("Preview unavailable", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+    if (state.downloadingMessageId == message.id) Text("Saving…", style = MaterialTheme.typography.labelSmall)
+}

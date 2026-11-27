@@ -52,11 +52,16 @@ internal class Pickers(activity: ComponentActivity, private val model: FerryView
 
 internal sealed interface TimelineEntry {
     val key: String
-    data class Batch(val batch: String, val count: Int) : TimelineEntry { override val key = "batch:$batch" }
+    data class Batch(val batch: String, val members: List<FerryMessage.File>) : TimelineEntry { override val key = "batch:$batch" }
     data class Item(val message: FerryMessage) : TimelineEntry { override val key = message.id }
+
+    fun containsMessage(id: String) = when (this) {
+        is Batch -> members.any { it.id == id }
+        is Item -> message.id == id
+    }
 }
 
-internal fun timelineEntries(messages: List<FerryMessage>, group: Boolean, expanded: Set<String>): List<TimelineEntry> {
+internal fun timelineEntries(messages: List<FerryMessage>, group: Boolean): List<TimelineEntry> {
     if (!group) return messages.map(TimelineEntry::Item)
     val batches = messages.filterIsInstance<FerryMessage.File>().filter { it.batchId != null }.groupBy { it.batchId }
     return buildList {
@@ -65,8 +70,7 @@ internal fun timelineEntries(messages: List<FerryMessage>, group: Boolean, expan
             val members = batch?.let { batches[it] }
             if (batch == null || members == null || members.size < 2) add(TimelineEntry.Item(message))
             else if (members.first().id == message.id) {
-                add(TimelineEntry.Batch(batch, members.size))
-                if (batch in expanded) members.forEach { add(TimelineEntry.Item(it)) }
+                add(TimelineEntry.Batch(batch, members))
             }
         }
     }

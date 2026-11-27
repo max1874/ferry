@@ -25,8 +25,10 @@ class DeviceSettingsTest {
         assertEquals(DisplayOptions(), defaults); assertTrue(defaults.groupFiles && defaults.offerTextFile); assertEquals(PasteChoice.Ask, defaults.paste)
         assertEquals(Spacing.Comfortable, defaults.spacing); assertEquals(20, defaults.spacing.gap)
         val local = defaults.copy(alias = "My tablet", theme = ThemeChoice.Dark, size = MessageSize.Large,
-            spacing = Spacing.Compact, actions = emptySet(), automaticImages = false, linkCards = false, groupFiles = false, offerTextFile = false, paste = PasteChoice.Queue)
+            spacing = Spacing.Compact, automaticImages = false, linkCards = false, groupFiles = false, offerTextFile = false, paste = PasteChoice.Queue)
         assertEquals(local, DisplayOptions.decode(local.encode()))
+        // The retired checklist must neither hide a menu item nor reset unrelated choices.
+        assertEquals(local, DisplayOptions.decode(org.json.JSONObject(local.encode()).put("actions", org.json.JSONArray()).toString()))
         assertEquals(PasteChoice.Ask, DisplayOptions.decode("""{"paste":"unknown"}""").paste)
     }
 
@@ -35,9 +37,11 @@ class DeviceSettingsTest {
         fun file(seq: Int, batch: String?) = FerryMessage.File("id$seq", seq.toLong(), "same name", DeviceKind.ANDROID,
             "2026-08-30T10:00:00Z", FerryFile("same.txt", "text/plain", 0, ""), batchId = batch)
         val items = listOf(file(1, a), file(2, null), file(3, b), file(4, a), file(5, null))
-        assertEquals(listOf("batch:$a", "id2", "id3", "id5"), timelineEntries(items, true, emptySet()).map { it.key })
-        assertEquals(2, timelineEntries(items, true, setOf(a)).indexOfFirst { it.key == "id4" })
-        assertEquals(items, timelineEntries(items, false, emptySet()).map { (it as TimelineEntry.Item).message })
-        assertEquals(listOf("id2", "id3", "id4", "id5"), timelineEntries(items.drop(1), true, emptySet()).map { it.key })
+        val grouped = timelineEntries(items, true)
+        assertEquals(listOf("batch:$a", "id2", "id3", "id5"), grouped.map { it.key })
+        assertEquals(listOf(items[0], items[3]), (grouped[0] as TimelineEntry.Batch).members)
+        assertEquals(0, grouped.indexOfFirst { it.containsMessage("id4") })
+        assertEquals(items, timelineEntries(items, false).map { (it as TimelineEntry.Item).message })
+        assertEquals(listOf("id2", "id3", "id4", "id5"), timelineEntries(items.drop(1), true).map { it.key })
     }
 }

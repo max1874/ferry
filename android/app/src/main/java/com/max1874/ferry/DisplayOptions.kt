@@ -2,7 +2,6 @@ package com.max1874.ferry
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -11,18 +10,17 @@ import java.util.Base64
 enum class ThemeChoice { System, Light, Dark }
 enum class MessageSize(val sp: Int) { Small(14), Standard(16), Large(20) }
 enum class Spacing(val gap: Int) { Comfortable(20), Compact(8) }
-enum class InlineAction { Copy, Star, Edit, Remove }
 enum class PasteChoice { Ask, Queue }
 
 data class DisplayOptions(
     val alias: String = "", val photo: String? = null, val theme: ThemeChoice = ThemeChoice.System,
     val size: MessageSize = MessageSize.Standard, val spacing: Spacing = Spacing.Comfortable,
-    val actions: Set<InlineAction> = InlineAction.entries.toSet(), val automaticImages: Boolean = true,
+    val automaticImages: Boolean = true,
     val linkCards: Boolean = true, val groupFiles: Boolean = true, val offerTextFile: Boolean = true,
     val paste: PasteChoice = PasteChoice.Ask,
 ) {
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
-        .put("size", size.name).put("spacing", spacing.name).put("actions", JSONArray(actions.map { it.name }))
+        .put("size", size.name).put("spacing", spacing.name)
         .put("autoImages", automaticImages).put("cards", linkCards).put("group", groupFiles)
         .put("offerTextFile", offerTextFile).put("paste", paste.name).toString()
 
@@ -30,10 +28,8 @@ data class DisplayOptions(
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, default: T): T =
             enumValues<T>().find { it.name == optString(key) } ?: default
         fun decode(encoded: String): DisplayOptions = JSONObject(encoded).run {
-            val list = optJSONArray("actions")
             DisplayOptions(optString("alias").take(64), optString("photo").takeIf { it.length in 1..MAX_PHOTO_ENCODING },
                 option("theme", ThemeChoice.System), option("size", MessageSize.Standard), option("spacing", Spacing.Comfortable),
-                InlineAction.entries.filter { a -> list == null || (0 until list.length()).any { list.optString(it) == a.name } }.toSet(),
                 optBoolean("autoImages", true), optBoolean("cards", true), optBoolean("group", true),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask))
         }
