@@ -14,6 +14,7 @@
 ## 开发要求
 
 - 优先使用平台原生代码和仓库里已有的机制。
+- **Web 消息渲染：** 修改气泡布局时改 `internal/webui/assets/app.js` 中共用的 `messageFrame`；修改分组时改 `file-batches.js` 的 `fileBatchLayout`。搜索和收藏都通过 `message-results.js` 为同一套消息行添加导航。先筛选再分组，不能把不匹配或未收藏的同组消息带入结果。请在这三个视图中检查改动。
 - 线上行为改变时，保持 Server/OpenAPI/Web/iOS/Android 各处合约一致。
 - 每个确认的缺陷都要加回归测试。
 - 失败要可见地报告出来；不要藏在重试或加载状态后面。

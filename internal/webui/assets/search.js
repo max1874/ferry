@@ -1,57 +1,3 @@
-// Each result surface owns only the originals admitted by its own stream. Never
-// import a timeline batch: another member may not be starred or match the query.
-function createResultList(element) {
-  const rows = new Map();
-  const layout = fileBatchLayout(element, () => preferences['group-files'], {newestFirst: true});
-
-  function add(message, open, query = '') {
-    const row = messageFrame(message);
-    row.article.classList.add('message-result');
-    if (message.kind === 'text') {
-      paintTextMessage(row.article, message);
-      const context = lateMatchContext(message.text, query);
-      if (context) {
-        const note = document.createElement('small');
-        note.className = 'match-context'; note.textContent = `Match: ${context}`;
-        row.body.before(note);
-      }
-    }
-    const controls = row.controls = document.createElement('div');
-    controls.className = 'result-controls';
-    const go = document.createElement('button');
-    go.type = 'button'; go.className = 'secondary go-to-message'; go.textContent = 'Go to message';
-    go.addEventListener('click', open);
-    controls.append(go); row.article.append(controls);
-    rows.set(message.id, row);
-    layout.add(row);
-    return row;
-  }
-
-  function release(row) {
-    for (const figure of row.article.querySelectorAll('.message-image')) disposeFigure(figure);
-  }
-  function remove(id) {
-    const row = rows.get(id);
-    if (!row) return;
-    release(row); row.article.remove();
-    layout.removed(row); rows.delete(id);
-  }
-  function clear() {
-    layout.reset();
-    for (const row of rows.values()) release(row);
-    rows.clear(); element.replaceChildren(); // Disconnect site cards and thumbnails too.
-  }
-  function preferenceChanged(id) {
-    if (id === 'group-files') layout.refresh();
-    if (!['images', 'links', 'auto-youtube-thumbnails'].includes(id)) return;
-    for (const {message, body} of rows.values()) {
-      if (id === 'images' && message.kind === 'file') displayFile(body, message);
-      if (id !== 'images' && message.kind === 'text') renderPreviewText(body, message);
-    }
-  }
-  return {rows, add, remove, clear, preferenceChanged};
-}
-
 // Help locate a late hit without truncating the actual message/link tokens.
 function lateMatchContext(text, query) {
   if (!query || text.length <= 180) return '';
@@ -134,7 +80,8 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage}) {
         if (isStale(m)) { s.changed = true; continue; }
         if (results.rows.has(m.id)) continue;
         const {id, sequence} = m;
-        results.add(m, () => action(s, "Finding the message in the timeline…", signal => goToMessage(id, sequence, signal)), s.q);
+        const context = m.kind === 'text' ? lateMatchContext(m.text, s.q) : '';
+        results.add(m, () => action(s, "Finding the message in the timeline…", signal => goToMessage(id, sequence, signal)), context);
       }
       s.next = page.has_more ? page.next_before : 0;
     });
