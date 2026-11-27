@@ -27,6 +27,9 @@ class ExportManagerTest {
     private var archive = "a".repeat(32)
     private val root = "Ferry-$archive"
     private val tree = Tree()
+    private val transcript = "conversation.txt"
+    private val legacyName = "conversa.txt"
+    private val receipts get() = ExportReceipts(tmp.root.resolve("receipts"))
     private val manifest = mutableListOf<JSONObject>()
     private val payloads = mutableMapOf<String, ByteArray>()
     private val reads = mutableListOf<String>()
@@ -52,7 +55,7 @@ class ExportManagerTest {
             override fun open(uri: String): InputStream = error("unexpected")
             override fun delete(uri: String): Boolean = error("unexpected")
         }, Dispatchers.Unconfined, ::connection)
-        return ExportManager(client, ExportReceipts(tmp.root.resolve("receipts")), tmp.root).run(tree,
+        return ExportManager(client, receipts, tmp.root).run(tree,
             ServerEndpoint.parse("http://ferry.local"), "device-token") {}
     }
 
@@ -100,17 +103,106 @@ class ExportManagerTest {
         assertEquals(2, reads.size)
         assertEquals("Ferry export v1\n$archive\n", tree.text(root, ".ferry-export-v1"))
         assertEquals(0, tree.node(root, "files", leaf(3)).bytes.size)
-        val before = tree.node(root, "conversa.txt").handle
+        val before = tree.node(root, transcript).handle
         reads.clear(); press()
-        assertTrue(reads.isEmpty()); assertEquals(before, tree.node(root, "conversa.txt").handle)
+        assertTrue(reads.isEmpty()); assertEquals(before, tree.node(root, transcript).handle)
         revision = "edited"
         manifest[0].put("entry", "  edited 💬\r\n"); manifest.removeAt(1); file(4, "new")
         press()
         assertEquals(listOf("/api/v1/files/${id(4)}"), reads)
-        assertEquals(manifest.joinToString("") { it.getString("entry") }, tree.text(root, "conversa.txt"))
+        assertEquals(manifest.joinToString("") { it.getString("entry") }, tree.text(root, transcript))
         assertEquals("binary", tree.text(root, "files", leaf(2))) // recall doesn't erase a backup
-        assertEquals(setOf(".ferry-export-v1", "files", "conversa.txt"), tree.names(root))
-        manifest.clear(); reads.clear(); press(); assertEquals("", tree.text(root, "conversa.txt")); assertTrue(reads.isEmpty())
+        assertEquals(setOf(".ferry-export-v1", "files", transcript), tree.names(root))
+        manifest.clear(); reads.clear(); press(); assertEquals("", tree.text(root, transcript)); assertTrue(reads.isEmpty())
+    }
+
+    // Seed the previous release's public layout and private journal directly, without running today's writer.
+    private fun recordedFile(parent: String, name: String, text: String) = tree.add(parent, name, false).also {
+        it.bytes = text.toByteArray()
+        receipts.put(parent, name, it.handle, digestString(sha256().digest(it.bytes)))
+    }
+
+    private fun legacyFolder(): String {
+        val folder = tree.add(tree.parent, root, true).handle
+        tree.add(folder, ".ferry-export-v1", false).bytes = "Ferry export v1\n$archive\n".toByteArray()
+        file(1, "binary")
+        recordedFile(tree.add(folder, "files", true).handle, leaf(1), "binary")
+        return folder
+    }
+
+    private fun pendingLegacy(folder: String, previous: Doc? = null): Doc {
+        val stage = tree.add(folder, "Ferry-part-pending.bin", false)
+        stage.bytes = "staged revision".toByteArray()
+        val plan = JSONObject().put("name", legacyName).put("stage", stage.name)
+            .put("size", stage.bytes.size).put("hash", digestString(sha256().digest(stage.bytes)))
+        if (previous != null) {
+            plan.put("previous", previous.handle).put("previousHash", digestString(sha256().digest(previous.bytes)))
+            receipts.backup(folder).writeBytes(previous.bytes)
+        }
+        receipts.put(folder, "@unfinished", stage.handle, stage.name)
+        receipts.put(folder, "@publishing", stage.handle, plan.toString())
+        return stage
+    }
+
+    @Test fun upgradeReusesAttachmentReceiptsWithoutAdoptingEitherTranscriptByNameOrBytes() {
+        val folder = legacyFolder()
+        val files = tree.node(root, "files").handle
+        val attachment = receipts.get(files, leaf(1))!!
+        val legacy = recordedFile(folder, legacyName, "previous export")
+        val proof = receipts.get(folder, legacyName)!!
+        legacy.bytes = "personal edits".toByteArray()
+        val neighbor = tree.add(folder, "personal.txt", false).also { it.bytes = "keep me".toByteArray() }
+        val entry = manifest.single().getString("entry")
+        val collision = tree.add(folder, transcript, false).also { it.bytes = entry.toByteArray() }
+        assertTrue(runCatching { press() }.exceptionOrNull()?.message.orEmpty().contains("Conflict at $transcript"))
+        assertSame(collision, tree.node(root, transcript)); assertEquals(entry, tree.text(root, transcript))
+        assertNull(receipts.get(folder, transcript))
+
+        tree.docs.remove(collision.handle) // the user moves the conflicting file aside
+        press(); assertEquals(entry, tree.text(root, transcript))
+        manifest += row(2, "new text\n")
+        press(); assertEquals(entry + "new text\n", tree.text(root, transcript))
+        assertSame(legacy, tree.node(root, legacyName)); assertEquals("personal edits", tree.text(root, legacyName))
+        assertEquals(proof, receipts.get(folder, legacyName))
+        assertSame(neighbor, tree.node(root, "personal.txt")); assertEquals("keep me", tree.text(root, "personal.txt"))
+        assertEquals(attachment, receipts.get(files, leaf(1))); assertTrue(reads.isEmpty())
+    }
+
+    @Test fun interruptedLegacyFirstPublishDiscardsTheStageWithoutGeneratingTheOldName() {
+        val folder = legacyFolder()
+        pendingLegacy(folder)
+        press()
+        assertEquals(setOf(".ferry-export-v1", "files", transcript), tree.names(root))
+        assertEquals(manifest.single().getString("entry"), tree.text(root, transcript))
+        assertNull(receipts.get(folder, legacyName)); assertTrue(reads.isEmpty())
+    }
+
+    @Test fun interruptedLegacyReplacementRestoresOnlyThePreviousBytesAndDoesNotClobberAConflict() {
+        val folder = legacyFolder()
+        val legacy = recordedFile(folder, legacyName, "last good copy")
+        val stage = pendingLegacy(folder, legacy)
+        tree.docs.remove(legacy.handle) // the previous process died between delete and rename
+        val personal = tree.add(folder, legacyName, false).also { it.bytes = stage.bytes.copyOf() }
+        assertTrue(runCatching { press() }.exceptionOrNull()?.message.orEmpty().contains("Conflict at $legacyName"))
+        assertEquals("staged revision", tree.text(root, legacyName)); assertSame(personal, tree.node(root, legacyName))
+        assertEquals("last good copy", receipts.backup(folder).readText())
+        tree.docs.remove(personal.handle)
+        press()
+        assertEquals("last good copy", tree.text(root, legacyName))
+        assertEquals(manifest.single().getString("entry"), tree.text(root, transcript)); assertTrue(reads.isEmpty())
+        assertEquals(setOf(".ferry-export-v1", "files", legacyName, transcript), tree.names(root))
+    }
+
+    @Test fun interruptedLegacyRollbackWithStageAlreadyRemovedKeepsTheUntouchedOriginal() {
+        val folder = legacyFolder()
+        val legacy = recordedFile(folder, legacyName, "original")
+        val proof = receipts.get(folder, legacyName)!!
+        val stage = pendingLegacy(folder, legacy)
+        tree.docs.remove(stage.handle) // recovery discarded the stale stage, then died before clearing the intent
+        press()
+        assertSame(legacy, tree.node(root, legacyName)); assertEquals("original", tree.text(root, legacyName))
+        assertEquals(proof, receipts.get(folder, legacyName)); assertNull(receipts.get(folder, "@publishing"))
+        assertEquals(manifest.single().getString("entry"), tree.text(root, transcript)); assertTrue(reads.isEmpty())
     }
 
     @Test fun newDatabaseAtSameOriginAndParentCannotReuseAnotherArchivesReceipt() {
@@ -130,7 +222,7 @@ class ExportManagerTest {
             reads.clear(); payloads[url] = body.toByteArray(); header = if (body == "second") "1" else null
             assertTrue(runCatching { press() }.exceptionOrNull() is FerryProtocolException)
             assertEquals(if (body == "short") 2 else 1, reads.size)
-            assertFalse(leaf(2) in tree.names(root, "files")); assertFalse("conversa.txt" in tree.names(root))
+            assertFalse(leaf(2) in tree.names(root, "files")); assertFalse(transcript in tree.names(root))
         }
         reads.clear(); header = null; press(); assertEquals(listOf(url), reads)
     }
@@ -141,7 +233,7 @@ class ExportManagerTest {
             tree.closeFailure = failure
             assertTrue(runCatching { press() }.isFailure)
             assertFalse(leaf(2) in tree.names(root, "files"))
-            assertEquals(manifest.first().getString("entry"), tree.text(root, "conversa.txt"))
+            assertEquals(manifest.first().getString("entry"), tree.text(root, transcript))
         }
         tree.closeFailure = null; press()
         assertEquals(List(3) { "/api/v1/files/${id(2)}" }, reads)
@@ -163,7 +255,7 @@ class ExportManagerTest {
         assertTrue(runCatching { press() }.exceptionOrNull() is ProcessDied)
         assertEquals("closed and verified", tree.text(root, "files", leaf(1)))
         tree.afterRename = {}; reads.clear(); press(); assertTrue(reads.isEmpty())
-        assertEquals(manifest.single().getString("entry"), tree.text(root, "conversa.txt"))
+        assertEquals(manifest.single().getString("entry"), tree.text(root, transcript))
     }
 
     @Test fun consumedStageDoesNotAuthorizeChangedFinalContent() {
@@ -177,19 +269,19 @@ class ExportManagerTest {
         manifest += row(1, "good\n"); press()
         tree.add(tree.node(root).handle, "personal", false).bytes = "mine".toByteArray()
         manifest[0].put("entry", "new version\n")
-        tree.beforeRename = { if (it == "conversa.txt") throw IOException("cannot rename") }
+        tree.beforeRename = { if (it == transcript) throw IOException("cannot rename") }
         assertTrue(runCatching { press() }.isFailure)
-        assertEquals("good\n", tree.text(root, "conversa.txt")); assertEquals("mine", tree.text(root, "personal"))
-        tree.beforeRename = {}; press(); assertEquals("new version\n", tree.text(root, "conversa.txt"))
+        assertEquals("good\n", tree.text(root, transcript)); assertEquals("mine", tree.text(root, "personal"))
+        tree.beforeRename = {}; press(); assertEquals("new version\n", tree.text(root, transcript))
     }
 
     @Test fun deathAfterRemovingTranscriptRestoresPrivateCopyOnNextPressEvenWhenServerRevisionIsStale() {
         manifest += row(1, "first"); press(); manifest[0].put("entry", "second")
-        tree.beforeRename = { if (it == "conversa.txt") throw ProcessDied() }
+        tree.beforeRename = { if (it == transcript) throw ProcessDied() }
         assertTrue(runCatching { press() }.exceptionOrNull() is ProcessDied)
         stale = true; tree.beforeRename = {}; assertTrue(runCatching { press() }.exceptionOrNull() is FerryApiException)
-        assertEquals("first", tree.text(root, "conversa.txt"))
-        stale = false; press(); assertEquals("second", tree.text(root, "conversa.txt"))
+        assertEquals("first", tree.text(root, transcript))
+        stale = false; press(); assertEquals("second", tree.text(root, transcript))
     }
 
     @Test fun unmarkedOrMismarkedNonemptyRootsAndUnreceiptedFilesAreNeverAdopted() {
@@ -209,13 +301,13 @@ class ExportManagerTest {
         file(1, "abc"); press(); reads.clear(); tree.node(root, "files", leaf(1)).bytes = "xyz".toByteArray()
         assertTrue(runCatching { press() }.isFailure); assertTrue(reads.isEmpty())
         tree.docs.remove(tree.node(root, "files", leaf(1)).handle)
-        tree.node(root, "conversa.txt").bytes = "personal".toByteArray()
+        tree.node(root, transcript).bytes = "personal".toByteArray()
         assertTrue(runCatching { press() }.isFailure); assertEquals(1, reads.size)
-        assertEquals("personal", tree.text(root, "conversa.txt"))
+        assertEquals("personal", tree.text(root, transcript))
     }
 
     @Test fun renamedRootMarkerFilesDirectoryAndFinalOrWrongHandleAreNotSuccess() {
-        for (wrong in listOf(root, ".ferry-export-v1", "files", "conversa.txt")) {
+        for (wrong in listOf(root, ".ferry-export-v1", "files", transcript)) {
             tree.docs.clear(); tree.wrongName = wrong
             val error = runCatching { press() }.exceptionOrNull()
             assertNotNull(wrong, error); assertTrue(error!!.message!!.contains(wrong))
@@ -233,7 +325,7 @@ class ExportManagerTest {
         }
         assertTrue(tree.docs.isEmpty()); assertTrue(reads.isEmpty())
         stale = true; assertEquals(409, (runCatching { press() }.exceptionOrNull() as FerryApiException).status)
-        assertFalse("conversa.txt" in tree.names(root)); reads.clear(); stale = false; press(); assertTrue(reads.isEmpty())
+        assertFalse(transcript in tree.names(root)); reads.clear(); stale = false; press(); assertTrue(reads.isEmpty())
     }
 
     private class ProcessDied : Error()

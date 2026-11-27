@@ -14,7 +14,7 @@ import java.security.DigestOutputStream
 import java.util.UUID
 
 private const val MARKER = ".ferry-export-v1"
-private const val TRANSCRIPT = "conversa.txt"
+internal const val EXPORT_TRANSCRIPT = "conversation.txt"
 private const val WORK = "@unfinished" // private receipt slot, not a public filename
 
 internal class ExportManager(private val api: ExportApi, private val receipts: ExportReceipts, private val cache: File) {
@@ -34,8 +34,8 @@ internal class ExportManager(private val api: ExportApi, private val receipts: E
             val marker = ownRoot(tree, root, markerBytes)
             val files = directory(tree, root.handle, "files")
             val output = Publisher(tree, receipts)
-            output.recover(root.handle)
-            output.recover(files.handle)
+            output.recover(root.handle, transcriptFolder = true)
+            output.recover(files.handle, transcriptFolder = false)
             // A repeat export lists the directory once, not once per receipt. Recheck the
             // concrete handles at the end, and check fresh listings around every mutation.
             val existingFiles = ExportIndex(tree.children(files.handle))
@@ -70,7 +70,7 @@ internal class ExportManager(private val api: ExportApi, private val receipts: E
                     page = api.exportPage(endpoint, token, page.next, rev)
                 }
             }
-            progress("$saved saved · $skipped already saved · Checking transcript…")
+            progress("$saved saved · $skipped already saved · Checking $EXPORT_TRANSCRIPT…")
             // The final download may have taken minutes. Don't publish a stale single-page export either.
             val fence = api.exportPage(endpoint, token, page.next, rev)
             check(fence.archiveId == archive && fence.revision == rev && fence.items.isEmpty() && !fence.more) {
@@ -88,15 +88,15 @@ internal class ExportManager(private val api: ExportApi, private val receipts: E
                 }
             }
             checkFolder()
-            val old = output.confirmed(root.handle, tree.children(root.handle).named(TRANSCRIPT), null)
+            val old = output.confirmed(root.handle, tree.children(root.handle).named(EXPORT_TRANSCRIPT), null)
             val transcript = if (old != null && old.second == digestString(textDigest.digest())) old.first
-                else output.publish(root.handle, TRANSCRIPT, spool.length(), old) { sink ->
+                else output.publish(root.handle, EXPORT_TRANSCRIPT, spool.length(), old) { sink ->
                     spool.inputStream().use { copy(it, sink, spool.length()) }
                 }
             checkFolder()
             requireNode(tree, root.handle, transcript)
             currentCoroutineContext().ensureActive()
-            return "$rootName updated. $saved attachment(s) saved, $skipped already saved."
+            return "$rootName/$EXPORT_TRANSCRIPT updated. $saved attachment(s) saved, $skipped already saved."
         } finally {
             spool.delete()
             writer.unlock()
@@ -264,7 +264,7 @@ private class Publisher(private val tree: ExportTree, private val receipts: Expo
     // Reconcile only an intent written AFTER the staged stream closed and passed full readback.
     // If rename changed the document ID and the process died inside the binder call, the consumed
     // source + exact destination + matching digest are the proof; mere existence is never enough.
-    suspend fun recover(parent: String) {
+    suspend fun recover(parent: String, transcriptFolder: Boolean) {
         val intent = receipts.get(parent, INTENT)
         if (intent == null) {
             cleanWork(parent)
@@ -273,23 +273,27 @@ private class Publisher(private val tree: ExportTree, private val receipts: Expo
         }
         val plan = JSONObject(intent.value)
         val name = plan.getString("name")
+        // The old basename is recognized only in an existing journal. Never publish a
+        // staged revision there or transfer its receipt to the new transcript name.
+        if (transcriptFolder != (name == EXPORT_TRANSCRIPT || name == "conversa.txt")) conflict(name)
         val children = tree.children(parent)
         val staged = children.named(plan.getString("stage"))
         val actual = children.named(name)
-        if (actual != null && staged == null && !plan.has("restoring")) {
-            confirmRename(parent, actual, plan)
-            return
-        }
         if (staged != null && (staged.handle != intent.handle || hash(staged, plan.getLong("size")) != plan.getString("hash"))) conflict(staged.name)
-        if (name != TRANSCRIPT) {
-            if (actual != null) conflict(name)
-            if (staged != null) { finishRename(parent, staged, plan); return }
-        } else if (plan.has("previous")) {
-            when {
-                actual == null || plan.optString("restoring") == actual.handle -> restore(parent, plan)
-                actual.handle != plan.getString("previous") || hash(actual, null) != plan.getString("previousHash") -> conflict(name)
+        val replacing = transcriptFolder && plan.has("previous")
+        when {
+            replacing && (actual == null || plan.optString("restoring") == actual.handle) -> {
+                restore(parent, plan); return
             }
-        } else if (actual != null) conflict(name)
+            // Recovery itself can die after discarding the stage but before clearing the intent.
+            replacing && actual != null && actual.handle == plan.getString("previous") &&
+                hash(actual, null) == plan.getString("previousHash") -> Unit
+            actual != null && staged == null && !plan.has("restoring") -> {
+                confirmRename(parent, actual, plan); return
+            }
+            actual != null -> conflict(name)
+            !transcriptFolder && staged != null -> { finishRename(parent, staged, plan); return }
+        }
         // A staged transcript may be an obsolete revision. Rebuild from page zero, never append.
         cleanWork(parent)
         clearIntent(parent)

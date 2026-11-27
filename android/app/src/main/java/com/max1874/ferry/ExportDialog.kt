@@ -21,7 +21,7 @@ data class ExportPanel(val tree: String?, val picker: String? = null, val run: S
 internal fun ExportDialog(panel: ExportPanel, model: FerryViewModel, chooseFolder: () -> Unit) {
     AlertDialog(onDismissRequest = model::closeExport, title = { Text("Export chat") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Save conversa.txt and attachments to a Ferry folder. Keep Ferry open. Export again to update the transcript and save only missing attachments.")
+            Text("Save $EXPORT_TRANSCRIPT and attachments to a Ferry folder. Keep Ferry open. Export again to update the transcript and save only missing attachments.")
             panel.tree?.let { Text("Parent: ${DocumentsContract.getTreeDocumentId(Uri.parse(it))}") }
             TextButton(enabled = !panel.busy && panel.picker == null, onClick = chooseFolder) { Text(if (panel.tree == null) "Choose folder" else "Change folder") }
             if (panel.busy) LinearProgressIndicator()
