@@ -24,10 +24,10 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 | Action | Compared with [upstream Ferry](https://github.com/max1874/ferry) |
 | --- | --- |
-| Send | [Drop or pick files](docs/images/fork/queue.png) up to **512 MiB each**. Only **Send** publishes; retry skips acknowledged files. [Group a single send](docs/images/fork/batch.png) without losing individual actions. [Long pastes](docs/images/fork/paste-options.png) can become a queued `.txt` instead of being cut off. |
-| Organize | [Edit text in place](docs/images/fork/edit.png), [recall multiple items](docs/images/fork/recall.png) with one confirmation, [search all history](docs/images/fork/search.png) by text, URL or filename and jump to the original. [Favorites](docs/images/fork/favorites.png) sync across devices. |
-| Save | [Incremental export](docs/images/fork/export.png) updates one text transcript and saves only missing attachments as individual files. No ZIP. |
-| Personalize | [Settings](docs/images/fork/settings.png) control the local name/photo, appearance, actions and previews. The local opening password is separate from the server’s join password; neither encrypts files. [YouTube/GitHub cards](docs/images/fork/card.png) are built locally; YouTube thumbnails load only on request. |
+| Send | [Drop or pick files](docs/images/fork/queue.png) up to **512 MiB each**. Only **Send** publishes; retry skips acknowledged files. Files sent together share [one expanded bubble](docs/images/fork/batch.png), with a mosaic for photos. [Long pastes](docs/images/fork/paste-options.png) can become a queued `.txt` instead of being cut off. |
+| Organize | [Right-click or long-press](docs/images/fork/context-menu.png) for actions like [Edit](docs/images/fork/edit.png). For [bulk deletion](docs/images/fork/recall.png), use **Select messages** and confirm. You can [search all history](docs/images/fork/search.png) by text, URL or filename and jump to the original. [Favorites](docs/images/fork/favorites.png) sync across devices. |
+| Save | [Incremental export](docs/images/fork/export.png) updates a transcript and skips saved attachments. No folder picker? Use [browser downloads](docs/images/fork/export-browser.png) for `conversation.txt` and individual files. No ZIP. |
+| Personalize | [Settings](docs/images/fork/settings.png) control the local name/photo, [appearance](docs/images/fork/appearance-preview.png) and previews. The local opening password is separate from the server’s join password; neither encrypts files. [Link cards](docs/images/fork/card.png) are built locally; YouTube thumbnails load only on request. |
 
 **Native apps:** [Android App](android/) (8+) and [iOS project](ios/Ferry/Ferry.xcodeproj) (26+). Build from this checkout for the fork’s features. The iOS port was **source-reviewed only**, not built or tested.
 

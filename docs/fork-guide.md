@@ -28,9 +28,9 @@ docker compose logs --tail=50 ferry
 
 Grouping is on by default; only files from one Send share a group. Above **65,536 UTF-8 bytes**, paste asks before queuing a `.txt`; choose direct queuing or disable the offer in Settings. Paste never sends. Search indexes message text and attachment **names**, not file contents. Images above **8 MiB** stay downloads. On Web choose Enter or Ctrl/⌘+Enter to send.
 
-For **Export**, select a parent folder. Reuse the same exporter, folder and browser profile to update `Ferry-<archive_id>/conversa.txt` and `files/`. The transcript lists senders, timestamps, current messages, relative paths and shared stars (`[★]`). Keep the receipts and files intact. **This is a readable copy, not a backup you can restore.**
+For **Export**, select a parent folder. Reuse the same exporter, folder and browser profile to update `Ferry-<archive_id>/conversation.txt` and `files/`. The transcript lists senders, timestamps, current messages, relative paths and shared stars (`[★]`). Keep the receipts and files intact. **This is a readable copy, not a backup you can restore.**
 
-Android has a folder picker; Web needs writable-folder support (e.g. desktop Chromium on localhost or trusted HTTPS). On plain LAN HTTP, use the CLI from this checkout on the destination computer (Go 1.26.3+, filesystem with hard links):
+Android has a folder picker. On Web, verified folder updates need writable-folder support. If the picker is unavailable or denied, use browser downloads: save `conversation.txt` and choose attachments individually. Ferry cannot verify the browser's saves or skip them on the next download. If the transcript exceeds the browser-download limit of 32 MiB, attachments remain available; use folder export or the CLI for the full transcript. For an incremental export on plain LAN HTTP, use the CLI on the destination computer (Go 1.26.3+, filesystem with hard links):
 
 ```sh
 go build -o ferry-export ./cmd/ferry-export

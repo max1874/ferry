@@ -24,10 +24,10 @@ docker compose up -d --build
 
 | 操作 | 相比[上游 Ferry](https://github.com/max1874/ferry) |
 | --- | --- |
-| 发送 | [拖入或选择文件](docs/images/fork/queue.png)，**单个最大 512 MiB**。只有点 **Send** 才发送；重试会跳过已确认的文件。[按同一次发送分组](docs/images/fork/batch.png)，组内文件仍可单独操作。[粘贴长文本](docs/images/fork/paste-options.png)可转为待发 `.txt`，不必截断。 |
-| 整理 | [原位编辑文字](docs/images/fork/edit.png)、[一次确认批量撤回](docs/images/fork/recall.png)、按正文、网址或文件名[搜索全部历史](docs/images/fork/search.png)并跳回原消息。[收藏](docs/images/fork/favorites.png)在设备间同步。 |
-| 导出 | [增量导出](docs/images/fork/export.png)更新一份聊天记录文本，并逐个保存缺少的附件。不打 ZIP 包。 |
-| 个性化 | 在[设置](docs/images/fork/settings.png)中更改本机名称、照片、外观、消息操作和预览。启动密码与加入服务器的密码互相独立，都不加密文件。[YouTube/GitHub 卡片](docs/images/fork/card.png)在本地生成；只在主动请求时加载 YouTube 缩略图。 |
+| 发送 | [拖入或选择文件](docs/images/fork/queue.png)，**单个最大 512 MiB**。只有点 **Send** 才发送；重试会跳过已确认的文件。同一次发送的文件显示在[默认展开的消息气泡](docs/images/fork/batch.png)中，照片以网格排列。[粘贴长文本](docs/images/fork/paste-options.png)可转为待发 `.txt`，不必截断。 |
+| 整理 | [右键单击或长按](docs/images/fork/context-menu.png)可[编辑单条消息](docs/images/fork/edit.png)。[批量删除](docs/images/fork/recall.png)需先点 **Select messages**，再勾选并确认。按正文、网址或文件名[搜索全部历史](docs/images/fork/search.png)并跳回原消息。[收藏](docs/images/fork/favorites.png)在设备间同步。 |
+| 导出 | [增量导出](docs/images/fork/export.png)更新一份聊天记录文本，并跳过已保存的附件。不能选择目录时，可通过[浏览器下载](docs/images/fork/export-browser.png)分别保存 `conversation.txt` 和附件。不打 ZIP 包。 |
+| 个性化 | 在[设置](docs/images/fork/settings.png)中更改本机名称、照片、[外观](docs/images/fork/appearance-preview.png)和预览。启动密码与加入服务器的密码互相独立，都不加密文件。[链接卡片](docs/images/fork/card.png)在本地生成；只在主动请求时加载 YouTube 缩略图。 |
 
 **原生应用：**[Android](android/)（8+）和 [iOS 工程](ios/Ferry/Ferry.xcodeproj)（26+）。使用本分支的功能需从此处源码构建。iOS 移植**仅经源码审阅**，未经编译或运行测试。
 
