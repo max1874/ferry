@@ -225,31 +225,44 @@ const FerryExport = (() => {
     } finally { reader.releaseLock(); }
   }
 
-  async function run(parent, get, signal, report, showBatch) {
-    let after = 0, snapshot, files, transcript, receipts, writer;
-    let offset = 0, saved = 0, skipped = 0;
-    const seen = new Set(), proof = new Fingerprint();
-    async function readPage() {
-      signal.throwIfAborted();
+  function manifest(get, signal) {
+    let after = 0, snapshot;
+    const seen = new Set();
+    async function next() {
+      if (signal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
       const params = new URLSearchParams({after, limit: 25});
       if (snapshot) params.set('revision', snapshot.revision);
       const response = await get(`/api/v1/export?${params}`, signal);
-      return validate(await response.json(), after, snapshot, seen);
+      const page = validate(await response.json(), after, snapshot, seen);
+      if (signal.aborted) throw new DOMException('Export cancelled.', 'AbortError');
+      snapshot ??= {archive_id: page.archive_id, revision: page.revision};
+      after = page.next_cursor;
+      return page;
     }
+    return {next, async verify() {
+      const end = await next();
+      if (end.items.length || end.has_more) throw new Error('Inconsistent final export page.');
+    }};
+  }
+
+  async function run(parent, get, signal, report, showBatch) {
+    let archive, files, transcript, receipts, writer;
+    let offset = 0, saved = 0, skipped = 0;
+    const pages = manifest(get, signal), proof = new Fingerprint();
     const totals = () => `${saved} saved · ${skipped} already saved`;
     const db = await openJournal();
     try {
       for (;;) {
         report(`Reading the timeline… ${totals()}`);
-        const page = await readPage();
+        const page = await pages.next();
         signal.throwIfAborted();
-        if (!snapshot) {
-          snapshot = {archive_id: page.archive_id, revision: page.revision};
+        if (!archive) {
+          archive = page.archive_id;
           const dir = await archiveDirectory(parent, page.archive_id, signal);
           receipts = await receiptsFor(db, page.archive_id, dir);
           signal.throwIfAborted();
           files = await directory(dir, 'files');
-          transcript = await target(dir, 'conversa.txt', receipts, signal);
+          transcript = await target(dir, 'conversation.txt', receipts, signal);
         }
         signal.throwIfAborted();
         const attachments = page.items.filter(item => item.file);
@@ -285,14 +298,12 @@ const FerryExport = (() => {
         if (writer) await writer.write(bytes);
         await proof.add(bytes);
         offset += bytes.length;
-        after = page.next_cursor;
         if (!page.has_more) break;
       }
       report(`Verifying the transcript… ${totals()}`);
       // A recall/edit may land during the final attachment, even on a
       // one-page archive. Never publish its now-stale snapshot as current.
-      const end = await readPage();
-      if (end.items.length || end.has_more) throw new Error('Inconsistent final export page.');
+      await pages.verify();
       signal.throwIfAborted();
       if (!writer && transcript.file.size !== offset) writer = await transcript.handle.createWritable({mode: 'exclusive', keepExistingData: true});
       if (writer) {
@@ -303,17 +314,42 @@ const FerryExport = (() => {
         await transcript.confirmBase();
       }
       signal.throwIfAborted();
-      return `Export complete: ${totals()}. Transcript: Ferry-${snapshot.archive_id}/conversa.txt`;
+      return `Export complete: ${totals()}. Transcript: Ferry-${archive}/${transcript.handle.name}`;
     } finally {
       if (writer) await writer.abort().catch(() => {});
       db.close();
     }
   }
 
-  function manager({session, get}) {
+  // Only the transcript is assembled locally. Never fetch attachment bytes or
+  // mint a ticket while preparing the list, even for a zero-byte attachment.
+  async function prepareDownloads(pages) {
+    const files = [], maxTranscriptBytes = 32 * 1024 * 1024;
+    let parts = [], size = 0;
+    for (;;) {
+      const page = await pages.next();
+      if (parts) {
+        const part = new Blob(page.items.map(item => item.entry)); // UTF-8, no newline conversion
+        size += part.size;
+        if (size <= maxTranscriptBytes) parts.push(part);
+        else parts = null; // Keep attachments available without a partial transcript.
+      }
+      for (const {id, file} of page.items) {
+        if (file) files.push({id, name: file.name});
+      }
+      if (!page.has_more) break;
+    }
+    await pages.verify();
+    return {files, transcript: parts && new Blob(parts, {type: 'text/plain;charset=utf-8'})};
+  }
+
+  function manager({session, request}) {
     const start = document.querySelector('#export-start'), cancel = document.querySelector('#export-cancel');
     const status = document.querySelector('#export-status'), help = document.querySelector('#export-help');
     const batch = document.querySelector('#export-batch'), queue = document.querySelector('#export-queue');
+    const prepare = document.querySelector('#export-prepare'), downloads = document.querySelector('#export-downloads');
+    const transcript = document.querySelector('#export-transcript'), files = document.querySelector('#export-files');
+    const more = document.querySelector('#export-more');
     function showBatch(items) {
       const rows = new Map();
       queue.replaceChildren();
@@ -331,23 +367,50 @@ const FerryExport = (() => {
     const supported = window.isSecureContext && typeof window.showDirectoryPicker === 'function' &&
       typeof navigator.locks?.request === 'function' && typeof AbortSignal.prototype.throwIfAborted === 'function' &&
       'indexedDB' in window && !!crypto.subtle;
-    help.hidden = !!supported;
-    start.disabled = !supported;
-    function stop() { active?.abort(); }
-    function reset() { stop(); showBatch([]); status.textContent = ''; start.textContent = 'Choose folder and export'; }
+    document.querySelector('#export-folder').hidden = start.hidden = start.disabled = !supported;
+    function offerDownloads(offer) { help.hidden = prepare.hidden = !offer; }
+    offerDownloads(!supported);
+
+    function begin(browser) {
+      const identity = session();
+      if (!identity || identity.aborted || active || document.hidden) return null;
+      const controller = new AbortController();
+      active = {controller, signal: controller.signal, identity, browser};
+      identity.addEventListener('abort', stop, {once: true});
+      start.disabled = prepare.disabled = true;
+      cancel.hidden = false;
+      showBatch([]);
+      return active;
+    }
+    function finish(job) {
+      if (active !== job) return;
+      job.controller.abort();
+      job.identity.removeEventListener('abort', stop);
+      if (job.url) URL.revokeObjectURL(job.url);
+      downloads.hidden = true;
+      files.replaceChildren();
+      transcript.onclick = more.onclick = null;
+      active = null;
+      start.disabled = !supported;
+      prepare.disabled = false;
+      cancel.hidden = true;
+      cancel.textContent = 'Cancel export';
+    }
+    function stop() {
+      if (!active) return;
+      if (!active.browser) return active.controller.abort(); // Let the writer unwind before releasing the lock.
+      finish(active);
+      status.textContent = 'Download list closed.';
+    }
+    function reset() { stop(); offerDownloads(!supported); showBatch([]); status.textContent = ''; start.textContent = 'Choose folder and export'; }
     cancel.addEventListener('click', stop);
     document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
     window.addEventListener('pagehide', stop);
     start.addEventListener('click', async () => {
-      const identity = session();
-      if (!identity || active || !supported || document.hidden) return;
-      const job = active = new AbortController();
-      const {signal} = job;
-      identity.addEventListener('abort', stop, {once: true});
-      start.disabled = true;
-      cancel.hidden = false;
-      showBatch([]);
-      help.hidden = true;
+      const job = supported && begin(false);
+      if (!job) return;
+      const {identity, signal} = job;
+      offerDownloads(false);
       status.textContent = 'Choose the parent folder.';
       const report = text => { if (!signal.aborted) status.textContent = text; };
       try {
@@ -356,24 +419,90 @@ const FerryExport = (() => {
         signal.throwIfAborted();
         const result = await navigator.locks.request('ferry-web-export', {ifAvailable: true}, lock => {
           if (!lock) throw new Error('Another Ferry tab is exporting. Wait for it to finish.');
-          return run(parent, get, signal, report, showBatch);
+          return run(parent, request, signal, report, showBatch);
         });
         signal.throwIfAborted();
         report(result);
         start.textContent = 'Update export';
       } catch (error) {
         if (!identity.aborted) {
-          if (error.name === 'SecurityError' || error.name === 'NotAllowedError') help.hidden = false;
+          offerDownloads(true);
           status.textContent = signal.aborted || error.name === 'AbortError' ? 'Export cancelled. Retry in the same parent folder to continue.' : `Export stopped: ${error.message}`;
           start.textContent = 'Retry export';
         }
-      } finally {
-        job.abort();
-        identity.removeEventListener('abort', stop);
-        active = null;
-        start.disabled = false;
-        cancel.hidden = true;
+      } finally { finish(job); }
+    });
+    prepare.addEventListener('click', async () => {
+      const job = begin(true);
+      if (!job) return;
+      const {signal} = job, pages = manifest(request, signal);
+      const current = () => !signal.aborted && !document.hidden && session() === job.identity;
+      function discard(error) {
+        if (!current()) return;
+        finish(job);
+        status.textContent = `Downloads unavailable: ${error.message} Prepare the list again.`;
       }
+      async function downloadOne(file) {
+        if (!current() || downloads.disabled) return;
+        downloads.disabled = true;
+        const name = file?.name ?? 'conversation.txt';
+        status.textContent = `Requesting ${name}…`;
+        // A prepared list can sit open across edits, recalls or revocation.
+        try { await pages.verify(); } catch (error) { discard(error); return; }
+        try {
+          if (!current()) return;
+          let url = job.url;
+          if (file) {
+            const response = await request(`/api/v1/files/${file.id}/link`, signal, 'POST');
+            ({url} = await response.json());
+            if (typeof url !== 'string' || !/^\/api\/v1\/downloads\/[A-Za-z0-9_-]{43}$/.test(url)) throw new Error('Invalid download link.');
+          }
+          if (!current()) return;
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = name;
+          if (navigator.userActivation?.isActive) {
+            document.body.append(link);
+            link.click();
+            link.remove();
+            status.textContent = `Download requested: ${name}. Check your browser’s downloads.`;
+          } else {
+            // A slow revision check/ticket can outlive the click. Don't ask
+            // the browser to allow automatic downloads; offer a real link.
+            link.textContent = `Download ${name}`;
+            status.replaceChildren('Ready: ', link, '. If the link expires, choose the file again.');
+          }
+        } catch (error) {
+          if (current()) status.textContent = `Could not request ${name}: ${error.message} Try again.`;
+        } finally { if (current()) downloads.disabled = false; }
+      }
+      status.textContent = 'Reading the timeline for browser downloads…';
+      try {
+        const list = await prepareDownloads(pages);
+        if (!current()) return;
+        if (list.transcript) job.url = URL.createObjectURL(list.transcript);
+        transcript.disabled = !job.url;
+        transcript.textContent = job.url ? 'Download conversation.txt' : 'Transcript exceeds 32 MiB. Use ferry-export for the transcript.';
+        transcript.onclick = () => downloadOne();
+        function showMore() {
+          const offset = files.childElementCount;
+          for (const file of list.files.slice(offset, offset + 50)) {
+            const li = document.createElement('li'), button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'secondary';
+            button.textContent = `Download ${file.name}`;
+            button.onclick = () => downloadOne(file);
+            li.append(button);
+            files.append(li);
+          }
+          more.hidden = files.childElementCount >= list.files.length;
+        }
+        more.onclick = showMore;
+        showMore();
+        downloads.disabled = downloads.hidden = false;
+        cancel.textContent = 'Close download list';
+        status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. Choose what to download.`;
+      } catch (error) { discard(error); }
     });
     return {stop, reset};
   }

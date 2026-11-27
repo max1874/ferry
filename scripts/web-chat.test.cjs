@@ -226,7 +226,7 @@ async function readBrowserExport(page) {
       for await (const [key, handle] of fileDir.entries()) {
         if (/^[0-9a-f]{32}-/.test(key)) files[`files/${key}`] = await (await handle.getFile()).text();
       }
-      const transcript = await (await (await dir.getFileHandle('conversa.txt')).getFile()).text();
+      const transcript = await (await (await dir.getFileHandle('conversation.txt')).getFile()).text();
       archives.push({files, transcript});
     }
     return archives;
@@ -287,6 +287,34 @@ test('folder export is resumable: zero repeated downloads and one up-to-date tra
   assert.equal(updated.transcript.split('meeting at nine').length - 1, 1);
   assert.equal(updated.transcript.includes('meeting at eight'), false);
   for (const ref of Object.keys(updated.files)) assert.equal(updated.transcript.split(ref).length - 1, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a browser without a folder picker downloads an English transcript and the original bytes from a real server', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {value: undefined, configurable: true}));
+  await page.reload();
+  await sendText(peer, 'Read on both devices');
+  const bytes = Buffer.from([0, 128, 255, 10, 13]);
+  await peer.locator('#file').setInputFiles({name: 'sample.bin', mimeType: 'application/octet-stream', buffer: bytes});
+  await peer.locator('#send').click();
+  await row(peer, 'sample.bin').waitFor();
+  await page.bringToFront();
+  const tickets = [];
+  page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/link')) tickets.push(r.url()); });
+  await page.locator('#export-button').click();
+  await page.locator('#export-prepare').click();
+  const download = async (button, name) => {
+    const [d] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    assert.equal(d.suggestedFilename(), name);
+    return readFile(await d.path());
+  };
+  const transcript = await download(page.locator('#export-transcript'), 'conversation.txt');
+  assert.match(transcript.toString('utf8'), /Read on both devices/);
+  assert.match(transcript.toString('utf8'), /sample\.bin/);
+  assert.equal(tickets.length, 0, 'No attachment ticket before choosing the file');
+  assert.deepEqual(await download(page.locator('#export-files button').filter({hasText:'sample.bin'}), 'sample.bin'), bytes);
+  assert.equal(tickets.length, 1);
   assert.deepEqual(errors, []);
 });
 

@@ -3,6 +3,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const {readFile} = require('node:fs/promises');
+const {createServer} = require('node:http');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
 const archive = 'a'.repeat(32), directory = `Ferry-${archive}`;
@@ -14,13 +16,25 @@ function attachment(i, size) {
 }
 const message = (i, entry) => ({id: id(i), sequence: i, entry});
 const start = page => page.locator('#export-start').click();
+const prepare = page => page.locator('#export-prepare').click();
+const transcript = 'conversation.txt';
 const wait = (page, text) => page.locator('#export-status').filter({hasText: text}).waitFor();
 
-async function fixture(t, {insecure = false} = {}) {
-  const browser = await chromium.launch({executablePath: process.env.FERRY_CHROMIUM});
+async function fixture(t, {insecure = false, redeem} = {}) {
+  // Browser-managed downloads can bypass route interception. Give the test
+  // download manager a real loopback HTTP endpoint, on a non-secure origin.
+  const server = redeem && createServer(redeem);
+  if (server) {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+  }
+  const browser = await chromium.launch({executablePath: process.env.FERRY_CHROMIUM,
+    // A C-only Linux locale cannot represent the Unicode filename on disk.
+    env: server && process.platform === 'linux' ? {...process.env, LC_ALL: 'C.UTF-8'} : undefined,
+    args: server ? ['--host-resolver-rules=MAP ferry.test 127.0.0.1', '--no-proxy-server'] : []});
   t.after(() => browser.close());
   const context = await browser.newContext();
-  const origin = insecure ? 'http://192.0.2.5' : 'http://localhost';
+  const origin = server ? `http://ferry.test:${server.address().port}` : insecure ? 'http://192.0.2.5' : 'http://localhost';
   const page = await context.newPage(), errors = [], requests = [], queries = [];
   page.on('pageerror', e => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
@@ -28,6 +42,7 @@ async function fixture(t, {insecure = false} = {}) {
   await context.addInitScript(() => {
     if (!isSecureContext) return;
     window.showDirectoryPicker = async () => {
+      if (sessionStorage.denyFolder) throw new DOMException('Folder denied', 'NotAllowedError');
       document.body.dataset.picks = String(1 + Number(document.body.dataset.picks || 0));
       const root = await navigator.storage.getDirectory();
       return sessionStorage.parentFolder ? root.getDirectoryHandle(sessionStorage.parentFolder, {create: true}) : root;
@@ -52,19 +67,21 @@ async function fixture(t, {insecure = false} = {}) {
         delete sessionStorage.failClose;
         out.close = async () => { await out.abort(); throw new Error('injected close failure'); };
       }
-      if (this.name === 'conversa.txt') document.body.dataset.transcriptWrites = String(1 + Number(document.body.dataset.transcriptWrites || 0));
+      if (['conversation.txt', 'conversa.txt'].includes(this.name)) document.body.dataset.transcriptWrites = String(1 + Number(document.body.dataset.transcriptWrites || 0));
       return out;
     };
   });
   await context.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (url.origin !== origin) { requests.push(req.url()); return route.abort(); }
+    if (server && p.startsWith('/api/v1/downloads/')) return route.continue();
     if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
     if (p === '/api/v1/messages') return route.fulfill({json: {messages: [], next_cursor: 0}});
     if (p === '/api/v1/export' || p.startsWith('/api/v1/files/')) {
       assert.equal(req.headers().authorization, 'Bearer test');
       if (p !== '/api/v1/export') {
+        assert.equal(req.method(), p.endsWith('/link') ? 'POST' : 'GET');
         requests.push(p);
         return route.fulfill(await state.data.get(p)());
       }
@@ -112,24 +129,24 @@ test('close failure on an empty attachment is retryable; refresh, reopen and dou
   assert.deepEqual(requests, [a, empty].map(item => item.file.download_url));
   assert.equal(await disk(page, '.ferry-export-v1'), marker);
   assert.equal(await disk(page, a.file.path), 'one');
-  assert.equal(await disk(page, 'conversa.txt'), '');
+  assert.equal(await disk(page, transcript), '');
   assert.deepEqual(queries, [{after: '0', limit: '25'}, {after: '2', limit: '25', revision: state.rev}]);
   await start(page);
   await wait(page, 'Export complete: 1 saved · 1 already saved');
   assert.equal(await disk(page, empty.file.path), '');
-  assert.equal(await disk(page, 'conversa.txt'), state.items.map(i => i.entry).join(''));
+  assert.equal(await disk(page, transcript), state.items.map(i => i.entry).join(''));
   await page.reload(); await page.locator('#export-button').click();
   await start(page); await wait(page, 'Export complete: 0 saved · 2 already saved');
   assert.equal(await page.locator('body').getAttribute('data-transcript-writes'), null);
   state.items = [message(1, 'Edited.\n'), empty, later]; state.rev = 'new-revision';
   await start(page); await wait(page, 'Export complete: 1 saved · 1 already saved');
   assert.deepEqual(requests, [a, empty, empty, later].map(item => item.file.download_url));
-  assert.equal(await disk(page, 'conversa.txt'), state.items.map(i => i.entry).join(''));
+  assert.equal(await disk(page, transcript), state.items.map(i => i.entry).join(''));
   assert.equal(await disk(page, later.file.path), 'z');
   assert.equal(await disk(page, a.file.path), 'one'); // Recall doesn't erase a saved copy.
   state.items = []; state.rev = 'all-recalled';
   await start(page); await wait(page, 'Export complete: 0 saved · 0 already saved');
-  assert.equal(await disk(page, 'conversa.txt'), '');
+  assert.equal(await disk(page, transcript), '');
   assert.equal(await disk(page, later.file.path), 'z');
 });
 
@@ -142,16 +159,16 @@ test('short/overlong bodies, revision races and local conflicts never replace th
   for (const [body, reason] of [['abc', 'expected 4'], ['abcde', 'exceeds the expected size']]) {
     state.data.set(a.file.download_url, () => ({body}));
     await start(page); await wait(page, reason);
-    assert.equal(await disk(page, 'conversa.txt'), 'Known good');
+    assert.equal(await disk(page, transcript), 'Known good');
     assert.equal(await disk(page, a.file.path), '');
   }
   state.data.set(a.file.download_url, () => { state.rev = 'changed'; return {body: 'abcd'}; });
   await start(page); await wait(page, 'timeline changed');
-  assert.equal(await disk(page, 'conversa.txt'), 'Known good');
+  assert.equal(await disk(page, transcript), 'Known good');
   assert.equal(await disk(page, a.file.path), 'abcd');
-  await disk(page, 'conversa.txt', 'Personal notes');
-  await start(page); await wait(page, 'Conflict at conversa.txt');
-  assert.equal(await disk(page, 'conversa.txt'), 'Personal notes');
+  await disk(page, transcript, 'Personal notes');
+  await start(page); await wait(page, `Conflict at ${transcript}`);
+  assert.equal(await disk(page, transcript), 'Personal notes');
   assert.equal(requests.length, 3);
 });
 
@@ -186,12 +203,12 @@ test('an explicit cancel releases the lock; another tab cannot start or queue a 
   await start(other); await wait(other, 'Another Ferry tab is exporting');
   assert.equal(queries.length, 1);
   await page.locator('#export-cancel').click(); await wait(page, 'Export cancelled'); release();
-  assert.equal(await disk(page, 'conversa.txt'), '');
+  assert.equal(await disk(page, transcript), '');
   assert.deepEqual(requests, [a.file.download_url]);
   state.data.set(a.file.download_url, () => ({body: 'a'})); state.data.set(b.file.download_url, () => ({status: 401, body: ''}));
   await start(other); await other.getByText('This device is no longer connected.').waitFor();
   assert.equal(await other.locator('#export-page').isVisible(), false);
-  assert.equal(await disk(page, 'conversa.txt'), '');
+  assert.equal(await disk(page, transcript), '');
   assert.equal(await disk(page, a.file.path), 'a');
 });
 
@@ -226,12 +243,167 @@ test('a file redirect is not followed and a storage-session change stops an in-f
   release();
   assert.equal(await page.locator('#export-page').isVisible(), false);
   assert.deepEqual(requests, [a.file.download_url, a.file.download_url]);
-  assert.equal(await disk(page, 'conversa.txt'), '');
+  assert.equal(await disk(page, transcript), '');
 });
 
-test('insecure LAN shows alternatives without starting an export', async t => {
-  const {page, queries, requests} = await fixture(t, {insecure: true});
+test('the English transcript leaves unowned and receipted legacy files alone; attachment receipts still work', async t => {
+  const {page, state, requests} = await fixture(t);
+  const a = attachment(1, 3);
+  state.items = [a]; state.data.set(a.file.download_url, () => ({body: 'one'}));
+  await disk(page, '.ferry-export-v1', marker);
+  await disk(page, 'conversa.txt', 'unowned');
+  await start(page); await wait(page, `${directory}/${transcript}`);
+  assert.equal(await disk(page, 'conversa.txt'), 'unowned');
+  assert.equal(await disk(page, transcript), a.entry);
+
+  // Seed the previously shipped layout: identical bytes and committed proof,
+  // but at its old file handle and receipt key. Don't change any attachment.
+  await disk(page, 'conversa.txt', a.entry);
+  await page.evaluate(async directory => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(directory);
+    const handle = await dir.getFileHandle('conversa.txt'), file = await handle.getFile();
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('ferry-web-export'); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction('receipts', 'readwrite'), store = tx.objectStore('receipts');
+    const records = store.openCursor();
+    records.onsuccess = () => {
+      const cursor = records.result;
+      if (!cursor) return;
+      if (cursor.key[1] !== 'conversation.txt') return cursor.continue();
+      store.put({...cursor.value, handle, modified: file.lastModified}, [cursor.key[0], 'conversa.txt']);
+      cursor.delete();
+    };
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    db.close();
+  }, directory);
+  await disk(page, transcript, 'personal file');
+  await page.reload(); await page.locator('#export-button').click();
+  state.items.push(message(2, 'updated\n')); state.rev = 'later';
+  await start(page); await wait(page, `Conflict at ${transcript}`);
+  assert.equal(await disk(page, transcript), 'personal file');
+  assert.equal(await disk(page, 'conversa.txt'), a.entry);
+  await page.evaluate(async ({directory, transcript}) => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(directory);
+    await dir.removeEntry(transcript); // Owner moves their personal file out of the way.
+  }, {directory, transcript});
+  await start(page); await wait(page, `${directory}/${transcript}`);
+  assert.equal(await disk(page, transcript), a.entry + 'updated\n');
+  assert.equal(await disk(page, 'conversa.txt'), a.entry);
+  assert.deepEqual(requests, [a.file.download_url]);
+});
+
+async function checkDownload(page, button, name, bytes) {
+  const [downloaded] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  assert.equal(await downloaded.failure(), null);
+  assert.deepEqual(await readFile(await downloaded.path()), bytes);
+  assert.equal(downloaded.suggestedFilename(), name, `Unexpected filename for ${downloaded.url()}`);
+}
+
+test('plain HTTP: prepared manifest downloads actual UTF-8 and original file bytes one click at a time', async t => {
+  const ticket = '/api/v1/downloads/' + 'A'.repeat(43), name = 'épreuve 📎.bin';
+  const bytes = Buffer.from([0, 0xff, 0x42, 0x0d, 0x0a, 0x80]), redemptions = [];
+  const {page, state, queries, requests} = await fixture(t, {redeem(req, res) {
+    redemptions.push([req.method, req.url, req.headers.authorization]);
+    res.writeHead(200, {'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`});
+    res.end(bytes);
+  }});
   await page.locator('#export-help').filter({hasText: 'ferry-export'}).waitFor();
   assert.equal(await page.locator('#export-start').isDisabled(), true);
   assert.deepEqual(queries, []); assert.deepEqual(requests, []);
+  const a = attachment(2, bytes.length); a.file.name = name;
+  const large = attachment(3, 512 * 1024 * 1024);
+  state.items = [message(1, 'São Paulo 👋\r\n\n'), a, large]; state.pageSize = 2;
+  const post = a.file.download_url + '/link';
+  state.data.set(post, () => ({status: 201, json: {url: ticket}}));
+  await prepare(page); await wait(page, '2 attachments');
+  assert.deepEqual(queries.map(q => [q.after, q.revision]), [['0', undefined], ['2', state.rev], ['3', state.rev]]);
+  const files = page.locator('#export-files button');
+  assert.deepEqual(await files.allTextContents(), [a, large].map(item => `Download ${item.file.name}`));
+  assert.deepEqual(requests, []);
+  await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.from(state.items.map(i => i.entry).join('')));
+  assert.deepEqual(requests, []);
+  await checkDownload(page, files.first(), a.file.name, bytes);
+  assert.deepEqual(requests, [post]); assert.deepEqual(redemptions, [['GET', ticket, undefined]]);
+  await wait(page, 'Check your browser');
+  state.rev = 'recalled';
+  await files.last().click(); await wait(page, 'timeline changed');
+  assert.deepEqual(requests, [post]); assert.equal(await files.count(), 0);
+  state.items = []; await prepare(page); await wait(page, '0 attachments');
+  await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.alloc(0));
+
+  // With no transient activation left, hand the browser an ordinary link
+  // instead of attempting another automatic download.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}}));
+  await page.reload(); await page.locator('#export-button').click();
+  state.items = [a]; await prepare(page); await wait(page, '1 attachment');
+  await files.first().click(); await wait(page, 'Ready:');
+  assert.equal(redemptions.length, 1);
+  await checkDownload(page, page.locator('#export-status a'), name, bytes);
+  await page.locator('#export-cancel').click();
+  assert.equal(await page.locator('#export-status a').count(), 0);
+});
+
+test('a changing or oversized transcript is not offered partially; large attachment lists expand on request', async t => {
+  const {page, state, requests} = await fixture(t, {insecure: true});
+  const text = 'x'.repeat(65536);
+  state.items = Array.from({length: 513}, (_, i) => message(i + 1, text));
+  for (let i = 0; i < 51; i++) state.items.push(attachment(i + 514, 0));
+  await page.route('**/api/v1/export?after=25&*', r => r.fulfill({status: 409, json: {}}), {times: 1});
+  await prepare(page); await wait(page, 'timeline changed');
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  await prepare(page); await wait(page, '51 attachments');
+  assert.equal(await page.locator('#export-transcript').isDisabled(), true);
+  assert.match(await page.locator('#export-transcript').textContent(), /exceeds 32 MiB/);
+  assert.equal(await page.locator('#export-files button').count(), 50);
+  await page.locator('#export-more').click();
+  assert.equal(await page.locator('#export-files button').count(), 51);
+  assert.deepEqual(requests, []);
+});
+
+test('folder permission failure offers explicit downloads; malformed manifest or ticket never navigates', async t => {
+  const {page, state, requests, queries} = await fixture(t);
+  await page.evaluate(() => { sessionStorage.denyFolder = 'yes'; });
+  await start(page); await wait(page, 'Folder denied');
+  assert.deepEqual(queries, []);
+  const a = attachment(1, 512 * 1024 * 1024 + 1); state.items = [a];
+  await prepare(page); await wait(page, 'Invalid export manifest');
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  a.file.size = 0;
+  await prepare(page); await wait(page, '1 attachment');
+  state.data.set(a.file.download_url + '/link', () => ({status: 201, json: {url: 'https://example.invalid/leak'}}));
+  await page.locator('#export-files button').click(); await wait(page, 'Invalid download link');
+  assert.deepEqual(requests, [a.file.download_url + '/link']);
+  state.data.set(a.file.download_url + '/link', () => ({status: 401, json: {}}));
+  await page.locator('#export-files button').click(); await page.getByText('This device is no longer connected.').waitFor();
+  assert.equal(await page.locator('#export-files button').count(), 0);
+});
+
+test('cancel, navigation and local lock discard pending preparation or ticket without handing off a download', async t => {
+  const {page, state, requests} = await fixture(t, {insecure: true});
+  const a = attachment(1, 1); state.items = [a];
+  const downloads = []; page.on('download', d => downloads.push(d.suggestedFilename()));
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/export?*', async route => { await pending; await route.abort(); }, {times: 1});
+  const reading = page.waitForRequest('**/api/v1/export?*');
+  await prepare(page); await reading;
+  await page.locator('#export-cancel').click(); await wait(page, 'Download list closed'); release();
+  await prepare(page); await wait(page, '1 attachment');
+  await page.locator('#timeline-button').click(); await page.locator('#export-button').click();
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  await prepare(page); await wait(page, '1 attachment');
+  const post = a.file.download_url + '/link';
+  let reply;
+  state.data.set(post, () => new Promise(resolve => { reply = resolve; }));
+  const issued = page.waitForRequest('**' + post);
+  await page.locator('#export-files button').click(); await issued;
+  await page.evaluate(() => {
+    localStorage.setItem('ferry.local-lock.v1', 'locked');
+    dispatchEvent(new StorageEvent('storage', {storageArea: localStorage, key: 'ferry.local-lock.v1'}));
+  });
+  await page.locator('#local-gate').waitFor();
+  reply({status: 201, json: {url: '/api/v1/downloads/' + 'C'.repeat(43)}});
+  assert.equal(await page.locator('#export-files button').count(), 0);
+  assert.deepEqual(downloads, []); assert.deepEqual(requests, [post]);
 });

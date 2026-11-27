@@ -45,12 +45,11 @@ const exportButton = document.querySelector("#export-button");
 const exportPage = document.querySelector("#export-page");
 const exportManager = FerryExport.manager({
   session: () => currentDevice && activeView === "export" && authController.signal,
-  get: async (path, signal) => {
-    signal.throwIfAborted();
-    const response = await authenticatedFetch(path, {cache: "no-store", signal});
-    signal.throwIfAborted();
+  request: async (path, signal, method = "GET") => {
+    const response = await authenticatedFetch(path, {method, cache: "no-store", signal});
+    if (signal.aborted) throw new DOMException("Export cancelled.", "AbortError");
     if (response.status === 401) showAccess("This device is no longer connected.");
-    if (response.status !== 200) {
+    if (response.status !== (method === "POST" ? 201 : 200)) {
       if (response.status === 409) throw new Error("The timeline changed. Retry for a fresh export.");
       throw new Error(`Request failed (${response.status}).`);
     }
