@@ -195,6 +195,65 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
           description: The supplied revision is not current (error code export_changed). No items returned.
+  /api/v1/export/zip-link:
+    post:
+      description: |
+        Send an empty authenticated POST (no JSON). Issues an uncached, in-memory
+        ticket bound to this device, archive and live timeline revision. Its two
+        minutes are an admission window, not retention of ZIP bytes: Ferry never
+        builds or stores an archive on disk. Restart invalidates outstanding links.
+      responses:
+        "201":
+          description: Same-origin ZIP byte URL, not a device credential.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [url, expires_at]
+                properties:
+                  url: { type: string, pattern: '^/api/v1/export/downloads/[A-Za-z0-9_-]{43}$' }
+                  expires_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error", description: Request body was not empty. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error", description: Outstanding ZIP link limit reached. }
+  /api/v1/export/downloads/{ticket}:
+    parameters:
+      - name: ticket
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    get:
+      security: []
+      description: |
+        Streams conversation.txt and each original attachment at its directory
+        export path using ZIP Store (method 0), with ZIP64 as needed. No folder
+        picker, intermediate archive, resume, or completion receipt. A full GET
+        admitted before expiry may continue for up to 40 minutes. Only one GET
+        per ticket and two archive readers per server can run concurrently.
+        After output begins, a changed timeline, revoked issuer, missing/short
+        blob or interrupted transfer aborts the response without sealing the ZIP.
+      responses:
+        "200":
+          description: Uncompressed ZIP attachment named Ferry-<archive_id>.zip.
+          headers:
+            Cache-Control: { schema: { const: 'private, no-store' } }
+            X-Accel-Buffering: { description: Discourages buffering by supporting reverse proxies., schema: { const: 'no' } }
+          content:
+            application/zip: {}
+        "404": { $ref: "#/components/responses/Error", description: 'Invalid, expired, stale or revoked grant, or unavailable source.' }
+        "413": { $ref: "#/components/responses/Error", description: More than 100000 live attachments; no archive is returned. }
+        "416": { $ref: "#/components/responses/Error", description: Range requests are unsupported. }
+        "429": { $ref: "#/components/responses/Error", description: Archive reader limit reached. }
+        "500": { $ref: "#/components/responses/Error" }
+    head:
+      security: []
+      description: Validate the grant and return attachment headers only. Does not enumerate history, open blobs or start a reader.
+      responses:
+        "200": { description: Current grant; archive length is not precomputed. }
+        "404": { description: 'Invalid, expired, stale or revoked grant.' }
+        "416": { description: Range requests are unsupported. }
   /api/v1/messages:
     get:
       parameters:

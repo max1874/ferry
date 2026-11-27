@@ -31,6 +31,7 @@ type server struct {
 	accessMu    sync.Mutex
 	now         func() time.Time
 	links       downloadLinks
+	zipLinks    zipLinks
 	readPreview func(context.Context, *url.URL, previewKind) ([]byte, string)
 	previews    previewSlots
 }
@@ -90,6 +91,8 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
+	mux.Handle("POST /api/v1/export/zip-link", noStore(s.requireDevice(http.HandlerFunc(s.createZIPLink))))
+	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
 	mux.Handle("GET /api/v1/downloads/{ticket}/status", noStore(s.requireDevice(http.HandlerFunc(s.downloadStatus))))
 	mux.Handle("/api/v1/", s.requireDevice(api))
