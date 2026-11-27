@@ -2,6 +2,7 @@ package ferry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
@@ -24,9 +25,9 @@ type zipLinks struct {
 }
 
 type zipGrant struct {
-	deviceID, archiveID, revision string
-	expiresAt                     time.Time
-	group                         *groupZIPSelection // nil only for a full ZIP
+	deviceID, timelineID, archiveID, revision string
+	expiresAt                                 time.Time
+	group                                     *groupZIPSelection // nil only for a full ZIP
 }
 
 func (l *zipLinks) issue(hash [32]byte, grant zipGrant, now time.Time) bool {
@@ -85,15 +86,18 @@ func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZI
 	complete := `1`
 	args := []any{deviceID}
 	if group != nil {
-		where, params := group.filter()
+		where, params := group.filter(timelineID(ctx))
 		complete = `(SELECT count(*) FROM messages m WHERE ` + where + `) = ?`
 		args = append(args, params...)
 		args = append(args, len(group.ids))
 	}
+	args = append(args, timelineID(ctx))
 	var live, matched bool
 	err = s.db.QueryRowContext(ctx, `SELECT archive_id, revision, EXISTS(SELECT 1 FROM devices WHERE id=?), `+complete+`
-		FROM export_state WHERE singleton=1`, args...).Scan(&archive, &revision, &live, &matched)
+		FROM timelines WHERE id=?`, args...).Scan(&archive, &revision, &live, &matched)
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", "", ErrTimelineNotFound
 	case err != nil:
 		return "", "", err
 	case !live:
@@ -130,6 +134,10 @@ func (s *server) createZIPLink(w http.ResponseWriter, r *http.Request) {
 func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *groupZIPSelection) {
 	deviceID := currentDevice(r).ID
 	archive, revision, err := s.store.zipIdentity(r.Context(), deviceID, group)
+	if errors.Is(err, ErrTimelineNotFound) {
+		writeTimelineNotFound(w)
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "selection is not available in this batch")
 		return
@@ -152,7 +160,10 @@ func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *gro
 		return
 	}
 	now := s.now()
-	grant := zipGrant{deviceID: deviceID, archiveID: archive, revision: revision, expiresAt: now.Add(zipLinkLifetime), group: group}
+	grant := zipGrant{
+		deviceID: deviceID, timelineID: timelineID(r.Context()), archiveID: archive, revision: revision,
+		expiresAt: now.Add(zipLinkLifetime), group: group,
+	}
 	if !s.zipLinks.issue(hash, grant, now) {
 		writeError(w, http.StatusTooManyRequests, "export_busy", "too many outstanding ZIP links")
 		return

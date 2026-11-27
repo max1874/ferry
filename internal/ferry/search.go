@@ -125,8 +125,8 @@ type searchPage struct {
 }
 
 func (s *Store) search(ctx context.Context, q searchQuery) (searchPage, error) {
-	query := selectMessage + `WHERE NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)` + searchKinds[q.kind]
-	var args []any
+	query := selectMessage + `WHERE m.timeline_id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)` + searchKinds[q.kind]
+	args := []any{timelineID(ctx)}
 	if q.before != 0 {
 		query += ` AND m.sequence < ?`
 		args = append(args, q.before)

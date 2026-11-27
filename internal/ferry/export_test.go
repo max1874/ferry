@@ -11,9 +11,26 @@ import (
 	"testing"
 )
 
+func newExportTestTimeline(t *testing.T, h http.Handler, token, name string) string {
+	t.Helper()
+	w := authenticatedRequest(t, h, http.MethodPost, "/api/v1/timelines", fmt.Sprintf(`{"name":%q}`, name), token)
+	assertStatus(t, w, http.StatusCreated)
+	var timeline struct{ ID, Name string }
+	decodeResponse(t, w, &timeline)
+	if !validID(timeline.ID) || timeline.Name != name {
+		t.Fatalf("invalid timeline: %+v", timeline)
+	}
+	return timeline.ID
+}
+
 func getExport(t *testing.T, h http.Handler, token, query string) exportPage {
 	t.Helper()
-	r := authenticatedRequest(t, h, http.MethodGet, "/api/v1/export?"+query, "", token)
+	return getExportAt(t, h, token, "/api/v1/export", query)
+}
+
+func getExportAt(t *testing.T, h http.Handler, token, endpoint, query string) exportPage {
+	t.Helper()
+	r := authenticatedRequest(t, h, http.MethodGet, endpoint+"?"+query, "", token)
 	assertStatus(t, r, 200)
 	if r.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("export must not be cached")
@@ -122,6 +139,47 @@ func TestExportPaginationAndDirectoryContents(t *testing.T) {
 	empty := getExport(t, h, editor.Token, fmt.Sprintf("after=%d&revision=%s", two.NextCursor, one.Revision))
 	if empty.HasMore || len(empty.Items) != 0 || empty.NextCursor != two.NextCursor {
 		t.Fatalf("unexpected end: %#v", empty)
+	}
+}
+
+func TestExportScopesRowsCursorsAndRevision(t *testing.T) {
+	h, s := newRawTestApp(t, false)
+	d := joinEditDevice(t, h, "Author")
+	a := newExportTestTimeline(t, h, d.Token, "A")
+	endpoint := "/api/v1/timelines/" + a + "/export"
+	ctx := withTimeline(t.Context(), a)
+	first, err := s.CreateText(ctx, "Sender", "A only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateText(t.Context(), "Sender", "default only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.CreateFile(ctx, "Sender", "a.txt", "text/plain", strings.NewReader("A file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := getExport(t, h, d.Token, "")
+	if len(legacy.Items) != 1 || legacy.Items[0].ID != other.ID || !reflect.DeepEqual(legacy, getExportAt(t, h, d.Token, "/api/v1/timelines/default/export", "")) {
+		t.Fatal("unscoped export was not exactly the default timeline")
+	}
+	p := getExportAt(t, h, d.Token, endpoint, "limit=1")
+	if p.ArchiveID == legacy.ArchiveID || p.Revision == legacy.Revision || len(p.Items) != 1 || p.Items[0].ID != first.ID || !p.HasMore || p.NextCursor != first.Sequence {
+		t.Fatalf("incorrect scoped export: %+v", p)
+	}
+	if _, err := s.EditText(t.Context(), d.Device.ID, other.ID, "edited default", 0); err != nil {
+		t.Fatal(err)
+	}
+	q := getExportAt(t, h, d.Token, endpoint, fmt.Sprintf("limit=1&after=%d&revision=%s", p.NextCursor, p.Revision))
+	if q.Revision != p.Revision || q.ArchiveID != p.ArchiveID || len(q.Items) != 1 || q.Items[0].ID != last.ID || q.HasMore || q.NextCursor != last.Sequence || q.Items[0].File == nil || q.Items[0].File.DownloadURL != "/api/v1/files/"+last.ID {
+		t.Fatalf("incorrect continuation after sibling edit: %+v", q)
+	}
+	assertExportChanged(t, h, d.Token, legacy)
+	w := authenticatedRequest(t, h, "GET", endpoint+"?revision="+legacy.Revision, "", d.Token)
+	assertStatus(t, w, 409)
+	if errorCode(t, w) != "export_changed" {
+		t.Fatal("accepted another timeline's revision")
 	}
 }
 

@@ -1,7 +1,28 @@
 openapi: 3.1.0
 info:
   title: Ferry API
-  version: 0.7.0
+  version: 0.8.0
+  description: |
+    A timeline is shared history, not an access-control boundary. The catalog,
+    device sessions, Devices and access settings are server-wide. Joined devices
+    can act on any timeline. Existing content paths always mean `default`;
+    older clients, the native apps and ferry-export use only that timeline.
+
+    Use the explicitly listed /api/v1/timelines/{timeline_id}/… content paths
+    for the chosen timeline. With timeline_id=default they are equivalent to
+    the unprefixed paths. They use the same bodies, results, message IDs and cursor
+    formats as their unprefixed counterparts. Keep cursors per timeline. A missing
+    timeline returns 404 timeline_not_found, not Default content. Other suffixes
+    are not aliases for global routes. No header or current-session setting selects
+    the timeline. A message ID from another timeline cannot be used to read,
+    edit, star, recall or fetch its source here.
+
+    Message and export download_url fields retain the /api/v1/files/{message_id}
+    shape. Use the corresponding scoped files path for authenticated reads of a
+    named timeline. In contrast, navigate to an issued file or ZIP ticket URL
+    exactly as returned, without a scope prefix or bearer. Its in-memory grant
+    selects the source timeline. Single-file ticket status is also unprefixed
+    but requires the issuing device's bearer.
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -53,6 +74,8 @@ paths:
       responses:
         "201":
           description: Device connected; token is returned once for origin-scoped client storage.
+          headers:
+            X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessClaim" }
@@ -66,6 +89,8 @@ paths:
       responses:
         "200":
           description: Current authenticated device.
+          headers:
+            X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
           content:
             application/json:
               schema:
@@ -134,6 +159,103 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/timelines:
+    get:
+      summary: List the timelines shared by all joined devices
+      responses:
+        "200":
+          description: Default first, followed by named timelines. No message counts in this listing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [timelines]
+                additionalProperties: false
+                properties:
+                  timelines:
+                    type: array
+                    minItems: 1
+                    maxItems: 64
+                    items: { $ref: '#/components/schemas/TimelineEntry' }
+        "401": { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create an empty named timeline
+      requestBody:
+        required: true
+        description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  description: No control characters. After trimming surrounding whitespace the name must be 1–64 UTF-8 bytes. Names must be unique under simple Unicode case folding, including Default.
+      responses:
+        "201":
+          description: The new ID and trimmed display name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimelineEntry' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or invalid name.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "409": { $ref: '#/components/responses/Error', description: 'timeline_name_taken, or timeline_limit (64 timelines including Default).' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+  /api/v1/timelines/{timeline_id}:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    get:
+      summary: Read the name, live message count and revision before confirming an action
+      responses:
+        "200":
+          description: Current detail for this timeline. Each text or file counts as one message, including files displayed as a group; pending and completed recalls are excluded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, revision, message_count]
+                additionalProperties: false
+                properties:
+                  id: { $ref: '#/components/schemas/TimelineID' }
+                  name: { type: string }
+                  revision: { $ref: '#/components/schemas/TimelineRevision' }
+                  message_count: { type: integer, format: int64, minimum: 0 }
+        "401": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+    delete:
+      summary: Recall all content and remove a named timeline
+      description: Requires the same JSON confirmation as clear. Removing Default is not allowed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
+      requestBody: { $ref: '#/components/requestBodies/TimelineConfirmation' }
+      responses:
+        "200": { $ref: '#/components/responses/TimelineCleared' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — invalid JSON, incorrect phrase or malformed revision.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be removed; timeline_changed — review fresh detail before confirming again.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/TimelineCleanupError' }
+  /api/v1/timelines/{timeline_id}/clear:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    post:
+      summary: Recall the entire confirmed history but keep the timeline
+      description: Applies to Default or a named timeline. Recalls every live message, including unloaded items, removes their stars and deletes stored attachments. Does not affect another timeline or sends committed after the clear. New reads of recalled files fail and the old ZIP revision expires; bytes already copied outside Ferry, completed exports and backups cannot be recalled. Even an empty clear consumes the confirmed revision.
+      requestBody: { $ref: '#/components/requestBodies/TimelineConfirmation' }
+      responses:
+        "200": { $ref: '#/components/responses/TimelineCleared' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — invalid JSON, incorrect phrase or malformed revision.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'timeline_changed — review fresh detail before confirming again.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/TimelineCleanupError' }
   /api/v1/search:
     get:
       description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Subsequent pages reflect the current history, not a snapshot.
@@ -161,6 +283,7 @@ paths:
               schema: { $ref: "#/components/schemas/ResultPage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
   /api/v1/export:
     get:
       description: |
@@ -192,6 +315,7 @@ paths:
               schema: { $ref: "#/components/schemas/ExportPage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
         "409":
           $ref: "#/components/responses/Error"
           description: The supplied revision is not current (error code export_changed). No items returned.
@@ -207,6 +331,7 @@ paths:
         "400": { $ref: "#/components/responses/Error", description: Request body was not empty. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
         "429": { $ref: "#/components/responses/Error", description: Outstanding ZIP link limit reached. }
   /api/v1/export/group-zip-link:
     post:
@@ -238,7 +363,7 @@ paths:
         "400": { $ref: "#/components/responses/Error", description: Malformed request or empty or duplicate selection. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error", description: Selection unavailable. No partial grant or per-member details. }
+        "404": { $ref: "#/components/responses/Error", description: Selection or timeline unavailable. No partial grant or per-member details. }
         "413": { $ref: "#/components/responses/Error", description: Too many selected files or request body too large. }
         "415": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error", description: Outstanding ZIP link limit reached. }
@@ -251,6 +376,8 @@ paths:
     get:
       security: []
       description: |
+        Use the unprefixed URL from the grant, including for named timelines.
+        The ticket selects the timeline and revision, not a header or bearer.
         A full ZIP streams conversation.txt and each original attachment at its
         directory export path. A group ZIP streams only the exact selected files
         in increasing creation sequence, at portable paths prefixed with the file's
@@ -339,6 +466,7 @@ paths:
                 additionalProperties: false
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
   /api/v1/messages/{message_id}:
     delete:
       description: Any authenticated connected device can recall any message, including legacy messages, without a time limit. Removes its server content and file bytes. Existing copies and in-flight downloads cannot be recalled. Retrying by any connected device is idempotent.
@@ -415,7 +543,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error", description: No such link in a live text message. }
+        "404": { $ref: "#/components/responses/Error", description: No such timeline or no such link in a live text message here. }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error", description: No useful preview can be returned. }
@@ -481,7 +609,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404":
           $ref: "#/components/responses/Error"
-          description: Missing or recalled message.
+          description: Timeline or message unavailable (including a message recalled or belonging to a different timeline).
         "409":
           $ref: "#/components/responses/Error"
           description: The version no longer matches (error code edit_conflict); no change was made.
@@ -511,6 +639,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
@@ -542,6 +671,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
         "413": { $ref: "#/components/responses/Error" }
   /api/v1/files/{message_id}:
     get:
@@ -583,7 +713,8 @@ paths:
         Once all finish, sent means the server wrote the complete file at least
         once, not that the browser saved it. Failed means none succeeded; the
         byte URL can still be retried within its original five minutes.
-        The status normally expires with the byte URL. A GET already in progress
+        Use this unprefixed path for all timelines; the ticket identifies the
+        source timeline. The status normally expires with the byte URL. A GET already in progress
         can report through the file transfer timeout and, if it finishes after
         URL expiry, for one more minute. This never admits a new byte request.
       parameters:
@@ -605,11 +736,18 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404":
           $ref: "#/components/responses/Error"
-          description: Invalid, unknown, expired or another device's ticket.
+          description: Invalid, unknown, expired or another device's ticket, or removed timeline. While the timeline exists a failed transfer may still have status after recall.
+    head:
+      description: Same issuer-only check as GET; returns no status body.
+      parameters: [{ $ref: '#/components/parameters/Ticket' }]
+      responses:
+        "200": { description: Status available to this device. }
+        "401": { description: Missing or invalid device token. }
+        "404": { description: Status unavailable to this device. }
   /api/v1/downloads/{ticket}:
     get:
       security: []
-      description: Original file bytes for a link issued by `POST /api/v1/files/{message_id}/link`. A malformed, unknown or expired ticket, or one whose issuing device was revoked, gets the same 404.
+      description: Original file bytes for a link issued by either the default or the scoped file-link POST. The grant selects one source file and timeline. A malformed, unknown or expired ticket, or one whose issuing device was revoked, gets the same 404.
       parameters:
         - name: ticket
           in: path
@@ -621,12 +759,105 @@ paths:
           content:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
+    head:
+      security: []
+      description: Probe the same grant and file without starting a full transfer or changing its status.
+      parameters: [{ $ref: '#/components/parameters/Ticket' }]
+      responses:
+        "200": { description: Current file headers only. }
+        "404": { description: Invalid or expired grant, revoked issuer, removed timeline or unavailable file. }
+  # Share the legacy content operations without duplicating their bodies or
+  # operation parameters. The referenced items deliberately have no path-level
+  # parameters field; these scoped variants add it for timeline_id.
+  /api/v1/timelines/{timeline_id}/messages:
+    $ref: '#/paths/~1api~1v1~1messages'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/text:
+    $ref: '#/paths/~1api~1v1~1messages~1text'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/file:
+    $ref: '#/paths/~1api~1v1~1messages~1file'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}:
+    $ref: '#/paths/~1api~1v1~1messages~1%7Bmessage_id%7D'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/text:
+    $ref: '#/paths/~1api~1v1~1messages~1%7Bmessage_id%7D~1text'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/link-preview:
+    $ref: '#/paths/~1api~1v1~1messages~1%7Bmessage_id%7D~1link-preview'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/favorite:
+    $ref: '#/paths/~1api~1v1~1messages~1%7Bmessage_id%7D~1favorite'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}:
+    $ref: '#/paths/~1api~1v1~1files~1%7Bmessage_id%7D'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}/link:
+    $ref: '#/paths/~1api~1v1~1files~1%7Bmessage_id%7D~1link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/search:
+    $ref: '#/paths/~1api~1v1~1search'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export:
+    $ref: '#/paths/~1api~1v1~1export'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export/zip-link:
+    $ref: '#/paths/~1api~1v1~1export~1zip-link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export/group-zip-link:
+    $ref: '#/paths/~1api~1v1~1export~1group-zip-link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
 components:
+  headers:
+    TimelinesCapability:
+      required: false
+      description: Present with value 1 when timeline selection is supported. Older servers omit the header and support only legacy Default content routes. If a named timeline was requested, report it as unsupported rather than sending to Default. Not a JSON field.
+      schema: { type: string, const: '1' }
+  parameters:
+    Ticket:
+      name: ticket
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    TimelineID:
+      name: timeline_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/TimelineID' }
+  requestBodies:
+    TimelineConfirmation:
+      required: true
+      description: Exactly these two string fields in one JSON object, at most 2048 bytes. No extra or duplicate fields. Confirm the timeline name and count using GET detail first. Never automatically retry against a newer revision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirmation, revision]
+            additionalProperties: false
+            properties:
+              confirmation: { type: string, const: 'Deletar tudo', description: 'Exact case and spacing. No trimming or translation.' }
+              revision: { $ref: '#/components/schemas/TimelineRevision' }
   securitySchemes:
     deviceBearer:
       type: http
       scheme: bearer
   schemas:
+    TimelineID:
+      type: string
+      pattern: '^(default|[0-9a-f]{32})$'
+      description: Use the ID from the catalog, not the display name. The built-in timeline has ID default and name Default.
+    TimelineEntry:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TimelineID' }
+        name: { type: string }
+    TimelineRevision:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      description: Opaque revision of this timeline from GET detail, not a message count or a polling cursor.
     Device:
       type: object
       required: [id, name, kind, created_at]
@@ -674,7 +905,7 @@ components:
       type: object
       required: [archive_id, revision, items, next_cursor, has_more]
       properties:
-        archive_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Persistent database identity shared by all joined devices. }
+        archive_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Persistent identity of this timeline's export archive. Default retains the pre-upgrade archive ID. }
         revision: { type: string, pattern: '^[A-Za-z0-9_-]+$', description: Opaque URL-safe token for this archive's visible chat state. }
         items:
           type: array
@@ -703,7 +934,7 @@ components:
           pattern: '^files/[0-9a-f]{32}-[A-Za-z0-9._-]{1,120}$'
           description: Relative to the export directory. One ASCII filename prefixed by the item's ID, at most 153 bytes and never ending in a dot.
         size: { type: integer, minimum: 0, maximum: 536870912 }
-        download_url: { type: string, pattern: '^/api/v1/files/[0-9a-f]{32}$', description: Same-origin authenticated download of this item's original bytes. }
+        download_url: { $ref: '#/components/schemas/AuthenticatedFilePath' }
       additionalProperties: false
     TextMessage:
       type: object
@@ -727,8 +958,12 @@ components:
         name: { type: string }
         media_type: { type: string }
         size: { type: integer, minimum: 0, maximum: 536870912 }
-        download_url: { type: string }
+        download_url: { $ref: '#/components/schemas/AuthenticatedFilePath' }
       additionalProperties: false
+    AuthenticatedFilePath:
+      type: string
+      pattern: '^/api/v1/files/[0-9a-f]{32}$'
+      description: Canonical file path. For authenticated reads from a named timeline insert /timelines/{timeline_id} after /api/v1. This is not a bearerless ticket URL.
     DownloadLink:
       type: object
       required: [url, expires_at]
@@ -769,6 +1004,27 @@ components:
           additionalProperties: false
       additionalProperties: false
   responses:
+    TimelineCleared:
+      description: Recall cleanup completed. The count is the number of live messages at confirmation, not the number of files or displayed groups.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, cleared]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/TimelineID' }
+              cleared: { type: integer, format: int64, minimum: 0 }
+    TimelineNotFound:
+      description: 'timeline_not_found — the timeline does not exist. No fallback to Default.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TimelineCleanupError:
+      description: 'Server error. For timeline_cleanup_incomplete, recall intents were committed but cleanup is unfinished; the history may already be hidden or the catalog entry gone. Check server logs before restarting to resume. Do not treat this as success or assume nothing changed.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ZIPLink:
       description: Same-origin ZIP byte URL, not a device credential.
       content:

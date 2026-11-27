@@ -20,9 +20,15 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 ## What this fork adds
 
-[![Web chat with a group of sent files on the right and a reply from another device on the left](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+[![Harbor trip selected below the Web profile; the timeline shows three files and a reply, with Devices and Settings separate in the sidebar](docs/images/fork/overview.png)](docs/images/fork/overview.png)
 
 Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. LAN chat, QR joining, sending original files, viewing a single photo, recalling one message, and backing up the server were already there. Here’s what you can do in the fork that you couldn’t do in the original. **Web** means the browser app. The screenshots use example content.
+
+### Choose a shared timeline (Web)
+
+- To keep work files separate from personal notes, click the timeline name below your avatar. Pick a timeline and choose **Open timeline**, or enter a name and choose **Add and open**. Each tab can use a different timeline.
+- **Timeline**, **Search**, **Favorites** and **Export** use the timeline you opened. **Devices** and the shared join password apply to the whole server. Your profile and display preferences stay the same across timelines on this installation.
+- Timelines are not private rooms: anyone joined to this server can open any of them in the Web app. Use **Default** to share with older clients and the native apps; the CLI exporter reads only Default too.
 
 ### Send files
 
@@ -47,12 +53,17 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 - **Web:** [star, unstar or delete a whole group](docs/images/fork/group-actions.png). Opening a file’s menu still acts on that file alone.
 - **Web:** select or clear a group with one checkbox, even when collapsed. A dash means only some files are selected.
 
+### Empty one timeline (Web)
+
+- To start fresh but keep the timeline, choose **Clear history** beside **Select messages**. This recalls **all** its messages, attachments and stars for everyone, not just what you can see. To delete the named timeline itself as well, use **Remove timeline…** in the chooser. Default can be cleared but not removed.
+- [Check the timeline name and message count](docs/images/fork/clear-history.png). Type `Deletar tudo` exactly, then confirm. If the contents changed, close the dialog and review the timeline again. Other timelines and copies already downloaded or backed up are unaffected.
+
 ### Find things again
 
-- [Search the entire history](docs/images/fork/search.png) for text, a link or a filename, not just the messages already on screen. Ferry doesn’t search inside attachments.
+- [Search the selected timeline’s entire history](docs/images/fork/search.png) for text, a link or a filename, not just the messages already on screen. Ferry doesn’t search inside attachments.
 - Filter by text, links, images or other files. You can browse one type without entering a search term.
 - Jump from a search result directly to the original message, however old it is.
-- [Star messages and files](docs/images/fork/favorites.png) to find them in Favorites on any joined device. Unstarring keeps the message; on Web, Ferry asks first.
+- [Star messages and files](docs/images/fork/favorites.png) to find them in that timeline’s Favorites on another device. Unstarring keeps the message; on Web, Ferry asks first.
 - See photos, link previews and file groups directly in Search and Favorites. If only two files from a group match, only those two appear or take part in a group action.
 
 ### Browse photos
@@ -79,7 +90,7 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 - **Web:** [download the entire conversation as one ZIP](docs/images/fork/export-browser.png), even without a folder picker. It includes the transcript and all remaining attachments.
 - **Web:** download just one group as a ZIP: up to 200 original files shown in that view, without the transcript or other files.
 - Neither ZIP is compressed or left on the server, even temporarily. These are readable copies, not backups for restoring Ferry.
-- Use the [command-line exporter](cmd/ferry-export/) to update an export folder without opening a browser, including on a plain HTTP LAN connection.
+- Use the [command-line exporter](cmd/ferry-export/) to update an export folder without opening a browser, including on a plain HTTP LAN connection. It exports Default; use Web Export for a named timeline.
 
 ### Personalize your chat
 

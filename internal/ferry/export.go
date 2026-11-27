@@ -10,30 +10,6 @@ import (
 	"strings"
 )
 
-// Install on both new and existing databases. A fresh stamp is committed with
-// each visible change, not with device/settings writes or recall cleanup. In
-// particular, a restored backup that takes a different edit at the same
-// sequence won't accidentally accept a revision from the discarded history.
-const exportSchema = `
-CREATE TABLE IF NOT EXISTS export_state (
-    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-    archive_id TEXT NOT NULL,
-    revision TEXT NOT NULL
-);
-INSERT INTO export_state (singleton, archive_id, revision)
-VALUES (1, lower(hex(randomblob(16))), lower(hex(randomblob(16))))
-ON CONFLICT(singleton) DO NOTHING;
-CREATE TRIGGER IF NOT EXISTS export_on_message AFTER INSERT ON messages BEGIN
-    UPDATE export_state SET revision = lower(hex(randomblob(16)));
-END;
-CREATE TRIGGER IF NOT EXISTS export_on_edit AFTER INSERT ON message_edits BEGIN
-    UPDATE export_state SET revision = lower(hex(randomblob(16)));
-END;
-CREATE TRIGGER IF NOT EXISTS export_on_recall AFTER INSERT ON retractions BEGIN
-    UPDATE export_state SET revision = lower(hex(randomblob(16)));
-END;
-`
-
 var errExportChanged = errors.New("the timeline changed during export")
 
 type exportPage struct {
@@ -85,6 +61,8 @@ func (s *server) exportTimeline(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrUnauthorized):
 		s.unauthorized(w)
+	case errors.Is(err, ErrTimelineNotFound):
+		writeTimelineNotFound(w)
 	case errors.Is(err, errExportChanged):
 		writeError(w, http.StatusConflict, "export_changed", err.Error())
 	case err != nil:
@@ -103,7 +81,10 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 	page := exportPage{NextCursor: after, Items: []exportItem{}}
 	var authorized bool
 	err = tx.QueryRowContext(ctx, `SELECT archive_id, revision, EXISTS (SELECT 1 FROM devices WHERE id = ?)
-		FROM export_state WHERE singleton = 1`, deviceID).Scan(&page.ArchiveID, &page.Revision, &authorized)
+		FROM timelines WHERE id = ?`, deviceID, timelineID(ctx)).Scan(&page.ArchiveID, &page.Revision, &authorized)
+	if errors.Is(err, sql.ErrNoRows) {
+		return exportPage{}, ErrTimelineNotFound
+	}
 	if err != nil {
 		return exportPage{}, err
 	}
@@ -115,9 +96,9 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT `+messageColumns+`, COALESCE(f.favorite,0)`+messageFrom+`
-		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.sequence > ?
+		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.timeline_id = ? AND m.sequence > ?
 		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
-		ORDER BY m.sequence LIMIT ?`, after, limit+1)
+		ORDER BY m.sequence LIMIT ?`, timelineID(ctx), after, limit+1)
 	if err != nil {
 		return exportPage{}, err
 	}

@@ -2,6 +2,7 @@ package ferry
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -43,7 +44,12 @@ func newDownloadTest(t *testing.T, body string) *downloadTest {
 
 func (d *downloadTest) link(t *testing.T) string {
 	t.Helper()
-	response := authenticatedRequest(t, d, http.MethodPost, d.file.File.DownloadURL+"/link", "", d.phone.Token)
+	return d.linkAt(t, d.file.File.DownloadURL+"/link")
+}
+
+func (d *downloadTest) linkAt(t *testing.T, endpoint string) string {
+	t.Helper()
+	response := authenticatedRequest(t, d, http.MethodPost, endpoint, "", d.phone.Token)
 	assertStatus(t, response, http.StatusCreated)
 	if response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("link response was cacheable")
@@ -136,6 +142,65 @@ func TestDownloadLinkGrantsOneFileWithoutBearerUntilExpiryOrRevocation(t *testin
 		t.Fatalf("expired link status = %d, body = %s", expired.Code, expired.Body.String())
 	}
 	d.status(t, url, d.phone.Token, http.StatusNotFound)
+}
+
+func TestScopedDownloadLinkAndIssuerStatus(t *testing.T) {
+	d := newDownloadTest(t, "sibling original")
+	a := newExportTestTimeline(t, d, d.phone.Token, "A")
+	base := "/api/v1/timelines/" + a
+	m, err := d.store.CreateFileForDevice(withTimeline(t.Context(), a), d.owner.Device, d.file.File.Name, "text/plain", strings.NewReader("named original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, authenticatedRequest(t, d, "POST", m.File.DownloadURL+"/link", "", d.phone.Token), 404)
+	assertStatus(t, authenticatedRequest(t, d, "POST", base+"/files/"+d.file.ID+"/link", "", d.phone.Token), 404)
+	u := d.linkAt(t, base+"/files/"+m.ID+"/link")
+	other := d.link(t)
+	// A prefixed ticket path isn't an alias. A sibling request must not
+	// start a GET or mutate status, even with the issuer's credentials.
+	foreign := "/api/v1/timelines/default" + strings.TrimPrefix(u, "/api/v1")
+	for _, method := range []string{"HEAD", "GET"} {
+		assertStatus(t, authenticatedRequest(t, d, method, foreign, "", d.phone.Token), 404)
+		assertStatus(t, authenticatedRequest(t, d, method, foreign+"/status", "", d.phone.Token), 404)
+	}
+	d.state(t, u, "pending")
+	if _, err := d.store.setFavorite(t.Context(), d.owner.Device.ID, d.file.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// Canonical GET/HEAD status, like the bytes URL, resolves the scope from
+	// the grant; unlike the bytes URL it requires the exact issuer's token.
+	for _, method := range []string{"HEAD", "GET"} {
+		assertStatus(t, authenticatedRequest(t, d, method, u+"/status", "", ""), 401)
+		assertStatus(t, authenticatedRequest(t, d, method, u+"/status", "", d.owner.Token), 404)
+		w := authenticatedRequest(t, d, method, u+"/status", "", d.phone.Token)
+		assertStatus(t, w, 200)
+		if method == "HEAD" && w.Body.Len() != 0 {
+			t.Fatal("HEAD status returned a body")
+		}
+	}
+	head := authenticatedRequest(t, d, "HEAD", u, "", "")
+	assertStatus(t, head, 200)
+	d.state(t, u, "pending")
+	w := authenticatedRequest(t, d, "GET", u, "", "")
+	assertStatus(t, w, 200)
+	if w.Body.String() != "named original" {
+		t.Fatal("download did not use the issuing scope")
+	}
+	d.state(t, u, "sent")
+	finish := d.holdGET(t, u, nil)
+	d.state(t, u, "streaming")
+	rev := getExportAt(t, d, d.phone.Token, base+"/export", "").Revision
+	assertStatus(t, authenticatedRequest(t, d, "DELETE", base, fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, rev), d.owner.Token), 200)
+	d.status(t, u, d.phone.Token, 404)
+	for _, method := range []string{"HEAD", "GET"} {
+		assertStatus(t, authenticatedRequest(t, d, method, u, "", ""), 404)
+	}
+	finish()
+	d.status(t, u, d.phone.Token, 404)
+	if w := authenticatedRequest(t, d, "GET", other, "", ""); w.Code != 200 || w.Body.String() != "sibling original" {
+		t.Fatal("deleting A broke the independent default ticket")
+	}
+	d.state(t, other, "sent")
 }
 
 type downloadWriter struct {

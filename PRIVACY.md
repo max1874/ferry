@@ -30,8 +30,9 @@ The optional profile photo, display alias, appearance, composer preferences and 
 
 ## What the Ferry Server stores
 
-The Server stores what is needed to show the shared timeline:
+The Server stores what is needed to show the shared timelines:
 
+- timeline names and which timeline each message belongs to. Names and histories are shared with joined devices; creating a timeline in the Web app does not limit who may read or clear it;
 - the current text of each message and uploaded files as sent, with each file's name, type and size. The original send time and sender device's name, kind and ID remain on the message. Edited text also records the last editor's device name and an edit sequence for synchronization. Ferry does not offer a revision history; editing cannot change copies or backups made earlier;
 - the shared favorite state for marked or previously unmarked messages and its synchronization version. Favorites are visible to all joined devices, not private to the device that set them;
 - for each joined device, its name, its kind, when it joined, and a hash of its token;
@@ -39,7 +40,7 @@ The Server stores what is needed to show the shared timeline:
 
 This data lives in the Server's data directory on the machine that runs it. The Server's log records startup settings and errors; it does not log message contents. Whoever runs the Server controls this data, including backups and deletion. Revoking a device in the Web app invalidates its token.
 
-On Web, **Save group** requests only the original file IDs represented in that group in the current view; **Download all (.zip)** includes the transcript and all live attachments. Neither adds a backup or temporary archive to the server’s disk. Ferry reads the original files and streams the ZIP to the browser; only a short-lived download grant is held in memory. Copies or partial downloads saved by your browser, and any buffering by a separate reverse proxy, are outside Ferry’s control.
+On Web, **Save group** requests only the original file IDs represented in that group in the current view; **Download all (.zip)** includes the selected timeline’s transcript and live attachments. Neither adds a backup or temporary archive to the server’s disk. Ferry reads the original files and streams the ZIP to the browser; only a short-lived download grant is held in memory. Copies or partial downloads saved by your browser, and any buffering by a separate reverse proxy, are outside Ferry’s control.
 
 ## Network security
 

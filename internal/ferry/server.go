@@ -71,17 +71,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/session", s.session)
-	api.HandleFunc("GET /api/v1/messages", s.listMessages)
-	api.HandleFunc("GET /api/v1/search", s.searchMessages)
-	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
-	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
-	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
-	api.HandleFunc("POST /api/v1/messages/{message_id}/link-preview", s.linkPreview)
-	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
-	api.HandleFunc("POST /api/v1/messages/text", s.createText)
-	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
-	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
-	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
+	s.registerTimelineRoutes(api)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
@@ -91,12 +81,10 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
-	mux.Handle("POST /api/v1/export/zip-link", noStore(s.requireDevice(http.HandlerFunc(s.createZIPLink))))
-	mux.Handle("POST /api/v1/export/group-zip-link", noStore(s.requireDevice(http.HandlerFunc(s.createGroupZIPLink))))
 	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
 	mux.Handle("GET /api/v1/downloads/{ticket}/status", noStore(s.requireDevice(http.HandlerFunc(s.downloadStatus))))
-	mux.Handle("/api/v1/", s.requireDevice(api))
+	mux.Handle("/api/v1/", noStore(s.requireDevice(api)))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
 }
@@ -287,6 +275,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Timelines", "1")
 	writeJSON(w, http.StatusOK, map[string]Device{"device": currentDevice(r)})
 }
 
@@ -358,6 +347,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Ferry-Timelines", "1")
 	writeJSON(w, http.StatusCreated, map[string]any{"device": device, "token": token})
 }
 
@@ -550,7 +540,7 @@ func (s *server) retractMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.internalError(w, err)
+		s.domainError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -711,6 +701,8 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 
 func (s *server) domainError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrTimelineNotFound):
+		writeTimelineNotFound(w)
 	case errors.Is(err, ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
 	case errors.Is(err, ErrInvalid):

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -162,7 +163,7 @@ func TestGroupZIPAdmission(t *testing.T) {
 	d.now = d.now.Add(zipLinkLifetime)
 	assertStatus(t, authenticatedRequest(t, d, "GET", u, "", ""), 404)
 	u, _ = postZIPLink(t, d, d.phone.Token, groupZIPLinkPath, valid)
-	if _, err := d.store.db.Exec(`UPDATE export_state SET archive_id=lower(hex(randomblob(16)))`); err != nil {
+	if _, err := d.store.db.Exec(`UPDATE timelines SET archive_id=lower(hex(randomblob(16))) WHERE id='default'`); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, authenticatedRequest(t, d, "GET", u, "", ""), 404)
@@ -172,6 +173,41 @@ func TestGroupZIPAdmission(t *testing.T) {
 	}
 	assertStatus(t, authenticatedRequest(t, d, "GET", u, "", ""), 404)
 	assertStatus(t, post(valid), 404)
+}
+
+func TestGroupZIPRejectsSiblingFileEvenWithSameBatch(t *testing.T) {
+	d := newDownloadTest(t, "default")
+	a := newExportTestTimeline(t, d, d.phone.Token, "A")
+	ctx := withTimeline(t.Context(), a)
+	local, err := d.store.createBatchFileForDevice(ctx, d.owner.Device, "same.txt", "text/plain", clientBatchKey, strings.NewReader("A only"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := addBatchFile(t, d, d.owner.Device, "same.txt", "default only")
+	if local.BatchID != other.BatchID {
+		t.Fatal("fixture must share batch ID across timelines")
+	}
+	endpoint := "/api/v1/timelines/" + a + "/export/group-zip-link"
+	for _, path := range []string{endpoint, groupZIPLinkPath} {
+		mixed := authenticatedRequest(t, d, "POST", path, groupBody(t, local.BatchID, local.ID, other.ID), d.phone.Token)
+		assertStatus(t, mixed, 404)
+		if errorCode(t, mixed) != "not_found" {
+			t.Fatal("unexpected mixed-selection response")
+		}
+	}
+	url, _ := postZIPLink(t, d, d.phone.Token, endpoint, groupBody(t, local.BatchID, local.ID))
+	if err := d.store.RetractMessage(t.Context(), d.phone.Device.ID, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := authenticatedRequest(t, d, "GET", url, "", "")
+	assertStatus(t, w, 200)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil || len(z.File) != 1 || z.File[0].Name != "files/"+local.ID+"-same.txt" || z.File[0].CRC32 != crc32.ChecksumIEEE([]byte("A only")) {
+		t.Fatalf("wrong scoped group ZIP: %v", err)
+	}
+	page := getExportAt(t, d, d.phone.Token, "/api/v1/timelines/"+a+"/export", "")
+	assertStatus(t, authenticatedRequest(t, d, "POST", "/api/v1/timelines/"+a+"/clear", fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, page.Revision), d.phone.Token), 200)
+	assertStatus(t, authenticatedRequest(t, d, "GET", url, "", ""), 404)
 }
 
 func TestGroupZIPAbortsWithoutSeal(t *testing.T) {

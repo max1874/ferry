@@ -114,7 +114,7 @@ const retracted = new Set();
 const pendingEdits = new Map();
 let supportsEdit = false;
 let editor = null;
-let loadingGeneration = null;
+let messageRequest = null;
 let sessionLoading = null;
 let currentDevice = null;
 let deviceToken = "";
@@ -147,6 +147,81 @@ const messageSearch = createMessageSearch({
   isStale: m => retracted.has(m.id) || editVersion(rendered.get(m.id)?.message || pendingEdits.get(m.id)) > editVersion(m),
   goToMessage: openSearchMessage,
 });
+
+const activeWrites = new Set(), recoveryURLs = [];
+const timelineProblem = document.querySelector('#timeline-problem');
+const recovery = document.querySelector('#timeline-recovery'), drafts = document.querySelector('#timeline-drafts');
+const timelines = createTimelines({
+  session: () => currentDevice && localGate.open && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden),
+  busy: () => !!(sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
+  onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
+  onClear(count) {
+    // The ACK is a count, not a set of IDs. A post-clear send can already be
+    // on screen. Invalidate snapshots, then consume recalls from all four
+    // existing cursors; don't let a read started before the ACK race this one.
+    messageRequest?.abort();
+    batches.clearActions(); messageSearch.reset(); exportManager.reset();
+    setRecallResult(`Cleared ${count} ${count === 1 ? 'message' : 'messages'}.`);
+    selectView('timeline'); renderRecallToolbar(); void loadMessages();
+    textInput.focus({preventScroll: true});
+  },
+});
+
+function discardRecovery() {
+  for (const url of recoveryURLs.splice(0)) URL.revokeObjectURL(url);
+  drafts.replaceChildren(); recovery.hidden = true;
+}
+
+function recoverText(name, value) {
+  if (!value) return;
+  const label = document.createElement('label'), area = document.createElement('textarea');
+  area.readOnly = true; area.value = value; label.append(name, area); drafts.append(label);
+  recovery.hidden = false;
+  return area;
+}
+
+function recoverRecalledEdit(e) {
+  // Textareas normalize newlines. Don't retain recalled, unmodified text just
+  // because the posted version used CRLF or changed while the editor was open.
+  const value = e.input.value, matches = posted => value === posted.replace(/\r\n?/g, '\n');
+  if (!value || matches(e.baseText) || matches(e.row.message.text)) return;
+  recallToolbar.after(recovery);
+  const area = recoverText('Unsent edit of a recalled message', value);
+  const discard = document.createElement('button');
+  discard.type = 'button'; discard.className = 'secondary'; discard.textContent = 'Discard unsent edit';
+  discard.onclick = () => {
+    area.parentElement.remove(); discard.remove(); recovery.hidden = !drafts.childElementCount;
+  };
+  drafts.append(discard);
+  return area;
+}
+
+// A peer can remove the room during a send. Keep every unacknowledged file and
+// the user's draft/edit available locally; never move them to the next composer.
+function preserveUnsent() {
+  // Take any previously recovered edit along to the unavailable-room view.
+  timelineProblem.querySelector('.timeline-buttons').before(recovery);
+  recoverText('Unsent message', textInput.value);
+  recoverText('Unsent edit', editor?.input.value);
+  for (const chip of attachmentQueue.children) {
+    const file = queuedFiles.get(chip), link = document.createElement('a');
+    link.href = URL.createObjectURL(file); recoveryURLs.push(link.href);
+    link.download = file.name; link.textContent = `Save queued file: ${file.name}`; drafts.append(link);
+  }
+  recovery.hidden = !drafts.childElementCount;
+}
+
+function resetRoomContent() {
+  authGeneration++; authController.abort(); authController = new AbortController();
+  activeWrites.clear();
+  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
+  resetTimeline(); setAttachmentMenuOpen(false);
+  sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = '';
+  updateComposer(); renderStatus();
+}
 
 const DEVICE_ICON_PATHS = Object.freeze({
   iphone: ["M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"],
@@ -260,7 +335,7 @@ function setAttachmentError(message) {
 }
 
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!currentDevice || sendProgress || !files.length) return;
+  if (!currentDevice || !timelines.ready || sendProgress || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -317,6 +392,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  timelines.disconnect(); discardRecovery(); activeWrites.clear();
   batches.clearActions();
   settingsPage.hidden = true;
   browserSettings.suspend();
@@ -385,14 +461,16 @@ function selectView(view) {
     if (view !== 'favorites' && view !== 'settings' && !recallingSelection) resetMessageSelection();
   }
   const connected = Boolean(currentDevice);
-  const timelineActive = connected && view === "timeline";
+  const roomActive = connected && timelines.ready;
+  timelineProblem.hidden = !connected || roomActive || view === 'devices' || view === 'settings';
+  const timelineActive = roomActive && view === "timeline";
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === 'settings';
   settingsPage.hidden = !settingsActive;
   settingsButton.classList.toggle('is-active', settingsActive);
   if (settingsActive) settingsButton.setAttribute('aria-current', 'page');
   else settingsButton.removeAttribute('aria-current');
-  const favoritesActive = connected && view === "favorites";
+  const favoritesActive = roomActive && view === "favorites";
   if (favoritesPage.hidden === favoritesActive) {
     favoritesPage.hidden = !favoritesActive;
     favorites.viewChanged();
@@ -400,12 +478,12 @@ function selectView(view) {
   favoritesButton.classList.toggle("is-active", favoritesActive);
   if (favoritesActive) favoritesButton.setAttribute("aria-current", "page");
   else favoritesButton.removeAttribute("aria-current");
-  const searchActive = connected && view === "search";
+  const searchActive = roomActive && view === "search";
   searchPage.hidden = !searchActive;
   searchButton.classList.toggle("is-active", searchActive);
   if (searchActive) searchButton.setAttribute("aria-current", "page");
   else searchButton.removeAttribute("aria-current");
-  const exportActive = connected && view === "export";
+  const exportActive = roomActive && view === "export";
   if (!exportActive) exportManager.stop();
   exportPage.hidden = !exportActive;
   exportButton.classList.toggle("is-active", exportActive);
@@ -429,7 +507,7 @@ function selectView(view) {
   }
 }
 
-function showApp(device) {
+async function showApp(device, supportsTimelines) {
   if (!localGate.open) return;
   imageGallery?.close();
   FerryLinkPreview.reset();
@@ -451,12 +529,13 @@ function showApp(device) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
-  selectView(activeView);
-  updateComposer();
-  renderStatus();
+  await timelines.connect(supportsTimelines);
+  if (currentDevice === device && localGate.open) {
+    renderStatus(); await loadMessages();
+  }
 }
 
-function authenticatedFetch(resource, options = {}) {
+async function authenticatedFetch(resource, options = {}) {
   if (!localGate.open) throw new DOMException('Ferry is locked.', 'AbortError');
   const url = new URL(resource, location.origin);
   if (url.origin !== location.origin || !url.pathname.startsWith("/api/v1/") || url.pathname + url.search !== resource || url.hash) {
@@ -464,7 +543,18 @@ function authenticatedFetch(resource, options = {}) {
   }
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  return fetch(url.href, { ...options, headers, mode: "same-origin", redirect: "error" });
+  const scoped = timelines.route(url), identity = authController.signal;
+  // Background metadata is a cancellable read even though it carries a POST body.
+  const write = options.method && !['GET', 'HEAD'].includes(options.method) && !url.pathname.endsWith('/link-preview') ? Symbol() : null;
+  if (write) activeWrites.add(write);
+  try {
+    const response = await fetch(url.href, { ...options, headers, mode: "same-origin", redirect: "error" });
+    if (scoped && response.status === 404 && !identity.aborted && !options.signal?.aborted) {
+      const error = await responseError(response.clone());
+      if (error.code === 'timeline_not_found' && !identity.aborted && !options.signal?.aborted) timelines.contentMissing();
+    }
+    return response;
+  } finally { if (write) activeWrites.delete(write); }
 }
 
 async function readSearchJSON(path, signal) {
@@ -556,7 +646,7 @@ function updateComposer() {
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
-  composerControls.disabled = Boolean(sendProgress);
+  composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   textInput.disabled = count > 0;
   sendButton.disabled = Boolean(sendProgress) || (!count && !textInput.value.trim());
   updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
@@ -724,9 +814,11 @@ function removeMessage(id) {
   if (article) imageGallery?.removed(rendered.get(id).body);
   const restoreFocus = article?.contains(document.activeElement);
   contextActions.removed(article);
+  let recovered;
   if (editor?.row.message.id === id) {
+    recovered = recoverRecalledEdit(editor);
     closeEditor();
-    sendError = "This message was recalled. Your edit was closed.";
+    sendError = 'The message you were editing was recalled.';
     renderStatus();
   }
   for (const figure of article?.querySelectorAll("figure") || []) disposeFigure(figure);
@@ -735,10 +827,11 @@ function removeMessage(id) {
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0;
-  if (!rendered.size && !recallingSelection) resetMessageSelection();
+  if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
   if (restoreFocus && activeView === 'timeline') {
-    (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({preventScroll: true});
+    if (recovered) recovered.focus();
+    else (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({preventScroll: true});
   }
 }
 
@@ -746,7 +839,7 @@ function openEditor(row) {
   if (editor || !currentDevice || !supportsEdit || selectingMessages || row.message.kind !== "text" || rendered.get(row.message.id) !== row) return;
   const form = document.querySelector("#message-editor-template").content.firstElementChild.cloneNode(true);
   const input = form.querySelector("textarea");
-  const e = editor = {row, form, input, base: editVersion(row.message), generation: authGeneration,
+  const e = editor = {row, form, input, base: editVersion(row.message), baseText: row.message.text, generation: authGeneration,
     request: null, conflict: false, note: "", save: form.querySelector(".edit-save"), cancel: form.querySelector(".edit-cancel"),
     rebase: form.querySelector(".edit-rebase"), status: form.querySelector(".edit-status"), latest: form.querySelector(".edit-latest")};
   input.value = row.message.text;
@@ -758,7 +851,7 @@ function openEditor(row) {
     if (editor !== e || e.request || editVersion(row.message) <= e.base) return;
     // This separate user action acknowledges the displayed revision. It does
     // not publish anything; Save must still compare against this exact base.
-    e.base = editVersion(row.message);
+    e.base = editVersion(row.message); e.baseText = row.message.text;
     e.conflict = false;
     e.note = "Your draft is unchanged. Choose Save to publish it against this version.";
     refreshEditor();
@@ -906,7 +999,10 @@ function checkedMessages() {
 function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   if (selectingMessages) batches.syncSelection();
-  recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
+  const clear = document.querySelector('#clear-history');
+  clear.hidden = !timelines.managed || selectingMessages;
+  clear.disabled = Boolean(editor);
+  recallToolbar.hidden = clear.hidden && !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
@@ -1363,20 +1459,21 @@ async function downloadMessageFile(message, trigger) {
 }
 
 async function loadMessages() {
-  if (loadingGeneration === authGeneration || !currentDevice) return;
-  const generation = authGeneration;
-  loadingGeneration = generation;
+  if (!currentDevice || !timelines.ready || messageRequest && !messageRequest.signal.aborted) return;
+  const request = messageRequest = new AbortController();
+  const session = authController.signal, abort = () => request.abort();
+  session.addEventListener('abort', abort, {once: true});
   let more = false;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}${favorites.query()}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: authController.signal });
-    if (generation !== authGeneration) return;
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}${favorites.query()}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: request.signal });
+    if (request.signal.aborted) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
       return;
     }
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
-    if (generation !== authGeneration) return;
+    if (request.signal.aborted) return;
     // An older server ignores after_edit. Reading, sending and recall still
     // work there; do not offer a write it cannot version-check.
     supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
@@ -1405,16 +1502,17 @@ async function loadMessages() {
       window.scrollTo({top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "instant"});
     }
   } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
+    if (request.signal.aborted || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
     connectionError = error.message;
     favorites.failed(connectionError);
     renderStatus();
     return;
   } finally {
-    if (loadingGeneration === generation) loadingGeneration = null;
+    session.removeEventListener('abort', abort);
+    if (messageRequest === request) messageRequest = null;
   }
-  if (more && generation === authGeneration) void loadMessages();
+  if (more && !request.signal.aborted) void loadMessages();
 }
 
 async function sendText(text) {
@@ -1465,8 +1563,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken || !localGate.open) return;
-    showApp(payload.device);
-    await loadMessages();
+    await showApp(payload.device, response.headers.get('X-Ferry-Timelines') === '1');
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
     showAccess(error.message, false);
@@ -1526,8 +1623,7 @@ async function joinAccess(password) {
   resetTimeline();
   deviceToken = payload.token;
   storageError = storeToken(payload.token) ? "" : "Browser storage is unavailable. Keep this tab open until you reconnect.";
-  showApp(payload.device);
-  await loadMessages();
+  await showApp(payload.device, response.headers.get('X-Ferry-Timelines') === '1');
 }
 
 function pollServer() {
@@ -1791,7 +1887,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || sendProgress || (!total && !text.trim())) return;
+  if (!currentDevice || !timelines.ready || sendProgress || (!total && !text.trim())) return;
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";
   sendProgress = "Sending…";

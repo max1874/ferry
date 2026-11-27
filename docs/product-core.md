@@ -16,7 +16,7 @@
 
 - **Inferred**: target users own several devices and want their data to stay on machines and a LAN they control.
 - **Observed**: traditional file transfer usually splits text, files and history into separate entry points; this repository has not yet implemented anything that verifies the experience.
-- **Recommended**: Ferry unifies this content in one chronological message stream that can be scrolled back through.
+- **Recommended**: keep text and files together in chronological order within each shared timeline.
 
 ## Core actions
 
@@ -41,6 +41,17 @@ The Android chat features below are also the target for the native iOS source, u
 The first version sticks to deliberate sending. Automatically watching the system clipboard involves accidental transfer, privacy and platform background limits, and is not in the currently confirmed scope.
 
 - **Decided (Max, 2026-09-09)**: Ferry never reads or writes any device's clipboard on its own. Content enters Ferry through the system's own paste and leaves through the copy control on each message. Automatic synchronisation was implemented once and withdrawn in full; the reasons and measured evidence are in `docs/clipboard-sync.md`.
+
+## Shared timelines (Web and Server)
+
+**Decided (fork)**: let people keep separate histories, for example work files and family photos, on one Ferry Server. A timeline organizes what joined devices share; it is not a private room. Any joined device using the timeline-aware API may read or send there, clear its history or remove a named timeline. Devices and the join password belong to the server. The local profile, opening lock and display preferences belong to the installation, not the timeline.
+
+Acceptance criteria:
+
+- After upgrading, **Default** must contain the existing history, attachments and stars and retain its export identity so prior export receipts still apply. Unscoped clients (including the native apps and CLI exporter) must continue to use Default only.
+- Two Web tabs must be able to work in different timelines. Switching must not send a draft or queued file to the wrong timeline or display a late response from the previous one. History, Search, Favorites, previews, files and exports must stay within the chosen timeline; a removed timeline must show an error, not redirect a write to Default.
+- **Clear history** must recall every live message in that timeline, including unloaded items, and remove its stored attachments and stars without touching another timeline. Keep the timeline for reuse. Removing a named timeline must also remove its entry; Default cannot be removed. After a clear, clients must receive recalls from their existing cursors, without resetting the feed. Neither action can retrieve copies, downloads or backups.
+- Before either destructive action, identify the timeline and message count and require the exact phrase `Deletar tudo`. Cancellation or locking must discard the confirmation. Reject a stale revision and require a fresh review; do not report failed cleanup as success.
 
 ## First-run journey
 

@@ -84,16 +84,18 @@ func messageHasPreviewLink(text, raw string) bool {
 }
 
 func (s *Store) checkPreviewLink(ctx context.Context, device, id, raw string) error {
-	var live bool
+	var live, available bool
 	var text sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?),
-		(SELECT text_body FROM messages WHERE id = ? AND kind = 'text'
-		 AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = ?))`, device, id, id).Scan(&live, &text)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?), EXISTS(SELECT 1 FROM timelines WHERE id = ?),
+		(SELECT m.text_body FROM messages m WHERE m.timeline_id = ? AND m.id = ? AND m.kind = 'text'
+		 AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id))`, device, timelineID(ctx), timelineID(ctx), id).Scan(&live, &available, &text)
 	switch {
 	case err != nil:
 		return err
 	case !live:
 		return ErrUnauthorized
+	case !available:
+		return ErrTimelineNotFound
 	case !text.Valid || !messageHasPreviewLink(text.String, raw):
 		return ErrNotFound
 	default:
@@ -145,6 +147,8 @@ func (s *server) linkPreview(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, ErrUnauthorized):
 			s.unauthorized(w)
+		case errors.Is(err, ErrTimelineNotFound):
+			writeTimelineNotFound(w)
 		case errors.Is(err, ErrNotFound):
 			writeError(w, 404, "not_found", "link is not in a current text message")
 		case err != nil:

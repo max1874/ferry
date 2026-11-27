@@ -4,10 +4,16 @@
 
 ## Update and back up
 
-Run these commands **in the existing fork checkout**. Keep its `.env`, Compose project name, overrides and `ferry-data` volume. The backup briefly stops Ferry to copy its database and attachments together. Use a new archive name each time and keep it private.
+Before upgrading, record the current commit (`git rev-parse HEAD`) or release image. Keep the same `.env`, Compose project name, overrides and `ferry-data` volume. **Stop writes and back up the entire volume before the new server first opens it.** A conversation export or ZIP does not include the database or device credentials and cannot restore the server. Run the following **in the existing fork checkout**, with a fresh, private backup filename:
 
 ```sh
+docker compose stop ferry
 scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
+```
+
+Continue only after the backup succeeds. On first startup the timeline-aware server migrates the existing database in place. The old history and attachments become **Default**; it keeps the archive ID and revision, so existing folder-export receipts still match. Named timelines get their own export identities, not separate databases or device logins. One data-directory backup covers them all.
+
+```sh
 git remote -v                     # origin: https://github.com/Xalalau/ferry
 git pull --ff-only
 docker compose up -d --build
@@ -15,17 +21,31 @@ docker compose logs --tail=50 ferry
 ```
 
 - **Coming from an upstream release bundle?** Back up in the old directory first. Stop and remove its container with `docker compose down` (**never `-v`**). Clone the fork, set `COMPOSE_PROJECT_NAME` to the original project name and reuse its volume and LAN settings. Don’t copy an upstream image override. Upgrade the server before the apps; for rollback, restore the matching backup, not just an older binary.
-- **Restore only when needed:** `scripts/ferry-data.sh restore ../ferry-before-upgrade.tar.gz ../safety-before-restore.tar.gz` validates the archive, backs up the current volume, then replaces its contents. For ordinary stops use `docker compose stop ferry` / `docker compose start ferry`.
-- **Missing features?** The remote should be `Xalalau/ferry` and `docker compose config --images` should print `xalalau/ferry:local`. Rebuild from this checkout. `docker compose pull` does not update the fork source. An empty timeline after a move usually means a different volume: inspect the project name before writing anything.
+- **Rolling back? Never run an older server against a migrated database.** Stop the upgraded service with `docker compose stop ferry` **before** restoring, so the helper won't restart it on the restored data. Run `scripts/ferry-data.sh restore ../ferry-before-upgrade.tar.gz ../safety-before-restore.tar.gz` against the same volume. It validates the pre-upgrade backup, saves the current volume to a new safety backup and replaces the volume. Only after a successful restore, start the matching pre-upgrade checkout/image. The restored service will not contain changes made since the backup.
+- **Not using Compose?** Stop Ferry and back up the entire `-data-dir` (database, any SQLite sidecar files, and blobs together). To roll back, stop the upgraded server, set its directory aside and restore the stopped-server backup before starting the matching older binary. Don’t copy a live `.db` or merge two data directories.
+- **Missing features?** The remote should be `Xalalau/ferry` and `docker compose config --images` should print `xalalau/ferry:local`. Rebuild from this checkout. `docker compose pull` does not update the fork source. If the previous history seems missing after a move, open **Default** first. If it’s empty too, check the Compose project and volume name before writing anything.
 
 ## Network and access
 
 - Loopback (`127.0.0.1`) is local to each device. For a phone, set `FERRY_HOST_IP` in `.env` to the server’s private IP, then recreate the service. If the LAN URL won’t open, check Wi-Fi isolation, firewall and `FERRY_PORT` (default `42817`).
 - If the container has several networks, set `FERRY_LISTEN_HOST=0.0.0.0` **inside** it; keep host publication private. For a private TLS proxy, set `FERRY_TRUSTED_ORIGIN`, preserve `Host` and allow **512 MiB plus multipart overhead**. [Network options](docker-deployment.md#listen-address-options).
+
 Under **Settings → Authentication**, the two password controls work independently:
 
 - **Local app lock** controls opening Ferry on this installation. Its single field is empty when no password is set. Once set, the same field shows the fixed `********` placeholder with **Remove** beside it. To change the password, enter the replacement, then enter the current password in that same field. Removing the lock also requires the current password. Cancel keeps the existing lock. It does not encrypt files or exports; on the Web, clearing site data for that origin removes it.
 - **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**. They can edit, star or recall shared items, not copies already saved elsewhere.
+
+## Work in a shared timeline (Web)
+
+Click the timeline name below the avatar to open **Choose timeline**. Select a name and click **Open timeline**, or fill in **New timeline name** and choose **Add and open**. Choose a distinct name (1–64 UTF-8 bytes after trimming; names differing only by case are not distinct). A server can hold 64 timelines including Default.
+
+The choice belongs to this tab, so another tab can stay in Default. Finish or cancel an active transfer before switching. If you have unsent text, edits or queued files, Ferry asks whether to discard them; cancel the switch to keep working. They won’t be sent to the new timeline. Opening another timeline loads a new page, so a configured local opening lock can ask you to unlock again.
+
+- **What changes:** messages, attachment downloads, Search, Favorites and Export belong to the open timeline. To use the native apps, an older client or `ferry-export`, put the items in **Default**. Those clients do not select named timelines. On an older server, use the single default history.
+- **What stays the same:** all timelines share the joined devices and join password. The QR code joins the server, not a private timeline. Another joined device can open or clear the same timeline in the Web app without a separate invitation. Your Web profile, opening lock and display preferences apply to this installation across timelines, not to everyone using the server.
+- **Clear or remove:** in the timeline, **Clear history** beside **Select messages** empties it but keeps its name. To remove the current named timeline too, open the chooser and use **Remove timeline…**. Default cannot be removed. Both actions recall text and files, including older items not yet on screen, and remove their stars. Ferry cannot take back bytes already copied or downloaded, exports or backups. A download already underway may finish or fail; old download links are not a way to recover a cleared file.
+- **Confirm the target:** read the name and total message count, type `Deletar tudo` exactly (including capitalization and the single space), then confirm. Cancel or press Esc to leave the history alone. If the timeline changed, close the dialog and review it again, even if the count looks the same. If another device removed the timeline while you were writing, use the unavailable-timeline screen to copy any unsent text or save queued files before leaving. Choose where to go next; Ferry does not resend your work to Default.
+- **If cleanup fails:** an error after confirmation does not mean your history is still there. The server may already have recorded the recalls or removed the timeline entry. If it reports `timeline_cleanup_incomplete`, check the server logs and resolve the storage error before restarting to resume cleanup. Don’t start an older server as a workaround.
 
 ## Chat and export
 
@@ -52,11 +72,11 @@ With cards and YouTube previews on, visible supported links can fetch a publishe
 
 ### Export the full conversation
 
-For **Export**, select a parent folder. Reuse the same exporter, folder and browser profile to update `Ferry-<archive_id>/conversation.txt` and `files/`. The transcript lists senders, timestamps, current messages, relative paths and shared stars (`[★]`). Keep the receipts and files intact. **This is a readable copy, not a backup you can restore.**
+Web **Export** covers only the timeline you opened, even for **Download all (.zip)**. For a folder export, select a parent folder. Reuse the same exporter, folder and browser profile to update `Ferry-<archive_id>/conversation.txt` and `files/`. The transcript lists senders, timestamps, current messages, relative paths and shared stars (`[★]`). Keep the receipts and files intact. **This is a readable copy, not a backup you can restore.**
 
 Android has a folder picker. On Web, verified folder updates need writable-folder support. Without it, choose **Download all (.zip)** for one browser download, including on plain LAN HTTP. The server streams `conversation.txt` and the matching `files/` entries into a standard ZIP using **Store**: no compression pass, temporary archive or retained ZIP. Only a small in-memory ticket expires: the browser has two minutes to **start**, not finish, the download. If you cancel, Ferry stops writing the response; remove any partial download in the browser. A new full-export ZIP is a complete snapshot, not an incremental update. If the archive changes during an export, request a fresh copy rather than relying on an incomplete download.
 
-For just one file, open the individual download list. Hover over a file or focus it with the keyboard to see its details; eligible images have a preview. Activate the download button to save the original. For everything at once, use the ZIP rather than starting a series of browser downloads. Ferry cannot confirm which browser downloads reached disk. The 32 MiB transcript limit applies to the separately prepared browser transcript, not to the streamed ZIP. For more than 100,000 attachments, or a transfer that needs more than 40 minutes, use incremental folder export or the CLI. For an incremental export on plain LAN HTTP, use the CLI on the destination computer (Go 1.26.3+, filesystem with hard links):
+For just one file, open the individual download list. Hover over a file or focus it with the keyboard to see its details; eligible images have a preview. Activate the download button to save the original. For everything at once, use the ZIP rather than starting a series of browser downloads. Ferry cannot confirm which browser downloads reached disk. The 32 MiB transcript limit applies to the separately prepared browser transcript, not to the streamed ZIP. For more than 100,000 attachments, or a transfer that needs more than 40 minutes, use incremental folder export (or the CLI for Default). For an incremental export of **Default** on plain LAN HTTP, use the CLI on the destination computer (Go 1.26.3+, filesystem with hard links):
 
 ```sh
 go build -o ferry-export ./cmd/ferry-export

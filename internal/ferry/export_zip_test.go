@@ -133,6 +133,73 @@ func TestZIPMatchesDirectoryExport(t *testing.T) {
 	verify(contents)
 }
 
+func TestActiveScopedZIPSurvivesSiblingEdit(t *testing.T) {
+	d := newDownloadTest(t, "default file must stay out")
+	a := newExportTestTimeline(t, d, d.phone.Token, "A")
+	b := newExportTestTimeline(t, d, d.phone.Token, "B")
+	ctxA, ctxB := withTimeline(t.Context(), a), withTimeline(t.Context(), b)
+	other, err := d.store.CreateText(ctxB, "Sender", "B only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = "only A should be here"
+	file, err := d.store.CreateFile(ctxA, "Sender", "a.bin", "application/octet-stream", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.store.zipFileCount(ctxA, 1); err != nil || n != 1 {
+		t.Fatalf("count crossed timelines: %d, %v", n, err)
+	}
+	base := "/api/v1/timelines/" + a + "/export"
+	page := getExportAt(t, d, d.phone.Token, base, "")
+	url, _ := postZIPLink(t, d, d.phone.Token, base+"/zip-link", "")
+	head := authenticatedRequest(t, d, "HEAD", url, "", "")
+	assertStatus(t, head, 200)
+	assertZIPHeaders(t, head.Header(), page.ArchiveID)
+	w := httptest.NewRecorder()
+	hook := &zipTestWriter{ResponseWriter: w}
+	hook.afterWrite = func(_ []byte) {
+		hook.afterWrite = nil
+		if _, err := d.store.EditText(ctxB, d.owner.Device.ID, other.ID, "B edited mid-transfer", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A browser navigates to the canonical ticket URL without a Bearer. Even
+	// an ambient request scope for B must not influence what the grant reads.
+	d.ServeHTTP(hook, httptest.NewRequestWithContext(ctxB, "GET", "http://localhost"+url, nil))
+	assertStatus(t, w, 200)
+	assertZIPHeaders(t, w.Header(), page.ArchiveID)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if hook.afterWrite != nil || err != nil || len(z.File) != 2 {
+		t.Fatalf("sibling edit broke or contaminated active ZIP: %v", err)
+	}
+	item := transcriptItem(file, false)
+	for name, want := range map[string]string{"conversation.txt": item.Entry, item.File.Path: body} {
+		f, err := z.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil || string(data) != want {
+			t.Fatalf("%s: incorrect exported bytes, err=%v", name, err)
+		}
+	}
+	// Removing the issuer's timeline between flush and seal must abort even
+	// if the bytes and central directory have already been written.
+	partial := httptest.NewRecorder()
+	hook = &zipTestWriter{ResponseWriter: partial, onFlush: func() error {
+		r := authenticatedRequest(t, d, "DELETE", "/api/v1/timelines/"+a, fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, page.Revision), d.owner.Token)
+		assertStatus(t, r, 200)
+		return nil
+	}}
+	serveAborted(t, d, hook, httptest.NewRequest("GET", "http://localhost"+url, nil))
+	if _, err := zip.NewReader(bytes.NewReader(partial.Body.Bytes()), int64(partial.Body.Len())); err == nil {
+		t.Fatal("sealed an archive after its timeline was deleted")
+	}
+	assertStatus(t, authenticatedRequest(t, d, "HEAD", url, "", ""), 404)
+}
+
 func TestZIPAdmission(t *testing.T) {
 	d := newDownloadTest(t, "")
 	issue := func() string {
@@ -183,7 +250,7 @@ func TestZIPAdmission(t *testing.T) {
 	}
 	denied(d, u)
 	u = issue()
-	if _, err := d.store.db.Exec(`UPDATE export_state SET archive_id=lower(hex(randomblob(16)))`); err != nil {
+	if _, err := d.store.db.Exec(`UPDATE timelines SET archive_id=lower(hex(randomblob(16))) WHERE id='default'`); err != nil {
 		t.Fatal(err)
 	}
 	denied(d, u) // same revision, but not the original archive
@@ -193,7 +260,7 @@ func TestZIPAdmission(t *testing.T) {
 	}
 	denied(d, u)
 	assertStatus(t, authenticatedRequest(t, d, http.MethodPost, zipLinkPath, "", d.phone.Token), 401)
-	if _, err := d.store.db.Exec(`UPDATE export_state SET archive_id='../not-canonical'`); err != nil {
+	if _, err := d.store.db.Exec(`UPDATE timelines SET archive_id='../not-canonical' WHERE id='default'`); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, authenticatedRequest(t, d, http.MethodPost, zipLinkPath, "", d.owner.Token), 500)

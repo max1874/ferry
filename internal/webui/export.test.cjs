@@ -40,7 +40,7 @@ async function fixture(t, {insecure = false, redeem} = {}) {
   const page = await context.newPage(), errors = [], requests = [], queries = [];
   page.on('pageerror', e => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
-  const state = {items: [], rev: 'rev_1', data: new Map(), pageSize: 25};
+  const state = {archive, items: [], rev: 'rev_1', data: new Map(), pageSize: 25};
   await context.addInitScript(() => {
     if (!isSecureContext) return;
     window.showDirectoryPicker = async () => {
@@ -101,7 +101,7 @@ async function fixture(t, {insecure = false, redeem} = {}) {
       if (q.revision !== undefined && q.revision !== state.rev) return route.fulfill({status: 409, json: {}});
       const remaining = state.items.filter(item => item.sequence > Number(q.after));
       const items = remaining.slice(0, state.pageSize);
-      return route.fulfill({json: {archive_id: archive, revision: state.rev, items,
+      return route.fulfill({json: {archive_id: state.archive, revision: state.rev, items,
         next_cursor: items.at(-1)?.sequence ?? Number(q.after), has_more: items.length < remaining.length}});
     }
     return route.fulfill({path: path.join(__dirname, 'assets', p === '/' ? 'index.html' : p)});
@@ -199,6 +199,28 @@ test('marker and path conflicts are fail-closed, including an unrelated empty fi
     await start(page); await wait(page, 'Invalid export manifest');
   }
   assert.deepEqual(requests, []);
+});
+
+test('two histories share a parent, never a marked archive directory', async t => {
+  const {page, state} = await fixture(t);
+  state.items = [message(1, 'First history')];
+  await start(page); await wait(page, 'Export complete');
+  state.archive = 'b'.repeat(32); state.items = [message(2, 'Second history')];
+  await page.evaluate(name => { sessionStorage.parentFolder = name; }, directory);
+  await start(page); await wait(page, 'not an existing Ferry export');
+  assert.equal(await disk(page, transcript), 'First history');
+  const entries = await page.evaluate(async name => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+    return Array.fromAsync(dir.keys());
+  }, directory);
+  assert.deepEqual(entries.sort(), ['.ferry-export-v1', 'conversation.txt', 'files']);
+  await page.evaluate(() => { delete sessionStorage.parentFolder; });
+  await start(page); await wait(page, 'Export complete');
+  const second = await page.evaluate(async name => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+    return (await (await dir.getFileHandle('conversation.txt')).getFile()).text();
+  }, `Ferry-${state.archive}`);
+  assert.equal(second, 'Second history'); assert.equal(await disk(page, transcript), 'First history');
 });
 
 test('an explicit cancel releases the lock; another tab cannot start or queue a duplicate run', async t => {

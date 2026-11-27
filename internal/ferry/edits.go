@@ -32,8 +32,8 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 		INSERT OR REPLACE INTO message_edits (message_id, edited_by)
 		SELECT m.id, d.name FROM messages m JOIN devices d ON d.id = ?
 		LEFT JOIN message_edits e ON e.message_id = m.id
-		WHERE m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
-		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, id, expected)
+		WHERE m.timeline_id = ? AND m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
+		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, timelineID(ctx), id, expected)
 	if err != nil {
 		return Message{}, fmt.Errorf("claim edit version: %w", err)
 	}
@@ -44,10 +44,10 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	if updated == 0 {
 		return Message{}, editRejection(ctx, tx, requesterID, id)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE id = ?`, text, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE timeline_id = ? AND id = ?`, text, timelineID(ctx), id); err != nil {
 		return Message{}, fmt.Errorf("replace message text: %w", err)
 	}
-	message, _, err := scanMessage(tx.QueryRowContext(ctx, selectMessage+`WHERE m.id = ?`, id))
+	message, _, err := scanMessage(tx.QueryRowContext(ctx, selectMessage+`WHERE m.timeline_id = ? AND m.id = ?`, timelineID(ctx), id))
 	if err != nil {
 		return Message{}, err
 	}
@@ -60,15 +60,18 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 // Diagnose a failed conditional write under the same lock, including a
 // committed recall intent whose row has not yet been physically removed.
 func editRejection(ctx context.Context, tx *sql.Tx, requesterID, id string) error {
-	var live bool
+	var live, available bool
 	var kind sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?),
-		(SELECT kind FROM messages WHERE id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = ?))`, requesterID, id, id).Scan(&live, &kind)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?), EXISTS (SELECT 1 FROM timelines WHERE id = ?),
+		(SELECT kind FROM messages m WHERE m.timeline_id = ? AND m.id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id))`,
+		requesterID, timelineID(ctx), timelineID(ctx), id).Scan(&live, &available, &kind)
 	switch {
 	case err != nil:
 		return err
 	case !live:
 		return ErrUnauthorized
+	case !available:
+		return ErrTimelineNotFound
 	case !kind.Valid:
 		return ErrNotFound
 	case Kind(kind.String) != KindText:
@@ -79,9 +82,9 @@ func editRejection(ctx context.Context, tx *sql.Tx, requesterID, id string) erro
 }
 
 func (s *Store) ListEdits(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
-	messages, err := s.queryMessages(ctx, selectMessage+`WHERE e.sequence > ?
+	messages, err := s.queryMessages(ctx, selectMessage+`WHERE m.timeline_id = ? AND e.sequence > ?
 		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
-		ORDER BY e.sequence LIMIT ?`, after, limit)
+		ORDER BY e.sequence LIMIT ?`, timelineID(ctx), after, limit)
 	if len(messages) > 0 {
 		after = messages[len(messages)-1].EditSequence
 	}

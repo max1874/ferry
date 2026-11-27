@@ -24,6 +24,9 @@ const FerryExport = (() => {
 
   async function archiveDirectory(parent, id, signal) {
     signal.throwIfAborted();
+    // Never put one timeline inside a directory already marked as a Ferry export.
+    if (await lookup(parent, markerName)) throw new Error('Choose the parent folder, not an existing Ferry export.');
+    signal.throwIfAborted();
     const dir = await directory(parent, `Ferry-${id}`);
     const bytes = encoder.encode(`Ferry export v1\n${id}\n`);
     let marker = await lookup(dir, markerName);
@@ -682,7 +685,7 @@ const FerryExport = (() => {
         transcript.id = 'export-transcript';
         if (!job.url) {
           transcript.className = 'secondary'; transcript.disabled = true;
-          transcript.textContent = 'Transcript exceeds 32 MiB. Use ferry-export for the transcript.';
+          transcript.textContent = 'Transcript exceeds 32 MiB. Use the full ZIP for the transcript.';
         }
         transcriptRow.append(transcript);
         function showMore() {
@@ -703,7 +706,9 @@ const FerryExport = (() => {
         status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. ${job.url ? 'Transcript ready.' : 'Only attachments are available here; the transcript exceeds 32 MiB.'}`;
       } catch (error) { discard(error); }
     });
-    return {stop, reset};
+    return {stop, reset, get busy() {
+      return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
+    }};
   }
   return {manager, zipURL, handOffZIP, bounded};
 })();

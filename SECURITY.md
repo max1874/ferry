@@ -19,7 +19,7 @@ The current Ferry milestone is designed for a trusted private or link-local netw
 - transport is HTTP, not HTTPS;
 - LAN users able to observe traffic may read content or credentials;
 - the optional shared password controls admission but is not an administrator account;
-- admitted devices can manage the shared password, revoke other devices and recall any message without a time limit;
+- admission applies to every timeline. Timelines organize history; they do not isolate users. A joined device can clear any timeline, remove any named timeline, recall any message without a time limit, manage the shared password or revoke other devices;
 - backups contain private messages, files, hashed device tokens and the password verifier.
 
 A TLS reverse proxy on a private network or VPN is supported through `-trusted-origin` (`FERRY_TRUSTED_ORIGIN` in Docker). It encrypts only the browser-to-proxy hop; the proxy-to-Ferry hop stays HTTP and should stay on loopback or a private network. The proxy does not make public exposure supported.
@@ -30,6 +30,6 @@ In card mode, a joined device can automatically ask the server to preview a visi
 
 The Web app can request a thumbnail directly from `i.ytimg.com`. Only a user activating a thumbnail loads a sandboxed, privacy-enhanced iframe. The Web page’s frame policy admits `https://www.youtube-nocookie.com/embed/`, not arbitrary publishers, embeds or player scripts in Ferry itself. The page retains `no-referrer`; only the player frame uses `strict-origin`, so its request can identify the Ferry origin (including a private hostname/IP and port), not the page path or query. The thumbnail omits the referrer and credentials, but may carry an `Origin` header. Disable **Show YouTube video previews** for videos or choose **Address only** for all links. See [Privacy](PRIVACY.md).
 
-Treat an unexpired ZIP download link as a secret: a full-export link grants temporary access to the transcript and attachments; a group link grants access only to the requested live files from that batch. Neither requires the recipient of the link to know your device token. The ZIP is streamed from the originals; Ferry does not store an archive file. Keep caches and disk buffering disabled for export responses in any reverse proxy you control, and do not log download tokens. Ferry cannot enforce retention rules in a third-party proxy or on the downloading device.
+Treat an unexpired ZIP download link as a secret: a full-export link grants temporary access to its timeline’s transcript and attachments; a group link grants access only to the requested live files from that batch. Neither requires the recipient of the link to know your device token. The ZIP is streamed from the originals; Ferry does not store an archive file. Keep caches and disk buffering disabled for export responses in any reverse proxy you control, and do not log download tokens. Ferry cannot enforce retention rules in a third-party proxy or on the downloading device.
 
 Do not publish Ferry directly to the Internet. Use a host firewall, a specific private listener address, a high port, and access controls appropriate for the network. TLS, hostile-network hardening and a stable security-support policy are future milestones.

@@ -3,75 +3,12 @@
 const { test } = require('node:test');
 const {clickMessageAction, openMessageActions} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
-const { execFileSync, spawn } = require('node:child_process');
-const { once } = require('node:events');
+const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
 const { mkdtemp, open, readFile, rm } = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
-const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
-const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
-
-async function startFixture(t, onExternal, onPreview) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
-  let browser, server, stopped;
-  t.after(async () => {
-    try { await browser?.close(); } finally {
-      try { if (server?.pid) { server.kill(); await stopped; } }
-      finally { await rm(dir, { recursive: true, force: true }); }
-    }
-  });
-  const probe = createServer();
-  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-  const address = `127.0.0.1:${probe.address().port}`;
-  await new Promise(resolve => probe.close(resolve));
-  const url = `http://${address}`;
-  server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {stdio: 'inherit'});
-  await once(server, 'spawn');
-  stopped = once(server, 'exit');
-  for (let attempt = 0; ; attempt++) {
-    if (server.exitCode !== null) throw new Error('Test server exited');
-    try { if ((await fetch(`${url}/api/v1/access`)).ok) break; } catch { /* starting */ }
-    if (attempt > 100) throw new Error('Test server did not start');
-    await delay(50);
-  }
-  browser = await chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM});
-  const errors = [];
-  const previewRequests = [];
-  async function fixtureContext() {
-    const context = await browser.newContext({viewport: {width: 1280, height: 840}});
-    // Fail closed on both clients, including popups. Only the local server is live.
-    await context.route(u => /^https?:$/.test(u.protocol) && u.origin !== url, route => {
-      if (onExternal) return onExternal(route);
-      errors.push(`Unexpected external request: ${route.request().url()}`);
-      return route.abort();
-    });
-    // The real backend could contact a publisher here. Stub every metadata
-    // request (even malformed ones) before it reaches the loopback server.
-    await context.route(u => u.origin === url && u.pathname.endsWith('/link-preview'), route => {
-      previewRequests.push(route.request());
-      if (onPreview) return onPreview(route);
-      return route.fulfill({status:404, json:{error:{message:'No preview fixture'}}});
-    });
-    return context;
-  }
-  async function join() {
-    const page = await (await fixtureContext()).newPage();
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(url);
-    await page.locator('#composer').waitFor();
-    return page;
-  }
-  return { page: await join(), peer: await join(), errors, previewRequests, fixtureContext };
-}
-
-async function sendText(page, value) {
-  await page.locator('#text').fill(value);
-  await page.locator('#send').click();
-  await page.waitForFunction(raw => [...document.querySelectorAll('#messages .message-text')].some(p => p.textContent === raw), value);
-}
 
 const row = (page, text) => page.locator('article.message').filter({hasText: text});
 
@@ -310,12 +247,18 @@ test('folder export is resumable: zero repeated downloads and one up-to-date tra
     if (req.method() === 'GET' && match) downloads.push(match[1]);
   });
   async function sendAttachment(name, text) {
+    const cards = peer.locator('#messages article.message').filter({hasText: name});
+    const next = cards.nth(await cards.count());
     await peer.locator('#file').setInputFiles({name, mimeType: 'application/octet-stream', buffer: Buffer.from(text)});
     const done = peer.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/messages/file'));
     await peer.locator('#send').click();
     const response = await done;
     assert.equal(response.status(), 201);
-    return (await response.json()).id;
+    // Compare the acknowledged, rendered original with the bytes exported on disk.
+    await next.waitFor({timeout: 5000});
+    const id = await next.getAttribute('data-message-id');
+    assert.match(id, /^[0-9a-f]{32}$/);
+    return id;
   }
   async function exportNow() {
     await page.bringToFront();
@@ -384,14 +327,6 @@ test('a browser without a folder picker downloads an English transcript and the 
   assert.equal(tickets.length, 1);
   assert.deepEqual(errors, []);
 });
-
-// Independent ZIP reader; verify the actual downloaded entries rather than the UI handoff.
-async function readZIPMembers(download) {
-  assert.equal(await download.failure(), null);
-  return JSON.parse(execFileSync('python3', ['-c', `import base64,json,sys,zipfile
-with zipfile.ZipFile(sys.argv[1]) as z:
-    print(json.dumps([[i.filename, i.compress_type, base64.b64encode(z.read(i)).decode('ascii')] for i in z.infolist()]))`, await download.path()], {encoding:'utf8'}));
-}
 
 test('filtered group actions save, favorite and recall just those originals across browsers', async t => {
   const {page, peer, errors} = await startFixture(t);
