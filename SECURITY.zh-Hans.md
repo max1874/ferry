@@ -4,11 +4,11 @@
 
 ## 支持的版本
 
-安全修复针对 `main` 上的最新 commit 和最新的 [GitHub Release](https://github.com/max1874/ferry/releases/latest)。这也包括最新 Release 附带的签名 Android APK，其 App 版本号与服务端版本号独立。旧版本、旧 commit、debug APK 和私人测试部署都不再维护。
+报告本分支的问题时，请以 [`Xalalau/ferry` 的 main](https://github.com/Xalalau/ferry) 为准，并注明 commit。上游发布的版本及其签名 Android APK 属于其他发行渠道。旧 commit、debug APK 和私人测试部署不再维护。
 
 ## 报告漏洞
 
-如果本仓库开启了 GitHub 的私密漏洞报告，请使用它。如果私密报告不可用，可以开一个 issue 请维护者提供私下联系方式，但不要在公开 issue 里写入利用细节、设备 token、密码、消息内容或上传的文件。
+如果本仓库开启了 GitHub 的私密漏洞报告，请使用它。若无法私密报告，请先向本分支维护者索取私下联系方式，再提供细节。切勿在公开场合披露设备 token、密码、消息内容或上传的文件。
 
 请写明受影响的 commit、组件、部署形态、复现条件和影响。公开披露前，请给维护者留出复现和准备协同修复的时间。
 

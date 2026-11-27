@@ -41,4 +41,4 @@ Ferry is a general-purpose tool and is not directed at children.
 
 ## Changes and contact
 
-Changes to this policy are published in this file in the Ferry repository with an updated effective date. Questions can be raised through [GitHub issues](https://github.com/max1874/ferry/issues).
+Changes are published in this file in [the fork](https://github.com/Xalalau/ferry) with an updated effective date. For sensitive reports see [Security](SECURITY.md); do not post private data publicly.

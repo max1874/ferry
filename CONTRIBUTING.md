@@ -2,7 +2,7 @@
 
 > English | [简体中文](CONTRIBUTING.zh-Hans.md)
 
-Ferry is a public repository; its Server, Web app and signed Android APK are published as versioned [releases](https://github.com/max1874/ferry/releases). iOS distribution is separate. Security fixes target `main` and the latest Release, as described in [SECURITY.md](SECURITY.md). Treat every change as publicly visible, and see `README.md` for what is still unaccepted.
+Contribute against the [`Xalalau/ferry` fork](https://github.com/Xalalau/ferry). Build from this checkout; upstream binaries are not fork builds. See the [README](README.md) for platform status and the [security policy](SECURITY.md) for reporting.
 
 ## Before changing code
 
@@ -20,7 +20,7 @@ Ferry is a public repository; its Server, Web app and signed Android APK are pub
 - Preserve `CLAUDE.md` as a symlink to `AGENTS.md`.
 - Keep documentation in English and Simplified Chinese: English at the original path, Chinese at the sibling `*.zh-Hans.md`, both updated in the same commit.
 
-Run the gates relevant to your change; the complete command list is in `README.md`. At minimum run `scripts/check-repo.sh`, `git diff --check`, and the tests/build for every touched component. Physical-device claims require physical-device evidence and must remain explicitly unverified when that evidence is unavailable.
+Run the gates relevant to your change; see the [CI workflow](.github/workflows/ci.yml). At minimum run `scripts/check-repo.sh`, `git diff --check`, and the tests/build for every touched component. Physical-device claims require physical-device evidence and must remain explicitly unverified when that evidence is unavailable.
 
 ## Changes and reviews
 

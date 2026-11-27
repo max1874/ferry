@@ -1,6 +1,6 @@
 #!/bin/sh
 # Deployment journey for a Ferry image, run on a disposable CI host. It uses
-# the real compose.yaml, publishes on 127.0.0.1:42817 and deletes its volumes.
+# the release and checkout manifests, binds 127.0.0.1:42817 and deletes its test volumes.
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -66,6 +66,17 @@ seed() {
         -d "{\"password\":\"$SMOKE_PASSWORD\"}" >/dev/null
 }
 
+# Catch a stale image or an embedded asset omitted by the build allowlist.
+verify_web() {
+    grep -Fq 'id="connect-qr"' internal/webui/assets/index.html || fail "Web app is missing the connect section"
+    for asset in internal/webui/assets/*; do
+        resource=${asset##*/}
+        [ "$resource" != index.html ] || resource=   # Go serves index.html at /
+        curl -fsS "$BASE_URL/$resource" -o "$WORK/web-asset"
+        cmp -s "$asset" "$WORK/web-asset" || fail "running image does not serve this checkout's $asset"
+    done
+}
+
 verify() {
     api GET /api/v1/session >/dev/null || fail "device identity did not survive"
     curl -fsS "$BASE_URL/api/v1/access" | jq -e '.password_required == true' >/dev/null ||
@@ -80,7 +91,7 @@ verify() {
     [ -n "$download" ] && [ "$download" != null ] || fail "file message did not survive"
     api GET "$download" -o "$WORK/downloaded.txt"
     cmp -s "$WORK/smoke.txt" "$WORK/downloaded.txt" || fail "downloaded file bytes differ"
-    curl -fsS "$BASE_URL/" | grep -Fq 'id="connect-qr"' || fail "Web app is missing the connect section"
+    verify_web
 }
 
 running_platform() {
@@ -93,11 +104,11 @@ run_image() {
     image=$1
     platform=$2
     PROJECT="ferry-smoke-$(printf '%s' "$platform" | tr '/' '-')"
-    unset COMPOSE_FILE
-    FERRY_IMAGE=$image
+    COMPOSE_FILE="$repo_root/deploy/upstream-release/compose.yaml"
+    FERRY_IMAGE=${image:?missing candidate image}
     DOCKER_DEFAULT_PLATFORM=$platform
-    export FERRY_IMAGE DOCKER_DEFAULT_PLATFORM
-    docker compose -p "$PROJECT" up -d --pull always --quiet-pull
+    export COMPOSE_FILE FERRY_IMAGE DOCKER_DEFAULT_PLATFORM
+    docker compose -p "$PROJECT" up -d --no-build --pull always --quiet-pull
     [ "$(running_platform)" = "$platform" ] || fail "running image is $(running_platform), expected $platform"
     wait_healthy
     logs=$(docker compose -p "$PROJECT" logs --no-color ferry)
@@ -117,17 +128,18 @@ upgrade_to_image() {
     image=$1
     PROJECT=ferry-upgrade-smoke
     unset DOCKER_DEFAULT_PLATFORM
-    COMPOSE_FILE="$repo_root/compose.yaml:$repo_root/compose.build.yaml"
+    COMPOSE_FILE="$repo_root/compose.yaml"
     export COMPOSE_FILE
     docker compose -p "$PROJECT" up -d --build
     wait_healthy
+    verify_web
     seed
     # Keep the named volume: this is the upgrade a source deployment performs.
     docker compose -p "$PROJECT" down
-    COMPOSE_FILE="$repo_root/compose.yaml"
-    FERRY_IMAGE=$image
+    COMPOSE_FILE="$repo_root/deploy/upstream-release/compose.yaml"
+    FERRY_IMAGE=${image:?missing candidate image}
     export COMPOSE_FILE FERRY_IMAGE
-    docker compose -p "$PROJECT" up -d --pull always --quiet-pull
+    docker compose -p "$PROJECT" up -d --no-build --pull always --quiet-pull
     wait_healthy
     verify
     docker compose -p "$PROJECT" down --volumes

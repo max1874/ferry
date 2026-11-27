@@ -1,11 +1,4 @@
-# Build the current source instead of pulling the published image:
-#
-#   docker compose -f compose.yaml -f compose.build.yaml up --build -d
-#
-# The service, volume and data directory stay the same as compose.yaml, so a
-# deployment can switch between the two without moving its data.
+# Compatibility with older checkouts' -f / COMPOSE_FILE instructions.
+# The source build is now in compose.yaml; this override changes nothing.
 services:
-  ferry:
-    build:
-      context: .
-    image: ferry:local
+  ferry: {}

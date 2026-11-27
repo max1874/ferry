@@ -2,7 +2,7 @@
 
 > [English](docker-deployment.md) | 简体中文
 
-部署指南是 README。本文记录它背后的容器边界：监听地址、反向代理、保护这些边界的检查，以及塑造它们的决策。最初 2026-08-30 在测试服务器上的交付及配对时代的证据放在后面，作为历史保留。
+新安装请看 [README](../README.zh-Hans.md)；已有部署请[先备份再更新](fork-guide.zh-Hans.md#更新与备份)。在本仓库运行 `docker compose up -d --build` 会从源码构建 `xalalau/ferry:local`，而不是拉取已发布的 Ferry 镜像。构建时可能需要下载 Go/Alpine 基础镜像和 Go 模块。无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；残留的 `FERRY_IMAGE` 不会选中或覆盖上游镜像标签。保留自定义网络配置和原来的 Compose 项目名，才能继续使用原有的 `ferry-data:/data` 卷。
 
 ## 监听地址选项
 
@@ -34,15 +34,15 @@
 - 镜像构建必须编译和 Docker 之外相同的 `./cmd/ferry` 入口。
 - 如果未设置 `FERRY_LISTEN_HOST` 且容器地址为空或有歧义，或者 `FERRY_HOST_IP` 不是 loopback/私有/链路本地地址，启动必须失败；Ferry 本身仍是监听地址和发布主机两者数值/私有地址的最终裁决者。
 - Compose 默认发布到 loopback；部署通过未跟踪的 `.env` 文件选择局域网地址。
-- CI 构建两个架构，分别通过 `compose.yaml` 启动，断言启动日志里的浏览器访问地址，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢失这些数据（`scripts/image-smoke.sh`）。
-- `scripts/ferry-data.sh self-test` 通过 `compose.build.yaml` 构建当前源码；它绝不能去测一个拉取来的镜像。
+- CI 用 `deploy/upstream-release/` 下仅使用镜像的独立配置测试两个架构的候选镜像，覆盖重启，以及保留数据卷从源码部署切换到镜像（`scripts/image-smoke.sh`）。只有上游 CI 会把这些发布模板打包为 `compose.yaml` 和 `.env.example`；继承的发布工作流拒绝在 fork 中发布。
+- `scripts/check-compose.sh` 检查解析后的源码、兼容和发布配置。`scripts/ferry-data.sh self-test` 在临时项目中通过 `compose.yaml` 构建当前源码；它绝不能去测一个拉取来的镜像。
 - `git diff --check` 和一次完整文件的安全评审是发布门槛。
 
 ## 决策
 
 - **Decided（Max，2026-09-13，issue #1）**：现在支持运维者自己运行的 TLS 反向代理，通过 `FERRY_TRUSTED_ORIGIN` / `-trusted-origin` 配置。监听规则不变：代理连到发布端口或容器地址，因此不需要绑定通配地址。Ferry 在 `Host` 和 `Origin` 里只放行配置的那个 origin，并忽略 `X-Forwarded-*`。
 - **Decided（Max，2026-09-14）**：监听地址由部署者选择。`FERRY_LISTEN_HOST` 默认仍是容器唯一的 IP，也可以设成具体的私有 IP，或 `0.0.0.0` / `::`。不用 Docker 时，`-lan` 现在接受 `0.0.0.0` 和 `[::]`；不带 `-lan` 时 Ferry 仍然只监听 loopback。这条决定取代下文 2026-08-30 对 `0.0.0.0` 的否决。
-- **Decided（Max，2026-09-14）**：部署默认使用已发布的镜像 `ghcr.io/max1874/ferry:<version>`，支持 `linux/amd64` 和 `linux/arm64`。`compose.yaml` 拉取镜像，`FERRY_IMAGE` 选择版本，`compose.build.yaml` 为开发者和数据自检构建当前源码。服务名、数据卷、数据目录和运行用户都不变，所以源码部署可以原地升级。发布流程见 `docs/release-process.zh-Hans.md`。
+- **上游发布历史（Max，2026-09-14）**：上游改为使用已发布的 `ghcr.io/max1874/ferry:<version>` 镜像，支持 `linux/amd64` 和 `linux/arm64`。上游发布包中仍可用 `FERRY_IMAGE` 选择版本。[上游发布流程](release-process.zh-Hans.md) 不是此 fork 的分发渠道。
 - **Observed**：镜像的构建阶段在构建机自己的平台上交叉编译（`CGO_ENABLED=0`），所以 `arm64` 镜像不会在模拟环境里编译 Go。
 - **Observed**：Ferry 的 Go 进程同时内嵌 Web UI 和 API，并把 SQLite 和 blob 持久化在 `-data-dir` 下。
 - **Observed（2026-08-30；2026-09-14 已被取代）**：Ferry 当时即使在 LAN 模式下也拒绝通配监听，普通的 bridge 容器因此不能绑定 `0.0.0.0`。

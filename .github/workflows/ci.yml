@@ -35,7 +35,7 @@ jobs:
           node --check internal/webui/assets/app.js
       - name: Container and data workflow
         run: |
-          docker compose config
+          scripts/check-compose.sh
           scripts/ferry-data.sh self-test
 
   image:
@@ -61,7 +61,9 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: false
           sbom: false
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           outputs: |
             type=image,name=localhost:5000/ferry:candidate,push=true,registry.insecure=true,oci-mediatypes=true
             type=oci,dest=${{ runner.temp }}/candidate/ferry-image.oci.tar,oci-mediatypes=true
@@ -91,7 +93,10 @@ jobs:
         env:
           DIGEST: ${{ steps.verify.outputs.digest }}
         run: scripts/image-smoke.sh upgrade "localhost:5000/ferry@$DIGEST"
+      # release.yml publishes only from upstream. Do not ship a fork candidate
+      # with an upstream image advertised in its deployment bundle.
       - name: Package deployment bundle and candidate record
+        if: github.repository == 'max1874/ferry'
         env:
           DIGEST: ${{ steps.verify.outputs.digest }}
         run: |
@@ -99,7 +104,7 @@ jobs:
           candidate="$RUNNER_TEMP/candidate"
           bundle="$RUNNER_TEMP/bundle/ferry"
           mkdir -p "$bundle/scripts"
-          cp compose.yaml .env.example "$bundle/"
+          cp deploy/upstream-release/compose.yaml deploy/upstream-release/.env.example "$bundle/"
           cp scripts/ferry-data.sh "$bundle/scripts/"
           chmod 755 "$bundle/scripts/ferry-data.sh"
           tar -C "$RUNNER_TEMP/bundle" --owner=0 --group=0 --numeric-owner -czf "$candidate/ferry-deploy.tar.gz" ferry
@@ -109,6 +114,7 @@ jobs:
           (cd "$candidate" && sha256sum ferry-image.oci.tar ferry-deploy.tar.gz candidate.json >SHA256SUMS)
           cat "$candidate/candidate.json" "$candidate/SHA256SUMS"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: github.repository == 'max1874/ferry'
         with:
           name: ferry-candidate
           path: ${{ runner.temp }}/candidate/

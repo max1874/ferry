@@ -43,7 +43,8 @@ The first version sticks to deliberate sending. Automatically watching the syste
 
 ## First-run journey
 
-- **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. The default install pulls the published image with a small deployment bundle; cloning the repository or installing Go is not required.
+- **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. Upstream uses a published image and deployment bundle.
+- **Fork default (Xalalau/ferry)**: clone the fork and build its server and Web app with Docker Compose; the host does not need Go.
 - **Decided (Max, 2026-09-14)**: a phone or computer needs only a browser. Native apps are optional and are described separately from the Web journey, without download links that do not exist.
 - **Decided (Max, 2026-09-14)**: an empty timeline tells the user what to send and offers **Connect another device**. The Devices page shows the server address, a copy control and a QR code generated locally in the browser. The code carries only the browser's current origin, never a device token or password, and it is not shown for a local-only address. The empty state follows the real message state, with no first-run flag or invented progress.
 - **Decided (Max, 2026-09-14)**: this journey keeps the existing boundaries: private network, deliberate sending, optional shared password, no new HTTP API or database field.

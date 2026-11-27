@@ -2,7 +2,7 @@
 
 > English | [简体中文](docker-deployment.zh-Hans.md)
 
-The README is the deployment guide. This document records the container boundary behind it: listen addresses, reverse proxies, the gates that protect them and the decisions that shaped them. The original 2026-08-30 test-server delivery and its pairing-era evidence follow as history.
+Start with the [README](../README.md); for an existing installation, [back up before updating](fork-guide.md#update-and-back-up). In this checkout `docker compose up -d --build` builds `xalalau/ferry:local`, not a published Ferry image. The build may fetch Go/Alpine base images and Go modules. No `COMPOSE_FILE` or `FERRY_IMAGE` is needed. The old `compose.build.yaml` override is a no-op; a stale `FERRY_IMAGE` cannot select or retag the upstream image. Keep any custom network overrides and the same Compose project name to retain `ferry-data:/data`.
 
 ## Listen address options
 
@@ -34,15 +34,15 @@ The README is the deployment guide. This document records the container boundary
 - Image build must compile the same `./cmd/ferry` entry point used outside Docker.
 - Startup must fail if `FERRY_LISTEN_HOST` is unset and the container address is empty or ambiguous, or if `FERRY_HOST_IP` is not loopback/private/link-local; Ferry itself remains the final numeric/private-address judge for both listener and published host.
 - Compose defaults to loopback publication; a deployment opts into a LAN address through its untracked `.env` file.
-- CI builds both architectures, starts each through `compose.yaml`, asserts the startup log's browser address, keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing them (`scripts/image-smoke.sh`).
-- `scripts/ferry-data.sh self-test` builds the current source through `compose.build.yaml`; it must never test a pulled image.
+- CI tests the candidate on both architectures through the standalone image-only manifest in `deploy/upstream-release/`, including restart and switch from a checkout build on the same volume (`scripts/image-smoke.sh`). Only upstream CI packages those release templates as `compose.yaml` and `.env.example`; the inherited release workflow refuses to publish from forks.
+- `scripts/check-compose.sh` checks the resolved source, compatibility and release models. `scripts/ferry-data.sh self-test` builds the current checkout through `compose.yaml` in a disposable project; it must never test a pulled image.
 - `git diff --check` and a full-file security review gate shipping.
 
 ## Decisions
 
 - **Decided (Max, 2026-09-13, issue #1)**: an operator-run TLS reverse proxy is now supported through `FERRY_TRUSTED_ORIGIN` / `-trusted-origin`. The listener rule is unchanged: the proxy reaches the published port or the container address, so no wildcard bind is needed. Ferry admits only the configured origin in `Host` and `Origin` and ignores `X-Forwarded-*`.
 - **Decided (Max, 2026-09-14)**: the listen address is the deployer's choice. `FERRY_LISTEN_HOST` defaults to the container's single IP, as before, and may be set to a specific private IP or to `0.0.0.0` / `::`. Outside Docker, `-lan` now accepts `0.0.0.0` and `[::]`; without `-lan` Ferry still listens on loopback only. This supersedes the 2026-08-30 rejection of `0.0.0.0` below.
-- **Decided (Max, 2026-09-14)**: deployment defaults to the published image `ghcr.io/max1874/ferry:<version>` for `linux/amd64` and `linux/arm64`. `compose.yaml` pulls it, `FERRY_IMAGE` selects the version, and `compose.build.yaml` builds the current source for developers and for the data self-test. The service name, volume, data directory and runtime user are unchanged, so a source deployment upgrades in place. The release flow lives in `docs/release-process.md`.
+- **Upstream release history (Max, 2026-09-14)**: upstream switched to the published `ghcr.io/max1874/ferry:<version>` for `linux/amd64` and `linux/arm64`. `FERRY_IMAGE` still selects the version in an upstream release bundle. The [upstream release process](release-process.md) does not describe a distribution channel for this fork.
 - **Observed**: the image's build stage cross-compiles on the builder's platform (`CGO_ENABLED=0`), so the `arm64` image does not compile Go under emulation.
 - **Observed**: Ferry's Go process embeds both the Web UI and API, and persists SQLite plus blobs below `-data-dir`.
 - **Observed (2026-08-30; superseded 2026-09-14)**: Ferry rejected wildcard listeners even in LAN mode, so a normal bridge container could not bind `0.0.0.0`.

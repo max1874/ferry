@@ -41,4 +41,4 @@ Ferry 是通用工具，不面向儿童。
 
 ## 变更与联系
 
-本政策的变更会发布在 Ferry 仓库的这个文件里，并更新生效日期。有问题可以在 [GitHub issues](https://github.com/max1874/ferry/issues) 里提出。
+本政策的变更会发布在[本分支](https://github.com/Xalalau/ferry)的这个文件里，并更新生效日期。敏感问题请参阅[安全策略](SECURITY.zh-Hans.md)，不要公开个人数据。

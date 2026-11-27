@@ -4,11 +4,11 @@
 
 ## Supported versions
 
-Security fixes target the latest commit on `main` and the latest [GitHub Release](https://github.com/max1874/ferry/releases/latest). This includes the signed Android APK attached to the latest Release; its app version is independent of the server version. Older releases, old commits, debug APKs and private test deployments are not maintained.
+For this fork, report against the current [`Xalalau/ferry` main](https://github.com/Xalalau/ferry) and include the commit. Upstream releases and their signed Android APKs are a different distribution. Older commits, debug APKs and private test deployments are not maintained.
 
 ## Reporting a vulnerability
 
-Use GitHub's private vulnerability reporting for this repository when it is available. If private reporting is unavailable, open an issue that asks the maintainer for a private contact channel, but do not include exploit details, device tokens, passwords, message contents or uploaded files in the public issue.
+Use GitHub's private vulnerability reporting for this repository when it is available. If private reporting is unavailable, request a private contact channel from the fork maintainer before sharing details. Never disclose device tokens, passwords, message contents or uploaded files publicly.
 
 Include the affected commit, component, deployment shape, reproduction conditions and impact. Please allow the maintainer time to reproduce and prepare a coordinated fix before public disclosure.
 

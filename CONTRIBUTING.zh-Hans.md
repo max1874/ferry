@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) | 简体中文
 
-Ferry 是一个公开仓库；它的 Server、Web 应用和签名 Android APK 以带版本号的 [Release](https://github.com/max1874/ferry/releases) 发布，iOS 单独分发。安全修复针对 `main` 和最新 Release，见 [SECURITY.zh-Hans.md](SECURITY.zh-Hans.md)。请把每一处改动都当作公开可见，还没验收的部分见 `README.md`。
+请面向 [`Xalalau/ferry` 分支](https://github.com/Xalalau/ferry)贡献，并从此处源码构建；上游发布的程序并非本分支的构建产物。各平台状态见 [README](README.zh-Hans.md)，安全问题报告方式见[安全策略](SECURITY.zh-Hans.md)。
 
 ## 改代码之前
 
@@ -20,7 +20,7 @@ Ferry 是一个公开仓库；它的 Server、Web 应用和签名 Android APK �
 - 保持 `CLAUDE.md` 是指向 `AGENTS.md` 的软链接。
 - 文档同时提供英文和简体中文：英文在原路径，中文在同名的 `*.zh-Hans.md`，改一种语言时在同一个 commit 里同步另一种。
 
-运行与改动相关的检查；完整命令列表在 `README.md`。至少要运行 `scripts/check-repo.sh`、`git diff --check`，以及每个被改动组件的测试和构建。关于真机的结论必须有真机证据，拿不到证据时必须明确标注为未验证。
+运行与改动相关的检查，参见 [CI 工作流](.github/workflows/ci.yml)。至少要运行 `scripts/check-repo.sh`、`git diff --check`，以及每个被改动组件的测试和构建。关于真机的结论必须有真机证据，拿不到证据时必须明确标注为未验证。
 
 ## 改动与评审
 
