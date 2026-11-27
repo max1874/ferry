@@ -11,7 +11,11 @@ import (
 	"strings"
 )
 
-const transcript = "conversa.txt"
+const transcript = "conversation.txt"
+
+// Bind the checkpoint to this transcript name. The legacy "transcript"
+// checkpoint (including a pending replacement) belongs to the old path only.
+const transcriptReceipt = transcript + ".receipt"
 
 // Keep one tiny receipt per output, not an in-memory manifest proportional to
 // history. Record the intended hash BEFORE publication: a killed process may
@@ -153,7 +157,7 @@ func (a *apiClient) export(ctx context.Context, dest string, progress io.Writer)
 	if err := directory(r, "files"); err != nil {
 		return err
 	}
-	if _, err := inspect(r, transcript, "transcript", -1); err != nil {
+	if _, err := inspect(r, transcript, transcriptReceipt, -1); err != nil {
 		return err
 	}
 	const tmp = state + "transcript.tmp"
@@ -213,7 +217,7 @@ func (a *apiClient) export(ctx context.Context, dest string, progress io.Writer)
 	}
 	// Check again immediately before replacing the transcript; the user might
 	// have changed it during a long download.
-	o, err := inspect(r, transcript, "transcript", -1)
+	o, err := inspect(r, transcript, transcriptReceipt, -1)
 	if err != nil {
 		return err
 	}
