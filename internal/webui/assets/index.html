@@ -225,29 +225,21 @@
           <header class="export-band">
             <div class="panel-copy">
               <h2 id="export-title">Separate files</h2>
-              <p>Choose individual files, or download them one at a time with their original names.</p>
+              <p>Save the transcript or choose an attachment by name.</p>
             </div>
             <details class="export-details" id="export-help"><summary>Download details</summary>
-              <p>Allow multiple downloads from this site if your browser asks. This permission does not turn off Save As dialogs. Only your browser’s download settings control whether it asks where to save each file.</p>
+              <p>Attachments keep their original names. Your browser controls where each download is saved.</p>
               <p>Starting over may download another copy. Files already saved survive recall. For incremental copies on plain HTTP, use the ferry-export command-line tool.</p>
             </details>
             <button class="secondary" id="export-prepare" type="button">List separate files</button>
             <output id="export-status" role="status"></output>
           </header>
           <div id="export-downloads" hidden>
-            <section class="export-band" id="export-bulk" aria-labelledby="export-bulk-title">
-              <div class="panel-copy">
-                <h3 id="export-bulk-title" tabindex="-1">Sequential downloads</h3>
-                <p>Keep this tab visible for the transcript and then each attachment. Your browser may ask where to save each one. <span id="export-folder-tip" hidden>For incremental updates, use Folder export instead.</span></p>
-              </div>
-              <button class="secondary" id="export-all" type="button">Download all separately</button>
-              <button class="secondary" id="export-stop" type="button" hidden>Stop queue</button>
-            </section>
             <div class="export-band">
               <fieldset id="export-individual">
-                <legend><h3>Individual downloads</h3></legend>
-                <p>Save just the files you need. Attachments keep their original names.</p>
-                <button class="secondary" id="export-transcript" type="button">Download conversation.txt</button>
+                <legend><h3 id="export-list-title" tabindex="-1">Individual downloads</h3></legend>
+                <p>Hover or focus a file for details. Choose it to download.</p>
+                <div id="export-transcript-row"></div>
                 <ol id="export-files" role="list" aria-label="Attachment downloads"></ol>
                 <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
               </fieldset>

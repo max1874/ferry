@@ -302,8 +302,14 @@ article.message.context-target > .message-body { outline: 3px solid var(--contra
 .export-band, #export-individual, #export-files, #export-files li { display: grid; grid-template-columns: minmax(0, 1fr); }
 .export-band { gap: 12px; padding: 20px 22px; }
 #export-downloads > .export-band, #export-footer { border-top: 1px solid var(--focus-border); }
-#export-bulk { background: var(--soft); }
-#export-all { justify-self: start; max-width: 100%; min-height: 42px; padding-block: 8px; border-radius: 21px; overflow-wrap: anywhere; }
+/* Reserve the detail line and thumbnail slot so a preview never moves another download under the pointer. */
+#export-individual .export-item { position: relative; width: 100%; min-width: 0; border-radius: 12px; }
+.export-item .action-icon { flex: none; }
+.export-item-copy { min-width: 0; }
+.export-item small { display: block; visibility: hidden; color: var(--muted); }
+.export-item.is-previewing small { visibility: visible; }
+.export-item.has-thumbnail { min-height: 60px; padding-inline-end: 76px; }
+.export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
 #export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 #export-individual legend { max-width: 100%; margin-bottom: 6px; padding: 0; }
 #export-files { margin: 0; padding: 0; list-style: none; }
@@ -313,7 +319,7 @@ article.message.context-target > .message-body { outline: 3px solid var(--contra
 #export-files:empty { display: none; }
 #export-page .secondary { overflow-wrap: anywhere; text-align: start; }
 #export-status, #export-zip-status { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-#export-page button:is(:disabled, [aria-disabled="true"]) { opacity: .55; cursor: default; }
+#export-page button:is(:disabled, [aria-disabled="true"]), #export-individual[aria-disabled="true"] button { opacity: .55; cursor: default; }
 #export-queue { margin: 8px 0 0; padding-left: 1.5em; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
 #export-queue small { color: var(--muted); }
 
@@ -427,7 +433,7 @@ article.message.context-target > .message-body { outline: 3px solid var(--contra
   .connect-qr { justify-self: center; width: min(220px, 100%); }
   .access-settings .secondary { justify-self: stretch; }
   .export-band { padding: 18px; }
-  #export-zip, #export-all { justify-self: stretch; }
+  #export-zip { justify-self: stretch; }
   #export-folder-actions .secondary { flex: 1 1 auto; }
   .welcome { inset: calc(50% - 170px) 0 auto 56px; }
   .welcome-mark { width: 44px; height: 44px; border-radius: 14px; }

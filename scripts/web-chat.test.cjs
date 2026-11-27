@@ -445,15 +445,15 @@ test('browser export panel layout contains long names, separates actions and pre
   const browserMethod = page.getByRole('region', {name: 'Separate files'});
   assert.equal(await page.getByRole('region', {name: 'Folder export'}).count(), 0);
   await browserMethod.locator('summary', {hasText: 'Download details'}).press('Enter');
-  await browserMethod.getByText(/Allow multiple downloads/).waitFor();
+  await browserMethod.getByText(/Your browser controls where each download is saved/).waitFor();
   await browserMethod.locator('summary').press('Enter');
   await page.locator('#export-prepare').press('Enter');
   const group = page.getByRole('group', {name: 'Individual downloads'});
   const files = group.getByRole('list', {name: 'Attachment downloads'}).getByRole('button');
-  await files.nth(1).waitFor(); assert.equal(await files.nth(1).textContent(), `Download ${filename}`);
-  const queue = browserMethod.getByRole('region', {name: 'Sequential downloads'});
-  await queue.getByRole('status').filter({hasText: '2 attachments'}).waitFor();
-  assert.ok(await queue.getByRole('heading').evaluate(e => e.matches(':focus')));
+  await files.nth(1).waitFor(); await group.getByRole('button', {name: `Download ${filename}`, exact: true}).waitFor();
+  await browserMethod.getByRole('status').filter({hasText: '2 attachments'}).waitFor();
+  assert.ok(await group.getByRole('heading').evaluate(e => e.matches(':focus')));
+  assert.deepEqual(await page.getByRole('button', {name: /^Download all/i}).allTextContents(), ['Download all (.zip)']);
   assert.ok(!await page.locator('#export-prepare').isVisible());
   for (const width of [1280, 375, 320]) {
     await page.setViewportSize({width, height: 840});
@@ -461,7 +461,7 @@ test('browser export panel layout contains long names, separates actions and pre
       const panel = field.closest('section'), bounds = panel.getBoundingClientRect();
       const box = sel => panel.querySelector(sel).getBoundingClientRect();
       const buttons = [...field.querySelectorAll('li button')], last = buttons.at(-1), name = document.createRange();
-      name.selectNodeContents(last);
+      name.selectNodeContents(last.querySelector('.export-item-copy > span'));
       // Text can spill out of a correctly sized button, and body overflow-x:hidden
       // can mask an oversized grid track. Check the rendered label and panel itself.
       const rects = [...name.getClientRects()], b = last.getBoundingClientRect();
@@ -472,7 +472,7 @@ test('browser export panel layout contains long names, separates actions and pre
           const r = e.getBoundingClientRect(); return r.left >= bounds.left + 8 && r.right <= bounds.right - 8;
         }),
         labelFits: rects.length > 0 && rects.every(r => r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom),
-        lines: rects.length, legendGap: box('legend').top - box('#export-bulk').bottom,
+        lines: rects.length, legendGap: box('legend').top - box('header').bottom,
         titleGap: box('#export-individual p').top - box('legend').bottom,
         closeGap: box('#export-cancel').top - b.bottom,
         fileGap: b.top - buttons[0].getBoundingClientRect().bottom,
@@ -487,7 +487,7 @@ test('browser export panel layout contains long names, separates actions and pre
     assert.ok(Math.abs(actual.fileIndent) < 8, why);
   }
   await browserMethod.locator('summary').focus();
-  for (const target of [page.locator('#export-all'), group.getByRole('button', {name: 'Download conversation.txt'}), files.first(), files.last()]) {
+  for (const target of [group.getByRole('button', {name: 'Download conversation.txt'}), files.first(), files.last()]) {
     await page.keyboard.press('Tab');
     assert.ok(await target.evaluate(e => e.matches(':focus-visible') && getComputedStyle(e).outlineStyle !== 'none'));
   }
@@ -530,54 +530,45 @@ test('narrow panel layout keeps Settings, Devices and the attachment choices wit
   assert.deepEqual(errors, []);
 });
 
-test('Download all separately: one server transfer at a time, transcript then every attachment across manifest pages', async t => {
+test('individual export previews only the hovered image; Enter downloads exactly the chosen original', async t => {
   const {page, peer, errors} = await startFixture(t);
-  // Leave one file on the first manifest page and two on the next.
-  await peer.evaluate(async () => {
-    const headers = {'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`};
-    for (let i = 1; i <= 24; i++) {
-      const response = await fetch('/api/v1/messages/text', {headers, method: 'POST', body: JSON.stringify({text: `note ${i} · 🛳`})});
-      if (!response.ok) throw Error(`Could not seed export: ${response.status}`);
-    }
-  });
-  const bodies = [Buffer.from([0, 255, 10, 13]), Buffer.alloc(0), Buffer.from('last')];
-  const names = ['same.bin', 'same.bin', 'last.bin'];
-  await peer.locator('#file').setInputFiles(bodies.map((buffer, i) => ({buffer, name: names[i], mimeType: 'application/octet-stream'})));
-  await peer.locator('#send').click(); await row(peer, 'last.bin').waitFor();
-  await page.bringToFront();
-  const downloads = [], events = [], manifest = [];
-  page.on('download', d => downloads.push(d));
+  await page.locator('#export-button').click(); // No visible timeline image on this client.
+  const transfers = [], downloads = [];
   page.on('request', req => {
-    const match = new URL(req.url()).pathname.match(/^\/api\/v1\/files\/([0-9a-f]{32})\/link$/);
-    if (match && req.method() === 'POST') events.push({id: match[1]});
+    const path = new URL(req.url()).pathname;
+    if (/^\/api\/v1\/(?:files|downloads)\/|^\/api\/v1\/export\//.test(path)) transfers.push([req.method(), path]);
   });
-  page.on('response', r => {
-    const url = new URL(r.url());
-    if (url.pathname === '/api/v1/export') manifest.push(r);
-    if (url.pathname.endsWith('/link')) events.push({link: r});
-    if (url.pathname.endsWith('/status') && url.pathname.startsWith('/api/v1/downloads/')) events.push({status: r});
+  page.on('download', d => downloads.push(d));
+  const png = await peer.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 23; c.height = 11;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#cee6ee'; ctx.fillRect(0, 0, 23, 7);
+    ctx.fillStyle = '#285d72'; ctx.fillRect(0, 7, 23, 4);
+    ctx.fillStyle = '#83522d'; ctx.fillRect(0, 5, 14, 1); ctx.fillRect(11, 5, 1, 5);
+    return c.toDataURL().split(',')[1];
   });
-  await page.locator('#export-button').click(); await page.locator('#export-prepare').click();
-  await page.locator('#export-status').filter({hasText: '3 attachments'}).waitFor();
-  const entries = (await Promise.all(manifest.map(r => r.json()))).flatMap(p => p.items);
-  assert.equal(entries.length, 27);
-  assert.deepEqual(events, []); assert.deepEqual(downloads, []);
-  await page.getByRole('button', {name: 'Download all separately', exact: true}).click();
-  await page.locator('#export-status').filter({hasText: '3 of 3 attachments sent by the server'}).waitFor();
-  assert.deepEqual(downloads.map(d => d.suggestedFilename()), ['conversation.txt', ...names]);
-  const actual = await Promise.all(downloads.map(async d => readFile(await d.path())));
-  assert.deepEqual(actual, [Buffer.from(entries.map(e => e.entry).join('')), ...bodies]);
-  assert.deepEqual(events.filter(e => e.id).map(e => e.id), entries.filter(e => e.file).map(e => e.id));
-  let outstanding = 0, currentTicket = null;
-  for (const {id, link, status} of events) {
-    if (id) assert.equal(++outstanding, 1, 'Minted a ticket before the preceding transfer was sent');
-    if (link) currentTicket = (await link.json()).url;
-    if (status) {
-      assert.equal(new URL(status.url()).pathname, `${currentTicket}/status`);
-      if ((await status.json()).state === 'sent') outstanding--;
-    }
-  }
-  assert.equal(outstanding, 0); assert.deepEqual(errors, []);
+  const bytes = Buffer.from(png, 'base64');
+  await peer.locator('#file').setInputFiles([{name: 'pier.png', mimeType: 'image/png', buffer: bytes},
+    {name: 'README', mimeType: 'text/plain', buffer: Buffer.from('notes')}]);
+  await peer.locator('#send').click(); await row(peer, 'README').waitFor();
+  await page.bringToFront(); await page.locator('#export-prepare').click();
+  const image = page.getByRole('button', {name: 'Download pier.png', exact: true});
+  const notes = page.getByRole('button', {name: 'Download README', exact: true});
+  await notes.focus(); await notes.getByText('File · 5 B').waitFor();
+  assert.deepEqual(transfers, []); assert.deepEqual(downloads, []);
+  assert.notEqual(await notes.locator('svg path').getAttribute('d'), await image.locator('svg path').getAttribute('d'));
+  await image.hover(); const thumb = image.locator('img'); await thumb.waitFor();
+  assert.deepEqual(await thumb.evaluate(i => [i.naturalWidth, i.naturalHeight, i.src.startsWith('blob:')]), [23, 11, true]);
+  if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-browser').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-preview.png')});
+  await notes.hover(); await thumb.waitFor({state: 'detached'});
+  assert.equal(transfers.length, 1); const [[method, originalPath]] = transfers;
+  assert.equal(method, 'GET'); assert.match(originalPath, /^\/api\/v1\/files\/[a-f0-9]{32}$/); assert.deepEqual(downloads, []);
+  await image.focus(); await thumb.waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+  assert.equal(download.suggestedFilename(), 'pier.png'); assert.deepEqual(await readFile(await download.path()), bytes);
+  assert.deepEqual(transfers.filter(([, p]) => p === originalPath), [['GET', originalPath], ['GET', originalPath]], 'One preview per visit, not another read after activating the download');
+  assert.deepEqual(transfers.filter(([m]) => m === 'POST'), [['POST', originalPath + '/link']]);
+  assert.equal(downloads.length, 1); assert.deepEqual(errors, []);
 });
 
 test('Search and Favorites show the original bytes in a filtered photo mosaic, not the rest of the send', async t => {

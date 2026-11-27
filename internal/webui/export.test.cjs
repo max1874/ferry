@@ -76,11 +76,6 @@ async function fixture(t, {insecure = false, redeem} = {}) {
   await context.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (url.origin !== origin) { requests.push(req.url()); return route.abort(); }
-    if (p.startsWith('/api/v1/downloads/') && p.endsWith('/status')) {
-      assert.equal(req.method(), 'GET');
-      assert.equal(req.headers().authorization, 'Bearer test');
-      return route.fulfill(await state.data.get(p)());
-    }
     if (server && (p.startsWith('/api/v1/downloads/') || p.startsWith('/api/v1/export/downloads/'))) return route.continue();
     if (p === zipPost) {
       assert.equal(req.method(), 'POST');
@@ -337,7 +332,7 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   await prepare(page); await wait(page, '2 attachments');
   assert.deepEqual(queries.map(q => [q.after, q.revision]), [['0', undefined], ['2', state.rev], ['3', state.rev]]);
   const files = page.locator('#export-files button');
-  assert.deepEqual(await files.allTextContents(), [a, large].map(item => `Download ${item.file.name}`));
+  for (const item of [a, large]) await page.getByRole('button', {name: `Download ${item.file.name}`, exact: true}).waitFor();
   assert.deepEqual(requests, []);
   await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.from(state.items.map(i => i.entry).join('')));
   assert.deepEqual(requests, []);
@@ -374,6 +369,8 @@ test('ordinary HTTP ZIP handoff: one request and one download even on a double c
   assert.equal(await page.locator('#export-folder').isVisible(), false);
   state.data.set(zipPost, () => zipReply());
   page.on('download', d => downloads.push(d));
+  await zip.hover(); await zip.focus();
+  assert.deepEqual(requests, []); assert.deepEqual(gets, []); assert.deepEqual(downloads, []);
   const [d] = await Promise.all([page.waitForEvent('download'), zip.dblclick()]);
   assert.equal(d.suggestedFilename(), `${directory}.zip`);
   assert.equal(await readFile(await d.path(), 'utf8'), 'handoff');
@@ -386,6 +383,49 @@ test('ordinary HTTP ZIP handoff: one request and one download even on a double c
   assert.equal(await keyboard.failure(), null);
   await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); // Holding the key is one action.
   assert.deepEqual(requests, [zipPost, zipPost]); assert.equal(gets.length, 2); assert.equal(downloads.length, 2);
+});
+
+test('narrow screen: ZIP waits for preparation and file handoff, then replaces an idle list and its pending thumbnail', async t => {
+  const gets = [], downloads = [];
+  const {page, state, requests} = await fixture(t, {redeem(req, res) {
+    gets.push([req.url, req.headers.authorization]);
+    res.writeHead(200, {'Content-Disposition': 'attachment; filename="snapshot.zip"'}); res.end('snapshot');
+  }});
+  await page.setViewportSize({width: 320, height: 812});
+  page.on('download', d => downloads.push(d.suggestedFilename()));
+  const [file, image] = [attachment(1, 1), attachment(2, 123)]; image.file.name = 'preview.png';
+  state.items = [file, image]; state.data.set(zipPost, () => zipReply());
+  const zip = page.getByRole('button', {name: 'Download all (.zip)', exact: true});
+  let resume;
+  let notify;
+  const waiting = new Promise(resolve => { notify = resolve; });
+  await page.route('**/api/v1/export?after=0&*', async route => {
+    await new Promise(done => { resume = done; notify(); });
+    await route.fulfill({json: {archive_id: archive, revision: state.rev, items: state.items, next_cursor: 2, has_more: false}});
+  }, {times: 1});
+  await prepare(page); await waiting;
+  assert.ok(await zip.isDisabled()); await zip.dispatchEvent('click'); assert.deepEqual(requests, []);
+  resume(); await wait(page, '2 attachments'); assert.ok(await zip.isEnabled());
+
+  // Do not interrupt a deliberate individual request, even on a synthetic duplicate click.
+  const post = file.file.download_url + '/link';
+  const handoff = new Promise(resolve => state.data.set(post, () => new Promise(done => { resume = done; resolve(); })));
+  await page.getByRole('button', {name: 'Download same.bin', exact: true}).click(); await handoff;
+  assert.ok(await zip.isDisabled()); await zip.dispatchEvent('click'); assert.deepEqual(requests, [post]);
+  resume({status: 503, json: {}}); await wait(page, 'Could not request'); assert.ok(await zip.isEnabled());
+
+  let completePreview;
+  const preview = new Promise(resolve => state.data.set(image.file.download_url, () => new Promise(done => { completePreview = done; resolve(); })));
+  await page.getByRole('button', {name: 'Download preview.png', exact: true}).hover(); await preview;
+  assert.deepEqual(downloads, []);
+  const aborted = page.waitForEvent('requestfailed', r => r.url().endsWith(image.file.download_url));
+  await checkDownload(page, zip, 'snapshot.zip', Buffer.from('snapshot'));
+  completePreview({status: 401, json: {}}); await aborted;
+  await page.locator('#export-zip-status').filter({hasText: 'ZIP requested.'}).waitFor();
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  assert.equal(await page.locator('#export-files button').count(), 0); assert.ok(await page.locator('#export-prepare').isEnabled());
+  assert.deepEqual(requests, [post, image.file.download_url, zipPost]);
+  assert.deepEqual(downloads, ['snapshot.zip']); assert.deepEqual(gets, [[zipPath, undefined]]);
 });
 
 test('cancelled ZIP navigation offers only the same ticket for an explicit manual handoff', async t => {
@@ -462,82 +502,77 @@ test('leaving Export or locking while ZIP JSON is pending cannot hand off a stal
   assert.deepEqual(requests, [zipPost, zipPost]); assert.deepEqual(queries, []);
 });
 
-test('Download all separately waits for sent; Stop aborts the wait and resume observes the same ticket', {timeout: 30000}, async t => {
-  const a = attachment(1, 1), b = attachment(2, 1), c = attachment(3, 1);
-  const ticket = n => '/api/v1/downloads/' + String(n).repeat(43);
-  const redeemed = [], downloads = [];
-  const {page, state, requests} = await fixture(t, {redeem(req, res) {
-    redeemed.push([req.url, req.headers.authorization]);
-    res.writeHead(200, {'Content-Disposition':'attachment; filename="same.bin"'}); res.end('a');
-  }});
-  page.on('download', d => downloads.push(d.suggestedFilename()));
-  await page.addScriptTag({content: "indexedDB.open = () => { throw Error('Ordinary downloads must not write receipts'); };"});
-  state.items = [a, b, c]; state.pageSize = 1;
-  const post = f => f.file.download_url + '/link';
-  let polls = 0, release, notifyHeld, minted = 0;
-  const thirdPoll = new Promise(resolve => { notifyHeld = resolve; });
-  for (const file of state.items) state.data.set(post(file), () => ({status: 201, json: {url: ticket(++minted)}}));
-  const held = new Promise(resolve => { release = resolve; });
-  state.data.set(ticket(1) + '/status', async () => {
-    if (++polls === 3) { notifyHeld(); await held; }
-    return {json: {state: polls === 1 ? 'pending' : polls === 2 ? 'streaming' : 'sent'}};
+test('preview candidates use bounded original bytes; unsupported and oversized files use only metadata', async t => {
+  const {page, state, requests} = await fixture(t, {insecure: true});
+  const bytes = await readFile(path.join(__dirname, 'assets/ferry-icon-64.png'));
+  const names = ['README', 'notes.txt', '<script>.svg', 'huge.jpg', 'empty.png', 'pier.PNG'];
+  state.items = names.map((name, i) => {
+    const item = attachment(i + 1, [123, 45, 10, 8 * 1024 * 1024 + 1, 0, bytes.length][i]);
+    item.file.name = name; return item;
   });
-  await prepare(page); await wait(page, '3 attachments');
-  assert.deepEqual(requests, []); assert.deepEqual(downloads, []);
-  await page.locator('#export-all').evaluate(button => { button.click(); button.click(); });
-  await thirdPoll;
-  const queue = page.getByRole('region', {name: 'Sequential downloads'});
-  assert.ok(!await page.locator('#export-prepare').isVisible());
-  await queue.getByRole('button', {name: 'Stop queue'}).waitFor();
-  assert.deepEqual(requests, [post(a)]);
-  assert.deepEqual(downloads, ['conversation.txt', 'same.bin']);
-  await page.getByRole('button', {name: 'Stop queue'}).click();
-  await wait(page, 'may still finish'); release();
-  assert.ok(!await page.locator('#export-prepare').isVisible());
-  assert.ok(await queue.getByRole('button', {name: 'Resume queue'}).evaluate(e => e.matches(':focus')));
-  assert.match(await queue.getByRole('status').textContent(), /0 of 3 attachments sent/);
-  state.data.set(ticket(2) + '/status', () => ({json: {state: 'failed'}}));
-  await page.getByRole('button', {name: 'Resume queue'}).click();
-  await wait(page, 'There may be a partial download');
-  assert.deepEqual(requests, [post(a), post(b)]);
-  assert.ok(polls >= 4, 'Resume must recheck the held ticket');
-  state.data.set(ticket(3) + '/status', () => { state.rev = 'after-recall'; return {json: {state: 'sent'}}; });
-  await page.getByRole('button', {name: 'Retry current attachment'}).click();
-  await wait(page, 'timeline changed');
-  assert.match(await page.locator('#export-status').textContent(), /2 of 3 attachments sent/);
-  assert.equal(await page.locator('#export-downloads').isVisible(), false);
-  assert.deepEqual(requests, [post(a), post(b), post(b)]); // No ticket for c on a stale list.
-  assert.deepEqual(redeemed, [1, 2, 3].map(n => [ticket(n), undefined]));
-  assert.deepEqual(downloads, ['conversation.txt', 'same.bin', 'same.bin', 'same.bin']);
+  const original = state.items.at(-1).file.download_url;
+  state.data.set(original, () => ({body: bytes, contentType: 'image/png'}));
+  const downloads = []; page.on('download', d => downloads.push(d));
+  await prepare(page); await wait(page, '6 attachments');
+  const files = page.locator('#export-files button');
+  for (const file of (await files.all()).slice(0, -1)) {
+    await file.focus(); assert.ok(await file.locator('small').isVisible());
+    assert.equal(await file.locator('svg[aria-hidden=true]').count(), 1);
+  }
+  assert.equal(await page.locator('#export-files img').count(), 0); assert.deepEqual(requests, []);
+  await files.last().hover(); await files.last().focus();
+  const image = files.last().locator('img'); await image.waitFor();
+  assert.equal(await image.evaluate(img => img.naturalWidth), 64);
+  const url = await image.getAttribute('src');
+  await page.addScriptTag({content: `const revoke = URL.revokeObjectURL; URL.revokeObjectURL = s => {
+    if (s === ${JSON.stringify(url)}) document.body.dataset.revoked = 'yes'; revoke(s);
+  };`});
+  await files.first().focus(); await image.waitFor({state: 'detached'});
+  assert.equal(await page.locator('body').getAttribute('data-revoked'), 'yes');
+  assert.deepEqual(requests, [original]); assert.deepEqual(downloads, []);
 });
 
-test('blocked automatic download pauses with a usable same-ticket link; no automatic retry on uncertain status', async t => {
-  const ticket = '/api/v1/downloads/' + 'Z'.repeat(43), a = attachment(1, 1);
-  const redeemed = [];
-  const {page, state, requests} = await fixture(t, {redeem(req, res) {
-    redeemed.push(req.url);
-    res.writeHead(200, {'Content-Disposition':'attachment; filename="same.bin"'}); res.end('z');
-  }});
-  state.items = [a];
-  const post = a.file.download_url + '/link';
-  state.data.set(post, () => ({status: 201, json: {url: ticket}}));
-  state.data.set(ticket + '/status', () => ({json: {state: 'pending'}}));
-  await page.evaluate(() => document.addEventListener('click', e => {
-    if (!e.isTrusted && e.target.pathname?.startsWith('/api/v1/downloads/')) e.preventDefault();
-  }));
-  await prepare(page); await page.getByRole('button', {name: 'Download all separately', exact: true}).click();
-  await wait(page, 'no full transfer confirmed');
-  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, []);
-  await checkDownload(page, page.locator('#export-status a'), a.file.name, Buffer.from('z'));
-  state.data.set(ticket + '/status', () => ({status: 503, json: {}}));
-  await page.getByRole('button', {name: 'Check transfer & continue'}).click();
-  await wait(page, 'Transfer outcome unknown');
-  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, [ticket]);
-  state.data.set(ticket + '/status', () => ({json: {state: 'sent'}}));
-  await page.getByRole('button', {name: 'Check transfer & continue'}).click();
-  await wait(page, 'Queue finished');
-  assert.match(await page.locator('#export-status').textContent(), /1 of 1 attachments sent by the server/);
-  assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, [ticket]);
+test('laying out a download row under a stationary pointer is not a request to preview it', async t => {
+  const {page, state, requests} = await fixture(t, {insecure: true});
+  await page.setViewportSize({width: 1280, height: 1440});
+  const png = await readFile(path.join(__dirname, 'assets/ferry-icon-64.png'));
+  const item = attachment(1, png.length); item.file.name = 'pier.png'; state.items = [item];
+  state.data.set(item.file.download_url, () => ({contentType: 'image/png', body: png}));
+  const prepare = page.locator('#export-prepare'), button = page.locator('#export-files button');
+  await prepare.press('Enter'); await button.waitFor();
+  const box = await button.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.locator('#export-cancel').press('Enter'); await page.mouse.move(x, y);
+  await prepare.press('Enter'); await button.waitFor();
+  // Confirm actual hit testing, not just coincident coordinates calculated before a reflow.
+  await page.waitForFunction(() => document.querySelector('#export-files button')?.matches(':hover'));
+  assert.equal(await button.locator('small').isVisible(), false);
+  assert.deepEqual(requests, []);
+  await page.mouse.move(x + 4, y); await button.locator('img').waitFor();
+  assert.deepEqual(requests, [item.file.download_url]);
+});
+
+test('wrong length, excessive dimensions, corrupt image and redirect fall back to the named file', async t => {
+  const {page, state, requests} = await fixture(t);
+  const png = await readFile(path.join(__dirname, 'assets/ferry-icon-64.png'));
+  const huge = Buffer.from(png); huge.writeUInt32BE(65535, 16);
+  const invalid = png.subarray(0, 24); // Enough header to pass dimension checks, not a decodable image.
+  for (const [size, reply] of [[png.length - 1, {body: png}], [huge.length, {body: huge}],
+    [invalid.length, {body: invalid}], [png.length, {status: 302, headers: {location: 'https://elsewhere.invalid/image'}}]]) {
+    const item = attachment(state.items.length + 1, size); item.file.name = `fault-${item.sequence}.png`;
+    state.items.push(item); state.data.set(item.file.download_url, () => reply);
+  }
+  await prepare(page); await wait(page, '4 attachments');
+  await page.addScriptTag({content: `const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+    URL.createObjectURL = blob => { document.body.dataset.created = String(1 + Number(document.body.dataset.created || 0)); return create(blob); };
+    URL.revokeObjectURL = url => { document.body.dataset.released = url; revoke(url); };`});
+  for (const item of state.items) {
+    const button = page.getByRole('button', {name: `Download ${item.file.name}`, exact: true});
+    await button.focus(); await page.locator('.export-item.is-previewing:not([aria-busy])').waitFor();
+    assert.ok(await button.locator('small').isVisible()); assert.equal(await button.locator('img').count(), 0);
+  }
+  assert.deepEqual(requests, state.items.map(item => item.file.download_url));
+  assert.equal(await page.locator('body').getAttribute('data-created'), '1'); // Only the corrupt raster reached the decoder.
+  assert.match(await page.locator('body').getAttribute('data-released'), /^blob:/);
 });
 
 test('a changing or oversized transcript is not offered partially; large attachment lists expand on request', async t => {
@@ -551,59 +586,42 @@ test('a changing or oversized transcript is not offered partially; large attachm
   await prepare(page); await wait(page, '51 attachments');
   assert.equal(await page.locator('#export-transcript').isDisabled(), true);
   assert.match(await page.locator('#export-transcript').textContent(), /exceeds 32 MiB/);
-  assert.equal(await page.locator('#export-all').textContent(), 'Download attachments only');
   assert.equal(await page.locator('#export-files button').count(), 50);
   assert.deepEqual(requests, []);
-  // An attachments-only queue consumes manifest IDs, not rendered buttons.
-  // Here the downloader is a spy; the integrated test checks original bytes.
-  const attachments = state.items.filter(i => i.file);
-  const tickets = attachments.map(item => '/api/v1/downloads/' + item.id.padStart(43, 'A'));
-  attachments.forEach((item, i) => {
-    state.data.set(item.file.download_url + '/link', () => ({status: 201, json: {url: tickets[i]}}));
-    state.data.set(tickets[i] + '/status', () => ({json: {state: 'sent'}}));
-  });
-  await page.evaluate(() => {
-    window.handoffs = [];
-    document.addEventListener('click', e => {
-      if (e.target.tagName === 'A') { window.handoffs.push(e.target.pathname); e.preventDefault(); }
-    });
-  });
-  await page.locator('#export-all').click(); await wait(page, 'Queue finished');
-  assert.deepEqual(requests, attachments.map(i => i.file.download_url + '/link'));
-  assert.deepEqual(await page.evaluate(() => window.handoffs), tickets);
   await page.locator('#export-more').click();
   assert.equal(await page.locator('#export-files button').count(), 51);
+  assert.deepEqual(requests, []);
 });
 
-test('hide, switch, and revoked status reads stop a browser queue before its next ticket', {timeout: 30000}, async t => {
-  const {page, state, requests} = await fixture(t, {insecure: true});
-  await page.evaluate(() => document.addEventListener('click', e => { if (e.target.tagName === 'A') e.preventDefault(); }));
-  const [a, b] = [attachment(1, 0), attachment(2, 0)]; state.items = [a, b];
-  const ticket = '/api/v1/downloads/' + 'A'.repeat(43), post = a.file.download_url + '/link';
-  state.data.set(post, () => ({status: 201, json: {url: ticket}}));
-  for (const action of ['switch', 'hide', 'revoke']) {
-    let finish, notify;
-    const pending = new Promise(resolve => { finish = resolve; });
-    const polling = new Promise(resolve => { notify = resolve; });
-    state.data.set(ticket + '/status', () => { notify(); return pending; });
-    await prepare(page); await page.locator('#export-all').click(); await polling;
-    if (action === 'switch') {
-      await page.locator('#timeline-button').click(); await page.locator('#export-button').click();
-    } else if (action === 'hide') {
-      // Simulate the visibility transition in the app's JS world (not the
-      // driver's isolated document wrapper).
-      await page.addScriptTag({content: `Object.defineProperty(document, 'hidden', {value: true, configurable: true});
-        document.dispatchEvent(new Event('visibilitychange')); delete document.hidden;`});
+test('leaving an item, closing the list, locking or replacing the identity aborts a pending preview', async t => {
+  const {page, state, requests} = await fixture(t);
+  const a = attachment(1, 123); a.file.name = 'held.jpg'; state.items = [a];
+  const downloads = []; page.on('download', d => downloads.push(d));
+  for (const action of ['leave', 'close', 'identity', 'lock']) {
+    await prepare(page); await wait(page, '1 attachment');
+    let release;
+    const issued = new Promise(resolve => state.data.set(a.file.download_url, () => {
+      resolve(); return new Promise(done => { release = () => done({status: 401, json: {}}); });
+    }));
+    const aborted = page.waitForEvent('requestfailed', r => r.url().endsWith(a.file.download_url));
+    await page.locator('#export-files button').hover(); await issued;
+    if (action === 'leave') await page.locator('#export-transcript').hover();
+    if (action === 'close') await page.locator('#export-cancel').evaluate(b => b.click());
+    if (action === 'identity' || action === 'lock') await page.evaluate(action => {
+      const key = action === 'identity' ? 'ferry_device_token' : 'ferry.local-lock.v1';
+      if (action === 'identity') localStorage.removeItem(key); else localStorage.setItem(key, 'locked');
+      dispatchEvent(new StorageEvent('storage', {key, storageArea: localStorage}));
+    }, action);
+    release(); await aborted;
+    assert.equal(await page.locator('#export-files img').count(), 0);
+    if (action === 'leave') await page.locator('#export-cancel').click();
+    if (action === 'identity') {
+      await page.locator('#access-error').filter({hasText: 'saved connection changed'}).waitFor();
+      await page.reload(); await page.locator('#export-button').click();
     }
-    if (action === 'revoke') {
-      finish({status: 401, json: {}}); await page.getByText('This device is no longer connected.').waitFor();
-    } else {
-      assert.match(await page.locator('#export-status').textContent(), /already handed to your browser may still finish/, action);
-      finish({json: {state: 'sent'}});
-    }
-    assert.equal(await page.locator('#export-downloads').isVisible(), false);
+    if (action === 'lock') await page.locator('#local-gate').waitFor();
   }
-  assert.deepEqual(requests, [post, post, post]);
+  assert.deepEqual(requests, Array(4).fill(a.file.download_url)); assert.deepEqual(downloads, []);
 });
 
 test('folder permission failure offers explicit downloads; malformed manifest or ticket never navigates', async t => {
