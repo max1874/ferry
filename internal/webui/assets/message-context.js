@@ -12,6 +12,7 @@ function messageContext(timeline, canOpen) {
     if (!popup) return;
     const article = popup.closest('article');
     popup.hidden = true;
+    article.classList.remove('context-target');
     popup = null;
     if (restoreFocus) article.focus({preventScroll: true});
   }
@@ -33,6 +34,7 @@ function messageContext(timeline, canOpen) {
     const rect = article.getBoundingClientRect(), body = article.querySelector('.message-body').getBoundingClientRect();
     anchorOffset = {x: (x ?? body.left) - rect.left, y: (y ?? body.bottom) - rect.top};
     popup.hidden = false;
+    article.classList.add('context-target');
     // A smooth follow-to-bottom can still be running when the user acts on
     // an earlier message. Stop following; keep the chosen target on screen.
     window.scrollTo({top: window.scrollY, behavior: 'instant'});

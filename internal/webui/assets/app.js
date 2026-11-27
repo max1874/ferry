@@ -6,6 +6,18 @@ const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
 const sidebar = document.querySelector("#sidebar");
+// On the collapsed rail, the server icon discloses the same note by touch or keyboard.
+const serverDetails = sidebar.querySelector('.sidebar-server');
+const compactRail = window.matchMedia('(max-width: 640px)');
+function syncServerDetails() { serverDetails.open = !compactRail.matches; }
+syncServerDetails();
+compactRail.addEventListener('change', syncServerDetails);
+document.addEventListener('pointerdown', event => {
+  if (compactRail.matches && !serverDetails.contains(event.target)) serverDetails.open = false;
+});
+serverDetails.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && compactRail.matches) serverDetails.open = false;
+});
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
 const composerShell = document.querySelector("#composer-shell");
@@ -498,7 +510,7 @@ function setStatus(message, error = false) {
 
 function renderStatus() {
   const error = attachmentError || sendError || storageError || connectionError;
-  setStatus(sendProgress || error || activityStatus || sendResult || "Your data stays on this Ferry server.", !sendProgress && Boolean(error));
+  setStatus(sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
 }
 
 function releasePreview() {
@@ -1097,7 +1109,7 @@ async function loadMessageImage(figure) {
     image.addEventListener('keydown', event => {
       if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
     });
-    image.addEventListener("click", () => openViewer(objectURL, message.file.name, message.id));
+    image.addEventListener("click", () => openViewer(objectURL, message.file.name, image, message.id));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
@@ -1123,38 +1135,42 @@ function fallBackToFileCard(figure, message) {
   figure.replaceWith(fileCard(message));
 }
 
-function openViewer(source, name, messageID) {
-  const previous = document.activeElement;
-  const overlay = document.createElement("div");
+function openViewer(source, name, trigger, messageID) {
+  if (!localGate.open || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
+  const overlay = document.createElement("dialog");
   overlay.className = "viewer";
-  overlay.dataset.messageId = messageID;
-  overlay.setAttribute("role", "dialog");
+  if (messageID !== undefined) overlay.dataset.messageId = messageID;
+  else overlay.classList.add('profile-viewer');
   overlay.setAttribute("aria-label", name);
   const image = document.createElement("img");
   image.src = source;
   image.alt = name;
-  // Rendering the image inline replaced the file card, which was the only way
-  // to save it; the viewer carries that back rather than leaving the reader to
-  // find the browser's own context menu.
-  const save = document.createElement("a");
-  save.className = "viewer-save";
-  save.textContent = "Save";
-  save.href = source;
-  save.download = name;
-  save.addEventListener("click", (event) => event.stopPropagation());
-  overlay.append(image, save);
-  const dismiss = (event) => {
-    if (event.type === "keydown" && event.key !== "Escape") return;
+  overlay.append(image);
+  if (messageID !== undefined) {
+    // An inline attachment replaces its file card; keep Save in its viewer.
+    const save = document.createElement("a");
+    save.className = "viewer-action viewer-save";
+    save.textContent = "Save";
+    save.href = source;
+    save.download = name;
+    save.addEventListener("click", event => event.stopPropagation());
+    overlay.append(save);
+  } else {
+    const close = document.createElement('button');
+    close.className = 'viewer-action'; close.type = 'button'; close.textContent = 'Close';
+    overlay.append(close);
+  }
+  const dismiss = () => {
+    overlay.close();
     overlay.remove();
     syncLinkPreviews();
-    document.removeEventListener("keydown", dismiss);
-    if (localGate.open && previous?.isConnected) previous.focus({preventScroll: true});
+    if (localGate.open && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
   };
-  overlay.addEventListener("click", dismiss);
-  document.addEventListener("keydown", dismiss);
-  document.body.append(overlay);
+  overlay.addEventListener('click', dismiss);
+  overlay.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+  document.querySelector('#app-shell').append(overlay);
+  overlay.showModal();
   syncLinkPreviews();
-  save.focus({preventScroll: true});
 }
 
 function actionButton(label, paths) {

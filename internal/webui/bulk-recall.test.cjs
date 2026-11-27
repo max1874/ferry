@@ -40,6 +40,8 @@ async function fixture(t, onDelete, {width = 1280, height = 840, touch = false, 
 test('right-click and keyboard offer only individual actions; dismissal and view changes restore a clean timeline', async t => {
   const {page, requests} = await fixture(t);
   const a = row(page,'a'), actions = a.getByRole('group', {name:'Message actions'});
+  const targets = page.locator('#messages .context-target');
+  const body = a.locator('.message-body'), before = await body.boundingBox();
   assert.equal(await actions.isVisible(), false);
   await a.locator('.message-text').click({button:'right'});
   await actions.waitFor();
@@ -47,12 +49,18 @@ test('right-click and keyboard offer only individual actions; dismissal and view
   assert.equal(await page.getByRole('checkbox').count(), 0);
   await page.keyboard.press('ArrowDown');
   assert.equal(await actions.locator(':focus').getAttribute('aria-label'), 'Delete');
+  assert.equal(await targets.getAttribute('data-message-id'), 'a');
+  assert.equal(await body.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+  assert.deepEqual(await body.boundingBox(), before);
   await page.keyboard.press('Escape');
   assert.equal(await actions.isVisible(), false);
   assert.equal(await a.evaluate(el => el === document.activeElement), true);
+  assert.equal(await targets.count(), 0);
   await page.keyboard.press('Enter');
   await actions.waitFor();
+  assert.equal(await targets.getAttribute('data-message-id'), 'a');
   await page.locator('#search-button').click();
+  assert.equal(await targets.count(), 0);
   await page.locator('#timeline-button').click();
   assert.equal(await actions.isVisible(), false);
   assert.equal(await page.getByRole('checkbox').count(), 0);
@@ -60,6 +68,7 @@ test('right-click and keyboard offer only individual actions; dismissal and view
   await actions.waitFor();
   await row(page,'b').locator('.message-text').click();
   assert.equal(await actions.isVisible(), false);
+  assert.equal(await targets.count(), 0);
   assert.deepEqual(requests, []);
 });
 
@@ -124,9 +133,12 @@ test('a touch hold opens individual actions without activating them on release; 
   await touch('touchStart', pt);
   const actions = row(page,'28').getByRole('group', {name:'Message actions'});
   await actions.waitFor(); await touch('touchEnd');
-  await actions.getByRole('button', {name:'Copy'}).waitFor();
+  const copy = actions.getByRole('button', {name:'Copy'}); await copy.waitFor();
+  assert.equal(await page.locator('#messages .context-target').getAttribute('data-message-id'), '28');
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  await page.keyboard.press('Escape');
+  await copy.tap(); await page.locator('#recall-result').filter({hasText:/Copied|Text selected/}).waitFor();
+  assert.equal(await actions.isVisible(), false);
+  assert.equal(await page.locator('#messages .context-target').count(), 0);
   const scroll = await page.evaluate(() => scrollY);
   await touch('touchStart', pt);
   for (const dy of [20,45,80]) await touch('touchMove', {...pt, y:pt.y-dy});

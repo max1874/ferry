@@ -87,6 +87,30 @@ async function dropFiles(page, files) {
   }, files);
 }
 
+test('server notice stays on the rail and the idle or active composer stays near the bottom', async t => {
+  const {page, errors} = await startFixture(t);
+  const details = page.locator('.sidebar-server'), note = details.locator('.server-notice');
+  const status = page.locator('#status');
+  const gap = () => page.locator('#composer').evaluate(e => innerHeight - e.getBoundingClientRect().bottom);
+  await page.locator('#welcome-guide').waitFor();
+  assert.ok(await note.isVisible()); assert.equal(await note.innerText(), 'Your data stays on this Ferry server.');
+  assert.equal(await status.innerText(), ''); assert.equal(await status.isVisible(), false);
+  assert.ok(await gap() <= 10, 'empty chat composer is at the bottom');
+  await sendText(page, 'A compact composer');
+  await page.setViewportSize({width:320, height:650});
+  await note.waitFor({state:'hidden'}); const toggle = details.locator('summary');
+  await toggle.focus(); await toggle.press('Enter'); await note.waitFor();
+  const box = await note.boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= 320);
+  await toggle.press('Escape'); await note.waitFor({state:'hidden'});
+  const before = await gap(); assert.ok(before >= 0 && before <= 10);
+  await page.route('**/api/v1/messages/text', r => r.fulfill({status:503, json:{error:{message:'Upload interrupted'}}}), {times:1});
+  await page.locator('#text').fill('Retry this draft'); await page.locator('#send').click();
+  await status.filter({hasText:'Upload interrupted'}).waitFor(); assert.equal(await gap(), before);
+  assert.equal(await page.locator('#text').inputValue(), 'Retry this draft');
+  await sendText(page, 'Retry this draft'); await status.waitFor({state:'hidden'});
+  assert.equal(await gap(), before); assert.deepEqual(errors, []);
+});
+
 test('dropping a file stages it for explicit send and preserves its bytes', async t => {
   const {page, peer, errors} = await startFixture(t);
   const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
@@ -168,7 +192,8 @@ test('sender and recipient see useful automatic metadata and one original link p
     const card = row(client, video);
     for (const text of titles.values()) await card.getByText(text, {exact:true}).waitFor();
     assert.equal(await card.locator('.message-text').textContent(), raw);
-    assert.deepEqual(await card.locator('a').evaluateAll(as => as.map(a=>a.getAttribute('href'))), [site, repo, video]);
+    assert.deepEqual(await card.locator('a').evaluateAll(as => as.map(a=>[a.textContent, a.getAttribute('href')])),
+      [[site,site], [repo,repo], [video,video], [titles.get(video),video]]);
     assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
     assert.deepEqual(previewRequests.filter(r=>r.frame().page()===client).map(r=>r.postDataJSON().url), [site,repo,video]);
     const requests = external.filter(r => r.frame().page() === client);
@@ -660,6 +685,7 @@ test('favorites synchronize across joined browsers and removing a star keeps the
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor();
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'shared-favorites.png')});
   await peer.reload();
+  peer.once('dialog', dialog => dialog.accept());
   await clickMessageAction(row(peer, 'keep-me.txt'), 'Remove from favorites');
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor({state: 'detached'});
   await page.locator('#timeline-button').click();

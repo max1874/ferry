@@ -105,8 +105,14 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
   async function toggle(row, button) {
     const signal = session();
     const {id} = row.message;
-    if (!signal || !supported || button.disabled || rows.get(id) !== row) return;
-    const favorite = !versions.get(id)?.favorite;
+    const current = () => signal && !signal.aborted && session() === signal && supported && rows.get(id) === row;
+    if (!current() || button.disabled) return;
+    const before = versions.get(id), favorite = !before?.favorite;
+    if (!favorite) {
+      if (!window.confirm('Remove this favorite for all devices? The message will stay in the timeline.')) return;
+      // Confirmation belongs to this session, original and star version only.
+      if (!current() || button.disabled || versions.get(id) !== before) return;
+    }
     row.article.querySelector('.favorite-error')?.remove();
     const result = results.rows.get(id);
     result?.article.querySelector('.favorite-error')?.remove();
@@ -114,11 +120,11 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
     button.disabled = true;
     try {
       const c = await put(id, favorite, signal);
-      if (signal.aborted || !supported || rows.get(id) !== row) return;
+      if (!current()) return;
       if (!valid(c) || c.id !== id || c.favorite !== favorite) throw new Error("Invalid favorite confirmation.");
       merge(c); report();
     } catch (error) {
-      if (signal.aborted || rows.get(id) !== row) return;
+      if (!current()) return;
       for (const container of [row.article, results.rows.get(id)?.article]) {
         if (!container) continue;
         const note = document.createElement("p");
@@ -127,10 +133,10 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
         container.append(note);
       }
     } finally {
-      if (!signal.aborted) {
+      if (current()) {
         button.disabled = false;
-        const current = results.rows.get(id);
-        if (current) current.unstar.disabled = false;
+        const result = results.rows.get(id);
+        if (result) result.unstar.disabled = false;
       }
     }
   }

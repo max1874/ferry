@@ -12,7 +12,18 @@ const pageOf = (messages, next_cursor, favorite_changes, next_favorite_cursor, e
 const row = (p,id) => p.locator(`#messages article[data-message-id="${id}"]`);
 const hit = (p,id) => p.locator(`#favorites-results [data-message-id="${id}"]`);
 const starName = on => on ? 'Remove from favorites' : 'Add to favorites';
-const toggle = (p,id,on) => clickMessageAction(row(p,id), starName(on));
+async function answerRemoval(page, accept, click) {
+  const [dialog] = await Promise.all([page.waitForEvent('dialog', {timeout:5000}).then(async dialog => {
+    if (accept) await dialog.accept(); else await dialog.dismiss();
+    return dialog;
+  }), click()]);
+  assert.equal(dialog.type(), 'confirm');
+  assert.match(dialog.message(), /for all devices.*stay in the timeline/i);
+}
+function toggle(p,id,on,accept = true) {
+  const click = () => clickMessageAction(row(p,id), starName(on));
+  return on ? answerRemoval(p, accept, click) : click();
+}
 async function star(p,id,on) {
   const actions = await openMessageActions(row(p,id));
   const button = actions.getByRole('button', {name:starName(on), exact:true});
@@ -101,14 +112,21 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   const held = deferred(); let feed = pageOf([msg(1), msg(2)], 2, [], 0);
   const {page, polls, writes} = await fixture(t, {list: () => feed, put: n => [held.promise,
     {status:503, json:{error:{message:'Try again'}}}, {json:change('m2',false,5)}, {json:change('m1',false,0)}][n-1]});
+  const dialogs = [], unexpectedPrompt = d => { dialogs.push(d.message()); return d.dismiss(); };
+  page.on('dialog', unexpectedPrompt);
   await toggle(page,'m1',false);
   assert.equal(await (await star(page,'m1',false)).isDisabled(), true);
+  page.off('dialog', unexpectedPrompt);
+  assert.deepEqual(dialogs, []);
   feed = pageOf([], 2, [change('m2',true,2),change('m1',false,3)], 3);
   await poll(page); await star(page,'m2',true);
   held.resolve({json:change('m1',true,1)});
   const firstStar = await star(page,'m1',false);
   await row(page,'m1').locator('.favorite-action:not(:disabled)').waitFor();
   assert.equal(await firstStar.getAttribute('aria-pressed'), 'false');
+  await toggle(page,'m2',true,false);
+  assert.equal(await (await star(page,'m2',true)).getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(writes, [['m1',true]]);
   await toggle(page,'m2',true); await row(page,'m2').locator('.favorite-error').filter({hasText:'Try again'}).waitFor();
   await toggle(page,'m2',true); await star(page,'m2',false);
   feed = pageOf([], 2, [change('m1',true,4),change('m2',false,5)], 5);
@@ -133,19 +151,24 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
 test('recall defeats a pending PUT; session loss clears all stars, pending replies and the independent cursor', async t => {
   const late = deferred(), oldSession = deferred();
   let feed = pageOf([msg(1),msg(2),msg(3)], 3, [change('m3',true,7)], 7);
-  const {page,polls} = await fixture(t,{list:() => feed, put:n => [late.promise,oldSession.promise,{status:401,json:{}}][n-1]});
+  const {page,polls,writes} = await fixture(t,{list:() => feed, put:n => [late.promise,oldSession.promise,{status:401,json:{}}][n-1]});
   await toggle(page,'m1',false);
   feed = pageOf([],3,[change('m1',true,8)],8,{retracted_ids:['m1'],next_retraction_cursor:1});
   await poll(page); await row(page,'m1').waitFor({state:'detached'});
   late.resolve({json:change('m1',true,9)});
   await page.locator('#favorites-button').click(); await status(page,'1 favorite,');
   assert.equal(await hit(page,'m1').count(), 0);
-  await page.locator('#timeline-button').click(); await toggle(page,'m2',false); await toggle(page,'m3',true);
+  await page.locator('#timeline-button').click(); await toggle(page,'m2',false);
+  const staleRemove = await (await star(page,'m3',true)).elementHandle();
+  await toggle(page,'m3',true);
   await page.locator('#access-error').filter({hasText:'no longer connected'}).waitFor();
   feed = pageOf([msg(1),msg(2),msg(3)], 3, [], 0);
   await page.getByRole('button',{name:'Enter Ferry'}).click(); await star(page,'m2',false);
+  // A late activation of the old Remove button must not toggle the new row with the same ID.
+  await staleRemove.evaluate(button => button.click());
   oldSession.resolve({json:change('m2',true,10)});
   await page.locator('#favorites-button').click(); await status(page,'No favorites yet');
+  assert.deepEqual(writes, [['m1',true],['m2',true],['m3',false]]);
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0','7','0']);
 });
 
@@ -205,8 +228,8 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   assert.ok(await card.locator('.link-thumbnail').evaluate(img => img.complete && img.naturalWidth > 0));
   assert.equal(await card.locator('.message-text a').first().getAttribute('href'), site);
   await card.getByText('Synthetic guide', {exact:true}).waitFor();
-  await card.getByText('Harbor tour', {exact:true}).waitFor();
-  assert.deepEqual(await card.locator('a').allTextContents(), [site, video]);
+  assert.equal(await card.getByRole('link', {name:'Harbor tour', exact:true}).getAttribute('href'), video);
+  assert.deepEqual(await card.locator('a').allTextContents(), [site, video, 'Harbor tour']);
   assert.equal(await card.locator('.message-body :is(button,input)').count(), 0);
   assert.deepEqual(sites, [{url:site},{url:video}]); assert.deepEqual(thumbnails, [thumbnail]);
   assert.deepEqual(await list.locator('article').evaluateAll(nodes => nodes.map(n => n.dataset.messageId)), admitted.map(m=>m.id));
@@ -246,7 +269,10 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   await img(hit(b.id)).press('Enter'); await page.locator('.viewer img').waitFor();
   await page.keyboard.press('Escape'); await pref('group-files',true);
   if (view === 'favorites') {
-    await hit(b.id).getByRole('button',{name:'Remove from favorites'}).click(); await hit(b.id).waitFor({state:'detached'});
+    const remove = () => hit(b.id).getByRole('button',{name:'Remove from favorites'}).click();
+    await answerRemoval(page, false, remove);
+    assert.deepEqual(writes, []); assert.equal(await group.locator('article').count(), 2);
+    await answerRemoval(page, true, remove); await hit(b.id).waitFor({state:'detached'});
     assert.equal(await group.count(), 0); assert.deepEqual(writes, [[b.id,false]]);
   }
   await hit(a.id).getByRole('button',{name:'Go to message'}).click(); await page.locator(`#messages article[data-message-id="${a.id}"]:focus`).waitFor();

@@ -23,6 +23,9 @@ const browserSettings = (() => {
     return Array.from($(id).options).some(opt => opt.value === value);
   }
   function showPhoto(value) {
+    const viewer = document.querySelector('.profile-viewer');
+    if (viewer && viewer.querySelector('img').getAttribute('src') !== value) viewer.click();
+    $('expand-profile-photo').disabled = true; // Enable only after the saved raster decodes.
     $('sidebar-photo').src = value || '/ferry-icon-64.png';
     $('profile-preview').src = value || '/ferry-icon-256.png';
     $('profile-preview').alt = value ? 'Local profile photo' : 'Default Ferry icon';
@@ -102,6 +105,11 @@ const browserSettings = (() => {
         showPhoto('');
         notice('The saved profile photo could not be displayed.');
       }
+    });
+    const preview = $('profile-preview'), expand = $('expand-profile-photo');
+    preview.addEventListener('load', () => { expand.disabled = preview.getAttribute('src') !== values['profile-photo']; });
+    expand.addEventListener('click', () => {
+      if (!expand.disabled) openViewer(values['profile-photo'], preview.alt, expand);
     });
     $('choose-profile-photo').addEventListener('click', () => $('profile-photo').click());
     $('profile-photo').addEventListener('change', async event => {

@@ -69,10 +69,13 @@
           </button>
         </nav>
       </div>
-      <div class="sidebar-server">
-        <img src="/ferry-icon-64.png" alt="">
-        <div><strong>Ferry Server</strong><span class="connection" id="connection">Connecting</span></div>
-      </div>
+      <details class="sidebar-server" open>
+        <summary title="Ferry Server information">
+          <img src="/ferry-icon-64.png" alt="">
+          <span class="server-identity"><strong>Ferry Server</strong><span class="connection" id="connection">Connecting</span></span>
+        </summary>
+        <p class="server-notice">Your data stays on this Ferry server.</p>
+      </details>
     </aside>
 
     <section class="access" id="access" hidden>
@@ -118,6 +121,7 @@
       <p class="sr-only" id="message-actions-hint">Press Enter or Shift+F10 for message actions.</p>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
+        <p class="footnote" id="status" role="status"></p>
         <form class="composer" id="composer">
           <template id="attachment-template">
             <li class="file-chip">
@@ -158,7 +162,6 @@
             </div>
           </fieldset>
         </form>
-        <p class="footnote" id="status">Your data stays on this Ferry server.</p>
       </footer>
     </main>
 
@@ -293,7 +296,9 @@
             <p>Shown in this browser only. This does not rename your connected device or change the sender shown on messages.</p>
           </div>
           <div class="profile-identity">
-            <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
+            <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
+              <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
+            </button>
             <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
           </div>
           <div class="panel-copy">

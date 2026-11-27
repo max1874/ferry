@@ -108,6 +108,28 @@ test('a growing explicit send has one open mosaic, a working image viewer/save, 
   assert.equal(await mixed.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), true);
 });
 
+test('the open menu outlines only its original photo tile, without moving the mosaic', async t => {
+  const {page} = await fixture(t, [file(1), file(2)]);
+  const group = page.locator('#messages details.file-batch');
+  await group.locator('figure:not(.is-loading)').nth(1).waitFor();
+  const before = await tiles(group);
+  for (const [theme, n, color] of [['light', 2, 'rgb(10, 10, 10)'], ['dark', 1, 'rgb(243, 243, 243)']]) {
+    await page.emulateMedia({colorScheme:theme});
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    const img = row(page,n).locator('img');
+    if (n === 2) await img.click({button:'right'}); else await img.press('Shift+F10');
+    await row(page,n).getByRole('button', {name:'Save file'}).waitFor();
+    const rings = await group.evaluate(group => [group, ...group.querySelectorAll('summary, article, .message-body')].flatMap(el => {
+      const style = getComputedStyle(el);
+      return style.outlineStyle === 'none' ? [] : [[el.className, el.closest('article')?.dataset.messageId, style.outlineColor, style.outlineWidth]];
+    }));
+    assert.deepEqual(rings, [['message-body has-image', id(n), color, '3px']]);
+    assert.deepEqual(await tiles(group), before);
+    await page.keyboard.press('Escape');
+    assert.equal(await group.locator('.context-target').count(), 0);
+  }
+});
+
 test('tap previews stay per-file; toolbar checkboxes preserve every member and header rectangle', async t => {
   const {page, media} = await fixture(t, [file(1), file(2, 'Notes.txt'), file(3), file(4, 'Over-limit.png', limit + 1), file(5)], 'tap');
   const group = page.locator('details.file-batch');

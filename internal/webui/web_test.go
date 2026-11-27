@@ -152,7 +152,7 @@ func TestDevicesSidebarItemNavigatesMainContentInsteadOfOpeningDialog(t *testing
 			t.Errorf("page does not contain Devices navigation contract %q", contract)
 		}
 	}
-	if strings.Contains(html, `<dialog`) || strings.Contains(html, `id="close-devices"`) {
+	if !strings.Contains(html, `<main class="devices-page" id="devices-page"`) || strings.Contains(html, `id="close-devices"`) {
 		t.Error("Devices remains implemented as a disconnected modal surface")
 	}
 
@@ -164,8 +164,11 @@ func TestDevicesSidebarItemNavigatesMainContentInsteadOfOpeningDialog(t *testing
 			t.Errorf("app.js does not contain Devices navigation contract %q", contract)
 		}
 	}
-	if strings.Contains(javascript, `.showModal()`) {
-		t.Error("Devices navigation still opens a modal")
+	// The image viewer is a dialog; only the Devices entry must navigate in place.
+	_, openDevices, found := strings.Cut(javascript, `async function openDevices() {`)
+	devicesBody, _, closed := strings.Cut(openDevices, "\n}")
+	if !found || !closed || !strings.Contains(devicesBody, `selectView("devices")`) || strings.Contains(devicesBody, `.showModal(`) {
+		t.Error("Devices navigation must select the main Devices page")
 	}
 
 	stylesheet := httptest.NewRecorder()
@@ -315,7 +318,6 @@ func TestCSSKeepsCompatibilityFallbacks(t *testing.T) {
 		t.Error("empty-timeline layout must not depend on :has() support")
 	}
 	for _, contract := range []string{
-		`.welcome:not([hidden]) ~ .composer-shell`,
 		`background: var(--raised); background: color-mix`,
 		`border: 1px solid #dcaaa6; border-color: color-mix`,
 	} {

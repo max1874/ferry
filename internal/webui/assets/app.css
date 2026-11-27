@@ -46,9 +46,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .sidebar-item { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 11px; color: inherit; background: transparent; border: 0; border-radius: 10px; font-size: 14px; font-weight: 550; text-align: left; }
 .sidebar-item.is-active, .sidebar-item:hover { background: var(--soft); }
 .sidebar-item svg { width: 19px; height: 19px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.sidebar-server { display: flex; align-items: center; gap: 10px; padding: 9px 8px; }
+.sidebar-server { position: relative; padding: 4px 8px; }
+.sidebar-server summary { display: flex; align-items: center; gap: 10px; min-height: 44px; list-style: none; border-radius: 8px; cursor: pointer; }
+.sidebar-server summary::-webkit-details-marker { display: none; }
+.sidebar-server summary:focus-visible { outline: 2px solid var(--muted); }
+.server-notice { margin: 2px 0 0 40px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .sidebar-server img { width: 30px; height: 30px; border-radius: 50%; }
-.sidebar-server div, .sidebar-server strong, .sidebar-server span { min-width: 0; display: block; }
+.sidebar-server strong, .sidebar-server span { min-width: 0; display: block; }
 .sidebar-server strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .connection { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--muted); font-size: 11px; }
 .connection::before { width: 6px; height: 6px; content: ""; border-radius: 50%; background: currentColor; }
@@ -92,9 +96,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .form-error { min-height: 18px; margin: -5px 0 !important; color: #c52c20 !important; font-size: 13px; }
 
 .conversation { width: calc(100% - 257px); min-height: 100vh; margin-left: 257px; padding: 80px 24px 150px; }
-/* The top leaves room for the empty-timeline guide above the centered
-   composer, so the brand does not move when the guide appears. */
-.welcome { position: fixed; inset: calc(50% - 265px) 0 auto 257px; display: grid; justify-items: center; pointer-events: none; }
+/* Keep the empty guide separate from the bottom-anchored draft. */
+.welcome { position: fixed; inset: max(16px, calc(50% - 125px)) 0 auto 257px; display: grid; justify-items: center; pointer-events: none; }
 .welcome-guide { display: grid; justify-items: center; gap: 14px; margin-top: 14px; padding: 0 20px; text-align: center; }
 .welcome-guide p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
 .welcome-connect { pointer-events: auto; }
@@ -167,10 +170,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
    from max-height times the aspect ratio instead -- leaving a tall image with
    empty bubble beside it. The figure already caps at 100% of the bubble. */
 .message-image img { display: block; width: auto; height: auto; max-width: 320px; max-height: 360px; object-fit: contain; cursor: zoom-in; }
-.viewer { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .82); cursor: zoom-out; }
+.viewer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 24px; background: rgba(0, 0, 0, .82); cursor: zoom-out; }
 .viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
-.viewer-save { position: absolute; top: 20px; right: 20px; padding: 8px 16px; color: #fff; text-decoration: none; background: rgba(255, 255, 255, .18); border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; }
-.viewer-save:hover, .viewer-save:focus-visible { background: rgba(255, 255, 255, .3); }
+.profile-viewer img { width: min(320px, 100%); }
+.viewer-action { position: absolute; top: 20px; right: 20px; min-height: 44px; display: grid; place-items: center; border: 0; padding: 8px 16px; color: #fff; text-decoration: none; background: rgba(255, 255, 255, .18); border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.viewer-action:hover, .viewer-action:focus-visible { background: rgba(255, 255, 255, .3); }
 
 .file-card { width: min(330px, 100%); display: flex; align-items: center; gap: 11px; padding: 2px 0; color: inherit; text-align: left; background: transparent; cursor: pointer; border: 0; border-radius: 12px; }
 .file-card:hover .file-title { text-decoration: underline; }
@@ -183,7 +187,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
   position: fixed;
   inset: auto 0 0 257px;
   z-index: 8;
-  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  padding: 12px 16px calc(8px + env(safe-area-inset-bottom));
   background: linear-gradient(to top, var(--base) 64%, transparent);
   transition: top 180ms ease, bottom 180ms ease;
 }
@@ -219,7 +223,8 @@ textarea:disabled { color: var(--faint); }
 .file-chip.is-image button { position: absolute; top: -7px; right: -7px; color: inherit; background: var(--raised); border: 1px solid var(--border); opacity: 1; transform: scale(.8); transition: transform .12s ease; }
 .file-chip.is-image:hover button, .file-chip.is-image:focus-within button { transform: scale(1); }
 .file-chip button:disabled { opacity: .5; cursor: default; }
-.footnote { min-height: 15px; margin: 7px auto 0; color: var(--faint); text-align: center; overflow-wrap: anywhere; font-size: 11px; }
+.footnote { width: min(752px, 100%); margin: 0 auto 6px; color: var(--muted); text-align: center; overflow-wrap: anywhere; font-size: 12px; }
+.footnote:empty { position: absolute; width: 0; margin: 0; }
 .footnote.error { color: #c52c20; }
 
 .attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: min(248px, 100%); padding: 7px; color: inherit; background: var(--raised); background: color-mix(in srgb, var(--raised) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
@@ -282,6 +287,8 @@ textarea:disabled { color: var(--faint); }
 .unstar svg { width: 15px; height: 15px; fill: currentColor; }
 article.message:focus { outline: none; }
 article.message:focus-visible .message-body { outline: 2px solid var(--muted); outline-offset: 2px; }
+/* Menu focus moves to its controls. Mark only their owning bubble/tile. */
+article.message.context-target > .message-body { outline: 3px solid var(--contrast); outline-offset: 0; }
 .export-method h2 { font-size: 20px; }
 .export-method h3 { margin: 0; font-size: 16px; }
 #export-page .export-method + .export-method { margin-top: 18px; }
@@ -309,11 +316,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 #export-page button:is(:disabled, [aria-disabled="true"]) { opacity: .55; cursor: default; }
 #export-queue { margin: 8px 0 0; padding-left: 1.5em; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
 #export-queue small { color: var(--muted); }
-
-@media (min-width: 641px) {
-  .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto 257px; background: transparent; }
-  .welcome:not([hidden]) ~ .composer-shell .footnote { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
-}
 
 :root[data-theme="dark"] {
     color-scheme: dark;
@@ -343,7 +345,9 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 .profile-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .profile-identity label { flex: 1 1 12rem; min-width: 0; }
-#profile-preview { width: 96px; height: 96px; object-fit: cover; border-radius: 20px; }
+#expand-profile-photo { padding: 0; border: 0; border-radius: 20px; background: transparent; }
+#expand-profile-photo:enabled { cursor: zoom-in; }
+#profile-preview { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: 20px; }
 #authentication-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #authentication-settings form + form { padding-top: 16px; border-top: 1px solid var(--focus-border); }
 #authentication-settings h3 { margin: 0; font-size: 15px; }
@@ -409,9 +413,11 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 @media (max-width: 640px) {
   .sidebar { width: 56px; padding: 10px 7px; }
   .sidebar-brand { width: 44px; justify-content: center; margin-inline-start: -1px; padding: 0; }
-  .sidebar-brand strong, .sidebar-item span, .sidebar-server div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .sidebar-brand strong, .sidebar-item span, .sidebar-server .server-identity { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
   .sidebar-item { justify-content: center; padding: 0; }
-  .sidebar-server { justify-content: center; padding: 8px 0; }
+  .sidebar-server { padding: 0; }
+  .sidebar-server summary { justify-content: center; }
+  .server-notice { position: absolute; inset: auto auto 0 calc(100% + 8px); width: min(15rem, calc(100vw - 72px)); margin: 0; padding: 10px 14px; color: inherit; background: var(--raised); border: 1px solid var(--focus-border); border-radius: 12px; }
   .conversation { width: calc(100% - 56px); margin-left: 56px; padding: 72px 12px 132px; }
   .devices-page { width: calc(100% - 56px); margin-left: 56px; padding: 40px 16px 64px; }
   .devices-head { margin-bottom: 28px; }
@@ -432,7 +438,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   .composer { padding: 8px; }
   .attach, .send { width: 42px; height: 42px; }
   textarea { min-height: 42px; padding-top: 10px; }
-  .footnote { margin-top: 5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

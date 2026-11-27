@@ -188,7 +188,10 @@ class FerryLinkPreview extends HTMLElement {
       this[done] = true;
       const nodes = [];
       for (const [tag, value] of [['strong', data.title], ['span', data.description]]) {
-        if (value) { const el = document.createElement(tag); el.textContent = value; nodes.push(el); }
+        if (!value) continue;
+        const el = document.createElement(tag);
+        el.append(tag === 'strong' && this.link.id ? webAnchor(this.link.href, value) : value);
+        nodes.push(el);
       }
       this.prepend(...nodes);
       if (data.image) await this.showImage(data, signal);

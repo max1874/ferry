@@ -70,9 +70,10 @@ function messageLinks(text) {
   return links;
 }
 
-function webAnchor(href) {
+function webAnchor(href, label = href) {
   const anchor = document.createElement('a');
-  anchor.textContent = anchor.href = href;
+  anchor.href = href;
+  anchor.textContent = label;
   anchor.target = '_blank';
   anchor.rel = 'noopener noreferrer';
   return anchor;

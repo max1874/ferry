@@ -157,8 +157,8 @@ test('three mixed links automatically show only independent useful details at 32
   assert.deepEqual(urls(previews),[site,repo,video]); assert.ok(previews.every(([path])=>path==='/api/v1/messages/0/link-preview'));
   assert.equal(await row.locator('.link-preview img').count(),1); // Malformed site PNG passed the header check, not decode.
   assert.equal(await row.locator('.message-text').textContent(),mixed);
-  assert.deepEqual(await row.locator('a').allTextContents(),[site,repo,video]);
-  assert.deepEqual(await row.locator('a').evaluateAll(as=>as.map(a=>a.getAttribute('href'))),[site,repo,video]);
+  assert.deepEqual(await row.locator('a').allTextContents(),[site,repo,video,title]);
+  assert.deepEqual(await row.locator('a').evaluateAll(as=>as.map(a=>a.getAttribute('href'))),[site,repo,video,video]);
   assert.ok(await row.locator('a').evaluateAll(as=>as.every(a=>a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener'))));
   assert.equal(await row.locator('.message-body :is(button,input,[role=button])').count(),0);
   assert.deepEqual(await recorded(page,'external-options'),{mode:'cors',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store'});
@@ -198,8 +198,10 @@ test('YouTube title only, thumbnail only, both or neither; misses and redirects 
   async function check(){
     for (const [i,url] of texts.entries()) {
       const row=rows.nth(i), img=row.locator('img'); if (i<3 && i!==1) await details(row,title); if (i===1 || i===2) await img.waitFor();
-      assert.deepEqual(await row.locator('a').allTextContents(),[url]);
-      assert.equal(await row.locator('strong').count(),+(i===0 || i===2)); assert.equal(await img.count(),+(i===1 || i===2));
+      const hasTitle = i === 0 || i === 2;
+      assert.deepEqual(await row.locator('a').allTextContents(), hasTitle ? [url,title] : [url]);
+      if (hasTitle) assert.equal(await row.getByRole('link',{name:title,exact:true}).getAttribute('href'),url);
+      assert.equal(await row.locator('strong').count(),+hasTitle); assert.equal(await img.count(),+(i===1 || i===2));
     }
     assert.equal(await rows.last().locator('.link-preview:visible').count(),0);
     assert.equal(await rows.last().locator('.message-body').evaluate(b=>b.scrollHeight-b.querySelector('p').offsetHeight),16);
@@ -218,11 +220,15 @@ test('card cap and opt-outs: original links still open exactly; saved video off 
   assert.equal(popup.url(),video); assert.deepEqual(await popup.evaluate(()=>[window.opener,document.referrer]),[null,'']); await popup.close();
   await page.locator('#settings-button').click(); const toggle=page.getByLabel('Show YouTube video previews'); assert.ok(await toggle.isChecked()); assert.ok(await toggle.isDisabled());
   await page.locator('#links').selectOption('card'); await page.locator('#timeline-button').click(); await details(row,title); await row.locator('img').waitFor();
+  const titlePopup = page.waitForEvent('popup'); await row.getByRole('link',{name:title,exact:true}).press('Enter');
+  const destination = await titlePopup; await destination.waitForLoadState();
+  assert.equal(destination.url(),video); assert.deepEqual(await destination.evaluate(()=>[window.opener,document.referrer]),[null,'']);
+  await destination.close();
   assert.deepEqual(urls(previews),[site,repo,video]); await page.locator('#settings-button').click(); await toggle.uncheck(); await page.reload();
   await details(row,'Schedules and shore maps'); assert.deepEqual(urls(previews),[site,repo,video,site,fourth,repo]);
   assert.equal(await row.locator('[data-provider=youtube],.message-body button').count(),0); assert.equal(await row.locator('a').last().getAttribute('href'),lan);
   await page.locator('#settings-button').click(); assert.ok(!await toggle.isChecked()); await page.locator('#links').selectOption('address'); await page.locator('#timeline-button').click();
-  assert.equal(await row.locator('.link-preview').count(),0); assert.deepEqual(external,[video.split('#')[0],thumbnail]);
+  assert.equal(await row.locator('.link-preview').count(),0); assert.deepEqual(external,[video.split('#')[0],thumbnail,video.split('#')[0]]);
 });
 
 test('offscreen source anchors are not fetched; background and hidden views cancel the visible queue; failures do not loop', async t=>{
@@ -266,7 +272,7 @@ test('an edit cancels both lanes; recall disposes the image and unlock admits on
   await clickMessageAction(row,'Edit'); await row.getByLabel('Edit message').fill(`Updated: ${video}`); await row.getByRole('button',{name:'Save',exact:true}).click();
   await row.locator('.message-text').filter({hasText:'Updated:'}).waitFor(); release(); releaseThumb(); await details(row,title); await row.locator('img').waitFor();
   assert.ok((await recorded(page,'aborts')).includes(thumbnail)); assert.deepEqual(urls(previews),[video,video]);
-  assert.equal(await row.getByText('Obsolete').count(),0); assert.equal(await row.locator('a').count(),1);
+  assert.equal(await row.getByText('Obsolete').count(),0); assert.deepEqual(await row.locator('a').allTextContents(),[video,title]);
   const blob=await row.locator('img').getAttribute('src'); page.once('dialog',d=>d.accept()); await clickMessageAction(row,'Delete'); await row.waitFor({state:'detached'});
   assert.ok((await recorded(page,'revoked')).includes(blob));
   await page.locator('#settings-button').click(); await page.locator('#lock-new').fill('local-only'); await page.locator('#lock-save').click(); await page.locator('#lock-status').filter({hasText:'saved'}).waitFor();
