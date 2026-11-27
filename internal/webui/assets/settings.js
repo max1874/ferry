@@ -2,7 +2,6 @@
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
   const defaults = {'profile-name': '', 'profile-photo': '', theme: 'system', 'text-size': 'standard', density: 'comfortable',
-    'inline-copy': true, 'inline-favorite': true, 'inline-edit': true, 'inline-remove': true,
     images: 'auto', links: 'card', 'group-files': true, 'offer-long-paste': true, 'long-paste': 'ask', 'enter-mode': 'enter'};
   const values = {...defaults};
   const $ = id => document.getElementById(id);

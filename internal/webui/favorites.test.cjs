@@ -1,5 +1,6 @@
 // Real Web UI, deterministic timeline pages and independently delivered PUT replies.
 const {test} = require('node:test');
+const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -10,7 +11,14 @@ const pageOf = (messages, next_cursor, favorite_changes, next_favorite_cursor, e
   messages, next_cursor, favorite_changes, next_favorite_cursor, next_edit_cursor: 0, ...extra}});
 const row = (p,id) => p.locator(`article[data-message-id="${id}"]`);
 const hit = (p,id) => p.locator(`#favorites-results [data-message-id="${id}"]`);
-const toggle = (p,id,on) => row(p,id).getByRole('button', {name: on ? 'Remove from favorites' : 'Add to favorites', exact: true});
+const starName = on => on ? 'Remove from favorites' : 'Add to favorites';
+const toggle = (p,id,on) => clickMessageAction(row(p,id), starName(on));
+async function star(p,id,on) {
+  const actions = await openMessageActions(row(p,id));
+  const button = actions.getByRole('button', {name:starName(on), exact:true});
+  await button.waitFor();
+  return button;
+}
 const status = (p,text) => p.locator('#favorites-status').filter({hasText:text}).waitFor();
 const poll = p => p.evaluate(() => window.dispatchEvent(new Event('test-poll')));
 const deferred = () => { let resolve; const promise = new Promise(r => {resolve = r;}); return {resolve, promise}; };
@@ -87,21 +95,24 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   const held = deferred(); let feed = pageOf([msg(1), msg(2)], 2, [], 0);
   const {page, polls, writes} = await fixture(t, {list: () => feed, put: n => [held.promise,
     {status:503, json:{error:{message:'Try again'}}}, {json:change('m2',false,5)}, {json:change('m1',false,0)}][n-1]});
-  await toggle(page,'m1',false).click();
-  assert.equal(await toggle(page,'m1',false).isDisabled(), true);
+  await toggle(page,'m1',false);
+  assert.equal(await (await star(page,'m1',false)).isDisabled(), true);
   feed = pageOf([], 2, [change('m2',true,2),change('m1',false,3)], 3);
-  await poll(page); await toggle(page,'m2',true).waitFor();
+  await poll(page); await star(page,'m2',true);
   held.resolve({json:change('m1',true,1)});
+  const firstStar = await star(page,'m1',false);
   await row(page,'m1').locator('.favorite-action:not(:disabled)').waitFor();
-  assert.equal(await toggle(page,'m1',false).getAttribute('aria-pressed'), 'false');
-  await toggle(page,'m2',true).click(); await row(page,'m2').locator('.favorite-error').filter({hasText:'Try again'}).waitFor();
-  await toggle(page,'m2',true).click(); await toggle(page,'m2',false).waitFor();
+  assert.equal(await firstStar.getAttribute('aria-pressed'), 'false');
+  await toggle(page,'m2',true); await row(page,'m2').locator('.favorite-error').filter({hasText:'Try again'}).waitFor();
+  await toggle(page,'m2',true); await star(page,'m2',false);
   feed = pageOf([], 2, [change('m1',true,4),change('m2',false,5)], 5);
-  await poll(page); await toggle(page,'m1',true).waitFor();
+  await poll(page); await star(page,'m1',true);
   assert.deepEqual(polls.map(p => p.after_favorite), ['0','0','3']);
-  await toggle(page,'m1',true).click(); await row(page,'m1').locator('.favorite-action:not(:disabled)').waitFor();
+  await toggle(page,'m1',true); await star(page,'m1',true);
+  await row(page,'m1').locator('.favorite-action:not(:disabled)').waitFor();
   assert.equal(await row(page,'m1').locator('.favorite-error').count(), 0); // Valid but older false/0 ACK.
-  assert.equal(await toggle(page,'m1',true).getAttribute('aria-pressed'), 'true');
+  assert.equal(await row(page,'m1').getByRole('button',{name:starName(true)}).getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
   await page.locator('#text').fill('unsent');
   await page.locator('#file').setInputFiles({name:'queued.bin', mimeType:'text/plain', buffer:Buffer.from('bytes')});
   await page.locator('#select-messages').click(); await row(page,'m2').getByRole('checkbox').check();
@@ -117,16 +128,16 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
   const late = deferred(), oldSession = deferred();
   let feed = pageOf([msg(1),msg(2),msg(3)], 3, [change('m3',true,7)], 7);
   const {page,polls} = await fixture(t,{list:() => feed, put:n => [late.promise,oldSession.promise,{status:401,json:{}}][n-1]});
-  await toggle(page,'m1',false).click();
+  await toggle(page,'m1',false);
   feed = pageOf([],3,[change('m1',true,8)],8,{retracted_ids:['m1'],next_retraction_cursor:1});
   await poll(page); await row(page,'m1').waitFor({state:'detached'});
   late.resolve({json:change('m1',true,9)});
   await page.locator('#favorites-button').click(); await status(page,'1 favorite,');
   assert.equal(await hit(page,'m1').count(), 0);
-  await page.locator('#timeline-button').click(); await toggle(page,'m2',false).click(); await toggle(page,'m3',true).click();
+  await page.locator('#timeline-button').click(); await toggle(page,'m2',false); await toggle(page,'m3',true);
   await page.locator('#access-error').filter({hasText:'no longer connected'}).waitFor();
   feed = pageOf([msg(1),msg(2),msg(3)], 3, [], 0);
-  await page.getByRole('button',{name:'Enter Ferry'}).click(); await toggle(page,'m2',false).waitFor();
+  await page.getByRole('button',{name:'Enter Ferry'}).click(); await star(page,'m2',false);
   oldSession.resolve({json:change('m2',true,10)});
   await page.locator('#favorites-button').click(); await status(page,'No favorites yet');
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0','7','0']);
@@ -135,6 +146,7 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
 test('a server without both extension fields remains usable and is not probed on every poll', async t => {
   const {page,polls,writes} = await fixture(t, {list:n => ({json:{messages:[msg(n)],next_cursor:n}})});
   await row(page,'m1').waitFor();
+  await openMessageActions(row(page,'m1'));
   assert.equal(await row(page,'m1').locator('.favorite-action').isVisible(), false);
   await page.locator('#favorites-button').click(); await status(page,'does not support favorites');
   await poll(page); await page.locator('#timeline-button').click(); await row(page,'m2').waitFor();

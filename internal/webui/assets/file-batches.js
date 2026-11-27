@@ -1,7 +1,6 @@
-// A group owns presentation only. Each article (and its original checkbox,
-// download, star, etc.) remains the same node. Only server-issued batch IDs
-// identify a send; timing, name, device label and adjacency are irrelevant.
-function fileBatchLayout(timeline, grouping, selecting) {
+// A batch owns presentation, never message state. Keep the original articles,
+// controls and IDs; only a canonical batch_id from the server identifies a send.
+function fileBatchLayout(timeline, grouping) {
   const groups = new Map();
   function key(row) {
     const {kind, batch_id} = row.message;
@@ -12,47 +11,86 @@ function fileBatchLayout(timeline, grouping, selecting) {
     while (prev && Number(prev.dataset.sequence) > Number(node.dataset.sequence)) prev = prev.previousElementSibling;
     if (prev) prev.after(node); else container.prepend(node);
   }
+  function restoreFocus(active) {
+    // Reparenting a focused Search result, checkbox or action can blur it.
+    if (active !== document.body && active?.isConnected && document.activeElement === document.body) active.focus({preventScroll: true});
+  }
   function setOpen(line, open) {
     line.open = open;
     line.firstElementChild.setAttribute('aria-expanded', String(open));
   }
-  function draw(group) {
-    // A later poll can add a batch sibling after Search focused a singleton.
-    // Reparent its existing node without dropping that keyboard location.
-    const active = document.activeElement;
-    function restoreFocus() {
-      if (active !== document.body && active?.isConnected && document.activeElement === document.body) active.focus({preventScroll: true});
-    }
-    if (group.rows.size < 2 || !grouping()) {
-      if (group.line) {
-        group.line.remove(); group.line = group.list = group.summary = null;
-        for (const row of group.rows) insert(timeline, row.article);
-        restoreFocus();
+  function div(className) {
+    const el = document.createElement('div');
+    el.className = className;
+    return el;
+  }
+  function place(view, article) {
+    // displayFile owns eligibility, tap-to-preview, loading, and fallback. Only
+    // actual preview bodies belong in the mosaic; never request an image here.
+    const list = article.querySelector('.message-body.has-image') ? view.photos : view.files;
+    if (article.parentElement !== list) insert(list, article);
+  }
+  function sizeMosaic(photos) {
+    photos.toggleAttribute('data-many', photos.childElementCount > 4);
+  }
+  function createView(group) {
+    const line = document.createElement('details');
+    line.className = 'file-batch';
+    const summary = document.createElement('summary');
+    summary.setAttribute('role', 'button');
+    const count = document.createElement('strong');
+    const meta = document.createElement('span');
+    meta.className = 'batch-meta';
+    summary.append(meta, count);
+    const members = div('batch-members'), photos = div('batch-photos'), files = div('batch-files');
+    members.append(photos, files);
+    line.append(summary, members);
+    setOpen(line, true);
+    line.addEventListener('toggle', () => summary.setAttribute('aria-expanded', String(line.open)));
+
+    // User-requested previews and failed decodes can change a file's actual
+    // presentation after arrival. Reflect the renderer's decision, not its MIME.
+    const observer = new MutationObserver(records => {
+      const active = document.activeElement;
+      for (const {target} of records) {
+        if (target.matches('.message-body') && members.contains(target)) place(view, target.closest('.message'));
       }
-      return;
+      sizeMosaic(photos);
+      restoreFocus(active);
+    });
+    const view = {line, count, meta, photos, files, observer};
+    for (const {article} of group.rows) place(view, article);
+    observer.observe(members, {subtree: true, attributeFilter: ['class']});
+    return view;
+  }
+  function draw(group, added) {
+    const active = document.activeElement;
+    if (group.rows.size < 2 || !grouping()) {
+      if (group.view) {
+        group.view.observer.disconnect();
+        group.view.line.remove();
+        group.view = null;
+        for (const {article} of group.rows) insert(timeline, article);
+      } else if (added) insert(timeline, added);
+    } else {
+      if (!group.view) group.view = createView(group);
+      else if (added) place(group.view, added);
+      const {line, photos, files, meta, count} = group.view;
+      sizeMosaic(photos);
+      const photo = photos.firstElementChild, file = files.firstElementChild;
+      const first = !file || (photo && Number(photo.dataset.sequence) < Number(file.dataset.sequence)) ? photo : file;
+      // Anchor the bubble and its single timestamp to the earliest remaining
+      // member, even when a Search jump fills in an older part of this send.
+      if (line.dataset.sequence !== first.dataset.sequence) {
+        line.dataset.sequence = first.dataset.sequence;
+        line.remove();
+        insert(timeline, line);
+        line.classList.toggle('is-current-device', first.classList.contains('is-current-device'));
+        meta.replaceChildren(...Array.from(first.querySelectorAll('.message-head > .message-source-icon, .message-head > .time'), node => node.cloneNode(true)));
+      }
+      count.textContent = `${group.rows.size} files`;
     }
-    if (!group.line) {
-      group.line = document.createElement('details');
-      group.line.className = 'file-batch';
-      group.summary = document.createElement('summary');
-      group.summary.setAttribute('role', 'button');
-      const line = group.line, summary = group.summary;
-      line.addEventListener('toggle', () => summary.setAttribute('aria-expanded', String(line.open)));
-      group.list = document.createElement('div');
-      group.list.className = 'batch-members';
-      group.line.append(group.summary, group.list);
-      setOpen(group.line, selecting() || [...group.rows].some(row => row.article.contains(document.activeElement)));
-      for (const row of group.rows) insert(group.list, row.article);
-    }
-    const first = group.list.firstElementChild;
-    const sequence = first.dataset.sequence;
-    if (group.line.dataset.sequence !== sequence) {
-      group.line.remove(); group.line.dataset.sequence = sequence;
-      insert(timeline, group.line);
-    }
-    group.line.classList.toggle('is-current-device', first.classList.contains('is-current-device'));
-    group.summary.textContent = `${group.rows.size} files · ${first.querySelector('.sender').textContent}`;
-    restoreFocus();
+    restoreFocus(active);
   }
   return {
     add(row) {
@@ -60,11 +98,9 @@ function fileBatchLayout(timeline, grouping, selecting) {
       const id = key(row);
       if (!id) return insert(timeline, row.article);
       let group = groups.get(id);
-      if (!group) groups.set(id, group = {rows: new Set(), line: null});
+      if (!group) groups.set(id, group = {rows: new Set(), view: null});
       group.rows.add(row);
-      if (group.line) insert(group.list, row.article);
-      else if (group.rows.size === 1 || !grouping()) insert(timeline, row.article);
-      draw(group);
+      draw(group, row.article);
     },
     removed(row) {
       const id = key(row), group = groups.get(id);
@@ -75,7 +111,10 @@ function fileBatchLayout(timeline, grouping, selecting) {
     },
     refresh() { for (const group of groups.values()) draw(group); },
     reveal(article) { const line = article.closest('details.file-batch'); if (line) setOpen(line, true); },
-    expandAll() { for (const group of groups.values()) if (group.line) setOpen(group.line, true); },
-    reset() { groups.clear(); },
+    expandAll() { for (const {view} of groups.values()) if (view) setOpen(view.line, true); },
+    reset() {
+      for (const {view} of groups.values()) view?.observer.disconnect();
+      groups.clear();
+    },
   };
 }

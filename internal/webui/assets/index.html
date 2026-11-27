@@ -18,6 +18,7 @@
     <script src="/settings.js" defer></script>
     <script src="/local-gate.js" defer></script>
     <script src="/file-batches.js" defer></script>
+    <script src="/message-context.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -94,9 +95,9 @@
       <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Message selection" hidden>
         <span id="recall-result" role="status"></span>
         <button class="secondary" id="select-messages" type="button">Select messages</button>
-        <span id="selection-count" hidden></span>
+        <span id="selection-count" role="status" hidden></span>
         <button class="secondary" id="cancel-selection" type="button" hidden>Cancel</button>
-        <button class="revoke" id="recall-selected" type="button" disabled hidden>Recall selected</button>
+        <button class="revoke" id="recall-selected" type="button" disabled hidden>Delete</button>
       </div>
       <template id="message-editor-template">
         <form class="message-editor" aria-label="Edit posted text">
@@ -110,6 +111,7 @@
           </div>
         </form>
       </template>
+      <p class="sr-only" id="message-actions-hint">Press Enter or Shift+F10 for message actions.</p>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
         <form class="composer" id="composer">
@@ -284,14 +286,6 @@
           <label>Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           <label>Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
           <label>Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
-        </section>
-        <section class="access-settings" aria-labelledby="actions-title">
-          <h2 id="actions-title">Message actions</h2>
-          <p>Choose which actions appear directly under a message. The others stay available in More.</p>
-          <div class="settings-checks">
-            <label><input type="checkbox" id="inline-copy">Copy</label><label><input type="checkbox" id="inline-favorite">Favorite</label>
-            <label><input type="checkbox" id="inline-edit">Edit</label><label><input type="checkbox" id="inline-remove">Remove (recall)</label>
-          </div>
         </section>
         <section class="access-settings" aria-labelledby="display-title">
           <h2 id="display-title">Timeline content</h2>

@@ -122,7 +122,9 @@ let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
-const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], () => selectingMessages);
+const batches = fileBatchLayout(messagesElement, () => preferences['group-files']);
+const contextActions = messageContext(messagesElement, () =>
+  currentDevice && localGate.open && activeView === 'timeline' && !selectingMessages);
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, put: putFavorite, reveal: focusTimelineMessage});
 const messageSearch = createMessageSearch({
@@ -349,6 +351,7 @@ function selectView(view) {
   if (activeView === "search" && view !== "search") messageSearch.leave();
   activeView = view;
   if (view !== "timeline") {
+    contextActions.close();
     releaseLinkThumbnails();
     if (view !== 'favorites' && view !== 'settings' && !recallingSelection) resetMessageSelection();
   }
@@ -456,7 +459,6 @@ function focusTimelineMessage(id) {
   if (!article) return;
   selectView("timeline");
   batches.reveal(article);
-  article.tabIndex = -1;
   article.focus({preventScroll: true});
   article.scrollIntoView({block: "center"});
 }
@@ -555,13 +557,12 @@ function displayTextVersion(row, version) {
   messageSearch.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
   favorites.updateRow(row.message.id);
-  // Keep the text node held by Copy and the existing checkbox (including its
-  // selection). Replacing a link card disconnects it and revokes its thumbnail.
+  // The paragraph stays the raw text source for Copy; cards are siblings, not
+  // part of that text. Replacing cards disconnects pending or decoded thumbnails.
   const text = article.querySelector(".message-text");
-  text.textContent = version.text;
-  const body = text.parentElement;
-  body.querySelector("ferry-link-preview")?.remove();
-  appendSiteCard(body, version.text);
+  const links = messageLinks(version.text);
+  renderLinkedText(text, version.text, links);
+  FerryLinkPreview.replaceCards(text.parentElement, preferences.links === 'card' ? links : []);
   const marker = article.querySelector(".edited-by");
   marker.hidden = !editVersion(version);
   marker.textContent = marker.hidden ? '' : 'Edited';
@@ -575,35 +576,6 @@ function displayTextVersion(row, version) {
   article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
 }
 
-function appendSiteCard(body, text) {
-  if (preferences.links !== 'card') return;
-  const preview = FerryLinkPreview.forText(text);
-  if (preview) body.append(preview);
-}
-
-function arrangeActions(row) {
-  const actions = row.article.querySelector('.message-actions');
-  const old = actions.querySelector('details');
-  const overflow = Array.from(actions.querySelectorAll('button')).filter(button => {
-    const kind = button.dataset.action;
-    const supported = kind === 'edit' ? supportsEdit : kind === 'favorite' ? messagesElement.classList.contains('supports-favorites') : true;
-    return supported && !preferences[`inline-${kind}`];
-  });
-  if (old) { for (const button of old.querySelectorAll('button')) actions.append(button); old.remove(); }
-  if (!overflow.length) return;
-  const more = document.createElement('details');
-  more.className = 'more-actions';
-  const summary = document.createElement('summary');
-  summary.textContent = 'More';
-  summary.setAttribute('role', 'button');
-  const list = document.createElement('div');
-  list.className = 'more-list';
-  more.append(summary, list);
-  list.append(...overflow);
-  more.classList.toggle('edit-only', overflow.length === 1 && overflow[0].dataset.action === 'edit');
-  actions.append(more);
-}
-
 function renderMessage(message) {
   if (retracted.has(message.id)) return;
   if (rendered.has(message.id)) { receiveEdit(message); return; }
@@ -611,6 +583,9 @@ function renderMessage(message) {
 
   const article = document.createElement("article");
   article.className = "message";
+  article.tabIndex = 0;
+  article.setAttribute('aria-describedby', 'message-actions-hint');
+  article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   article.classList.toggle("is-current-device", message.is_current_device === true);
   article.dataset.messageId = message.id;
   const row = {article, message};
@@ -635,6 +610,9 @@ function renderMessage(message) {
 
   const actions = document.createElement("div");
   actions.className = "message-actions";
+  actions.hidden = true;
+  actions.setAttribute('role', 'group');
+  actions.setAttribute('aria-label', 'Message actions');
   if (message.kind === "text") {
     const text = document.createElement("p");
     text.className = "message-text";
@@ -644,7 +622,6 @@ function renderMessage(message) {
     time.before(marker);
     const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
     edit.classList.add("edit-action");
-    edit.dataset.action = 'edit';
     edit.addEventListener("click", () => openEditor(row));
     actions.append(copyControl(text), edit);
   } else if (message.kind === "file") {
@@ -658,14 +635,12 @@ function renderMessage(message) {
   choice.className = "recall-choice";
   choice.disabled = recallingSelection;
   if (message.kind === "file") choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${message.file.name}`);
-  head.prepend(choice);
+  head.append(choice);
   const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
   star.classList.add("favorite-action");
-  star.dataset.action = 'favorite';
   star.addEventListener("click", () => favorites.toggle(row, star));
   actions.append(star, retractControl(message.id));
   article.append(head, body, actions);
-  arrangeActions(row);
   rendered.set(message.id, row);
   const pending = pendingEdits.get(message.id);
   pendingEdits.delete(message.id);
@@ -681,6 +656,8 @@ function removeMessage(id) {
   favorites.forget(id);
   pendingEdits.delete(id);
   const article = rendered.get(id)?.article;
+  const restoreFocus = article?.contains(document.activeElement);
+  contextActions.removed(article);
   if (editor?.row.message.id === id) {
     closeEditor();
     sendError = "This message was recalled. Your edit was closed.";
@@ -700,6 +677,9 @@ function removeMessage(id) {
   welcome.hidden = rendered.size !== 0;
   if (!rendered.size && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
+  if (restoreFocus && activeView === 'timeline') {
+    (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({preventScroll: true});
+  }
 }
 
 function openEditor(row) {
@@ -762,7 +742,7 @@ function closeEditor(restoreFocus = false) {
   e.form.remove();
   messagesElement.classList.remove("is-editing");
   renderRecallToolbar();
-  if (restoreFocus && hadFocus && activeView === "timeline") e.row.article.querySelector(".edit-action").focus({preventScroll: true});
+  if (restoreFocus && hadFocus && activeView === "timeline") e.row.article.focus({preventScroll: true});
 }
 
 async function saveEdit(e) {
@@ -817,8 +797,7 @@ async function recallMessage(id) {
 }
 
 function retractControl(id) {
-  const button = actionButton("Recall", ACTION_ICON_PATHS.recall);
-  button.dataset.action = 'remove';
+  const button = actionButton("Delete", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
     if (selectingMessages || !window.confirm("Recall this message from all devices? Copies and downloads already saved will remain.")) return;
     const generation = authGeneration;
@@ -837,7 +816,7 @@ function retractControl(id) {
       renderStatus();
     } finally {
       button.disabled = false;
-      setActionLabel(button, "Recall");
+      setActionLabel(button, "Delete");
       renderRecallToolbar();
     }
   });
@@ -864,10 +843,11 @@ function renderRecallToolbar() {
   selectionCount.textContent = `${count} selected`;
   cancelSelectionButton.disabled = recallingSelection;
   recallSelectedButton.disabled = recallingSelection || !count;
-  recallSelectedButton.textContent = recallingSelection ? "Recalling…" : "Recall selected";
+  recallSelectedButton.textContent = recallingSelection ? "Deleting…" : "Delete";
 }
 
 function resetMessageSelection() {
+  contextActions.close();
   selectingMessages = false;
   recallingSelection = false;
   for (const choice of messagesElement.querySelectorAll(".recall-choice:checked, .recall-choice:disabled")) {
@@ -878,23 +858,29 @@ function resetMessageSelection() {
   renderRecallToolbar();
 }
 
-selectMessagesButton.addEventListener("click", () => {
+selectMessagesButton.addEventListener('click', () => {
+  contextActions.close();
   selectingMessages = true;
-  batches.expandAll();
   setRecallResult();
   renderRecallToolbar();
-  cancelSelectionButton.focus();
+  cancelSelectionButton.focus({preventScroll: true});
 });
-cancelSelectionButton.addEventListener("click", () => {
+function cancelMessageSelection() {
   resetMessageSelection();
-  selectMessagesButton.focus();
+  selectMessagesButton.focus({preventScroll: true});
+}
+cancelSelectionButton.addEventListener('click', cancelMessageSelection);
+conversationElement.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.defaultPrevented && selectingMessages && !recallingSelection && !composerShell.contains(event.target)) {
+    event.preventDefault(); cancelMessageSelection();
+  }
 });
 
 // In selection mode a click anywhere on the row chooses it, even on a file
 // card or image. Native checkbox activation (including Space) stays native.
 messagesElement.addEventListener("click", (event) => {
   const row = event.target.closest(".message");
-  if (!selectingMessages || !row || event.target.matches(".recall-choice")) return;
+  if (!selectingMessages || !row || event.target.matches('.recall-choice')) return;
   event.preventDefault();
   event.stopPropagation();
   row.querySelector(".recall-choice").click();
@@ -1147,19 +1133,24 @@ function setActionLabel(button, label) {
 
 function copyControl(textElement) {
   const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
-  button.dataset.action = 'copy';
   const show = (label, paths) => {
     button.replaceChildren(createIcon(paths, "action-icon"));
     setActionLabel(button, label);
   };
   button.addEventListener("click", () => {
-    if (copyToClipboard(textElement.textContent)) {
+    const copied = copyToClipboard(textElement.textContent);
+    // The HTTP clipboard fallback uses a temporary textarea. Restore the
+    // message as the keyboard location before making any manual selection.
+    textElement.closest('article').focus({preventScroll: true});
+    if (copied) {
       show("Copied", ACTION_ICON_PATHS.copied);
     } else {
       // Leave the text selected so the platform's copy shortcut still works.
       getSelection().selectAllChildren(textElement);
       show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy);
     }
+    setRecallResult(button.getAttribute('aria-label'));
+    renderRecallToolbar();
     clearTimeout(button.dataset.timer);
     button.dataset.timer = setTimeout(() => show("Copy", ACTION_ICON_PATHS.copy), 1600);
   });
@@ -1256,7 +1247,6 @@ async function loadMessages() {
     if (generation !== authGeneration) return;
     // An older server ignores after_edit. Reading, sending and recall still
     // work there; do not offer a write it cannot version-check.
-    const hadEdit = supportsEdit, hadFavorite = messagesElement.classList.contains('supports-favorites');
     supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
     messagesElement.classList.toggle("supports-edit", supportsEdit);
     const edits = payload.edited_messages || [];
@@ -1264,15 +1254,12 @@ async function loadMessages() {
     more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
       (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
       (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
-    const nearBottom = activeView === "timeline" && !document.activeElement?.matches("article.message") &&
+    const nearBottom = activeView === "timeline" && !document.activeElement?.closest("article.message") &&
       window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
     for (const id of recalls) removeMessage(id);
     for (const message of edits) receiveEdit(message);
     for (const message of payload.messages) renderMessage(message);
     more = favorites.readPage(payload, MESSAGE_PAGE_SIZE, more) || more;
-    if (hadEdit !== supportsEdit || hadFavorite !== messagesElement.classList.contains('supports-favorites')) {
-      for (const row of rendered.values()) arrangeActions(row);
-    }
     if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
     if (editor) refreshEditor();
     cursor = payload.next_cursor;
@@ -1797,15 +1784,13 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
-  if (id === 'group-files') batches.refresh();
-  else if (id.startsWith('inline-')) { for (const row of rendered.values()) arrangeActions(row); }
+  if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   else if (id === 'images' || id === 'links') {
     for (const {message, article} of rendered.values()) {
       const body = article.querySelector('.message-body');
       if (id === 'images' && message.kind === 'file') displayFile(body, message);
       if (id === 'links' && message.kind === 'text') {
-        body.querySelector('ferry-link-preview')?.remove();
-        appendSiteCard(body, message.text);
+        FerryLinkPreview.replaceCards(body, preferences.links === 'card' ? messageLinks(message.text) : []);
       }
     }
   }

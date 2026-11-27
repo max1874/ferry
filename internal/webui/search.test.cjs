@@ -1,5 +1,6 @@
 // Search uses the real Web UI with a controlled same-origin server and polling clock.
 const {test} = require('node:test');
+const {clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -109,7 +110,7 @@ test('an unloaded old hit opens its current original in order without losing dra
   const {page, state, lookups, polls} = await fixture(t);
   await page.locator('#text').fill('unsent text');
   await page.locator('#file').setInputFiles({name: 'queued.bin', mimeType: 'text/plain', buffer: Buffer.from('draft')});
-  await page.locator('.edit-action').click(); await page.locator('.edit-text').fill('unsaved edit');
+  await clickMessageAction(page.locator('article[data-message-id="m250"]'), 'Edit'); await page.locator('.edit-text').fill('unsaved edit');
   const old = msg(12, 'old search hit'), current = edited(old, 'now corrected', 9);
   state.search = () => hits([old]);
   state.locate = () => ({status: 503, json: {error: {message: 'Read failed'}}});

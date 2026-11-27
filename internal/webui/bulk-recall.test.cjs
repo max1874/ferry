@@ -5,14 +5,17 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-const message = id => ({ id, kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
+const message = id => ({ id, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
 const row = (page, id) => page.locator(`article[data-message-id="${id}"]`);
 
-async function fixture(t, onDelete) {
+async function fixture(t, onDelete, {width = 1280, height = 840, touch = false, ids = ['a','b','c']} = {}) {
   const browser = await chromium.launch({ executablePath: process.env.FERRY_CHROMIUM });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
-  const feed = { messages: ['a', 'b', 'c'].map(message), retracted_ids: [], next_cursor: 3 };
+  const page = await browser.newPage({viewport: {width, height}, hasTouch: touch, isMobile: touch});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  t.after(() => assert.deepEqual(errors, []));
+  const feed = { messages: ids.map(message), retracted_ids: [], next_cursor: 3 };
   const requests = [];
   await page.route('http://localhost/**', async route => {
     const req = route.request();
@@ -30,9 +33,111 @@ async function fixture(t, onDelete) {
     return route.fulfill({status: 404, body: 'Unexpected request'});
   });
   await page.goto('http://localhost/');
-  await row(page, 'c').waitFor();
+  await row(page, ids.at(-1)).waitFor();
   return { page, feed, requests };
 }
+
+test('right-click and keyboard offer only individual actions; dismissal and view changes restore a clean timeline', async t => {
+  const {page, requests} = await fixture(t);
+  const a = row(page,'a'), actions = a.getByRole('group', {name:'Message actions'});
+  assert.equal(await actions.isVisible(), false);
+  await a.locator('.message-text').click({button:'right'});
+  await actions.waitFor();
+  assert.deepEqual(await actions.getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))), ['Copy','Delete']);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await actions.locator(':focus').getAttribute('aria-label'), 'Delete');
+  await page.keyboard.press('Escape');
+  assert.equal(await actions.isVisible(), false);
+  assert.equal(await a.evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await actions.waitFor();
+  await page.locator('#search-button').click();
+  await page.locator('#timeline-button').click();
+  assert.equal(await actions.isVisible(), false);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await a.press('Shift+F10');
+  await actions.waitFor();
+  await row(page,'b').locator('.message-text').click();
+  assert.equal(await actions.isVisible(), false);
+  assert.deepEqual(requests, []);
+});
+
+test('peer recall and session reset dismiss a popup instead of retargeting its actions', async t => {
+  const {page, feed, requests} = await fixture(t);
+  const menu = page.getByRole('group', {name:'Message actions'});
+  await row(page,'b').press('Enter'); await menu.waitFor();
+  feed.retracted_ids = ['b'];
+  await row(page,'b').waitFor({state:'detached'});
+  assert.equal(await menu.count(), 0);
+  await row(page,'a').press('Enter'); await menu.waitFor();
+  await page.route('**/api/v1/messages?**', route => route.fulfill({status:401, json:{}}), {times:1});
+  await page.getByText('This device is no longer connected.').waitFor();
+  await page.getByRole('button', {name:'Enter Ferry'}).click();
+  await row(page,'a').waitFor();
+  assert.equal(await menu.count(), 0);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.deepEqual(requests, []);
+});
+
+for (const width of [1280, 320]) test(`bulk mode reserves the checkbox after each time without moving the timeline at ${width}px`, async t => {
+  const {page, requests} = await fixture(t, undefined, {width});
+  const geometry = () => page.locator('#recall-toolbar, article.message, .message-head, .message-source-icon, .time, .message-body').evaluateAll(nodes =>
+    nodes.map(el => el.getBoundingClientRect().toJSON()));
+  const before = await geometry();
+  const cancel = page.locator('#cancel-selection'), select = page.locator('#select-messages'), del = page.locator('#recall-selected');
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await select.click();
+  assert.equal(await del.isDisabled(), true);
+  assert.equal(await page.getByRole('checkbox', {checked:false}).count(), 3);
+  assert.deepEqual(await geometry(), before);
+  assert.ok(await page.locator('.recall-choice').evaluateAll(choices => choices.every(el => {
+    const time = el.previousElementSibling;
+    const box = el.getBoundingClientRect(), t = time.getBoundingClientRect();
+    return time.matches('time') && box.left >= t.right && box.left - t.right <= 8 && box.right <= innerWidth;
+  })));
+  await cancel.click(); // Dismissible at zero, not just after marking a row.
+  assert.deepEqual(await geometry(), before);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await select.click();
+  await row(page,'a').getByRole('checkbox').check();
+  await row(page,'a').locator('.message-text').click({button:'right'});
+  await row(page,'b').press('Shift+F10');
+  assert.equal(await page.getByRole('group', {name:'Message actions'}).count(), 0);
+  assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
+  assert.deepEqual(await page.locator('#recall-toolbar').getByRole('button').allTextContents(), ['Cancel','Delete']);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.deepEqual(requests, []);
+});
+
+test('a touch hold opens individual actions without activating them on release; dragging scrolls instead', async t => {
+  const ids = Array.from({length:40}, (_,i) => String(i));
+  const {page, feed, requests} = await fixture(t, undefined, {width:390, height:720, touch:true, ids});
+  feed.messages = [];
+  const text = row(page,'28').locator('.message-text');
+  await text.evaluate(el => { window.scrollTo({top:0, behavior:'instant'}); el.scrollIntoView({block:'center', behavior:'instant'}); });
+  const {x,y,width,height} = await text.boundingBox();
+  const pt = {x:x+width/2, y:y+height/2};
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints:point ? [point] : []});
+  await touch('touchStart', pt);
+  const actions = row(page,'28').getByRole('group', {name:'Message actions'});
+  await actions.waitFor(); await touch('touchEnd');
+  await actions.getByRole('button', {name:'Copy'}).waitFor();
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await page.keyboard.press('Escape');
+  const scroll = await page.evaluate(() => scrollY);
+  await touch('touchStart', pt);
+  for (const dy of [20,45,80]) await touch('touchMove', {...pt, y:pt.y-dy});
+  await page.waitForFunction(old => scrollY > old, scroll);
+  // Wait longer than a stationary hold with the finger still down.
+  await page.waitForTimeout(650);
+  await touch('touchEnd');
+  assert.equal(await page.getByRole('group', {name:'Message actions'}).count(), 0);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.deepEqual(requests, []);
+});
 
 test('cancel sends nothing; partial failure retains just the failed selection for retry', async t => {
   let unblock;

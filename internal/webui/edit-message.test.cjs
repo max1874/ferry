@@ -1,5 +1,6 @@
 // Web edit state and ordering races, with a deterministic local API and polling clock.
 const {test} = require('node:test');
+const {clickMessageAction, openMessageActions} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -59,7 +60,7 @@ async function fixture(t, api) {
 }
 
 async function edit(page, draft) {
-  await row(page, 'a').getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(row(page, 'a'), 'Edit');
   const form = page.getByRole('form', {name: 'Edit posted text'});
   await form.getByLabel('Edit message').fill(draft);
   return form;
@@ -96,10 +97,11 @@ test('Cancel and Save are separate from the ordinary draft; text, Copy, card, ed
   assert.equal(await r.locator('.edited-by + time').count(), 1);
   assert.equal(await r.locator('.link-preview a').getAttribute('href'), 'https://github.com/max1874/ferry');
   assert.equal(await r.locator('.recall-choice').getAttribute('aria-label'), `Select message from Original: ${draft}`);
-  await r.getByRole('button', {name: 'Copy'}).click();
+  await clickMessageAction(r, 'Copy');
   assert.equal(await page.locator('body').getAttribute('data-copied'), draft);
   assert.deepEqual(await page.locator('.message-text').allTextContents(), [draft, 'Later']);
-  assert.equal(await row(page, 'f').getByRole('button', {name: 'Edit'}).count(), 0);
+  const fileActions = await openMessageActions(row(page, 'f'));
+  assert.equal(await fileActions.getByRole('button', {name: 'Edit'}).count(), 0);
   assert.equal(await page.locator('#text').inputValue(), 'ordinary draft');
   assert.deepEqual(await page.locator('.file-name').allTextContents(), ['draft.bin']);
 });
@@ -206,6 +208,7 @@ test('session loss clears the editor and all cursors; old callbacks cannot chang
 
 test('old-server pages are readable, with no unsupported edit action', async t => {
   const {page} = await fixture(t, {list: () => ({json: {messages: [a], next_cursor: 1}})});
+  await openMessageActions(row(page, 'a'));
   assert.equal(await row(page, 'a').getByRole('button', {name: 'Edit'}).count(), 0);
   assert.equal(await row(page, 'a').getByRole('button', {name: 'Copy'}).isVisible(), true);
 });

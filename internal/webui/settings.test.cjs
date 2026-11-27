@@ -1,5 +1,6 @@
 // Real Chromium controls and local persistence; controlled API responses, no live data.
 const {test} = require('node:test');
+const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -195,7 +196,13 @@ test('local profile, appearance, access and media settings apply to real views a
   assert.deepEqual(await metrics(), ['rgb(5, 5, 5)', '6px', '19px']);
   await page.locator('#theme').selectOption('light');
   await page.locator('#images').selectOption('tap'); await page.locator('#links').selectOption('address');
-  for (const action of ['copy','favorite','edit','remove']) await page.locator(`#inline-${action}`).uncheck();
+  assert.equal(await page.getByRole('heading', {name:'Message actions'}).count(), 0);
+  assert.equal(await page.locator('#settings-page input[id^="inline-"]').count(), 0);
+  // Old installations may have hidden every action. Those values must not
+  // hide actions in the new menu or cause other preferences to be reset.
+  await page.evaluate(() => {
+    for (const action of ['copy','favorite','edit','remove']) localStorage.setItem(`ferry.web.v1.inline-${action}`, 'false');
+  });
   await page.reload(); await row(page,1).waitFor();
   assert.equal(await page.locator('#sidebar-name').innerText(), 'Local only');
   assert.equal(await page.locator('#sidebar-photo').getAttribute('src'),src);
@@ -205,15 +212,16 @@ test('local profile, appearance, access and media settings apply to real views a
   assert.equal(await page.locator('ferry-link-preview').count(),0);
   assert.equal(requests.filter(x=>x === `GET /api/v1/files/${id(2)}`).length,1);
   await row(page,2).getByRole('button',{name:'Preview image'}).click(); await row(page,2).locator('figure:not(.is-loading) img').waitFor();
-  const more = row(page,1).locator('.more-actions');
-  assert.equal(await row(page,1).locator('.message-actions > button').count(),0);
-  await more.getByRole('button',{name:'More'}).click();
-  for (const name of ['Copy','Add to favorites','Edit','Recall']) await more.getByRole('button',{name,exact:true}).waitFor();
-  await more.getByRole('button',{name:'Edit',exact:true}).click(); await row(page,1).locator('.edit-cancel').click();
-  assert.equal(await row(page,2).locator('.more-list .edit-action').count(),0);
-  page.once('dialog',d=>d.dismiss()); await more.getByRole('button',{name:'Recall'}).click();
+  assert.equal(await row(page,1).getByRole('button',{name:'Copy'}).count(),0);
+  const actions = await openMessageActions(row(page,1));
+  assert.equal(await actions.getByRole('button').count(),4);
+  for (const name of ['Copy','Add to favorites','Edit','Delete']) await actions.getByRole('button',{name,exact:true}).waitFor();
+  await actions.getByRole('button',{name:'Edit'}).click(); await row(page,1).locator('.edit-cancel').click();
+  const fileActions = await openMessageActions(row(page,2));
+  assert.equal(await fileActions.getByRole('button',{name:'Edit'}).count(),0);
+  page.once('dialog',d=>d.dismiss()); await clickMessageAction(row(page,1),'Delete');
   assert.equal(requests.some(x=>x.startsWith('DELETE')),false);
-  page.once('dialog',d=>d.accept()); await more.getByRole('button',{name:'Recall'}).click(); await row(page,1).waitFor({state:'detached'});
+  page.once('dialog',d=>d.accept()); await clickMessageAction(row(page,1),'Delete'); await row(page,1).waitFor({state:'detached'});
   const other = await (await context()).newPage(); await other.goto(origin); await row(other,1).waitFor();
   assert.equal(await other.locator('.sidebar-brand #sidebar-name').innerText(),'Ferry'); await other.locator('ferry-link-preview').waitFor();
 });
@@ -264,12 +272,11 @@ test('physical Enter, modified Enter, Shift and composing key events preserve in
 
 test('only authoritative send members group; jumps open originals and recall selection stays per-file', async t => {
   const {page,requests} = await fixture(t,undefined,[file(2,'text/plain',batch),file(3,'text/plain'),file(4,'image/png',batch),file(5,'text/plain',id(32))]);
-  const header = page.getByRole('button',{name:'2 files · Peer'}); await header.waitFor();
-  assert.equal(await header.getAttribute('aria-expanded'),'false'); await row(page,3).waitFor(); await row(page,5).waitFor();
-  assert.equal(requests.includes(`GET /api/v1/files/${id(4)}`),false);
-  await header.click(); await row(page,4).locator('figure:not(.is-loading) img').waitFor();
-  await row(page,4).getByRole('button',{name:'Add to favorites'}).click();
-  await row(page,4).getByRole('button',{name:'Remove from favorites'}).waitFor(); await header.click();
+  const header = page.getByRole('button',{name:/Peer.*\b2 files\b/}); await header.waitFor();
+  assert.equal(await header.getAttribute('aria-expanded'),'true'); await row(page,3).waitFor(); await row(page,5).waitFor();
+  await row(page,4).locator('figure:not(.is-loading) img').waitFor();
+  await row(page,4).press('Shift+F10'); await row(page,4).getByRole('button',{name:'Add to favorites'}).click();
+  await row(page,4).locator('.favorite-action[aria-pressed="true"]').waitFor({state:'attached'}); await header.click();
   await page.locator('#favorites-button').click(); await page.locator('#favorites-results .go-to-message').click();
   await page.locator(`article[data-message-id="${id(4)}"]:focus`).waitFor(); assert.equal(await header.getAttribute('aria-expanded'),'true');
   await header.click(); await page.locator('#search-button').click(); await page.locator('#search-query').fill('part-4'); await page.locator('#search-submit').click();

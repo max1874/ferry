@@ -1,6 +1,7 @@
 // Run: go build -o ./ferry-test ./cmd/ferry && FERRY_BIN=./ferry-test node --test scripts/web-chat.test.cjs
 // Requires an installed Playwright-compatible Chromium driver and its browser. No live Ferry data is used.
 const { test } = require('node:test');
+const {clickMessageAction, openMessageActions} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -52,7 +53,7 @@ async function startFixture(t) {
 async function sendText(page, value) {
   await page.locator('#text').fill(value);
   await page.locator('#send').click();
-  await page.getByText(value, {exact: true}).waitFor();
+  await page.waitForFunction(raw => [...document.querySelectorAll('#messages .message-text')].some(p => p.textContent === raw), value);
 }
 
 const row = (page, text) => page.locator('article.message').filter({hasText: text});
@@ -102,9 +103,9 @@ test('a multi-file picker retries the failed upload without duplicating the firs
   await row(peer, names[0]).waitFor();
   assert.equal(await row(peer, names[1]).count(), 0);
   await page.locator('#send').click();
-  const group = peer.getByRole('button', {name: /^2 files/});
-  await group.waitFor(); assert.equal(await group.getAttribute('aria-expanded'), 'false');
-  await group.click(); await row(peer, names[1]).waitFor();
+  const group = peer.getByRole('button', {name: /\b2 files\b/});
+  await group.waitFor(); assert.equal(await group.getAttribute('aria-expanded'), 'true');
+  await row(peer, names[1]).waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), names);
   assert.equal(attempts, 3);
   assert.deepEqual(errors, []);
@@ -116,9 +117,14 @@ test('multiple dropped files publish in order after one Send', async t => {
   await dropFiles(page, files);
   assert.equal(await peer.locator('article.message').count(), 0);
   await page.locator('#send').click();
-  await peer.getByRole('button', {name: /^2 files/}).click();
+  await peer.getByRole('button', {name: /\b2 files\b/, expanded: true}).waitFor();
   await row(peer, files[1].name).waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), files.map(file => file.name));
+  const saving = peer.waitForEvent('download');
+  await row(peer, files[1].name).locator('.file-card').click();
+  const downloaded = await saving;
+  assert.equal(downloaded.suggestedFilename(), files[1].name);
+  assert.equal(await readFile(await downloaded.path(), 'utf8'), files[1].text);
   assert.deepEqual(errors, []);
 });
 
@@ -133,11 +139,14 @@ test('site cards are local until the recipient requests a YouTube thumbnail', as
     status: 200, headers: {'content-type': 'image/jpeg', 'access-control-allow-origin': '*'},
     body: Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64')
   }));
-  await sendText(page, `Watch this ${video}`);
+  const sites = ['https://xalalau.com/', 'https://www.youtube.com/'];
+  await sendText(page, `Watch this ${video}\nOther sites: ${sites.join(' and ')}`);
   await sendText(page, repo);
   const card = row(peer, video);
-  await row(peer, repo).locator('a[href="https://github.com/max1874/ferry"]').waitFor();
-  await card.locator('a[href="https://www.youtube.com/watch?v=jNQXAC9IVRw"]').waitFor();
+  await row(peer, repo).locator('.link-preview a[href="https://github.com/max1874/ferry"]').waitFor();
+  await card.locator('.link-preview a[href="https://www.youtube.com/watch?v=jNQXAC9IVRw"]').waitFor();
+  assert.deepEqual(await card.locator('.message-text a').allTextContents(), [video, ...sites]);
+  assert.deepEqual(await card.locator('.link-preview[data-provider="website"] a').evaluateAll(as => as.map(a => a.href)), sites);
   assert.equal(external.length, 0);
   await card.getByRole('button', {name: /load.*thumbnail/i}).click();
   await peer.waitForFunction(() => [...document.querySelectorAll('article img')].some(img => img.complete && img.naturalWidth > 0));
@@ -160,18 +169,19 @@ test('editing on another device keeps identity, order and unsent drafts; cancel 
   const message = peer.locator(`article[data-message-id="${id}"]`);
   const editor = peer.locator('textarea:not(#text):visible');
   await peer.locator('#text').fill('unsent composer draft');
-  await message.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(message, 'Edit');
   await editor.fill('discard me');
   await peer.getByRole('button', {name: 'Cancel', exact: true}).click();
   assert.equal(await message.locator('.message-text').textContent(), before);
-  await message.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(message, 'Edit');
   await editor.fill(after);
   if (process.env.FERRY_SCREENSHOTS) await peer.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'editing.png')});
   await peer.getByRole('button', {name: 'Save', exact: true}).click();
   for (const client of [peer, page]) {
     const updated = client.locator(`article[data-message-id="${id}"]`);
     await updated.locator('.message-text').filter({hasText: after}).waitFor();
-    await updated.locator('a[href="https://github.com/max1874/ferry"]').waitFor();
+    await updated.locator('.message-text a[href="https://github.com/max1874/ferry"]').waitFor();
+    await updated.locator('.link-preview a[href="https://github.com/max1874/ferry"]').waitFor();
     assert.deepEqual(await client.locator('article.message .message-text').allTextContents(), [after, 'later message']);
   }
   assert.equal(await peer.locator('#text').inputValue(), 'unsent composer draft');
@@ -186,7 +196,7 @@ test('two editors cannot silently overwrite the first save', async t => {
   const {page, peer, errors} = await startFixture(t);
   await sendText(page, 'initial');
   for (const [client, draft] of [[page, 'first save'], [peer, 'stale draft']]) {
-    await row(client, 'initial').getByRole('button', {name: 'Edit', exact: true}).click();
+    await clickMessageAction(row(client, 'initial'), 'Edit');
     await client.locator('textarea:not(#text):visible').fill(draft);
   }
   await page.getByRole('button', {name: 'Save', exact: true}).click();
@@ -275,7 +285,7 @@ test('folder export is resumable: zero repeated downloads and one up-to-date tra
   assert.deepEqual(repeat, initial);
   assert.deepEqual(downloads, [first, empty]);
 
-  await row(peer, 'meeting at eight').getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(row(peer, 'meeting at eight'), 'Edit');
   await peer.locator('.message-editor textarea').fill('meeting at nine');
   await peer.locator('.edit-save').click();
   await row(peer, 'meeting at nine').waitFor();
@@ -361,17 +371,20 @@ test('favorites synchronize across joined browsers and removing a star keeps the
   await peer.locator('#file').setInputFiles({name: 'keep-me.txt', mimeType: 'text/plain', buffer: Buffer.from('original bytes')});
   await peer.locator('#send').click();
   const file = row(page, 'keep-me.txt');
-  await file.getByRole('button', {name: 'Add to favorites', exact: true}).click();
+  await clickMessageAction(file, 'Add to favorites');
+  await openMessageActions(row(peer, 'keep-me.txt'));
   await row(peer, 'keep-me.txt').getByRole('button', {name: 'Remove from favorites', exact: true}).waitFor();
   await page.locator('#text').fill('draft stays here');
   await page.locator('#favorites-button').click();
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor();
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'shared-favorites.png')});
   await peer.reload();
-  await row(peer, 'keep-me.txt').getByRole('button', {name: 'Remove from favorites', exact: true}).click();
+  await clickMessageAction(row(peer, 'keep-me.txt'), 'Remove from favorites');
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor({state: 'detached'});
   await page.locator('#timeline-button').click();
+  await openMessageActions(file);
   await file.getByRole('button', {name: 'Add to favorites', exact: true}).waitFor();
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('#text').inputValue(), 'draft stays here');
   const saving = page.waitForEvent('download'); await file.getByRole('button', {name: /keep-me\.txt/}).click();
   assert.equal(await readFile(await (await saving).path(), 'utf8'), 'original bytes');
@@ -463,6 +476,10 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   await page.locator('#send').click();
   await row(peer, 'remove-this-file.txt').waitFor();
   await row(page, 'remove this text').waitFor();
+  await row(page, 'remove this text').locator('.message-body').click({button:'right'});
+  await row(page, 'remove this text').getByRole('button',{name:'Copy'}).waitFor();
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await page.keyboard.press('Escape');
   await page.locator('#select-messages').click();
   for (const text of ['remove this text', 'remove-this-file.txt']) {
     await row(page, text).getByRole('checkbox').check();

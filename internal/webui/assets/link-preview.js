@@ -1,37 +1,98 @@
-// No network discovery. Only validated identifiers, never the original URL or
-// its tracking parameters, go into an outbound link or thumbnail request.
-function firstSupportedLink(text) {
-  for (const token of text.split(/\s+/)) {
-    if (/[\\\x00-\x1f\x7f]/.test(token)) continue;
-    // Inspect the literal authority and path: URL normalization would erase
-    // dot segments, backslashes and empty userinfo before we could reject them.
-    const parts = /^https:\/\/([^/?#]+)(\/[^?#]*)(?:\?([^#]*))?(?:#.*)?$/i.exec(token);
-    if (!parts) continue;
-    const host = parts[1].toLowerCase().replace(/:443$/, "");
-    const path = parts[2];
-    if (host === "github.com") {
-      const match = /^\/([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\/([a-z0-9._-]{1,100})\/?$/i.exec(path);
-      if (!match || match[2] === "." || match[2] === "..") continue;
-      const repo = `${match[1]}/${match[2]}`;
-      return {provider: "github", label: "GitHub repository", title: repo, href: `https://github.com/${repo}`};
-    }
+// Bound parser work and generated UI independently. Excess text stays verbatim,
+// never a truncated link. The server accepts text messages up to 64 KiB.
+const MAX_LINK_TEXT = 64 * 1024;
+const MAX_LINK_TOKEN = 4096;
+const MAX_INLINE_LINKS = 64;
+const MAX_LINK_CARDS = 3;
 
-    let id;
-    if (host === "youtu.be") {
-      id = path.slice(1);
-    } else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(host)) {
-      if (path === "/watch") {
-        const ids = (parts[3] || "").split("&").filter(param => param.startsWith("v="));
-        if (ids.length === 1) id = ids[0].slice(2);
-      } else if (path.startsWith("/shorts/")) {
-        id = path.slice("/shorts/".length);
-      }
-    }
-    if (id && /^[A-Za-z0-9_-]{11}$/.test(id)) {
-      return {provider: "youtube", label: "YouTube video", title: `Watch ${id} on YouTube`, href: `https://www.youtube.com/watch?v=${id}`, id};
+// Only literal, validated HTTPS provider identifiers get special treatment.
+// Using URL.pathname here would silently normalize away dot segments.
+function providerLink(authority, path, query) {
+  const host = authority.toLowerCase().replace(/:443$/, "");
+  if (host === "github.com") {
+    const match = /^\/([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\/([a-z0-9._-]{1,100})\/?$/i.exec(path);
+    if (!match || match[2] === "." || match[2] === "..") return null;
+    const repo = `${match[1]}/${match[2]}`;
+    return {provider: "github", label: "GitHub repository", title: repo, href: `https://github.com/${repo}`};
+  }
+
+  let id;
+  if (host === "youtu.be") {
+    id = path.slice(1);
+  } else if (["youtube.com", "www.youtube.com", "m.youtube.com"].includes(host)) {
+    if (path === "/watch") {
+      const ids = query.split("&").filter(param => param.startsWith("v="));
+      if (ids.length === 1) id = ids[0].slice(2);
+    } else if (path.startsWith("/shorts/")) {
+      id = path.slice("/shorts/".length);
     }
   }
+  if (id && /^[A-Za-z0-9_-]{11}$/.test(id)) {
+    return {provider: "youtube", label: "YouTube video", title: `Watch ${id} on YouTube`, href: `https://www.youtube.com/watch?v=${id}`, id};
+  }
   return null;
+}
+
+function describeWebLink(raw) {
+  // Reject browser fixups (missing authority, backslashes, even empty userinfo),
+  // markup and directional controls rather than making a misleading address.
+  if (/[\\<>"\x00-\x20\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(raw)) return null;
+  const parts = /^https?:\/\/([^/?#@%]+)(\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?$/i.exec(raw);
+  if (!parts) return null;
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  if (!url.hostname || url.hostname.length > 253 || url.username || url.password) return null;
+  if (url.protocol === "https:") {
+    const special = providerLink(parts[1], parts[2] || "", parts[3] || "");
+    if (special) return special;
+  }
+  // No discovery or favicon. Keep query/fragment in the navigation target,
+  // but don't repeat them (or an unbounded path) in a local site card.
+  const path = url.pathname === "/" ? "" : url.pathname;
+  return {provider: "website", label: "Website", title: url.host + (path.length > 80 ? path.slice(0, 79) + "…" : path), href: url.href};
+}
+
+const LINK_WRAPPERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"], ['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"]]);
+
+function messageLinks(text) {
+  const links = [];
+  if (text.length > MAX_LINK_TEXT) return links;
+  for (const match of text.matchAll(/\S+/g)) {
+    const word = match[0];
+    if (word.length > MAX_LINK_TOKEN) continue;
+    let start = 0, end = word.length;
+    while (LINK_WRAPPERS.has(word[start])) start++;
+    if (!/^https?:\/\//i.test(word.slice(start))) continue;
+    // Peel prose outside a wrapped URL; keep balanced brackets inside a path
+    // or IPv6 host. Don't strip a literal dot segment and promote it to a repo.
+    while (end > start && ".,;!?".includes(word[end - 1])) end--;
+    if (word[end - 1] === "/" && word[end] === ".") end = word.length;
+    for (let i = start - 1; i >= 0 && word[end - 1] === LINK_WRAPPERS.get(word[i]); i--) end--;
+    const link = describeWebLink(word.slice(start, end));
+    if (!link) continue;
+    links.push({...link, start: match.index + start, end: match.index + end});
+    if (links.length === MAX_INLINE_LINKS) break;
+  }
+  return links;
+}
+
+function webAnchor(href, caption) {
+  const anchor = document.createElement("a");
+  anchor.textContent = caption;
+  anchor.href = href;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  return anchor;
+}
+
+function renderLinkedText(element, raw, links) {
+  const nodes = [];
+  let at = 0;
+  for (const {start, end, href} of links) {
+    nodes.push(raw.slice(at, start), webAnchor(href, raw.slice(start, end)));
+    at = end;
+  }
+  element.replaceChildren(...nodes, raw.slice(at));
 }
 
 // Content-Length is optional. Bound the bytes actually delivered, including
@@ -67,20 +128,24 @@ async function thumbnailJPEG(response) {
 const THUMBNAIL_NOTICE = "Loading shares your IP address and this video ID with YouTube (i.ytimg.com).";
 
 class FerryLinkPreview extends HTMLElement {
-  static forText(text) {
-    const link = firstSupportedLink(text);
-    if (!link) return null;
+  static replaceCards(body, links) {
+    for (const old of body.querySelectorAll("ferry-link-preview")) old.remove();
+    const seen = new Set();
+    for (const link of links) {
+      if (seen.has(link.href)) continue;
+      body.append(FerryLinkPreview.forLink(link));
+      seen.add(link.href);
+      if (seen.size === MAX_LINK_CARDS) break;
+    }
+  }
+
+  static forLink(link) {
     const card = document.createElement("ferry-link-preview");
     card.className = "link-preview";
     card.dataset.provider = link.provider;
     const label = document.createElement("strong");
     label.textContent = link.label;
-    const anchor = document.createElement("a");
-    anchor.textContent = link.title;
-    anchor.href = link.href;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    card.append(label, anchor);
+    card.append(label, webAnchor(link.href, link.title));
     if (link.provider === "youtube") card.addThumbnailControl(link.id);
     return card;
   }
