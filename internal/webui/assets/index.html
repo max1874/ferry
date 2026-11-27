@@ -246,10 +246,13 @@
         <form class="access-settings" id="lock-settings">
           <h2>Local app lock</h2>
           <p>Require a password when opening Ferry in this browser. This does not encrypt data or protect the server. Clearing site data removes the local lock.</p>
-          <label id="lock-current-field" hidden>Current local password<input id="lock-current" type="password" autocomplete="current-password"></label>
+          <p id="lock-state"></p>
+          <div class="lock-current-row" id="lock-current-field" hidden>
+            <label>Current local password<input id="lock-current" type="password" autocomplete="current-password" aria-describedby="lock-state"></label>
+            <button class="secondary" id="lock-disable" type="button">Remove</button>
+          </div>
           <label>New local password<input id="lock-new" type="password" autocomplete="new-password" required></label>
-          <div class="settings-buttons"><button class="secondary" id="lock-save" type="submit">Set local password</button>
-          <button class="secondary" id="lock-disable" type="button" hidden>Remove local lock</button></div>
+          <button class="secondary" id="lock-save" type="submit">Set local password</button>
           <output id="lock-status" role="status"></output>
         </form>
         <section class="access-settings" aria-labelledby="access-password-title">
@@ -263,6 +266,10 @@
         </section>
         <section class="access-settings" aria-labelledby="appearance-title">
           <h2 id="appearance-title">Appearance</h2>
+          <figure class="appearance-preview" aria-labelledby="appearance-preview-label">
+            <figcaption id="appearance-preview-label">Preview</figcaption>
+            <div class="appearance-samples"><span>Meet at the ferry?</span><span>See you at the pier.</span></div>
+          </figure>
           <label>Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
           <label>Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
           <label>Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>

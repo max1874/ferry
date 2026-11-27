@@ -82,6 +82,9 @@ test('a local lock precedes every startup including a fresh tab and cache restor
   const sibling = await ctx.newPage(); await sibling.goto(origin); await row(sibling,1).waitFor();
   await settings(page); await page.locator('#lock-new').fill('not-shared'); await page.locator('#lock-save').click();
   await status(page,'#lock-status','saved'); await allHidden(sibling);
+  assert.equal(await page.locator('#lock-current').getAttribute('placeholder'), '********');
+  assert.equal(await page.locator('#lock-current').inputValue(), '');
+  await page.locator('#lock-settings').getByRole('button', {name:'Remove', exact:true}).waitFor();
   const separate = await (await context()).newPage(); await separate.goto(origin); await row(separate,1).waitFor(); await separate.close();
   const tab = await ctx.newPage();
   const traffic = []; tab.on('request', req => { if (req.url().includes('/api/v1/')) traffic.push(req.url()); });
@@ -101,6 +104,8 @@ test('a local lock precedes every startup including a fresh tab and cache restor
   await unlock(tab,'second'); await row(tab,1).waitFor();
   await page.locator('#lock-current').fill('wrong'); await page.locator('#lock-disable').click(); await status(page,'#lock-status','Could not');
   await page.locator('#lock-current').fill('second'); await page.locator('#lock-disable').click(); await status(page,'#lock-status','removed');
+  assert.equal(await page.locator('#lock-disable').isVisible(), false);
+  assert.equal(await page.locator('#lock-current').getAttribute('placeholder'), '');
   await page.reload(); await row(page,1).waitFor();
   assert.equal(requests.includes('PUT /api/v1/settings/access'),false);
 });
@@ -180,7 +185,15 @@ test('local profile, appearance, access and media settings apply to real views a
   await page.waitForFunction(() => getComputedStyle(document.body).backgroundColor === 'rgb(5, 5, 5)');
   await page.locator('#theme').selectOption('light');
   assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+  const preview = page.getByRole('figure', {name:'Preview'});
+  await preview.waitFor();
+  const metrics = () => preview.evaluate(el => [getComputedStyle(el).backgroundColor,
+    getComputedStyle(el.querySelector('.appearance-samples')).gap, getComputedStyle(el.querySelector('span')).fontSize]);
+  assert.deepEqual(await metrics(), ['rgb(255, 255, 255)', '18px', '15px']);
   await page.locator('#density').selectOption('compact'); await page.locator('#text-size').selectOption('large');
+  await page.locator('#theme').selectOption('dark');
+  assert.deepEqual(await metrics(), ['rgb(5, 5, 5)', '6px', '19px']);
+  await page.locator('#theme').selectOption('light');
   await page.locator('#images').selectOption('tap'); await page.locator('#links').selectOption('address');
   for (const action of ['copy','favorite','edit','remove']) await page.locator(`#inline-${action}`).uncheck();
   await page.reload(); await row(page,1).waitFor();

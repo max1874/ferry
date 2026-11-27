@@ -58,8 +58,10 @@ function createLocalGate({onOpen, onClose}) {
   });
   function refresh() {
     const enabled = FerryLocalLock.enabled();
-    $('lock-current-field').hidden = disable.hidden = !enabled;
+    $('lock-current-field').hidden = !enabled;
     current.required = enabled;
+    current.placeholder = enabled ? '********' : '';
+    $('lock-state').textContent = enabled ? 'Password set. Enter your current password to change or remove it.' : 'No local password set.';
     save.textContent = enabled ? 'Change local password' : 'Set local password';
   }
   async function change(removing) {
