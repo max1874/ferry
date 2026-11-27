@@ -46,14 +46,14 @@ actor ArchiveExport {
             catalog = try await page(catalog.next_cursor, revision)
         }
         let length = try output.offset(); try output.close()
-        await progress("\(saved) saved · \(skipped) already saved · Checking transcript…")
+        await progress("\(saved) saved · \(skipped) already saved · Checking \(ArchiveDestination.transcriptName)…")
         let work = try destination.prepare(transcript, size: Int64(length), attachment: nil)
         do {
             // Pin even a single-page export. Do this AFTER the slow transcript
             // copy and readback; publishing only needs to recheck file versions.
             let fence = try await page(catalog.next_cursor, revision)
             guard fence.archive_id == archive, fence.revision == revision, fence.items.isEmpty, !fence.has_more else {
-                throw TransferIssue("The timeline changed. Retry to update conversa.txt.")
+                throw TransferIssue("The timeline changed. Retry to update \(ArchiveDestination.transcriptName).")
             }
             try destination.commit(work)
         } catch { try destination.discardStage(work); throw error }
@@ -73,7 +73,7 @@ struct ArchiveExportView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Text("Save the current transcript and individual attachments to a folder. A repeat export checks completed files instead of downloading them again. Recalled files already saved are kept.")
+                Text("Save the transcript as \(ArchiveDestination.transcriptName) and each attachment as a separate file. A repeat export checks completed files instead of downloading them again. Recalled files already saved are kept.")
                 Section("Destination") {
                     if let folder { Label(folder.lastPathComponent, systemImage: "folder") }
                     Button("Choose folder…") { pickerSession = model.sessionID; picking = true }.disabled(job != nil)

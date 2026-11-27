@@ -62,6 +62,7 @@ private nonisolated struct Publication: Codable, Sendable {
 nonisolated final class ArchiveDestination: Sendable {
     private let picked: URL, parent: Node, root: Node, files: Node, marker: Node
     private let rootName: String, markerBytes: Data, journal: URL
+    static let transcriptName = "conversation.txt"
     private static let markerName = ".ferry-export-v1"
     private let checked = Mutex<[String: Version]>([:])
 
@@ -136,7 +137,7 @@ nonisolated final class ArchiveDestination: Sendable {
         if let part = plan.scratch, let id = plan.scratchID {
             if let scratch = try dir.child(part) {
                 if scratch.id == id { try unlink(part, id: id, in: dir) }
-                else if name == "conversa.txt", let next = plan.pending, next.id == committed?.id,
+                else if name == Self.transcriptName, let next = plan.pending, next.id == committed?.id,
                         let old = plan.current, try old.matches(scratch) {
                     // A completed atomic exchange left the previous verified transcript here.
                     try unlink(part, id: old.id, in: dir)
@@ -144,7 +145,7 @@ nonisolated final class ArchiveDestination: Sendable {
             }
             try persist(Publication(current: committed), name)
         }
-        if track, let node, name != "conversa.txt" { checked.withLock { $0[name] = node.version } }
+        if track, let node, name != Self.transcriptName { checked.withLock { $0[name] = node.version } }
         return committed
     }
     // The interrupted attachment may since have been recalled. Recover its
@@ -156,8 +157,12 @@ nonisolated final class ArchiveDestination: Sendable {
             for url in receipts where url.pathExtension == "json" {
                 try Task.checkCancellation()
                 let leaf = url.deletingPathExtension().lastPathComponent
-                guard leaf == "conversa.txt" || (ArchivePage.validID(String(leaf.prefix(32))) && leaf.dropFirst(32).first == "-") else { throw conflict("private receipt") }
-                if try load(leaf).scratch != nil { _ = try confirmed(leaf, in: leaf == "conversa.txt" ? root : files, track: false) }
+                // A legacy receipt belongs only to its old leaf. Leave even a pending
+                // exchange untouched: its scratch may hold the displaced document.
+                if leaf == "conversa.txt" { continue }
+                let isTranscript = leaf == Self.transcriptName
+                guard isTranscript || (ArchivePage.validID(String(leaf.prefix(32))) && leaf.dropFirst(32).first == "-") else { throw conflict("private receipt") }
+                if try load(leaf).scratch != nil { _ = try confirmed(leaf, in: isTranscript ? root : files, track: false) }
             }
         }
     }
@@ -170,12 +175,12 @@ nonisolated final class ArchiveDestination: Sendable {
     }
     nonisolated struct Prepared: Sendable {
         fileprivate let name: String, plan: Publication, version: Version, previous: Version?
-        fileprivate var transcript: Bool { name == "conversa.txt" }
+        fileprivate var transcript: Bool { name == ArchiveDestination.transcriptName }
     }
     func prepare(_ source: TransferFile, size: Int64, attachment: String?) throws -> Prepared {
         try Self.coordinate(picked) { [self] in
             try verifyRoot()
-            let name = attachment ?? "conversa.txt", dir = attachment == nil ? root : files
+            let name = attachment ?? Self.transcriptName, dir = attachment == nil ? root : files
             let old = try confirmed(name, in: dir)
             guard attachment == nil || old == nil else { throw conflict(name) }
             let previous = try dir.child(name)?.version
@@ -221,7 +226,7 @@ nonisolated final class ArchiveDestination: Sendable {
                 try unlink(part, id: next.id, in: dir)
                 try persist(Publication(current: work.plan.current), name); return
             }
-            // Never truncate or unlink conversa.txt. Exchange keeps the displaced
+            // Never truncate or unlink the transcript. Exchange keeps the displaced
             // bytes until the new final file AND the old transcript are verified.
             let swapping = work.plan.current != nil
             guard ferry_publish_at(dir.raw, part, name, swapping) == 0 else { throw diskError() }
