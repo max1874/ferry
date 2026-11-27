@@ -370,6 +370,11 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
     post:
+      parameters:
+        - name: X-Ferry-Batch-ID
+          in: header
+          description: Optional random identifier shared only by files from one explicit multi-file Send, including retries of its remaining members. The server namespaces it by sending device. It is visual grouping metadata, not an idempotency key.
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
       requestBody:
         required: true
         content:
@@ -561,6 +566,7 @@ components:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
         sequence: { type: integer, minimum: 1 }
         kind: { const: file }
+        batch_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Opaque server-qualified visual group. Absent for single sends and legacy files. Identical filenames or close timestamps are not a group. }
         sender_name: { type: string }
         sender_kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }

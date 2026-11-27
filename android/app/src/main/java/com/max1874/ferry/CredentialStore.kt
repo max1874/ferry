@@ -77,12 +77,16 @@ object FerryCipher {
     private const val IV_BYTES = 12
 }
 
-interface SettingsStore {
+interface SettingsStore : LockStore {
+    var display: DisplayOptions
     var origin: String?
     var deviceName: String?
 }
 
-class AndroidSettingsStore(context: Context) : SettingsStore {
+class AndroidSettingsStore(context: Context) : SettingsStore, LockStore by FileLockStore(context.noBackupFilesDir) {
+    override var display: DisplayOptions
+        get() = preferences.getString("display", null)?.let(DisplayOptions::decode) ?: DisplayOptions()
+        set(value) { check(preferences.edit().putString("display", value.encode()).commit()) { "Could not save display settings." } }
     private val preferences = context.getSharedPreferences("ferry.settings", Context.MODE_PRIVATE)
     override var origin: String?
         get() = preferences.getString("origin", null)

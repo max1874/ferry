@@ -3,6 +3,7 @@
   color: #111111;
   background: #ffffff;
   font-synthesis: none;
+  color-scheme: light;
   --base: #ffffff;
   --raised: #ffffff;
   --soft: #f4f4f4;
@@ -37,7 +38,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
   border-right: 1px solid var(--border);
 }
 .sidebar-brand { height: 42px; display: flex; align-items: center; gap: 11px; padding: 0 8px; }
-.sidebar-brand strong { font-size: 18px; letter-spacing: -.03em; }
+.sidebar-brand strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; letter-spacing: -.03em; }
 .brand-mark, .welcome-mark { display: block; object-fit: cover; }
 .brand-mark { width: 32px; height: 32px; border-radius: 10px; }
 .sidebar-nav { display: grid; gap: 4px; margin-top: 16px; }
@@ -284,8 +285,8 @@ textarea:disabled { color: var(--faint); }
   .welcome:not([hidden]) ~ .composer-shell .footnote { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
+    color-scheme: dark;
     color: #f2f2f2;
     background: #050505;
     --base: #050505;
@@ -298,11 +299,36 @@ textarea:disabled { color: var(--faint); }
     --faint: #777777;
     --contrast: #f3f3f3;
     --on-contrast: #080808;
-  }
-  .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
-  #recall-result.error, .recall-failure { color: #ff7167; }
-  .form-error, .footnote.error, .connect-copy .connect-note.error { color: #ff7167 !important; }
 }
+[data-theme="dark"] .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
+[data-theme="dark"] :is(#recall-result.error, .recall-failure) { color: #ff7167; }
+[data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
+
+.settings-buttons, .settings-checks { display: flex; flex-wrap: wrap; gap: .75rem; }
+.settings-checks label { display: flex; align-items: center; gap: .5em; min-height: 32px; }
+.settings-checks input { width: 1.2rem; min-height: 0; height: 1.2rem; accent-color: var(--contrast); }
+.access-settings select { max-width: 100%; justify-self: start; min-height: 40px; padding: 0 10px; color: inherit; font: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; }
+.access-settings input[type=file] { height: auto; padding: 10px; border-radius: 10px; }
+.access-settings { min-width: 0; }
+.preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+#sidebar-photo { object-fit: cover; }
+#local-gate h1 { text-align: center; }
+.file-batch { min-width: 0; }
+.file-batch > summary { width: fit-content; max-width: 90%; padding: 9px 14px; cursor: pointer; border: 1px solid var(--border); background: var(--soft); border-radius: 1rem; overflow-wrap: anywhere; font-weight: 600; }
+.file-batch.is-current-device > summary { margin-left: auto; }
+.batch-members { display: grid; gap: 12px; margin-top: 10px; }
+.more-actions { position: relative; }
+.more-actions summary { padding: 6px 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.more-list { position: relative; z-index: 1; display: grid; padding: 4px; border: 1px solid var(--border); background: var(--raised); border-radius: 8px; }
+.more-list button { width: auto; height: auto; min-height: 34px; display: flex; gap: .5em; padding: 5px 8px; font-size: 13px; }
+.more-list button::after { content: attr(aria-label); }
+.is-editing .more-actions.edit-only { display: none; }
+.message-image img { max-width: min(320px, calc(100vw - 116px)); }
+[data-text-size="small"] { --message-size: 13px; }
+[data-text-size="large"] { --message-size: 19px; }
+.message-text, .file-title, .edit-text { font-size: var(--message-size, 15px); }
+[data-density="compact"] :is(.messages, .batch-members) { gap: 6px; }
+[data-density="compact"] .message-body:not(.has-image) { padding: 5px 12px; }
 
 @media (max-width: 640px) {
   .sidebar { width: 56px; padding: 10px 7px; }

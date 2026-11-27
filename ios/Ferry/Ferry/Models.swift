@@ -33,9 +33,13 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let isCurrentDevice: Bool
     let text: String?
     let file: FileInfo?
+    let batchID: String?
+    let editSequence: Int64
+    let editedBy: String?
 
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
+        case batchID = "batch_id", editSequence = "edit_sequence", editedBy = "edited_by"
         case senderName = "sender_name"
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
@@ -51,6 +55,9 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         isCurrentDevice = try values.decodeIfPresent(Bool.self, forKey: .isCurrentDevice) ?? false
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
+        batchID = try values.decodeIfPresent(String.self, forKey: .batchID)
+        editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
+        editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
             throw DecodingError.dataCorrupted(.init(codingPath: values.codingPath, debugDescription: "Message payload does not match kind"))
         }
@@ -59,19 +66,30 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
 struct SessionPayload: Decodable, Sendable { let device: Device }
+struct AccessPolicy: Decodable, Sendable { let password_required: Bool }
+struct FavoriteChange: Decodable, Sendable { let id: String; let favorite: Bool; let sequence: Int64 }
+
 struct MessagesPage: Decodable, Sendable {
+    let edits: [MessagePayload]
+    let favorites: [FavoriteChange]
+    let nextEditCursor: Int64
+    let nextFavoriteCursor: Int64
     let messages: [MessagePayload]
     let nextCursor: Int64
     let retractedIDs: [String]
     let nextRetractionCursor: Int64
     enum CodingKeys: String, CodingKey {
         case messages
+        case edits = "edited_messages", favorites = "favorite_changes"
+        case nextEditCursor = "next_edit_cursor", nextFavoriteCursor = "next_favorite_cursor"
         case nextCursor = "next_cursor"
         case retractedIDs = "retracted_ids"
         case nextRetractionCursor = "next_retraction_cursor"
     }
 
     init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0) {
+        self.edits = []; self.favorites = []
+        self.nextEditCursor = 0; self.nextFavoriteCursor = 0
         self.messages = messages
         self.nextCursor = nextCursor
         self.retractedIDs = retractedIDs
@@ -80,6 +98,10 @@ struct MessagesPage: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        edits = try values.decodeIfPresent([MessagePayload].self, forKey: .edits) ?? []
+        favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
+        nextEditCursor = try values.decodeIfPresent(Int64.self, forKey: .nextEditCursor) ?? 0
+        nextFavoriteCursor = try values.decodeIfPresent(Int64.self, forKey: .nextFavoriteCursor) ?? 0
         messages = try values.decode([MessagePayload].self, forKey: .messages)
         nextCursor = try values.decode(Int64.self, forKey: .nextCursor)
         retractedIDs = try values.decodeIfPresent([String].self, forKey: .retractedIDs) ?? []
@@ -92,7 +114,10 @@ struct APIErrorEnvelope: Decodable, Sendable {
     let error: Detail
 }
 
-struct SelectedFile: Equatable, Sendable {
+struct SelectedFile: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    var batchID: String?
+    var assignedToSend = false
     nonisolated static let maximumBytes: Int64 = 64 << 20
 
     /// A picked file is read from disk when it is sent. A pasted image has no

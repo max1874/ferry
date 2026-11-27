@@ -120,6 +120,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 	columns := []struct {
 		table, name, statement string
 	}{
+		{"messages", "batch_id", "ALTER TABLE messages ADD COLUMN batch_id TEXT CHECK(batch_id IS NULL OR (kind = 'file' AND length(batch_id) = 32 AND batch_id NOT GLOB '*[^0-9a-f]*'))"},
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
@@ -468,17 +469,25 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 }
 
 func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType string, source io.Reader) (Message, error) {
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", source)
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
+	return s.createBatchFileForDevice(ctx, device, fileName, mediaType, "", source)
+}
+
+func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, source io.Reader) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, source)
+	batch, err := canonicalBatchID(device.ID, clientBatch)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, source)
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType string, source io.Reader) (Message, error) {
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batch string, source io.Reader) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -536,8 +545,8 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	arguments := []any{id, senderName, senderKind, fileName, mediaType, written, blobName, createdAt}
 	if requesterID != "" {
 		query = `
-			INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at)
-			SELECT ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?
+			INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at, batch_id)
+			SELECT ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, '')
             WHERE EXISTS (
                 SELECT 1 FROM devices
                 WHERE id = ? AND name = ?
@@ -545,7 +554,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
             )
             RETURNING sequence
         `
-		arguments = []any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, requesterID, senderName, senderKind, senderKind, inferDeviceKind(senderName)}
+		arguments = []any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batch, requesterID, senderName, senderKind, senderKind, inferDeviceKind(senderName)}
 	}
 	err = s.db.QueryRowContext(ctx, query, arguments...).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) && requesterID != "" {
@@ -559,6 +568,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		ID:             id,
 		Sequence:       sequence,
 		Kind:           KindFile,
+		BatchID:        batch,
 		SenderName:     senderName,
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,
@@ -574,7 +584,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 
 const messageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, '')`
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')`
 
 const messageFrom = ` FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
 const selectMessage = `SELECT ` + messageColumns + messageFrom
@@ -789,6 +799,7 @@ func scanMessage(row rowScanner, extra ...any) (Message, string, error) {
 		&message.CreatedAt,
 		&message.EditSequence,
 		&message.EditedBy,
+		&message.BatchID,
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err
@@ -846,6 +857,9 @@ func validateStoredMessage(message Message, blobName string) error {
 	}
 	if !validDeviceKind(message.SenderKind) {
 		return fmt.Errorf("stored sender kind is invalid")
+	}
+	if message.BatchID != "" && (message.Kind != KindFile || !validID(message.BatchID)) {
+		return fmt.Errorf("stored file batch id is invalid")
 	}
 	if message.EditSequence != 0 || message.EditedBy != "" {
 		editor, err := normalizeSenderName(message.EditedBy)

@@ -1,0 +1,73 @@
+package com.max1874.ferry
+
+import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+
+/** Null required = not loaded, never "no password". Separate from both device auth and local lock. */
+data class AccessPanel(val required: Boolean? = null, val busy: Boolean = false, val error: String? = null)
+
+internal enum class PickKind { Photos, Files, HeaderPhoto, Save, Folder }
+internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val message: FerryMessage.File? = null)
+
+/** Stable registrations even when the private composition is removed. Request identity lives only in
+ * the retained model: rotation can finish a request, process recreation cannot resurrect one. */
+internal class Pickers(activity: ComponentActivity, private val model: FerryViewModel) {
+    private val photos = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_QUEUED_FILES)) {
+        model.pickerResult(PickKind.Photos, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
+    }
+    private val files = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        model.pickerResult(PickKind.Files, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
+    }
+    private val photo = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        model.pickerResult(PickKind.HeaderPhoto, listOfNotNull(it?.takeIf { uri -> uri.scheme == "content" }?.toString()))
+    }
+    private val save = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.pickerResult(PickKind.Save, listOfNotNull(it.data?.data?.takeIf { uri ->
+            it.resultCode == android.app.Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
+    }
+    private val folder = activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        model.pickerResult(PickKind.Folder, listOfNotNull(it?.takeIf { uri -> uri.scheme == "content" }?.toString()))
+    }
+
+    fun launch(kind: PickKind, message: FerryMessage.File? = null) {
+        if (!model.startPicker(kind, message)) return
+        try {
+            when (kind) {
+                PickKind.Photos -> photos.launch(PickVisualMediaRequest.Builder().setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo).setOrderedSelection(true).build())
+                PickKind.Files -> files.launch(arrayOf("*/*"))
+                PickKind.HeaderPhoto -> photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                PickKind.Folder -> folder.launch(model.state.value.export?.tree?.let(android.net.Uri::parse))
+                PickKind.Save -> save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    type = requireNotNull(message).file.mediaType
+                    putExtra(android.content.Intent.EXTRA_TITLE, message.file.name)
+                })
+            }
+        } catch (_: android.content.ActivityNotFoundException) {
+            model.pickerResult(kind, emptyList()); model.settingsNotice("No system picker available.")
+        }
+    }
+}
+
+internal sealed interface TimelineEntry {
+    val key: String
+    data class Batch(val batch: String, val count: Int) : TimelineEntry { override val key = "batch:$batch" }
+    data class Item(val message: FerryMessage) : TimelineEntry { override val key = message.id }
+}
+
+internal fun timelineEntries(messages: List<FerryMessage>, group: Boolean, expanded: Set<String>): List<TimelineEntry> {
+    if (!group) return messages.map(TimelineEntry::Item)
+    val batches = messages.filterIsInstance<FerryMessage.File>().filter { it.batchId != null }.groupBy { it.batchId }
+    return buildList {
+        for (message in messages) {
+            val batch = (message as? FerryMessage.File)?.batchId
+            val members = batch?.let { batches[it] }
+            if (batch == null || members == null || members.size < 2) add(TimelineEntry.Item(message))
+            else if (members.first().id == message.id) {
+                add(TimelineEntry.Batch(batch, members.size))
+                if (batch in expanded) members.forEach { add(TimelineEntry.Item(it)) }
+            }
+        }
+    }
+}

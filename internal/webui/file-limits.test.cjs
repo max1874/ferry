@@ -95,13 +95,14 @@ async function dropFiles(page, names) {
 }
 
 test('mixed selections append in order; serial retry starts at the first unacknowledged entry', async t => {
-  const attempts = [];
+  const attempts = [], batchIDs = [];
   let release;
   const blocked = new Promise(resolve => { release = resolve; });
   const {page} = await fixture(t, async route => {
     const req = route.request();
     const form = await new Response(req.postDataBuffer(), {headers: {'content-type': req.headers()['content-type']}}).formData();
     attempts.push(await form.get('file').text());
+    batchIDs.push(req.headers()['x-ferry-batch-id']);
     if (attempts.length === 1) await blocked;
     if (attempts.length === 2) return route.fulfill({status: 503, json: {error: {message: 'Disk busy'}}});
     return route.fulfill({json: {}});
@@ -130,9 +131,15 @@ test('mixed selections append in order; serial retry starts at the first unackno
   await page.locator('#status').filter({hasText: 'Disk busy'}).waitFor();
   assert.deepEqual(attempts, ['keep', '2.png']);
   assert.deepEqual(await names.allTextContents(), ['2.png', '3.png', '4.txt', '5.txt']);
+  await dropFiles(page, ['added-1.txt', 'added-2.txt']);
   await page.locator('#send').click();
-  await page.locator('#status').filter({hasText: 'Sent 4 files.'}).waitFor();
-  assert.deepEqual(attempts, ['keep', '2.png', '2.png', '3.png', '4.txt', '5.txt']);
+  await page.locator('#status').filter({hasText: 'Sent 6 files.'}).waitFor();
+  assert.deepEqual(attempts, ['keep', '2.png', '2.png', '3.png', '4.txt', '5.txt', 'added-1.txt', 'added-2.txt']);
+  assert.match(batchIDs[0], /^[a-f0-9]{32}$/);
+  assert.deepEqual(batchIDs.slice(0, 6), Array(6).fill(batchIDs[0]));
+  assert.match(batchIDs[6], /^[a-f0-9]{32}$/);
+  assert.equal(batchIDs[6], batchIDs[7]);
+  assert.notEqual(batchIDs[0], batchIDs[6]);
   assert.equal(await names.count(), 0);
   assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
   assert.equal(await page.locator('#text').isEnabled(), true);

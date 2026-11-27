@@ -102,7 +102,9 @@ test('a multi-file picker retries the failed upload without duplicating the firs
   await row(peer, names[0]).waitFor();
   assert.equal(await row(peer, names[1]).count(), 0);
   await page.locator('#send').click();
-  await row(peer, names[1]).waitFor();
+  const group = peer.getByRole('button', {name: /^2 files/});
+  await group.waitFor(); assert.equal(await group.getAttribute('aria-expanded'), 'false');
+  await group.click(); await row(peer, names[1]).waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), names);
   assert.equal(attempts, 3);
   assert.deepEqual(errors, []);
@@ -114,6 +116,7 @@ test('multiple dropped files publish in order after one Send', async t => {
   await dropFiles(page, files);
   assert.equal(await peer.locator('article.message').count(), 0);
   await page.locator('#send').click();
+  await peer.getByRole('button', {name: /^2 files/}).click();
   await row(peer, files[1].name).waitFor();
   assert.deepEqual(await peer.locator('.file-title').allTextContents(), files.map(file => file.name));
   assert.deepEqual(errors, []);
@@ -345,6 +348,46 @@ test('favorites synchronize across joined browsers and removing a star keeps the
   const saving = page.waitForEvent('download'); await file.getByRole('button', {name: /keep-me\.txt/}).click();
   assert.equal(await readFile(await (await saving).path(), 'utf8'), 'original bytes');
   assert.deepEqual(errors, []);
+});
+
+test('Settings isolates local preferences and opening lock from server admission', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await sendText(peer, 'private settings fixture');
+  await page.locator('#device-button').click();
+  assert.equal(await page.locator('#devices-page #save-access').count(), 0);
+  await page.locator('#settings-button').click();
+  assert.ok(await page.locator('#group-files').isChecked()); assert.ok(await page.locator('#offer-long-paste').isChecked());
+  assert.equal(await page.locator('#long-paste').inputValue(), 'ask');
+  await page.locator('#theme').selectOption('dark'); await page.locator('#profile-name').fill('Office PC'); await page.locator('#profile-name').press('Tab');
+  await page.locator('#sidebar-name').getByText('Office PC').waitFor();
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'settings-panel.png')});
+  await page.locator('#settings-password').fill('fixture-shared-join'); await page.locator('#save-access').click();
+  await page.locator('#access-settings-status').filter({hasText:/enabled/i}).waitFor();
+  await page.locator('#lock-new').fill('fixture-opening-local'); await page.locator('#lock-save').click();
+  await page.locator('#lock-current').waitFor(); await page.locator('#lock-status').filter({hasText:/saved/i}).waitFor();
+  assert.equal(await peer.locator('.sidebar-brand #sidebar-name').innerText(), 'Ferry');
+  const calls=[]; const observe=req=>{if(new URL(req.url()).pathname.startsWith('/api/')) calls.push(req.url())}; page.on('request', observe);
+  await page.reload(); await page.locator('#local-gate').waitFor(); assert.ok(!await page.locator('#app-shell').isVisible()); assert.deepEqual(calls,[]);
+  await page.locator('#unlock-password').fill('fixture-shared-join'); await page.locator('#unlock-password').press('Enter'); await page.locator('#unlock-error').filter({hasText:/unlock/i}).waitFor(); assert.deepEqual(calls,[]);
+  await page.locator('#unlock-password').fill('fixture-opening-local'); await page.locator('#unlock-password').press('Enter'); await row(page,'private settings fixture').waitFor();
+  assert.equal(await page.locator('#sidebar-name').innerText(),'Office PC'); assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  await page.locator('#settings-button').click(); await page.locator('#lock-current').fill('fixture-opening-local'); await page.locator('#lock-disable').click(); await page.locator('#lock-status').filter({hasText:/removed/i}).waitFor();
+  await page.reload();await row(page,'private settings fixture').waitFor();
+  // Independent join uses neither the local lock nor the existing device token.
+  const context=await page.context().browser().newContext(); try {const newcomer=await context.newPage();await newcomer.goto(page.url());await newcomer.locator('#access-password').waitFor();assert.ok(!await newcomer.locator('#local-gate').isVisible());await newcomer.locator('#access-password').fill('fixture-shared-join');await newcomer.locator('#access-form button').click();await row(newcomer,'private settings fixture').waitFor();} finally {await context.close();}
+  assert.deepEqual(errors,[]);
+});
+
+test('real paste queues an intact UTF-8 file only on request and modified Enter remains explicit', async t => {
+  const {page,peer,errors}=await startFixture(t); const body='á'.repeat(32768)+'!';
+  // Use Chromium's real clipboard/paste path, not updating the composer's value directly.
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await page.evaluate(s=>navigator.clipboard.writeText(s),body);
+  const posts=[];page.on('request',r=>{if(r.method()==='POST' && /\/messages\/(file|text)$/.test(r.url()))posts.push(r.url());});
+  await page.locator('#settings-button').click();await page.locator('#long-paste').selectOption('queue'); await page.locator('#enter-mode').selectOption({index:1}); await page.locator('#timeline-button').click();
+  await page.locator('#text').focus();await page.keyboard.press('Control+v');await page.locator('#attachment-queue .file-name').filter({hasText:/\.txt$/i}).waitFor();assert.deepEqual(posts,[]);assert.equal(await peer.locator('article.message').count(),0);
+  await page.locator('#send').click();const remote=peer.locator('.file-title');await remote.waitFor();const name=await remote.innerText();const dl=peer.waitForEvent('download');await row(peer,name).getByRole('button',{name:new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}).click();assert.equal(await readFile(await(await dl).path(),'utf8'),body);
+  await page.locator('#text').fill('keyboard line');await page.locator('#text').press('Enter');assert.equal(await page.locator('#text').inputValue(),'keyboard line\n');assert.equal(posts.length,1);await page.locator('#text').press('Control+Enter');await row(peer,'keyboard line').waitFor();assert.equal(posts.length,2);assert.deepEqual(errors,[]);
 });
 
 async function checksum(file) {

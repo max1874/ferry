@@ -539,7 +539,26 @@ final class FerryTests: XCTestCase {
 // default here rather than on the production protocol means a real conformance
 // that forgets it is still a compile error.
 @MainActor
-extension FerryServicing {
+private protocol ScriptedServiceAPI: FerryServicing {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
+}
+
+private extension ScriptedServiceAPI {
+    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
+        try await attachment(endpoint: endpoint, token: token, path: path)
+    }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction)
+    }
+    func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        throw FerryClient.ClientError.invalidResponse
+    }
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
         throw FerryClient.ClientError.invalidResponse
     }
@@ -549,7 +568,7 @@ extension FerryServicing {
 }
 
 @MainActor
-private class BaseService: FerryServicing {
+private class BaseService: ScriptedServiceAPI {
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
 
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
@@ -621,7 +640,7 @@ private final class URLStub: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor
-private final class ScriptedService: FerryServicing {
+private final class ScriptedService: ScriptedServiceAPI {
     var messageCalls = 0
     private(set) var joinCount = 0
     private(set) var lastPassword: String?
@@ -643,7 +662,7 @@ private final class ScriptedService: FerryServicing {
 }
 
 @MainActor
-private final class DelayedJoinService: FerryServicing {
+private final class DelayedJoinService: ScriptedServiceAPI {
     var isWaiting = false
     private var continuation: CheckedContinuation<AccessClaim, Never>?
     private let device = Device(id: "old", name: "Old iPhone", createdAt: "2026-08-30T00:00:00Z")
@@ -668,7 +687,7 @@ private final class DelayedJoinService: FerryServicing {
 }
 
 @MainActor
-private final class DelayedAuthenticationService: FerryServicing {
+private final class DelayedAuthenticationService: ScriptedServiceAPI {
     var isWaiting = false
     private var continuation: CheckedContinuation<Device, Never>?
     private let oldDevice = Device(id: "old", name: "Old iPhone", createdAt: "2026-08-30T00:00:00Z")
@@ -695,7 +714,7 @@ private final class DelayedAuthenticationService: FerryServicing {
 }
 
 @MainActor
-private final class CancellablePollingService: FerryServicing {
+private final class CancellablePollingService: ScriptedServiceAPI {
     var isPolling = false
     private var calls = 0
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
@@ -714,7 +733,7 @@ private final class CancellablePollingService: FerryServicing {
 }
 
 @MainActor
-private final class FileSendingService: FerryServicing {
+private final class FileSendingService: ScriptedServiceAPI {
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
@@ -729,7 +748,7 @@ private final class FileSendingService: FerryServicing {
 }
 
 @MainActor
-private final class FailedSendService: FerryServicing {
+private final class FailedSendService: ScriptedServiceAPI {
     var messageCalls = 0
     let error: Error
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
@@ -747,7 +766,7 @@ private final class FailedSendService: FerryServicing {
 }
 
 @MainActor
-private final class DelayedSendService: FerryServicing {
+private final class DelayedSendService: ScriptedServiceAPI {
     var isSendingText = false
     var isSendingFile = false
     private var textContinuation: CheckedContinuation<MessagePayload, Never>?
@@ -793,7 +812,7 @@ private final class DelayedSendService: FerryServicing {
 }
 
 @MainActor
-private final class RevokingDuringSendService: FerryServicing {
+private final class RevokingDuringSendService: ScriptedServiceAPI {
     var isPolling = false
     var isSending = false
     var sendWasCancelled = false

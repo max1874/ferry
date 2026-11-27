@@ -206,6 +206,8 @@ class FerryViewModelTest {
         assertTrue(runCatching { staged.first().open(content) }.exceptionOrNull() is ClosedChannelException)
         model.send()
         runCurrent()
+        assertTrue(service.batches.first()!!.matches(Regex("[0-9a-f]{32}")))
+        assertEquals(1, service.batches.distinct().size)
         assertEquals(listOf(uris[0], uris[1], uris[1], uris[2]), uploads)
         assertEquals(3, opens)
         assertEquals(3, model.state.value.messages.size)
@@ -1078,6 +1080,62 @@ class FerryViewModelTest {
         assertTrue(!model.state.value.viewingFavorites); assertEquals(Favorites(), model.state.value.favorites); assertTrue(model.state.value.messages.isEmpty())
     }
 
+    @Test fun openingGatePrecedesCredentialRestoreAndPickerResultSurvivesOnlyInMemory() = runTest {
+        val server = "http://ferry.local"
+        val settings = MemorySettings(origin = server, record = OpeningPassword.create("local"))
+        var sessions = 0; var reads = 0
+        val credentials = object : CredentialStore by MemoryCredentials() { override fun token(origin: String): String { reads++; return "device-token" } }
+        val peer = FakeService().apply { sessionResult = { sessions++; device() } }
+        fun fresh() = FerryViewModel(peer, credentials, settings, MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler))
+        val model = fresh(); model.setActive(true); model.start(); model.connect(); runCurrent()
+        model.unlock("wrong"); runCurrent(); assertTrue(model.state.value.locked); assertEquals(0, reads); assertTrue(peer.messageCursors.isEmpty())
+        model.unlock("local"); runCurrent(); assertEquals(1, reads); assertEquals(1, sessions); assertEquals(device(), model.state.value.currentDevice)
+        assertTrue(model.startPicker(PickKind.Files, null)); model.setActive(false); model.pickerResult(PickKind.Files, listOf("content://picked"))
+        val requests = peer.messageCursors.toList(); model.setActive(true); model.start(); advanceTimeBy(5000); runCurrent()
+        assertTrue(model.state.value.locked); assertTrue(model.state.value.files.isEmpty()); assertEquals(requests, peer.messageCursors)
+        model.unlock("local"); runCurrent(); assertEquals("content://picked", model.state.value.files.single().file.uri)
+        model.setActive(false, keepOpening = true); model.setActive(true); runCurrent() // same retained model across rotation
+        assertTrue(!model.state.value.locked); model.setActive(false); assertTrue(model.state.value.locked)
+        val cold = fresh(); cold.setActive(true); cold.start(); runCurrent(); assertTrue(cold.state.value.locked); assertEquals(1, reads)
+        settings.record = "broken"; cold.unlock("local"); runCurrent(); assertTrue(cold.state.value.locked); assertEquals(1, reads)
+        settings.record = null; cold.unlock("local"); runCurrent(); assertTrue(cold.state.value.locked); assertEquals(1, reads)
+        model.disconnect(); cold.disconnect()
+    }
+
+    @Test fun changingAndDisablingRequireCurrentLocalPasswordAndNeverSendItToServer() = runTest {
+        val peer = FakeService(); val model = model(peer, this)
+        model.openSettings(); model.changeLock("", "first"); runCurrent(); assertTrue(model.state.value.lockConfigured)
+        model.changeLock("wrong", "second"); runCurrent(); assertTrue(model.state.value.lockError != null)
+        model.changeLock("wrong", null); runCurrent(); assertTrue(model.state.value.lockConfigured)
+        model.changeLock("first", "second"); runCurrent(); model.setActive(false); model.setActive(true)
+        model.unlock("first"); runCurrent(); assertTrue(model.state.value.locked)
+        model.unlock("second"); runCurrent(); assertTrue(!model.state.value.locked)
+        model.changeLock("second", null); runCurrent(); model.setActive(false); model.setActive(true)
+        assertTrue(!model.state.value.locked && !model.state.value.lockConfigured); assertTrue(peer.messageCursors.isEmpty())
+    }
+
+    @Test fun oversizedPasteModesPreserveDraftBytesAndNeverPublish() = runTest {
+        val sends = mutableListOf<String>(); val peer = FakeService().apply { sendTextResult = { sends += it; textMessage(1) } }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        val exact = "é".repeat(32768); val long = exact + "!"; model.updateDraft("before")
+        assertTrue(!model.longPaste(exact)); assertTrue(model.longPaste(long)); assertEquals(long, model.state.value.pasteOffer)
+        model.finishPaste(false); assertEquals("before", model.state.value.draft); assertTrue(model.state.value.files.isEmpty())
+        model.longPaste(long); model.finishPaste(true); assertTrue(model.state.value.files.single().file.bytes!!.contentEquals(long.toByteArray()))
+        model.clearFiles(); model.openSettings(); model.updateDisplay(model.state.value.display.copy(paste = PasteChoice.Queue)); model.closeSettings()
+        model.longPaste(long); assertNull(model.state.value.pasteOffer); assertEquals("Pasted text.txt", model.state.value.files.single().file.name)
+        model.clearFiles(); model.openSettings(); model.updateDisplay(model.state.value.display.copy(offerTextFile = false)); model.closeSettings()
+        assertTrue(!model.longPaste(long)); model.updateDraft(long); model.send(); runCurrent(); assertEquals(long, model.state.value.draft)
+        assertTrue(model.state.value.sendError!!.contains("64 KiB")); assertTrue(sends.isEmpty()); assertTrue(peer.batches.isEmpty()); model.disconnect()
+    }
+
+    @Test fun newFilesAddedToRetryAreNotAdoptedByOldBatch() = runTest {
+        var uploads = 0; val peer = FakeService().apply { sendFileResult = { if (++uploads == 2) error("offline"); textMessage(uploads) } }
+        val model = connectedComposer(MemoryContentStore(), peer); model.pick("a", "b"); runCurrent(); model.send(); runCurrent()
+        model.pick("c", "d"); runCurrent(); model.send(); runCurrent(); model.pick("e"); runCurrent(); model.send(); runCurrent()
+        val ids = peer.batches; assertEquals(6, ids.size); assertTrue(ids[0] != null && ids[0] == ids[1] && ids[1] == ids[2]);
+        assertTrue(ids[3] != null && ids[3] != ids[2] && ids[3] == ids[4]); assertNull(ids[5]); model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -1167,7 +1225,12 @@ class FerryViewModelTest {
             retractResult(id)
         }
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
-        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent) = sendFileResult(file)
+        val batches = mutableListOf<String?>()
+        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage {
+            batches += batchId; return sendFileResult(file)
+        }
+        var accessResult: suspend (String?) -> Boolean = { false }
+        override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?) = accessResult(newPassword)
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {
@@ -1190,7 +1253,12 @@ class FerryViewModelTest {
     private class MemorySettings(
         override var origin: String? = null,
         override var deviceName: String? = null,
-    ) : SettingsStore
+        override var display: DisplayOptions = DisplayOptions(),
+        var record: String? = null,
+    ) : SettingsStore {
+        override fun read() = record
+        override fun replace(record: String?) { this.record = record }
+    }
 
     private class MemoryContentStore : ContentStore {
         val deleted = mutableListOf<String>()

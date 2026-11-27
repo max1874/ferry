@@ -28,7 +28,12 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
     private(set) var messages: [MessagePayload] = []
-    private(set) var selectedFile: SelectedFile?
+    let localLock: LocalLock
+    private(set) var files: [SelectedFile] = []
+    var selectedFile: SelectedFile? { files.first }
+    private(set) var favorites: [String: FavoriteChange] = [:]
+    private var editCursor: Int64 = 0
+    private var favoriteCursor: Int64 = 0
     private(set) var statusMessage: String?
     private(set) var sendError: String?
     private(set) var credentialWarning: String?
@@ -48,16 +53,16 @@ final class AppModel {
     private var retracted: Set<String> = []
     private(set) var retracting: Set<String> = []
     private var generation = UUID()
-    private var loadingImages: Set<String> = []
+    private var loadingImages: [String: UUID] = [:]
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
     private var draftRevision: UInt64 = 0
-    private var fileRevision: UInt64 = 0
-    private var isActive = true
+    private(set) var isActive = true
     private static let serverKey = "ferry.server.origin"
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
          defaults: UserDefaults = .standard) {
+        localLock = LocalLock(defaults: defaults)
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
@@ -70,7 +75,7 @@ final class AppModel {
     }
 
     func start() async {
-        guard phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
+        guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
         do {
             guard let stored = try credentials.token(for: endpoint.origin) else { return }
             let current = resetSession(endpoint: endpoint, token: stored)
@@ -82,6 +87,7 @@ final class AppModel {
     }
 
     func connect() async {
+        guard isActive, !localLock.locked else { return }
         let current: UUID
         let endpoint: ServerEndpoint
         do {
@@ -107,19 +113,25 @@ final class AppModel {
     }
 
     func send() async {
-        guard let endpoint, let token, canSend else { return }
+        guard isActive, !localLock.locked, let endpoint, let token, canSend else { return }
+        if files.isEmpty && draft.utf8.count > 65536 {
+            sendError = "Text exceeds 65,536 UTF-8 bytes. Shorten it or queue it as a .txt file."
+            return
+        }
         let current = generation
-        let sentFile = selectedFile
+        // Tag unassigned entries only. A retry keeps its original membership,
+        // even if new files were queued after a partial failure.
+        let count = files.filter { !$0.assignedToSend }.count
+        let batch = count > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
+        for i in files.indices where !files[i].assignedToSend {
+            files[i].batchID = batch
+            files[i].assignedToSend = true
+        }
+        let sending = files.map(\.id)
         let sentDraft = draft
         let sentDraftRevision = draftRevision
-        let sentFileRevision = fileRevision
         isSending = true
         sendError = nil
-        let task = Task { [client] in
-            if let file = sentFile { return try await client.sendFile(endpoint: endpoint, token: token, file: file) }
-            return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft)
-        }
-        sendTask = task
         defer {
             if current == generation {
                 sendTask = nil
@@ -127,13 +139,24 @@ final class AppModel {
             }
         }
         do {
-            let message = try await task.value
-            guard current == generation else { return }
-            append(message)
-            if sentFile != nil {
-                if sentFileRevision == fileRevision { setSelectedFile(nil) }
-            } else if sentDraftRevision == draftRevision {
-                draft = ""
+            if sending.isEmpty {
+                let task = Task { try await client.sendText(endpoint: endpoint, token: token, text: sentDraft) }
+                sendTask = task
+                let message = try await task.value
+                guard current == generation else { return }
+                append(message)
+                if sentDraftRevision == draftRevision { draft = "" }
+            } else {
+                for id in sending {
+                    guard isActive, current == generation, !Task.isCancelled else { return }
+                    guard let file = files.first(where: { $0.id == id }) else { continue }
+                    let task = Task { try await client.sendFile(endpoint: endpoint, token: token, file: file) }
+                    sendTask = task
+                    let message = try await task.value
+                    guard current == generation else { return }
+                    append(message)
+                    removeFile(id) // only acknowledged entries leave the queue
+                }
             }
         } catch is CancellationError {
             return
@@ -151,7 +174,7 @@ final class AppModel {
     }
 
     func retract(_ message: MessagePayload) async {
-        guard !retracting.contains(message.id), let endpoint, let token else { return }
+        guard isActive, !localLock.locked, !retracting.contains(message.id), let endpoint, let token else { return }
         let current = generation
         retracting.insert(message.id)
         sendError = nil
@@ -173,6 +196,16 @@ final class AppModel {
         retracted.insert(id)
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
+        favorites.removeValue(forKey: id)
+    }
+
+    func selectFiles(_ urls: [URL]) {
+        var failures: [String] = []
+        for url in urls {
+            selectFile(url)
+            if let sendError { failures.append("\(url.lastPathComponent): \(sendError)") }
+        }
+        sendError = failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
     func selectFile(_ url: URL) {
@@ -182,24 +215,33 @@ final class AppModel {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey])
             let size = Int64(values.fileSize ?? 0)
             guard size <= SelectedFile.maximumBytes else { throw FerryClient.ClientError.rejected("Files must be 64 MB or smaller.") }
-            setSelectedFile(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
+            files.append(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
             sendError = nil
         } catch { sendError = error.localizedDescription }
     }
 
-    /// An image pasted into the message field takes the same single attachment
-    /// slot as a picked file, so sending, removing and the size limit stay one
-    /// path.
+    /// Pasted content joins the same foreground queue as picked documents.
     func pasteImage(_ image: PastedImage) {
         guard Int64(image.data.count) <= SelectedFile.maximumBytes else {
             sendError = "Files must be 64 MB or smaller."
             return
         }
-        setSelectedFile(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
+        files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
         sendError = nil
     }
 
-    func clearSelectedFile() { if selectedFile != nil { setSelectedFile(nil) } }
+    func queueTextFile(_ text: String) {
+        guard text.utf8.count <= SelectedFile.maximumBytes else {
+            sendError = "Files must be 64 MB or smaller."
+            return
+        }
+        let name = "paste-\(UUID().uuidString.prefix(8).lowercased()).txt"
+        files.append(SelectedFile(pasted: Data(text.utf8), name: name, mediaType: "text/plain"))
+        sendError = nil
+    }
+
+    func removeFile(_ id: UUID) { files.removeAll { $0.id == id } }
+    func clearSelectedFile() { if let first = files.first { removeFile(first.id) } }
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
 
@@ -219,7 +261,9 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        localLock.setActive(active)
         if active {
+            guard !localLock.locked else { return }
             if phase == .connected || phase == .offline { startPolling() }
             else { Task { await start() } }
         } else {
@@ -229,24 +273,42 @@ final class AppModel {
         }
     }
 
+    /// Inactive may just be a system picker. Only a real background transition
+    /// ends an unlock. Preserve unsent work in memory behind the gate.
+    func enterBackground() {
+        localLock.close()
+        setActive(false)
+        guard localLock.locked else { return }
+        generation = UUID()
+        accessPassword = ""
+        retracting = []
+        loadingImages = [:]
+        isSending = false
+        if phase == .connecting { phase = .setup }
+    }
+
     /// Fetches an image attachment once. The row asks on appear; a message that
     /// already has an entry -- decoded or failed -- is never fetched again, and
     /// a response that outlives its session is discarded rather than written
     /// into the timeline that replaced it.
     func loadImage(for message: MessagePayload) async {
-        guard let file = message.file, file.mediaType.hasPrefix("image/") else { return }
-        guard images[message.id] == nil, !loadingImages.contains(message.id) else { return }
+        guard isActive, !localLock.locked, let file = message.file, file.canPreview else { return }
+        guard images[message.id] == nil else { return }
         guard let endpoint, let token else { return }
         let current = generation
-        loadingImages.insert(message.id)
-        defer { loadingImages.remove(message.id) }
+        let ticket = UUID()
+        loadingImages[message.id] = ticket
+        defer { if loadingImages[message.id] == ticket { loadingImages.removeValue(forKey: message.id) } }
         do {
-            let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
-            guard current == generation, !retracted.contains(message.id) else { return }
-            images[message.id] = UIImage(data: data)
+            let data = try await client.imagePreview(endpoint: endpoint, token: token, path: file.downloadURL)
+            guard current == generation, loadingImages[message.id] == ticket, !retracted.contains(message.id) else { return }
+            try Task.checkCancellation()
+            images[message.id] = .some(data.count <= FileInfo.previewLimit ? ImageSample.decode(data, maxPixel: 1600) : nil)
         } catch {
             guard current == generation, !retracted.contains(message.id) else { return }
-            images[message.id] = UIImage?.none
+            guard !Task.isCancelled, loadingImages[message.id] == ticket else { return }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            else { images[message.id] = .some(nil) }
         }
     }
 
@@ -254,7 +316,7 @@ final class AppModel {
     /// file is fetched when the user asks to save it and released with the
     /// export, so a 64 MB attachment does not sit in memory for the session.
     func fileData(for message: MessagePayload) async -> Data? {
-        guard let file = message.file, let endpoint, let token else { return nil }
+        guard isActive, !localLock.locked, let file = message.file, let endpoint, let token else { return nil }
         let current = generation
         do {
             let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
@@ -282,14 +344,17 @@ final class AppModel {
         currentDevice = nil
         messages = []
         images = [:]
-        loadingImages = []
+        loadingImages = [:]
         cursor = 0
         retractionCursor = 0
+        editCursor = 0
+        favoriteCursor = 0
+        favorites = [:]
         retracted = []
         retracting = []
         draft = ""
         isSending = false
-        setSelectedFile(nil)
+        files = []
         sendError = nil
         credentialWarning = nil
         return generation
@@ -313,7 +378,7 @@ final class AppModel {
     }
 
     private func startPolling() {
-        guard isActive, pollTask == nil, token != nil else { return }
+        guard isActive, !localLock.locked, pollTask == nil, token != nil else { return }
         let current = generation
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -324,14 +389,19 @@ final class AppModel {
     }
 
     private func refreshMessages(generation current: UUID) async {
-        guard current == generation, let endpoint, let token else { return }
+        guard isActive, !localLock.locked, current == generation, let endpoint, let token else { return }
         do {
-            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor)
+            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor,
+                                                 afterEdit: editCursor, afterFavorite: favoriteCursor)
             guard current == generation else { return }
             page.retractedIDs.forEach(removeMessage)
             page.messages.forEach(append)
-            cursor = page.nextCursor
-            retractionCursor = page.nextRetractionCursor
+            page.edits.forEach(append)
+            page.favorites.forEach(mergeFavorite)
+            cursor = max(cursor, page.nextCursor)
+            retractionCursor = max(retractionCursor, page.nextRetractionCursor)
+            editCursor = max(editCursor, page.nextEditCursor)
+            favoriteCursor = max(favoriteCursor, page.nextFavoriteCursor)
             phase = .connected
             statusMessage = nil
         } catch is CancellationError {
@@ -342,14 +412,58 @@ final class AppModel {
     }
 
     private func append(_ message: MessagePayload) {
-        guard !retracted.contains(message.id), !messages.contains(where: { $0.id == message.id }) else { return }
+        guard !retracted.contains(message.id) else { return }
+        if let i = messages.firstIndex(where: { $0.id == message.id }) {
+            if message.editSequence > messages[i].editSequence { messages[i] = message }
+            return
+        }
         messages.append(message)
         messages.sort { $0.sequence < $1.sequence }
     }
 
-    private func setSelectedFile(_ file: SelectedFile?) {
-        fileRevision &+= 1
-        selectedFile = file
+    private func mergeFavorite(_ change: FavoriteChange) {
+        guard !retracted.contains(change.id), change.sequence >= (favorites[change.id]?.sequence ?? 0) else { return }
+        favorites[change.id] = change
+    }
+
+    func edit(_ original: MessagePayload, text: String) async throws {
+        let current = generation
+        let result = try await inSession { endpoint, token in
+            try await client.editText(endpoint: endpoint, token: token, message: original, text: text)
+        }
+        guard current == generation else { throw CancellationError() }
+        append(result)
+    }
+
+    func favorite(_ message: MessagePayload, value: Bool) async {
+        let current = generation
+        do {
+            let change = try await inSession { endpoint, token in
+                try await client.favorite(endpoint: endpoint, token: token, id: message.id, value: value)
+            }
+            if current == generation { mergeFavorite(change) }
+        } catch is CancellationError { } catch { if current == generation { sendError = error.localizedDescription } }
+    }
+
+    func sharedAccess(password: String?) async throws -> Bool {
+        let policy = try await inSession { endpoint, token in
+            try await client.accessPolicy(endpoint: endpoint, token: token, password: password)
+        }
+        return policy.password_required
+    }
+
+    private func inSession<T: Sendable>(_ request: @MainActor (ServerEndpoint, String) async throws -> T) async throws -> T {
+        guard !localLock.locked, isActive, let endpoint, let token else { throw CancellationError() }
+        let current = generation
+        do {
+            let result = try await request(endpoint, token)
+            guard generation == current else { throw CancellationError() }
+            return result
+        } catch {
+            guard generation == current else { throw CancellationError() }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            throw error
+        }
     }
 
     private func handle(_ error: Error, generation current: UUID) {

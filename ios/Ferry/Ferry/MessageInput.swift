@@ -47,6 +47,7 @@ struct MessageInput: UIViewRepresentable {
     var isEnabled: Bool
     var maximumLines = 5
     var onPasteImage: (PastedImage) -> Void
+    var onLongPaste: ((LongTextPaste) -> Void)?
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
@@ -67,6 +68,7 @@ struct MessageInput: UIViewRepresentable {
     func updateUIView(_ view: PastingTextView, context: Context) {
         context.coordinator.parent = self
         view.onPasteImage = onPasteImage
+        view.onLongPaste = onLongPaste
         if view.text != text { view.text = text }
         // Touched only on a change: restyling every update would rewrite the
         // attributes of text still being composed by a CJK input method.
@@ -114,7 +116,13 @@ struct MessageInput: UIViewRepresentable {
     }
 }
 
+struct LongTextPaste {
+    let text: String
+    let keepAsText: () -> Void
+}
+
 final class PastingTextView: UITextView {
+    var onLongPaste: ((LongTextPaste) -> Void)?
     var onPasteImage: ((PastedImage) -> Void)?
     let placeholder = UILabel()
 
@@ -140,8 +148,16 @@ final class PastingTextView: UITextView {
     }
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         if let image = PastedImage.read(from: .general) {
             onPasteImage?(image)
+        } else if let onLongPaste, let pasted = UIPasteboard.general.string, pasted.utf8.count > 65536 {
+            let original = text, range = selectedRange
+            onLongPaste(LongTextPaste(text: pasted) { [weak self] in
+                guard let self, isEditable, text == original else { return }
+                selectedRange = range
+                insertText(pasted)
+            })
         } else {
             super.paste(sender)
         }

@@ -2,15 +2,29 @@ import SwiftUI
 
 struct RootView: View {
     @Bindable var model: AppModel
+    var prefs = LocalPreferences()
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
                            startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
-            if model.phase == .setup || model.phase == .connecting { AccessView(model: model) }
-            else { TimelineView(model: model) }
+            if model.localLock.locked { UnlockView(model: model) }
+            else if model.phase == .setup || model.phase == .connecting {
+                NavigationStack {
+                    AccessView(model: model)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsLink(model: model) } }
+                }
+            } else { TimelineView(model: model) }
         }
-        .task { await model.start() }
+        .background { SwitcherShield(enabled: model.localLock.enabled) }
+        .preferredColorScheme(prefs.theme.scheme)
+    }
+}
+
+struct SettingsLink: View {
+    let model: AppModel
+    var body: some View {
+        NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
     }
 }
 

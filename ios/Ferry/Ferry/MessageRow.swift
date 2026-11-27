@@ -4,16 +4,24 @@ import UniformTypeIdentifiers
 
 struct MessageRow: View {
     let message: MessagePayload
+    let active: Bool
     let image: UIImage??
     let loadImage: () async -> Void
     let loadFile: () async -> Data?
     let recalling: Bool
     let recall: () async -> Void
+    let favorite: Bool
+    let setFavorite: (Bool) async -> Void
+    let edit: (MessagePayload, String) async throws -> Void
+    var prefs = LocalPreferences()
+    @State private var editing: MessagePayload?
+    @State private var starring = false
+    @State private var revealImage = false
     @State private var confirmingRecall = false
     @State private var copied = false
     @State private var viewing = false
 
-    private var isImage: Bool { message.file?.mediaType.hasPrefix("image/") == true }
+    private var isImage: Bool { message.file?.canPreview == true }
 
     private var mine: Bool { message.isCurrentDevice }
 
@@ -21,7 +29,8 @@ struct MessageRow: View {
     /// fractions, which the ISO 8601 parser rejects, and minutes are enough.
     private var meta: String {
         let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
-        return [message.senderName, date?.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: " · ")
+        return [message.senderName, date?.formatted(date: .omitted, time: .shortened), message.editedBy.map { "Edited by " + $0 }]
+            .compactMap(\.self).joined(separator: " · ")
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit
@@ -40,6 +49,12 @@ struct MessageRow: View {
                         Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("message-text")
                     }
+                    if prefs.linkCards, let link = LocalSiteLink.first(in: text) {
+                        SiteCard(link: link).id(link.url)
+                    }
+                } else if isImage, !prefs.autoImages, !revealImage, let file = message.file {
+                    FileCard(file: file, load: loadFile)
+                    Button("Preview image", systemImage: "photo") { revealImage = true }
                 } else if isImage, let file = message.file {
                     // No entry yet means the fetch is still running; an entry
                     // holding nil means it failed, and the file card stays.
@@ -52,17 +67,19 @@ struct MessageRow: View {
                             .accessibilityIdentifier("message-image")
                             .accessibilityLabel(file.name)
                     case .some(.none):
+                        Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
                         FileCard(file: file, load: loadFile)
                     case .none:
                         RoundedRectangle(cornerRadius: 18).fill(.quaternary)
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
-                            .task { await loadImage() }
+                            .task(id: active) { if active { await loadImage() } }
                     }
                 } else if let file = message.file {
                     FileCard(file: file, load: loadFile)
                 }
             }
+            .font(prefs.textSize.font)
             .padding(mine ? .leading : .trailing, mine ? 56 : 0)
             actions
         }
@@ -74,6 +91,8 @@ struct MessageRow: View {
             Text("Copies and downloads already saved will remain.")
         }
         .accessibilityElement(children: .contain)
+        .onChange(of: prefs.autoImages) { revealImage = false }
+        .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
         .fullScreenCover(isPresented: $viewing) {
             if case .some(.some(let decoded)) = image {
                 ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
@@ -81,28 +100,48 @@ struct MessageRow: View {
         }
     }
 
-    /// Icon-only actions under the content, compact like ChatGPT's: 36-point
-    /// targets, under the 44-point guideline in exchange for a row that stays
-    /// out of the way. The negative padding puts the outer glyph on the
-    /// content's edge and keeps the targets' height from spacing out messages.
-    private var actions: some View {
-        HStack(spacing: 0) {
-            if let text = message.text {
-                Button { copy(text) } label: { actionLabel(copied ? "Copied" : "Copy", copied ? "checkmark" : "square.on.square") }
-                    .contentTransition(.symbolEffect(.replace))
-                    .accessibilityIdentifier("copy-message")
-            }
-            Button { confirmingRecall = true } label: { actionLabel(recalling ? "Recalling…" : "Recall", "trash") }
-                .disabled(recalling)
-                .accessibilityIdentifier("recall-message")
-        }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
-        .padding(mine ? .trailing : .leading, -9).padding(.vertical, -6)
+    private enum Action: String, CaseIterable { case copy, favorite, edit, recall }
+
+    private func direct(_ action: Action) -> Bool {
+        switch action { case .copy: prefs.copy; case .favorite: prefs.favorite; case .edit: prefs.edit; case .recall: prefs.recall }
     }
 
-    // The frame sits inside the label because a plain button hit-tests its label.
-    private func actionLabel(_ title: String, _ systemImage: String) -> some View {
-        Label(title, systemImage: systemImage).frame(width: 36, height: 36).contentShape(.rect)
+    private var actions: some View {
+        let available = Action.allCases.filter { message.text != nil || ($0 != .copy && $0 != .edit) }
+        return HStack(spacing: 0) {
+            ForEach(available.filter(direct), id: \.self) { button($0, inline: true) }
+            if available.contains(where: { !direct($0) }) {
+                Menu {
+                    ForEach(available.filter { !direct($0) }, id: \.self) { button($0, inline: false) }
+                } label: { Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 44, height: 44) }
+            }
+        }
+        .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+    }
+
+    private func button(_ action: Action, inline: Bool) -> some View {
+        let (name, icon): (String, String) = switch action {
+        case .copy: (copied ? "Copied" : "Copy", copied ? "checkmark" : "square.on.square")
+        case .favorite: (favorite ? "Remove favorite" : "Favorite", favorite ? "star.fill" : "star")
+        case .edit: ("Edit", "pencil")
+        case .recall: (recalling ? "Recalling…" : "Recall", "trash")
+        }
+        return Button(role: action == .recall ? .destructive : nil) {
+            switch action {
+            case .copy: if let text = message.text { copy(text) }
+            case .favorite:
+                let next = !favorite
+                starring = true
+                Task { await setFavorite(next); starring = false }
+            case .edit: editing = message
+            case .recall: confirmingRecall = true
+            }
+        } label: {
+            if inline { Label(name, systemImage: icon).labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(.rect) }
+            else { Label(name, systemImage: icon) }
+        }
+        .disabled((action == .favorite && starring) || (action == .recall && recalling))
+        .accessibilityIdentifier(action.rawValue + "-message")
     }
 
     /// The only place Ferry writes the pasteboard. Nothing here runs without a
@@ -115,6 +154,45 @@ struct MessageRow: View {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation { copied = false }
         }
+    }
+}
+
+private struct EditMessageView: View {
+    let original: MessagePayload
+    let save: (MessagePayload, String) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+    @State private var errorText = ""
+    @State private var busy = false
+
+    init(original: MessagePayload, save: @escaping (MessagePayload, String) async throws -> Void) {
+        self.original = original
+        self.save = save
+        _text = State(initialValue: original.text ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextEditor(text: $text).frame(minHeight: 120).disabled(busy)
+                if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
+                if text.utf8.count > 65536 { Text("Text exceeds 65,536 UTF-8 bytes.").foregroundStyle(.red) }
+            }
+            .navigationTitle("Edit message")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do { try await save(original, text); dismiss() }
+                            catch { errorText = error.localizedDescription }
+                        }
+                    }.disabled(busy || text == original.text || text.utf8.count > 65536 || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }.interactiveDismissDisabled(busy)
     }
 }
 

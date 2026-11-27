@@ -18,6 +18,8 @@ The Ferry project does not run a server, operate an account system or collect an
 
 The apps do not read your clipboard in the background or include analytics, advertising or crash-reporting SDKs. The Web and Android clients build YouTube and GitHub link cards locally. Only if you choose to load a YouTube thumbnail does your client contact Google's `i.ytimg.com`, revealing the video ID and your network IP. Browsers may also send the Ferry page's origin for the cross-origin request. Ferry does not send message text, passwords or device tokens. Opening a card's external link takes you to that site's normal privacy policy. The Ferry Server does not fetch links.
 
+The optional profile photo, display alias, appearance, composer preferences and opening-password verifier stay in the local app or browser profile. The opening password is not submitted to Ferry and is not disk encryption. If you explicitly choose to prepare a long paste as a `.txt`, it stays in the outgoing queue until you press Send. Multi-file sends may include a batch identifier so other clients can display the files together; each attachment is still separate.
+
 ## What the Ferry Server stores
 
 The Server stores what is needed to show the shared timeline:

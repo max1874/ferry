@@ -60,6 +60,8 @@ sealed interface FerryMessage {
         override val createdAt: String,
         val file: FerryFile,
         override val isCurrentDevice: Boolean = false,
+        // Canonical server key, already qualified by the authenticated sender.
+        val batchId: String? = null,
     ) : FerryMessage
 }
 
@@ -84,6 +86,10 @@ object FerryJson {
         val token = requiredString(root, "token")
         requireToken(token)
         AccessClaim(device(root.getJSONObject("device")), token)
+    }
+
+    fun accessRequired(bytes: ByteArray): Boolean = decode(bytes) {
+        it.get("password_required") as? Boolean ?: throw FerryProtocolException("Invalid access settings")
     }
 
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
@@ -228,7 +234,8 @@ object FerryJson {
                 FerryMessage.File(
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
-                    mine,
+                    mine, if (value.isNull("batch_id")) null else (value.get("batch_id") as? String)?.also(::requireId)
+                        ?: throw FerryProtocolException("Invalid batch ID"),
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

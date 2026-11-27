@@ -111,6 +111,34 @@ class FerryClientTest {
         assertEquals("GET", connection.requestMethod); assertEquals("Bearer secret", connection.getRequestProperty("Authorization"))
     }
 
+    @Test fun sharedAccessUsesAuthenticatedExistingEndpointAndStrictStatus() = runBlocking {
+        val server = ServerEndpoint.parse("http://ferry.local")
+        for (password in listOf(null, "shared secret", "")) {
+            val required = !password.isNullOrEmpty(); val connection = FakeConnection(200, "{\"password_required\":$required}".toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { assertEquals("/api/v1/settings/access", it.path); connection })
+            assertEquals(required, client.access(server, "device", password)); assertEquals("Bearer device", connection.getRequestProperty("Authorization"))
+            assertEquals(if (password == null) "GET" else "PUT", connection.requestMethod)
+            if (password == null) assertEquals(0, connection.sent.size()) else {
+                val body = JSONObject(connection.sent.toString(Charsets.UTF_8)); assertEquals(1, body.length()); assertEquals(password, body.get("password"))
+            }
+        }
+        assertTrue(runCatching { FerryJson.accessRequired("{\"password_required\":\"false\"}".toByteArray()) }.exceptionOrNull() is FerryProtocolException)
+    }
+
+    @Test fun optionalBatchHeaderIsNotConfusedWithServerQualifiedMessageKey() = runBlocking {
+        val server = ServerEndpoint.parse("http://ferry.local"); val key = "f".repeat(32)
+        val file = SelectedContent("", "one.txt", "text/plain", 0, ByteArray(0))
+        val base = """{"id":"$id","sequence":1,"sender_name":"Pixel","sender_kind":"android","created_at":"2026-08-30T10:00:00Z","kind":"file","file":{"name":"one.txt","media_type":"text/plain","size":0,"download_url":"/api/v1/files/$id"}}"""
+        for (batch in listOf(null, id)) {
+            val body = JSONObject(base).also { if (batch != null) it.put("batch_id", key) }.toString()
+            val connection = FakeConnection(201, body.toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+            val sent = client.sendFile(server, "device", file, batch) as FerryMessage.File
+            assertEquals(if (batch == null) null else key, sent.batchId); assertEquals(batch, connection.getRequestProperty("X-Ferry-Batch-ID"))
+        }
+        assertTrue(runCatching { FerryJson.message(JSONObject(base).put("batch_id", "BAD").toString().toByteArray()) }.exceptionOrNull() is FerryProtocolException)
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

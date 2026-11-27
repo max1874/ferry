@@ -59,6 +59,7 @@ type Message struct {
 	SenderName      string     `json:"sender_name"`
 	SenderKind      DeviceKind `json:"sender_kind"`
 	SenderDeviceID  string     `json:"-"`
+	BatchID         string     `json:"batch_id,omitempty"`
 	IsCurrentDevice bool       `json:"is_current_device"`
 	CreatedAt       string     `json:"created_at"`
 	EditSequence    int64      `json:"edit_sequence,omitempty"`

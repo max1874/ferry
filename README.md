@@ -124,9 +124,17 @@ You need one computer that stays on, with Docker and Docker Compose v2, on a 64-
 4. Paste some text on the phone and send it. It appears on the computer; choose **Copy** on the message.
 5. Send a photo or file from the computer. The phone previews images inline and downloads other files.
 
-Any joined browser can turn on the shared password in **Devices → Access password**. It gates only new devices; joined devices stay joined until revoked.
+Any joined device with the Settings panel can turn on the shared join password in **Settings → Server access**. The connection address, local QR and device management stay on the Web **Devices** page. It gates only new devices; joined devices stay joined until revoked.
 
 Choose **Recall** on a message and confirm to remove it from the server and updated devices. Any joined device can recall any message without a time limit; existing copies, downloads and backups remain outside recall.
+
+## Settings on this device
+
+Open **Settings** to choose the local display name and photo, light/dark/system theme, message size and spacing. These preferences are not sent to your other devices and do not rename the author of existing or future messages. Hide infrequently used message actions under **More options**; removing a message still asks for confirmation. Choose automatic or tap-to-load image previews, and site cards or plain addresses for supported links. A YouTube thumbnail never loads automatically.
+
+**Opening password** is a local screen lock, not an account or disk encryption. Set a password to require it on a fresh opening; changing or removing it requires the current local password. It does not change the shared password that lets new devices join, and does not protect exported files. Web settings belong to the current browser profile and origin; clearing site data removes them. Use an OS lock to protect local data.
+
+**Group files** and **Offer a `.txt` for long pasted text** start enabled. Grouping applies only to files from one explicit Send with an updated sender and server. Expand a group to act on one attachment; old or untagged uploads stay separate. A paste over 65,536 UTF-8 bytes can be staged as a text file: ask first (default), prepare it directly, or keep the paste as message text. Nothing is published until **Send**. Message text is searchable by content; a `.txt` attachment is searchable by filename only. On the Web, Enter sends by default; switch to Enter for a new line and use Ctrl+Enter or ⌘+Enter to send. **Language — TO-DO** is intentionally disabled.
 
 ## Find something you saved
 

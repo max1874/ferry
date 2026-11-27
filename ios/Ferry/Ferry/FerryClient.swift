@@ -5,11 +5,15 @@ import UIKit
 protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?) async throws -> MessagesPage
+    func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
+    func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
+    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
 }
 
 struct FerryClient: FerryServicing {
@@ -41,9 +45,29 @@ struct FerryClient: FerryServicing {
         return payload.device
     }
 
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0) async throws -> MessagesPage {
-        try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
-                       query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: "200"), URLQueryItem(name: "after_retraction", value: String(afterRetraction))])
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0,
+                  afterEdit: Int64? = nil, afterFavorite: Int64? = nil) async throws -> MessagesPage {
+        var query = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: "200"),
+                     URLQueryItem(name: "after_retraction", value: String(afterRetraction))]
+        if let afterEdit { query.append(URLQueryItem(name: "after_edit", value: String(afterEdit))) }
+        if let afterFavorite { query.append(URLQueryItem(name: "after_favorite", value: String(afterFavorite))) }
+        return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)
+    }
+
+    func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload {
+        try await json(endpoint: endpoint, path: "/api/v1/messages/\(message.id)/text", method: "PUT", token: token,
+                       body: try JSONSerialization.data(withJSONObject: ["text": text, "expected_edit_sequence": message.editSequence]))
+    }
+
+    func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
+        try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)/favorite", method: "PUT", token: token,
+                       body: try JSONSerialization.data(withJSONObject: ["favorite": value]))
+    }
+
+    // nil reads the policy; an explicitly empty password removes the shared join barrier.
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        try await json(endpoint: endpoint, path: "/api/v1/settings/access", method: password == nil ? "GET" : "PUT", token: token,
+                       body: try password.map { try JSONSerialization.data(withJSONObject: ["password": $0]) })
     }
 
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
@@ -71,7 +95,27 @@ struct FerryClient: FerryServicing {
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return try await json(endpoint: endpoint, path: "/api/v1/messages/file", method: "POST", token: token,
-                              body: body, contentType: "multipart/form-data; boundary=\(boundary)")
+                              body: body, contentType: "multipart/form-data; boundary=\(boundary)", batchID: file.batchID)
+    }
+
+    func imagePreview(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
+        var request = URLRequest(url: endpoint.url(path: path, queryItems: []))
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return try await Self.boundedPreview(session: session, request: request, limit: FileInfo.previewLimit)
+    }
+
+    @concurrent private static func boundedPreview(session: URLSession, request: URLRequest, limit: Int) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
+        if response.statusCode == 401 { throw ClientError.unauthorized }
+        guard response.statusCode == 200, response.expectedContentLength <= limit else { throw ClientError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw ClientError.rejected("Image exceeds the preview limit.") }
+            data.append(byte)
+        }
+        return data
     }
 
     /// Attachment bytes, not JSON: `download_url` is a server-supplied path and
@@ -93,13 +137,14 @@ struct FerryClient: FerryServicing {
     private func json<T: Decodable>(endpoint: ServerEndpoint, path: String, method: String = "GET", token: String?,
                                     query: [URLQueryItem] = [], body: Data? = nil,
                                     contentType: String = "application/json",
-                                    deviceKind: String? = nil) async throws -> T {
+                                    deviceKind: String? = nil, batchID: String? = nil) async throws -> T {
         var request = URLRequest(url: endpoint.url(path: path, queryItems: query))
         request.httpMethod = method
         request.httpBody = body
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if body != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let batchID { request.setValue(batchID, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         if let deviceKind { request.setValue(deviceKind, forHTTPHeaderField: "X-Ferry-Device-Kind") }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw ClientError.invalidResponse }

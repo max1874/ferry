@@ -609,6 +609,11 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
+	batch := r.Header.Values("X-Ferry-Batch-ID")
+	if len(batch) > 1 || (len(batch) == 1 && !validID(batch[0])) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "X-Ferry-Batch-ID must be one 32-character lowercase hexadecimal value")
+		return
+	}
 	if err := setFileDeadlines(w, true); err != nil {
 		s.internalError(w, err)
 		return
@@ -618,7 +623,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
-	message, err := s.store.CreateFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), file)
+	message, err := s.store.createBatchFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), file)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return

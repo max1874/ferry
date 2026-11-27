@@ -230,7 +230,7 @@ func TestPageOffersSeparatePhotoAndFilePickers(t *testing.T) {
 	}
 }
 
-func TestComposerAcceptsPastedImagesWithoutInterceptingText(t *testing.T) {
+func TestComposerInterceptsOnlyImagesOrOptedInOversizedPastes(t *testing.T) {
 	handler := Handler()
 	app := httptest.NewRecorder()
 	handler.ServeHTTP(app, httptest.NewRequest(http.MethodGet, "/app.js", nil))
@@ -242,7 +242,7 @@ func TestComposerAcceptsPastedImagesWithoutInterceptingText(t *testing.T) {
 	for _, contract := range []string{
 		`textInput.addEventListener("paste", (event) => {`,
 		`const image = pastedImage(event)`,
-		`if (!image) return`,
+		`if (image) {`,
 		`event.preventDefault()`,
 		`stageAttachments([image])`,
 	} {
@@ -259,10 +259,18 @@ func TestComposerAcceptsPastedImagesWithoutInterceptingText(t *testing.T) {
 		t.Fatal("paste handler end is missing")
 	}
 	pasteHandler := javascript[pasteStart : pasteStart+pasteEnd]
-	ignored := strings.Index(pasteHandler, `if (!image) return;`)
-	intercepted := strings.Index(pasteHandler, `event.preventDefault();`)
-	if ignored < 0 || intercepted < 0 || ignored > intercepted {
-		t.Error("non-image clipboard data is intercepted before it can use normal text paste")
+	// Non-image paste retains the browser default unless both the local offer
+	// and the actual clipboard byte threshold pass, and the user accepts.
+	textPath := strings.Index(pasteHandler, `stageAttachments([image]);`)
+	if textPath < 0 {
+		t.Fatal("missing image handling")
+	}
+	textHandler := pasteHandler[textPath:]
+	intercept := strings.Index(textHandler, `event.preventDefault();`)
+	for _, guard := range []string{`!preferences['offer-long-paste']`, `getData('text/plain')`, `new Blob([text]).size <= 65536`, `!window.confirm(`} {
+		if i := strings.Index(textHandler, guard); i < 0 || i >= intercept {
+			t.Errorf("text paste intercepted before %s", guard)
+		}
 	}
 }
 

@@ -36,12 +36,8 @@ function firstSupportedLink(text) {
 
 // Content-Length is optional. Bound the bytes actually delivered, including
 // chunked or compressed responses, before asking an image decoder to read them.
-async function thumbnailJPEG(response) {
-  const max = 512 * 1024;
-  const type = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (!response.ok || type !== "image/jpeg" || !response.body || Number(response.headers.get("Content-Length")) > max) {
-    throw new Error("Not a thumbnail JPEG");
-  }
+async function boundedPreviewBlob(response, max) {
+  if (!response.body || Number(response.headers.get('Content-Length')) > max) throw new Error('Preview too large or missing.');
   const reader = response.body.getReader();
   const chunks = [];
   let bytes = 0;
@@ -50,13 +46,19 @@ async function thumbnailJPEG(response) {
       const {done, value} = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > max) throw new Error("Thumbnail is too large");
+      if (bytes > max) { await reader.cancel(); throw new Error('Preview is too large'); }
       chunks.push(value);
     }
   } finally {
     reader.releaseLock();
   }
-  const blob = new Blob(chunks, {type});
+  return new Blob(chunks, {type: response.headers.get('Content-Type') || ''});
+}
+
+async function thumbnailJPEG(response) {
+  const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (!response.ok || type !== 'image/jpeg') throw new Error('Not a thumbnail JPEG');
+  const blob = await boundedPreviewBlob(response, 512 * 1024);
   const magic = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
   if (magic[0] !== 0xff || magic[1] !== 0xd8 || magic[2] !== 0xff) throw new Error("Invalid JPEG");
   return blob;

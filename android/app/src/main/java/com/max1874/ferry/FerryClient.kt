@@ -19,6 +19,7 @@ import java.util.UUID
 
 interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
+    suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
@@ -26,7 +27,7 @@ interface FerryService {
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
-    suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent): FerryMessage
+    suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String? = null): FerryMessage
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
 }
@@ -50,6 +51,11 @@ class FerryClient(
             FerryJson.joinBody(deviceName, password), mapOf("X-Ferry-Device-Kind" to "android"),
         )
         return FerryJson.accessClaim(response)
+    }
+
+    override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
+        val body = newPassword?.let { org.json.JSONObject().put("password", it).toString().toByteArray() }
+        return FerryJson.accessRequired(jsonRequest(endpoint.url("/api/v1/settings/access"), if (body == null) "GET" else "PUT", token, body))
     }
 
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
@@ -100,11 +106,14 @@ class FerryClient(
         endpoint: ServerEndpoint,
         token: String,
         file: SelectedContent,
+        batchId: String?,
     ): FerryMessage = withContext(dispatcher) {
+        batchId?.let(FerryJson::requireId)
         checkUploadSize(file.size)
         val boundary = "Ferry-${UUID.randomUUID()}"
         val connection = configured(endpoint.url("/api/v1/messages/file"), "POST", token)
         val cancellation = disconnectOnCancellation(connection)
+        batchId?.let { connection.setRequestProperty("X-Ferry-Batch-ID", it) }
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         connection.doOutput = true
         connection.setChunkedStreamingMode(BUFFER_BYTES)
