@@ -10,7 +10,7 @@ const previewID = '1'.repeat(32), cardID = '2'.repeat(32);
 const previewPath = `/api/v1/files/${previewID}`, cardPath = `/api/v1/files/${cardID}`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
 
-async function fixture(t, onUpload) {
+async function fixture(t, onUpload, preview = png) {
   const browser = await chromium.launch({ executablePath: process.env.FERRY_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -25,7 +25,7 @@ async function fixture(t, onUpload) {
   const mediaRequests = [];
   const fileRow = (id, name, size) => ({ id, kind: 'file', sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z',
     file: { name, size, media_type: 'image/png', download_url: `/api/v1/files/${id}` } });
-  const feed = { messages: [fileRow(previewID, 'preview.png', 8 * MiB), fileRow(cardID, 'card.png', 8 * MiB + 1)], next_cursor: 2 };
+  const feed = { messages: [fileRow(previewID, 'preview.png', preview.length), fileRow(cardID, 'card.png', 8 * MiB + 1)], next_cursor: 2 };
   await page.route('http://localhost/**', route => {
     const req = route.request();
     const name = new URL(req.url()).pathname;
@@ -35,7 +35,7 @@ async function fixture(t, onUpload) {
     if (name === '/api/v1/messages/file' || name.startsWith('/api/v1/files/')) {
       mediaRequests.push(`${req.method()} ${name}`);
       if (name === '/api/v1/messages/file' && onUpload) return onUpload(route);
-      if (name === previewPath || name === cardPath) return route.fulfill({body: png, contentType: 'image/png'});
+      if (name === previewPath || name === cardPath) return route.fulfill({body: preview, contentType: 'image/png'});
       if (name === `${cardPath}/link`) return route.fulfill({json: {url: '/save'}});
       return route.fulfill({json: {}});
     }
@@ -168,8 +168,9 @@ test('losing the session aborts a pending batch and the new identity does not in
   assert.equal(mediaRequests.filter(r => r === 'POST /api/v1/messages/file').length, 1);
 });
 
-test('above the preview ceiling a timeline image is a normal download, not an automatic blob fetch', async t => {
-  const {page, mediaRequests} = await fixture(t);
+test('the 8 MiB preview ceiling is inclusive; above it use a normal download, not an automatic blob fetch', async t => {
+  // A decodable original whose delivered byte count really is 8 MiB.
+  const {page, mediaRequests} = await fixture(t, null, Buffer.concat([png], 8 * MiB));
   const row = page.locator(`article[data-message-id="${cardID}"]`);
   assert.equal(await row.locator('figure').count(), 0);
   const download = page.waitForEvent('download');

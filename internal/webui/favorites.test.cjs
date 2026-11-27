@@ -180,7 +180,7 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   const attachment = (i, size, batch_id) => ({...msg(i), id:id(i), kind:'file', batch_id,
     file:{name:`photo-${i}.png`, media_type:'image/png', size, download_url:`/api/v1/files/${id(i)}`}});
   const site = 'HTTPS://Example.ORG:443/Guide?Q=1', video = 'https://youtu.be/fixtureABCD';
-  const a = attachment(1, 8*1024*1024, batch), hidden = attachment(2, png.length, batch), b = attachment(3, png.length, batch);
+  const a = attachment(1, png.length, batch), hidden = attachment(2, png.length, batch), b = attachment(3, png.length, batch);
   const broken = attachment(4, png.length), big = attachment(5, 8*1024*1024 + 1);
   const text = {...msg(6), text:`Keep ${site} and ${video}`, is_current_device:true};
   const admitted = [text, big, broken, b, a], thumbnail = 'https://i.ytimg.com/vi/fixtureABCD/hqdefault.jpg';
@@ -267,7 +267,7 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   const before = files.length;
   await hit(b.id).getByRole('button',{name:'Preview image'}).click(); await img(hit(b.id)).waitFor();
   assert.deepEqual(files.slice(before), [b.file.download_url]);
-  await img(hit(b.id)).press('Enter'); await page.locator('.viewer img').waitFor();
+  await img(hit(b.id)).press('Enter'); await page.locator('.gallery-image').waitFor();
   await page.keyboard.press('Escape'); await pref('group-files',true);
   if (view === 'favorites') {
     const remove = () => hit(b.id).getByRole('button',{name:'Remove from favorites'}).click();
@@ -299,7 +299,8 @@ test('navigation aborts a hidden figure; unstar closes only its viewer, and lock
   await page.waitForFunction(()=>document.body.dataset.reads === '1');
   await page.locator('#favorites-button').click(); await page.waitForFunction(()=>document.body.dataset.reads === '2' && document.body.dataset.abortedRead === '0');
   await finish(1); await hit(page,id).locator('figure:not(.is-loading) img').click();
-  const src = await page.locator('.viewer img').getAttribute('src');
+  await page.locator('.gallery-image').waitFor();
+  const src = await page.locator('.gallery-image').getAttribute('src');
   feed = pageOf([],1,[change(id,false,2)],2); await poll(page); await status(page,'No favorites');
   assert.equal(await page.locator('.viewer').count(), 0);
   assert.equal(await page.evaluate(src=>fetch(src).then(()=>true,()=>false),src),false);

@@ -60,7 +60,7 @@ const tiles = group => group.locator('.message-image').evaluateAll(figures => fi
 }));
 
 test('a growing explicit send has one open mosaic, a working image viewer/save, and independent documents', async t => {
-  const {page, media, add} = await fixture(t, [file(1, 'Notes.txt'), file(2, 'Photo 2.png', limit)]);
+  const {page, media, add} = await fixture(t, [file(1, 'Notes.txt'), file(2)]);
   const group = page.locator('details.file-batch'), header = group.locator('summary');
   const figure = row(page,2).locator('figure:not(.is-loading) img'); await figure.waitFor();
   const width = (await group.locator('.batch-photos').boundingBox()).width;
@@ -73,7 +73,8 @@ test('a growing explicit send has one open mosaic, a working image viewer/save, 
 
   await figure.press('Enter');
   const viewer = page.getByRole('dialog', {name: 'Photo 2.png'}); await viewer.waitFor();
-  assert.equal(await viewer.locator('img').getAttribute('src'), await figure.getAttribute('src'));
+  await viewer.locator('.gallery-image').waitFor();
+  assert.equal(await viewer.locator('.gallery-image').getAttribute('src'), await figure.getAttribute('src'));
   const savingImage = page.waitForEvent('download'); await viewer.getByRole('link', {name: 'Save'}).click();
   const imageDownload = await savingImage;
   assert.equal(imageDownload.suggestedFilename(), 'Photo 2.png'); assert.deepEqual(await readFile(await imageDownload.path()), png);

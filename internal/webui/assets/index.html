@@ -24,6 +24,7 @@
     <script src="/local-gate.js" defer></script>
     <script src="/file-batches.js" defer></script>
     <script src="/message-context.js" defer></script>
+    <script src="/image-gallery.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -91,6 +92,23 @@
         <small id="http-notice">Ferry currently uses unencrypted HTTP. Connect only on a trusted network.</small>
       </form>
     </section>
+
+    <template id="image-gallery-template">
+      <dialog class="viewer image-gallery">
+        <header class="gallery-header">
+          <span class="gallery-caption" role="status"></span>
+          <a class="gallery-control viewer-save" download>Save</a>
+          <button class="gallery-control gallery-close" type="button" aria-label="Close image viewer" autofocus>Close</button>
+        </header>
+        <div class="gallery-stage">
+          <img class="gallery-image" alt="" hidden>
+          <div class="gallery-notice"><span role="status"></span> <button type="button" class="gallery-control gallery-retry" hidden>Retry</button></div>
+          <button type="button" class="gallery-control gallery-prev" aria-label="Previous image">&#x276E;</button>
+          <button type="button" class="gallery-control gallery-next" aria-label="Next image">&#x276F;</button>
+        </div>
+        <div class="gallery-strip" role="group" aria-label="Image thumbnails"></div>
+      </dialog>
+    </template>
 
     <main class="conversation" id="conversation" aria-live="polite" hidden>
       <section class="welcome" id="welcome">

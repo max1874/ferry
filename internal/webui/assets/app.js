@@ -84,13 +84,17 @@ const connectQR = document.querySelector("#connect-qr");
 const messageImages = new WeakMap();
 const pendingImages = new WeakMap();
 const imageRequests = new Map();
+const galleryFiles = new WeakMap(); // Eligible message bodies, including tap-to-preview cards.
+let imageGallery = null;
+const coveredFigures = new Set();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting || !entry.target.isConnected || entry.target.closest('[hidden], details:not([open])')) continue;
     imageObserver.unobserve(entry.target);
-    loadMessageImage(entry.target);
+    if (imageGallery || document.hidden) coveredFigures.add(entry.target);
+    else loadMessageImage(entry.target);
   }
 }, { rootMargin: "400px" });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
@@ -307,7 +311,11 @@ function syncLinkPreviews() {
   }
   FerryLinkPreview.setActiveView(preferences.links === 'card' ? root : null);
 }
-document.addEventListener('visibilitychange', syncLinkPreviews);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) imageGallery?.close();
+  else resumeUncoveredFigures();
+  syncLinkPreviews();
+});
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   settingsPage.hidden = true;
@@ -363,6 +371,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 
 function selectView(view) {
   if (!localGate.open) return;
+  if (view !== activeView) imageGallery?.close();
   if (activeView === 'settings' && view !== 'settings') {
     browserSettings.suspend();
     localGate.clearPasswords();
@@ -421,6 +430,7 @@ function selectView(view) {
 
 function showApp(device) {
   if (!localGate.open) return;
+  imageGallery?.close();
   FerryLinkPreview.reset();
   favorites.reset();
   messageSearch.reset();
@@ -709,6 +719,7 @@ function removeMessage(id) {
   favorites.forget(id);
   pendingEdits.delete(id);
   const article = rendered.get(id)?.article;
+  if (article) imageGallery?.removed(rendered.get(id).body);
   const restoreFocus = article?.contains(document.activeElement);
   contextActions.removed(article);
   if (editor?.row.message.id === id) {
@@ -1023,13 +1034,13 @@ function fileCard(message) {
 // The bytes need the device token, so an <img src> pointing at the download URL
 // would come back 401. Release the fetch, viewer and URL with their owning figure.
 function disposeFigure(figure) {
+  coveredFigures.delete(figure);
   pendingImages.delete(figure);
   imageObserver.unobserve(figure);
   imageRequests.get(figure)?.abort();
   const url = messageImages.get(figure);
   if (url) {
-    const viewer = document.querySelector('.viewer');
-    if (viewer?.querySelector('img').src === url) viewer.click();
+    imageGallery?.removed(figure.closest('.message-body'));
     URL.revokeObjectURL(url);
     messageImages.delete(figure);
   }
@@ -1048,6 +1059,7 @@ function displayFile(body, message) {
     else imageObserver.observe(figure);
   }
   const eligible = canPreviewImage(message.file.media_type, message.file.size);
+  if (eligible) galleryFiles.set(body, message);
   if (eligible && preferences.images === 'auto') return preview(false);
   body.append(fileCard(message));
   if (eligible) {
@@ -1089,11 +1101,7 @@ async function loadMessageImage(figure) {
     request.abort();
   }, IMAGE_LOAD_TIMEOUT_MS);
   try {
-    const response = await authenticatedFetch(messageFilePath(message), { cache: "no-store", signal: request.signal });
-    if (generation !== authGeneration) return retryMessageImage(figure);
-    request.signal.throwIfAborted();
-    if (!response.ok) throw new Error(await readError(response));
-    const blob = await boundedPreviewBlob(response, MAX_IMAGE_PREVIEW_BYTES);
+    const blob = await readImageOriginal(message, request.signal);
     if (generation !== authGeneration) return retryMessageImage(figure);
     request.signal.throwIfAborted();
     if (retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
@@ -1111,7 +1119,8 @@ async function loadMessageImage(figure) {
     image.addEventListener('keydown', event => {
       if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
     });
-    image.addEventListener("click", () => openViewer(objectURL, message.file.name, image, message.id));
+    image.setAttribute('aria-haspopup', 'dialog');
+    image.addEventListener('click', () => openMessageGallery(image));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
@@ -1123,6 +1132,12 @@ async function loadMessageImage(figure) {
     imageRequests.delete(figure);
     authSignal.removeEventListener("abort", abortRequest);
   }
+}
+
+function resumeUncoveredFigures() {
+  if (imageGallery || document.hidden) return;
+  for (const figure of coveredFigures) retryMessageImage(figure);
+  coveredFigures.clear();
 }
 
 function retryMessageImage(figure) {
@@ -1137,31 +1152,65 @@ function fallBackToFileCard(figure, message) {
   figure.replaceWith(fileCard(message));
 }
 
-function openViewer(source, name, trigger, messageID) {
+async function readImageOriginal(message, signal) {
+  const {size, media_type} = message.file;
+  if (!canPreviewImage(media_type, size)) throw new Error('Not an eligible image.');
+  const response = await authenticatedFetch(messageFilePath(message), {cache: 'no-store', signal});
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess('This device is no longer connected.');
+  if (response.status !== 200 || !response.headers.get('Content-Type')?.toLowerCase().startsWith('image/')) {
+    await response.body?.cancel();
+    throw new Error(response.status === 200 ? 'Not an image response.' : `Request failed (${response.status}).`);
+  }
+  const blob = await boundedPreviewBlob(response, size);
+  signal.throwIfAborted();
+  if (blob.size !== size) throw new Error('Incomplete image file.');
+  return blob;
+}
+
+function openMessageGallery(trigger) {
+  const root = trigger.closest('#messages, #search-results, #favorites-results');
+  if (!root || document.hidden || !currentDevice || !localGate.open || !trigger.isConnected || trigger.closest('[hidden], details:not([open])') || document.querySelector('.viewer')) return;
+  // Result bodies are mounted only after their view admits the original. Never
+  // resolve a result through the timeline or expand it through its batch ID.
+  const entries = [];
+  for (const body of root.querySelectorAll('article.message > .message-body')) {
+    const message = galleryFiles.get(body);
+    if (message && !retracted.has(message.id) && !body.closest('[hidden], details:not([open])')) entries.push({body, message});
+  }
+  const initial = entries.findIndex(({body}) => body.contains(trigger));
+  if (initial < 0) return;
+  // The modal covers the feed. Don't race the gallery with background figure reads.
+  for (const request of imageRequests.values()) request.abort();
+  imageGallery = showImageGallery({origin: root, entries, initial, trigger, automatic: preferences.images === 'auto',
+    cached: ({body}) => messageImages.get(body.querySelector('.message-image')),
+    async read(message, controller) {
+      const timer = setTimeout(() => controller.abort(new DOMException('Image request timed out.', 'TimeoutError')), IMAGE_LOAD_TIMEOUT_MS);
+      try { return await readImageOriginal(message, controller.signal); }
+      finally { clearTimeout(timer); }
+    },
+    onClose() {
+      imageGallery = null;
+      resumeUncoveredFigures();
+      syncLinkPreviews();
+    },
+  });
+  syncLinkPreviews();
+}
+
+// Local profile inspection only. It never joins a message gallery.
+function openViewer(source, name, trigger) {
   if (!localGate.open || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
   const overlay = document.createElement("dialog");
-  overlay.className = "viewer";
-  if (messageID !== undefined) overlay.dataset.messageId = messageID;
-  else overlay.classList.add('profile-viewer');
+  overlay.className = 'viewer profile-viewer';
   overlay.setAttribute("aria-label", name);
   const image = document.createElement("img");
   image.src = source;
   image.alt = name;
   overlay.append(image);
-  if (messageID !== undefined) {
-    // An inline attachment replaces its file card; keep Save in its viewer.
-    const save = document.createElement("a");
-    save.className = "viewer-action viewer-save";
-    save.textContent = "Save";
-    save.href = source;
-    save.download = name;
-    save.addEventListener("click", event => event.stopPropagation());
-    overlay.append(save);
-  } else {
-    const close = document.createElement('button');
-    close.className = 'viewer-action'; close.type = 'button'; close.textContent = 'Close';
-    overlay.append(close);
-  }
+  const close = document.createElement('button');
+  close.className = 'viewer-action'; close.type = 'button'; close.textContent = 'Close';
+  overlay.append(close);
   const dismiss = () => {
     overlay.close();
     overlay.remove();
@@ -1321,7 +1370,7 @@ async function loadMessages() {
     more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
       (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
       (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
-    const nearBottom = activeView === "timeline" && !document.activeElement?.closest("article.message") &&
+    const nearBottom = !imageGallery && activeView === "timeline" && !document.activeElement?.closest("article.message") &&
       window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
     for (const id of recalls) removeMessage(id);
     for (const message of edits) receiveEdit(message);
@@ -1882,6 +1931,7 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
+  if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id);
   messageSearch.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }

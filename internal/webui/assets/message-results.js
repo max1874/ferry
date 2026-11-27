@@ -33,10 +33,12 @@ function createResultList(element) {
   function remove(id) {
     const row = rows.get(id);
     if (!row) return;
+    imageGallery?.removed(row.body);
     release(row); row.article.remove();
     layout.removed(row); rows.delete(id);
   }
   function clear() {
+    if (imageGallery?.origin === element) imageGallery.close();
     layout.reset();
     for (const row of rows.values()) release(row);
     rows.clear(); element.replaceChildren(); // Disconnect site cards and thumbnails too.
