@@ -162,6 +162,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
   assert.equal(await chooser.element().getAttribute('id'), 'profile-photo');
   await chooser.setFiles({name:'synthetic.png', mimeType:'image/png', buffer:Buffer.from(data,'base64')});
+  await page.getByRole('dialog', {name:'Edit profile photo'}).getByRole('button', {name:'Save', exact:true}).click();
   const alias = 'Harbor'.repeat(10);
   await page.locator('#profile-name').fill(alias); await page.locator('#profile-name').press('Tab');
   async function checkPhoto(p) {
@@ -218,4 +219,234 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   await page.locator('#profile-button').evaluate(e => e.click());
   assert.equal(await page.locator('#settings-page').isVisible(), false);
   assert.deepEqual(calls.filter(c => c !== 'GET /api/v1/messages'), beforeRemoval);
+});
+
+const cropDialog = p => p.getByRole('dialog', {name:'Edit profile photo'});
+const record = p => p.evaluate(key => localStorage.getItem(key), photoKey);
+async function gridPhoto(page) {
+  const data = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 192; c.height = 128;
+    const g = c.getContext('2d');
+    for (let x = 0; x < 6; x++) for (let y = 0; y < 4; y++) {
+      g.fillStyle = `rgb(${32+x*35},${80+y*45},${165-x*12})`; g.fillRect(32*x, 32*y, 32, 32);
+    }
+    return c.toDataURL().split(',')[1];
+  });
+  return {name:'tiles.png', mimeType:'image/png', buffer:Buffer.from(data,'base64')};
+}
+async function openCrop(page, photo) {
+  await page.locator('#profile-photo').setInputFiles(photo);
+  await page.locator('#photo-editor[open] #crop-save:enabled').waitFor();
+}
+
+test('crop: keyboard, zoom, rotation and pointer drag agree with rendered tiles and every saved pixel', async t => {
+  const {page, calls} = await fixture(t, 1280);
+  await profileButton(page).click(); await seen(page, 'access-settings-status', 'No password');
+  const before = calls.filter(c => c !== 'GET /api/v1/messages');
+  const color = (x,y) => [32+x*35, 80+y*45, 165-x*12, 255];
+  await openCrop(page, await gridPhoto(page));
+  assert.equal(await record(page), null);
+  const stage = cropDialog(page).getByRole('application', {name:'Photo position'});
+  assert.ok(await stage.evaluate(e => e.matches(':focus')));
+  // Sample the actual compositor output, including the CSS frame. Pixels just
+  // beyond the square and inside its clipped corner must be darkened, not hidden.
+  const shot = (await stage.screenshot()).toString('base64');
+  const [overflow, corner, inside] = await page.evaluate(async shot => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + shot; await img.decode();
+    const c = document.createElement('canvas'); c.width = c.height = 192;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0, 192, 192);
+    return [[16,48],[34,34],[48,48]].map(([x,y]) => [...g.getImageData(x,y,1,1).data]);
+  }, shot);
+  for (const [actual, original] of [[overflow,color(0,0)], [corner,color(1,0)]]) {
+    for (let ch = 0; ch < 3; ch++) assert.ok(actual[ch] > original[ch]*.3 && actual[ch] < original[ch]*.7, JSON.stringify(actual));
+  }
+  assert.deepEqual(inside, color(1,0));
+  const canvas = page.locator('#crop-preview');
+  async function samples(tiles) {
+    const actual = await canvas.evaluate(c => [[48,48],[144,48],[48,144],[144,144]].map(([x,y]) => [...c.getContext('2d').getImageData(x,y,1,1).data]));
+    assert.deepEqual(actual, tiles.map(([x,y]) => color(x,y)));
+  }
+  await samples([[1,0],[4,0],[1,3],[4,3]]);
+  // Reach the edge and try going farther; the frame cannot expose an empty strip.
+  for (let i = 0; i < 3; i++) await stage.press('Shift+ArrowRight');
+  await samples([[0,0],[3,0],[0,3],[3,3]]);
+  await page.keyboard.press('Tab'); const zoom = page.getByRole('slider', {name:'Zoom'});
+  assert.ok(await zoom.evaluate(e => e.matches(':focus-visible')));
+  await zoom.press('Tab'); assert.ok(await page.getByRole('slider', {name:'Angle'}).evaluate(e => e.matches(':focus-visible')));
+  await page.keyboard.press('Tab'); await page.keyboard.press('Space');
+  await samples([[0,3],[0,0],[3,3],[3,0]]);
+  await zoom.press('End'); await samples([[1,2],[1,1],[2,2],[2,1]]);
+  const b = await stage.boundingBox();
+  await page.mouse.move(b.x+b.width*.75,b.y+b.height/2); await page.mouse.down();
+  await page.mouse.move(b.x+b.width*.25,b.y+b.height/2); await page.mouse.up();
+  await samples([[1,1],[1,0],[2,1],[2,0]]);
+  await page.getByRole('button', {name:'Reset', exact:true}).click();
+  await samples([[1,0],[4,0],[1,3],[4,3]]);
+  const angle = page.getByRole('slider', {name:'Angle'});
+  assert.equal(await angle.inputValue(), '0'); assert.equal(await zoom.inputValue(), '100');
+  for (let i = 0; i < 30; i++) await angle.press('ArrowRight');
+  assert.equal(await angle.getAttribute('aria-valuetext'), '30°');
+  // At 30° the cover scale is (sqrt(3)+1)/2. TL/TR/BL/BR sample
+  // approximately (48,51), (109,16), (83,112), (144,77) in the source.
+  await samples([[1,1],[3,0],[2,3],[4,2]]);
+  for (let i = 0; i < 8; i++) await stage.press('Shift+ArrowLeft');
+  await samples([[2,1],[4,0],[3,3],[5,2]]); // clamped at source centre (128,64)
+  await zoom.press('End'); await samples([[3,1],[4,1],[3,2],[4,2]]);
+  assert.deepEqual(await canvas.evaluate(c => [[32,32],[159,32],[32,159],[159,159]].map(([x,y]) => c.getContext('2d').getImageData(x,y,1,1).data[3])), [255,255,255,255]);
+  const displayed = await canvas.evaluate(c => {
+    const out = document.createElement('canvas'); out.width = out.height = 128;
+    out.getContext('2d').putImageData(c.getContext('2d').getImageData(32,32,128,128),0,0);
+    return out.toDataURL();
+  });
+  await cropDialog(page).getByRole('button', {name:'Save'}).click();
+  assert.equal(JSON.parse(await record(page)), displayed);
+  assert.ok(await page.locator('#choose-profile-photo').evaluate(e => e.matches(':focus')));
+  await page.locator('#profile-preview').click();
+  assert.equal(await page.getByRole('dialog', {name:'Local profile photo'}).getByRole('img').getAttribute('src'), displayed);
+  assert.deepEqual(calls.filter(c => c !== 'GET /api/v1/messages'), before);
+});
+
+test('crop: cancellation, stale storage, late decode and lock discard drafts without touching the saved photo', async t => {
+  const {page} = await fixture(t, 320);
+  await profileButton(page).click();
+  const photo = await gridPhoto(page), save = page.locator('#crop-save');
+  await openCrop(page, photo); await save.click(); const original = await record(page);
+  const sibling = await page.context().newPage(); await sibling.goto(origin); await profileButton(sibling).click();
+  for (const action of ['cancel', 'escape', 'leave', 'external name']) {
+    await openCrop(page, photo); await page.locator('#crop-rotate').tap();
+    if (action === 'cancel') await page.locator('#crop-cancel').tap();
+    if (action === 'escape') await page.keyboard.press('Escape');
+    if (action === 'leave') await page.locator('#timeline-button').evaluate(el => el.click());
+    if (action === 'external name') await sibling.locator('#profile-name').fill('New name');
+    await cropDialog(page).waitFor({state:'hidden'}); assert.equal(await record(page), original);
+    if (action === 'leave') await profileButton(page).click();
+    else assert.ok(await page.locator('#choose-profile-photo').evaluate(e => e.matches(':focus')));
+  }
+  await openCrop(page, photo); await sibling.locator('#remove-photo').click();
+  await cropDialog(page).waitFor({state:'hidden'}); assert.equal(await record(page), null);
+  await page.getByRole('img', {name:'Default Ferry icon'}).waitFor();
+  await openCrop(page, photo); await save.click();
+  // Save must also re-read storage. Simulate an external change whose notification
+  // has not run yet, then explicitly try to commit the obsolete crop.
+  await openCrop(page, photo);
+  await page.evaluate(key => localStorage.removeItem(key), photoKey); // No event in the editing document.
+  await save.click();
+  await cropDialog(page).waitFor({state:'hidden'}); assert.equal(await record(page), null);
+  await seen(page, 'preferences-status', 'Local settings changed');
+  await openCrop(page, photo); await save.click(); assert.equal(await record(page), original);
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...args) => {
+      const bitmap = await decode(...args);
+      document.body.dataset.held = 'yes';
+      await new Promise(resolve => addEventListener('release-decode', resolve, {once:true}));
+      setTimeout(() => document.body.dataset.released = String(bitmap.width === 0), 0);
+      return bitmap;
+    };
+  });
+  await page.reload(); await profileButton(page, 'New name').click();
+  await page.locator('#profile-photo').setInputFiles(photo); await page.locator('body[data-held]').waitFor({state:'attached'});
+  assert.ok(await save.isDisabled());
+  await sibling.locator('#lock-new').fill('synthetic-key'); await sibling.locator('#lock-save').click();
+  await page.locator('#unlock-password').waitFor(); assert.ok(!await cropDialog(page).isVisible());
+  await page.evaluate(() => dispatchEvent(new Event('release-decode'))); await page.locator('body[data-released="true"]').waitFor({state:'attached'});
+  await save.evaluate(el => el.click()); assert.equal(await record(page), original);
+  assert.ok(await page.locator('#unlock-password').evaluate(e => e.matches(':focus')));
+});
+
+test('crop: unsafe inputs never reach decode; failed persistence leaves both the draft and old image intact', async t => {
+  const {page} = await fixture(t, 1280);
+  await profileButton(page).click(); const photo = await gridPhoto(page);
+  await openCrop(page, photo); await page.locator('#crop-save').click(); const original = await record(page);
+  await page.addInitScript(key => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (...args) => {
+      document.body.dataset.decoded = 'yes'; const bitmap = await decode(...args);
+      if (!document.body.dataset.mismatch) return bitmap;
+      // Exercise a decoder/header dimension disagreement without allocating a huge raster.
+      return {width:4097, height:bitmap.height, close() { bitmap.close(); document.body.dataset.closed = 'yes'; }};
+    };
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k,v) {
+      if (k === key && document.body?.dataset.full) { delete document.body.dataset.full; throw new DOMException('Full','QuotaExceededError'); }
+      return set.call(this,k,v);
+    };
+  }, photoKey);
+  await page.reload(); await profileButton(page).click();
+  const wide = Buffer.from(photo.buffer.subarray(0,24)); wide.writeUInt32BE(4097,16);
+  for (const [buffer, message] of [[wide,'4096 pixels'], [Buffer.alloc(2*1024*1024+1), '2 MiB'], [Buffer.from('<svg/>'), 'PNG or JPEG']]) {
+    await page.locator('#profile-photo').setInputFiles({...photo, buffer});
+    await seen(page, 'preferences-status', message); assert.equal(await record(page), original);
+  }
+  assert.equal(await page.locator('body[data-decoded]').count(), 0);
+  await page.evaluate(() => document.body.dataset.mismatch = 'yes');
+  await page.locator('#profile-photo').setInputFiles(photo); await seen(page, 'preferences-status', 'decoded photo is too large');
+  assert.equal(await page.locator('body[data-closed]').count(), 1); assert.equal(await record(page), original);
+  await page.evaluate(() => delete document.body.dataset.mismatch);
+  await openCrop(page, photo); await page.locator('#crop-rotate').click();
+  await page.evaluate(() => document.body.dataset.full = 'yes');
+  await page.locator('#crop-save').click(); await seen(page, 'crop-status', 'Photo not saved');
+  assert.equal(await record(page), original);
+  await page.locator('#crop-save').click(); await cropDialog(page).waitFor({state:'hidden'});
+  assert.notEqual(await record(page), original);
+});
+
+test('crop: touch drag positions a local photo and the dialog fits narrow and wide screens', async t => {
+  const {page} = await fixture(t, 320); await profileButton(page).click();
+  // Fictional lighthouse, drawn in the browser. No downloaded image or photo library.
+  const data = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 288; c.height = 128;
+    const g = c.getContext('2d');
+    const sky = g.createLinearGradient(0,0,0,86); sky.addColorStop(0,'#80adb9'); sky.addColorStop(1,'#ffe4bb');
+    g.fillStyle = sky; g.fillRect(0,0,288,128);
+    g.fillStyle = '#fcdf9d'; g.beginPath(); g.arc(131,52,16,0,2*Math.PI); g.fill();
+    const shape = (color, ...points) => { g.fillStyle = color; g.beginPath(); g.moveTo(...points[0]); points.slice(1).forEach(p => g.lineTo(...p)); g.fill(); };
+    shape('#91a8a4',[0,78],[32,59],[70,74],[96,68],[118,79],[165,64],[192,74],[236,58],[288,74],[288,96],[0,96]);
+    g.fillStyle = '#46818a'; g.fillRect(0,80,288,48);
+    for (let i=0; i<60; i++) { g.fillStyle = i%3 ? '#6b9e9e' : '#bad1bd'; g.fillRect(i*73%288,83+i*19%45,2+i%14,1); }
+    shape('#3c6464',[132,108],[162,94],[181,94],[198,85],[217,86],[237,80],[288,86],[288,128],[147,128]);
+    shape('#294f55',[112,128],[151,110],[178,106],[217,95],[248,96],[288,92],[288,128]);
+    shape('#f6ebcd',[180,88],[185,44],[194,44],[199,88]);
+    shape('#ad5143',[182,72],[183,64],[196,64],[197,72]);
+    g.fillStyle='#304f54'; g.fillRect(182,42,15,3); g.fillRect(185,34,9,8);
+    g.fillStyle='#ffdb92'; g.fillRect(187,35,5,6);
+    shape('#a74e3e',[181,34],[189,27],[198,34]);
+    return c.toDataURL().split(',')[1];
+  });
+  const beacon = {name:'beacon.png', mimeType:'image/png', buffer:Buffer.from(data,'base64')};
+  await openCrop(page, beacon);
+  const b = await page.locator('#crop-stage').boundingBox();
+  const sample = x => page.locator('#crop-preview').evaluate((c,x) => [...c.getContext('2d').getImageData(x,100,1,1).data],x);
+  const stripe = await sample(141); assert.deepEqual(stripe,[173,81,67,255]);
+  const session = await page.context().newCDPSession(page);
+  const point = {x:b.x+b.width*.75,y:b.y+b.height*.5};
+  await session.send('Input.synthesizeScrollGesture', {...point, xDistance:-b.width*.25, speed:180, gestureSourceType:'touch', preventFling:true});
+  await session.detach();
+  // Chromium includes its platform touch slop in a scroll gesture. Locate the
+  // moved stripe in the preview, then check the same pixel in the saved raster.
+  const moved = await page.locator('#crop-preview').evaluate((c,stripe) => {
+    const row = c.getContext('2d').getImageData(0,100,192,1).data;
+    return Array.from({length:192}, (_,x) => x).find(x => stripe.every((v,i) => v === row[4*x+i]));
+  }, stripe);
+  assert.ok(moved >= 65 && moved <= 101, `Stripe moved to ${moved}`);
+  await page.locator('#crop-save').tap(); await cropDialog(page).waitFor({state:'hidden'});
+  assert.deepEqual(await page.locator('#profile-preview').evaluate(async (img,x) => {
+    await img.decode(); const c = document.createElement('canvas'); const g = c.getContext('2d'); g.drawImage(img,0,0);
+    return [...g.getImageData(x-32,68,1,1).data];
+  }, moved), stripe);
+  await openCrop(page, beacon);
+  for (let i=0;i<3;i++) await page.locator('#crop-stage').press('Shift+ArrowLeft');
+  for (let i=0;i<6;i++) await page.locator('#crop-angle').press('ArrowLeft');
+  await page.locator('#crop-zoom').press('ArrowRight');
+  for (const [width,height] of [[1280,800],[568,320],[320,640]]) {
+    await page.setViewportSize({width,height}); await page.emulateMedia({colorScheme:width === 320 ? 'dark' : 'light'});
+    const panel = cropDialog(page), bounds = await panel.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x+bounds.width <= width && bounds.y+bounds.height <= height);
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await inViewport(panel.getByRole('button', {name:'Save'}));
+    await screenshot(page, width === 568 ? 'crop-landscape' : `crop-editor-${width}`);
+  }
+  const saved = await record(page);
+  await page.keyboard.press('Escape'); await cropDialog(page).waitFor({state:'hidden'});
+  assert.equal(await record(page), saved);
 });

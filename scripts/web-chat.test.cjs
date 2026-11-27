@@ -708,6 +708,21 @@ test('Settings isolates local preferences and opening lock from server admission
   assert.equal(await page.locator('#long-paste').inputValue(), 'ask');
   await page.locator('#theme').selectOption('dark'); await page.locator('#profile-name').fill('Office PC'); await page.locator('#profile-name').press('Tab');
   await page.locator('#sidebar-name').getByText('Office PC').waitFor();
+  const jpeg = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 32;
+    const g = c.getContext('2d'); g.fillStyle = '#26a'; g.fillRect(0, 0, 32, 32);
+    return c.toDataURL('image/jpeg').split(',')[1];
+  });
+  await page.locator('#profile-photo').setInputFiles({name:'synthetic.jpg', mimeType:'image/jpeg', buffer:Buffer.from(jpeg, 'base64')});
+  const crop = page.getByRole('dialog', {name:'Edit profile photo'});
+  await crop.getByRole('button', {name:/Rotate clockwise/}).click();
+  assert.equal(await page.locator('#sidebar-photo').getAttribute('src'), '/ferry-icon-64.png');
+  await crop.getByRole('button', {name:'Save', exact:true}).click();
+  await page.locator('#profile-preview').click();
+  const full = page.getByRole('dialog', {name:'Local profile photo'});
+  assert.ok(await full.getByRole('img').evaluate(async img => { await img.decode(); return img.naturalWidth === 128 && img.src.startsWith('data:image/png;base64,'); }));
+  await full.getByRole('button', {name:'Close'}).click();
+  assert.equal(await peer.locator('#sidebar-photo').getAttribute('src'), '/ferry-icon-64.png');
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'settings-panel.png')});
   await page.locator('#settings-password').fill('fixture-shared-join'); await page.locator('#save-access').click();
   await page.locator('#access-settings-status').filter({hasText:/enabled/i}).waitFor();

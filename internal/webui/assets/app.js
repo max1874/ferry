@@ -311,6 +311,7 @@ document.addEventListener('visibilitychange', syncLinkPreviews);
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   settingsPage.hidden = true;
+  browserSettings.suspend();
   localGate.clearPasswords();
   sharedAccess.disconnect();
   accessPasswordInput.value = "";
@@ -363,6 +364,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 function selectView(view) {
   if (!localGate.open) return;
   if (activeView === 'settings' && view !== 'settings') {
+    browserSettings.suspend();
     localGate.clearPasswords();
     sharedAccess.clear();
   }
@@ -1903,7 +1905,6 @@ const localGate = createLocalGate({
   },
   onClose() {
     window.clearInterval(pollTimer);
-    browserSettings.suspend();
     showAccess(); // Abort requests, invalidate callbacks and discard the old session before re-entry.
     deviceList.replaceChildren();
     currentDeviceElement.textContent = '';

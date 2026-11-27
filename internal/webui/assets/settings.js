@@ -7,7 +7,7 @@ const browserSettings = (() => {
   const $ = id => document.getElementById(id);
   const notice = text => { $('preferences-status').textContent = text; };
   const pngPrefix = 'data:image/png;base64,';
-  let onChange, photoRevision = 0;
+  let onChange, crop;
 
   function valid(id, value) {
     if (typeof defaults[id] === 'boolean') return typeof value === 'boolean';
@@ -34,7 +34,6 @@ const browserSettings = (() => {
     const old = values[id];
     values[id] = value;
     if (id === 'profile-photo') {
-      ++photoRevision;
       showPhoto(value);
       $('remove-photo').disabled = !value;
     } else if (typeof value === 'boolean') $(id).checked = value;
@@ -71,23 +70,8 @@ const browserSettings = (() => {
       else localStorage.setItem(prefix + id, JSON.stringify(value));
       apply(id, value);
       notice('Saved in this browser.');
-    } catch { apply(id, values[id]); notice('This setting could not be saved in this browser.'); }
-  }
-  async function photoData(file) {
-    if (file.size > 2 * 1024 * 1024) throw new Error('Choose a photo no larger than 2 MiB.');
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const header = rasterHeader(bytes);
-    if (!header || !header.width || !header.height || Math.max(header.width, header.height) > 4096) {
-      throw new Error('Choose a PNG or JPEG up to 4096 pixels on each side.');
-    }
-    const bitmap = await createImageBitmap(new Blob([bytes], {type: header.type}));
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 128;
-      const side = Math.min(bitmap.width, bitmap.height);
-      canvas.getContext('2d').drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 128, 128);
-      return canvas.toDataURL('image/png'); // re-encoded raster only; no metadata or external references
-    } finally { bitmap.close(); }
+      return true;
+    } catch { apply(id, values[id]); notice('This setting could not be saved in this browser.'); return false; }
   }
   const dark = window.matchMedia('(prefers-color-scheme: dark)');
   dark.addEventListener('change', () => { if (values.theme === 'system') apply('theme', 'system'); });
@@ -111,23 +95,19 @@ const browserSettings = (() => {
     expand.addEventListener('click', () => {
       if (!expand.disabled) openViewer(values['profile-photo'], preview.alt, expand);
     });
-    $('choose-profile-photo').addEventListener('click', () => $('profile-photo').click());
-    $('profile-photo').addEventListener('change', async event => {
-      const file = event.target.files[0]; event.target.value = '';
-      if (!file) return;
-      const revision = ++photoRevision;
-      try {
-        const data = await photoData(file);
-        if (photoRevision === revision) save('profile-photo', data);
-      } catch (error) { if (photoRevision === revision) notice(`Photo not saved. ${error.message}`); }
-    });
+    const baseKeys = [prefix + 'profile-photo', prefix + 'profile-name', FerryLocalLock.key, 'ferry_device_token'];
+    crop = createPhotoCrop({readBase: () => JSON.stringify(baseKeys.map(key => localStorage.getItem(key))),
+      save: data => save('profile-photo', data), notice});
     $('remove-photo').addEventListener('click', () => save('profile-photo', ''));
     window.addEventListener('storage', event => {
-      if ($('app-shell').hidden) return;
+      if ($('app-shell').hidden || event.storageArea !== localStorage) return;
+      if (event.key === null || baseKeys.includes(event.key)) {
+        if (crop.discard()) notice('Photo not saved. Local settings changed; choose the photo again.');
+      }
       if (event.key === null) reload();
       else if (event.key.startsWith(prefix) && Object.hasOwn(defaults, event.key.slice(prefix.length))) load(event.key.slice(prefix.length));
     });
   }
   function reload() { Object.keys(defaults).forEach(load); }
-  return {values, bind, reload, suspend() { ++photoRevision; }};
+  return {values, bind, reload, suspend() { crop.discard(); }};
 })();

@@ -358,6 +358,7 @@ test('local profile, appearance, access and media settings apply to real views a
   assert.equal(await page.locator('#sidebar-name').innerText(), 'Local only');
   const photo = await page.evaluate(() => { const c=document.createElement('canvas'); c.width=c.height=4; return c.toDataURL().split(',')[1]; });
   await page.locator('#profile-photo').setInputFiles({name:'local.png',mimeType:'image/png',buffer:Buffer.from(photo,'base64')});
+  await page.getByRole('dialog', {name:'Edit profile photo'}).getByRole('button', {name:'Save', exact:true}).click();
   await page.waitForFunction(() => document.querySelector('#sidebar-photo').naturalWidth === 128);
   const src = await page.locator('#sidebar-photo').getAttribute('src');
   await page.locator('#profile-photo').setInputFiles({name:'not.png',mimeType:'image/png',buffer:Buffer.from('<svg/>')});
