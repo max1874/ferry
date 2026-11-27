@@ -2,13 +2,13 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Effective date for this source version: 2026-11-26
+Effective date for this source version: 2026-11-27
 
 This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (listed as FerryDrop) and the Ferry Android App.
 
 ## The short version
 
-The Ferry project does not run a server, operate an account system or collect any data. Messages and files go to the Ferry Server that you, or someone you trust, run on your own network. Receiving a link never contacts the linked site.
+The Ferry project does not run a server, operate an account system or collect any data. Messages and files go to the Ferry Server that you, or someone you trust, run on your own network. One default preview does leave your LAN: displaying a YouTube video card requests its thumbnail from Google. You can turn this off in Settings.
 
 ## What the apps store on your device
 
@@ -16,7 +16,7 @@ The Ferry project does not run a server, operate an account system or collect an
 - **A device token** issued by your Ferry Server when the device joins. iOS keeps it in the Keychain; Android encrypts it with a key held in the Android Keystore. Android excludes app data from system backups.
 - Files you choose to save leave Ferry and go wherever you save them: on iOS, a location you pick in Files; on Android, a location such as Downloads.
 
-The apps do not read your clipboard in the background or include analytics, advertising or crash-reporting SDKs. Link cards are built from the address itself, without looking up page titles, descriptions or favicons. Supported YouTube videos and GitHub repositories have specialized cards. Only if you choose to load a YouTube thumbnail does your client contact Google's `i.ytimg.com`, revealing the video ID and your network IP. Browsers may also send the Ferry page's origin for the cross-origin request. Ferry does not send message text, passwords or device tokens. Opening a card's external link takes you to that site's normal privacy policy. The Ferry Server does not fetch links.
+The apps do not read your clipboard in the background or include analytics, advertising or crash-reporting SDKs. Receiving an ordinary website link does not contact that site. If you choose **Load preview**, your Ferry Server requests that public page and, when available, a small image from the same origin. The site sees your server’s outgoing IP and the page path and query, which can contain private information. No external preview service receives the link. The image and text are returned through Ferry; the browser does not execute the page. YouTube videos and GitHub repositories have specialized cards. When a YouTube video card is shown, your client requests its thumbnail from Google's `i.ytimg.com` by default. Google sees the video ID and your network IP; browsers may also send the Ferry page's origin. The request does not include the surrounding message, passwords or device tokens. Turn off **Load YouTube thumbnails automatically** for tap-to-load, or choose **Address only** for links without preview requests. Opening the link itself takes you to the site in your own browser.
 
 The optional profile photo, display alias, appearance, composer preferences and opening-password verifier stay in the local app or browser profile. The opening password is not submitted to Ferry and is not disk encryption. If you explicitly choose to prepare a long paste as a `.txt`, it stays in the outgoing queue until you press Send. Multi-file sends may include a batch identifier so other clients can display the files together; each attachment is still separate.
 

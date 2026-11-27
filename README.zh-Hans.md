@@ -20,14 +20,16 @@ docker compose up -d --build
 
 ## 本分支的改进
 
-[![本分支的 Web 聊天：已编辑的消息、分组文件和两个待发附件](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+[![Web 聊天中，本机发送的一组文件在右侧，另一台设备的回复在左侧](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+
+**本机**发出的消息在**右侧**，**其他设备**发来的消息在**左侧**。一组附件也按发送设备靠左或靠右显示。
 
 | 操作 | 相比[上游 Ferry](https://github.com/max1874/ferry) |
 | --- | --- |
 | 发送 | [拖入或选择文件](docs/images/fork/queue.png)，**单个最大 512 MiB**。只有点 **Send** 才发送；重试会跳过已确认的文件。同一次发送的文件显示在[默认展开的消息气泡](docs/images/fork/batch.png)中，照片以网格排列。[粘贴长文本](docs/images/fork/paste-options.png)可转为待发 `.txt`，不必截断。 |
-| 整理 | [右键单击或长按](docs/images/fork/context-menu.png)可[编辑单条消息](docs/images/fork/edit.png)。[批量删除](docs/images/fork/recall.png)需先点 **Select messages**，再勾选并确认。按正文、网址或文件名[搜索全部历史](docs/images/fork/search.png)并跳回原消息。[收藏](docs/images/fork/favorites.png)在设备间同步。 |
-| 导出 | [增量导出](docs/images/fork/export.png)更新一份聊天记录文本，并跳过已保存的附件。不能选择目录时，可通过[浏览器下载](docs/images/fork/export-browser.png)分别保存 `conversation.txt` 和附件。不打 ZIP 包。 |
-| 个性化 | 在[设置](docs/images/fork/settings.png)中更改本机名称、照片、[外观](docs/images/fork/appearance-preview.png)和预览。启动密码与加入服务器的密码互相独立，都不加密文件。[链接卡片](docs/images/fork/card.png)在本地生成；只在主动请求时加载 YouTube 缩略图。 |
+| 整理 | [右键单击或长按](docs/images/fork/context-menu.png)可[编辑单条消息](docs/images/fork/edit.png)。[批量删除](docs/images/fork/recall.png)需先点 **Select messages**，再勾选并确认。按正文、网址或文件名[搜索全部历史](docs/images/fork/search.png)并跳回原消息。[收藏](docs/images/fork/favorites.png)在设备间同步。搜索结果和收藏都沿用聊天预览设置。 |
+| 导出 | [增量导出](docs/images/fork/export.png)更新一份聊天记录文本，并跳过已保存的附件。不能选择目录时，可通过[浏览器下载](docs/images/fork/export-browser.png)分别保存 `conversation.txt` 和附件，或用 **Download all** 依次下载。不打 ZIP 包。 |
+| 个性化 | 点头像即可打开[设置中的本机资料](docs/images/fork/settings.png)，查看较大的头像预览、更换或移除照片。返回聊天前即可预览[外观](docs/images/fork/appearance-preview.png)和[时间线设置](docs/images/fork/timeline-content.png)的效果。[本机启动密码与共享加入密码](docs/images/fork/passwords.png)互相独立，都不加密文件。[链接预览](docs/images/fork/card.png)：YouTube 视频默认自动加载缩略图，其他公开网站通过 **Load preview** 获取网页信息。选择 **Address only** 则只显示网址。 |
 
 **原生应用：**[Android](android/)（8+）和 [iOS 工程](ios/Ferry/Ferry.xcodeproj)（26+）。使用本分支的功能需从此处源码构建。iOS 移植**仅经源码审阅**，未经编译或运行测试。
 

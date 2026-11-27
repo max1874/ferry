@@ -20,14 +20,16 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 ## What this fork adds
 
-[![The fork’s Web chat: an edited message, grouped files and two attachments waiting to send](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+[![Web chat with a group of sent files on the right and a reply from another device on the left](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+
+Messages from **this device** appear on the **right**; messages from **other devices** appear on the **left**. A group of attachments follows the same rule.
 
 | Action | Compared with [upstream Ferry](https://github.com/max1874/ferry) |
 | --- | --- |
 | Send | [Drop or pick files](docs/images/fork/queue.png) up to **512 MiB each**. Only **Send** publishes; retry skips acknowledged files. Files sent together share [one expanded bubble](docs/images/fork/batch.png), with a mosaic for photos. [Long pastes](docs/images/fork/paste-options.png) can become a queued `.txt` instead of being cut off. |
-| Organize | [Right-click or long-press](docs/images/fork/context-menu.png) for actions like [Edit](docs/images/fork/edit.png). For [bulk deletion](docs/images/fork/recall.png), use **Select messages** and confirm. You can [search all history](docs/images/fork/search.png) by text, URL or filename and jump to the original. [Favorites](docs/images/fork/favorites.png) sync across devices. |
-| Save | [Incremental export](docs/images/fork/export.png) updates a transcript and skips saved attachments. No folder picker? Use [browser downloads](docs/images/fork/export-browser.png) for `conversation.txt` and individual files. No ZIP. |
-| Personalize | [Settings](docs/images/fork/settings.png) control the local name/photo, [appearance](docs/images/fork/appearance-preview.png) and previews. The local opening password is separate from the server’s join password; neither encrypts files. [Link cards](docs/images/fork/card.png) are built locally; YouTube thumbnails load only on request. |
+| Organize | [Right-click or long-press](docs/images/fork/context-menu.png) for actions like [Edit](docs/images/fork/edit.png). For [bulk deletion](docs/images/fork/recall.png), use **Select messages** and confirm. You can [search all history](docs/images/fork/search.png) by text, URL or filename and jump to the original. [Favorites](docs/images/fork/favorites.png) sync across devices. Both lists use the chat’s preview settings. |
+| Save | [Incremental export](docs/images/fork/export.png) updates a transcript and skips saved attachments. No folder picker? Use [browser downloads](docs/images/fork/export-browser.png) for `conversation.txt` and original files. **Download all** queues them one at a time. No ZIP. |
+| Personalize | Select your profile picture to open [Local profile in Settings](docs/images/fork/settings.png), where you can see it at a larger size, replace it or remove it. Preview [appearance](docs/images/fork/appearance-preview.png) and [timeline settings](docs/images/fork/timeline-content.png) before returning to chat. The [local and server passwords](docs/images/fork/passwords.png) are separate; neither encrypts files. [Link previews](docs/images/fork/card.png): YouTube video thumbnails load automatically; **Load preview** fetches details for other public sites. Choose **Address only** for neither. |
 
 **Native apps:** [Android App](android/) (8+) and [iOS project](ios/Ferry/Ferry.xcodeproj) (26+). Build from this checkout for the fork’s features. The iOS port was **source-reviewed only**, not built or tested.
 
