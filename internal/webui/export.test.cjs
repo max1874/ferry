@@ -204,6 +204,9 @@ test('an explicit cancel releases the lock; another tab cannot start or queue a 
   const other = await context.newPage(); await other.goto(origin); await other.locator('#export-button').click();
   const started = page.waitForRequest('**' + a.file.download_url);
   await start(page); await started;
+  const folder = page.getByRole('region', {name: 'Folder export'});
+  await folder.getByRole('button', {name: 'Cancel export'}).waitFor();
+  await folder.getByRole('status').filter({hasText: 'Processing'}).waitFor();
   assert.deepEqual(await page.locator('#export-queue small').allTextContents(), ['Checking', 'Queued']);
   await start(other); await wait(other, 'Another Ferry tab is exporting');
   assert.equal(queries.length, 1);
@@ -332,7 +335,8 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   assert.deepEqual(requests, [post]); assert.deepEqual(redemptions, [['GET', ticket, undefined]]);
   await wait(page, 'Check your browser');
   state.rev = 'recalled';
-  await files.last().click(); await wait(page, 'timeline changed');
+  await files.last().press('Enter'); await wait(page, 'timeline changed');
+  assert.ok(await page.locator('#export-prepare').evaluate(e => e.matches(':focus-visible')));
   assert.deepEqual(requests, [post]); assert.equal(await files.count(), 0);
   state.items = []; await prepare(page); await wait(page, '0 attachments');
   await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.alloc(0));
@@ -373,11 +377,16 @@ test('Download all waits for sent; Stop aborts the wait and resume observes the 
   assert.deepEqual(requests, []); assert.deepEqual(downloads, []);
   await page.locator('#export-all').evaluate(button => { button.click(); button.click(); });
   await thirdPoll;
+  const queue = page.getByRole('region', {name: 'Download all'});
+  assert.ok(!await page.locator('#export-prepare').isVisible());
+  await queue.getByRole('button', {name: 'Stop queue'}).waitFor();
   assert.deepEqual(requests, [post(a)]);
   assert.deepEqual(downloads, ['conversation.txt', 'same.bin']);
   await page.getByRole('button', {name: 'Stop queue'}).click();
   await wait(page, 'may still finish'); release();
-  assert.match(await page.locator('#export-status').textContent(), /0 of 3 attachments sent/);
+  assert.ok(!await page.locator('#export-prepare').isVisible());
+  assert.ok(await queue.getByRole('button', {name: 'Resume queue'}).evaluate(e => e.matches(':focus')));
+  assert.match(await queue.getByRole('status').textContent(), /0 of 3 attachments sent/);
   state.data.set(ticket(2) + '/status', () => ({json: {state: 'failed'}}));
   await page.getByRole('button', {name: 'Resume queue'}).click();
   await wait(page, 'There may be a partial download');

@@ -193,36 +193,57 @@
     <main class="devices-page" id="export-page" hidden>
       <div class="devices-content">
         <header class="devices-head"><p>Ferry timeline</p><h1>Export</h1></header>
-        <section class="access-settings" aria-labelledby="export-title">
-          <h2 id="export-title">Save a readable copy</h2>
-          <div id="export-folder">
-            <p>Choose a parent folder. Ferry creates a folder inside it with conversation.txt and the attachments in files/. Keep this tab visible and leave the export folder unchanged until the export finishes.</p>
-            <p>Choose the same parent next time in this browser to refresh the transcript and download only missing attachments. Files already saved stay on your computer after recall.</p>
+        <section class="access-settings export-method" id="export-folder" aria-labelledby="export-folder-title" hidden>
+          <div class="panel-copy">
+            <h2 id="export-folder-title">Folder export</h2>
+            <p>Save conversation.txt and its attachments together. Choose the same parent folder next time to download only missing files.</p>
           </div>
-          <button class="secondary" id="export-start" type="button">Choose folder and export</button>
-          <div id="export-help">
-            <p>Browser downloads need no folder. Download all requests conversation.txt first, then each attachment separately. Keep this tab visible and allow multiple downloads from this site if your browser asks. You can also choose individual files.</p>
-            <p>Check your browser’s downloads for saved or blocked files. Ferry can check whether the server sent an attachment, not whether your browser saved it. Starting over may download another copy.</p>
-            <p>For a verified folder export on plain HTTP, use ferry-export on your computer.</p>
-          </div>
-          <button class="secondary" id="export-prepare" type="button">Prepare browser downloads</button>
-          <button class="secondary" id="export-cancel" type="button" hidden>Cancel export</button>
-          <output id="export-status" role="status"></output>
-          <div id="export-downloads" hidden>
-            <button class="secondary" id="export-all" type="button">Download all</button>
-            <button class="secondary" id="export-stop" type="button" hidden>Stop queue</button>
-            <fieldset id="export-individual">
-              <legend>Individual downloads</legend>
-              <button class="secondary" id="export-transcript" type="button">Download conversation.txt</button>
-              <p>Attachments download under their original names, not the files/ paths in the transcript.</p>
-              <ol id="export-files" aria-label="Attachment downloads"></ol>
-              <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
-            </fieldset>
+          <details class="export-details"><summary>Folder details</summary>
+            <p>Ferry creates an export folder with attachments in files/. Keep this tab visible and leave that folder unchanged until the export finishes. Saved files stay on your computer after recall.</p>
+          </details>
+          <div class="settings-buttons" id="export-folder-actions">
+            <button class="secondary" id="export-start" type="button">Choose folder and export</button>
           </div>
           <section id="export-batch" aria-labelledby="export-batch-title" hidden>
-            <h2 id="export-batch-title">Attachments in this batch</h2>
+            <h3 id="export-batch-title">Attachments in this batch</h3>
             <ol id="export-queue"></ol>
           </section>
+        </section>
+        <section class="access-settings export-method" id="export-browser" aria-labelledby="export-title">
+          <header class="export-band">
+            <div class="panel-copy">
+              <h2 id="export-title">Browser downloads</h2>
+              <p>Save the transcript and attachments as separate files. No folder access needed.</p>
+            </div>
+            <details class="export-details" id="export-help"><summary>Download details</summary>
+              <p>Download all requests the transcript first when available, then each attachment. Allow multiple downloads from this site if your browser asks. Check your browser’s downloads: Ferry can confirm a server transfer, not a saved file.</p>
+              <p>Starting over may download another copy. Saved files stay on your computer after recall. For a verified folder export on plain HTTP, use ferry-export on your computer.</p>
+            </details>
+            <button class="secondary" id="export-prepare" type="button">Prepare browser downloads</button>
+            <output id="export-status" role="status"></output>
+          </header>
+          <div id="export-downloads" hidden>
+            <section class="export-band" id="export-bulk" aria-labelledby="export-bulk-title">
+              <div class="panel-copy">
+                <h3 id="export-bulk-title" tabindex="-1">Download all</h3>
+                <p>Keep this tab visible while Ferry requests each available file in turn.</p>
+              </div>
+              <button class="primary" id="export-all" type="button">Download all</button>
+              <button class="secondary" id="export-stop" type="button" hidden>Stop queue</button>
+            </section>
+            <div class="export-band">
+              <fieldset id="export-individual">
+                <legend><h3>Individual downloads</h3></legend>
+                <p>Save just the files you need. Attachments keep their original names.</p>
+                <button class="secondary" id="export-transcript" type="button">Download conversation.txt</button>
+                <ol id="export-files" role="list" aria-label="Attachment downloads"></ol>
+                <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
+              </fieldset>
+            </div>
+          </div>
+          <footer class="export-band" id="export-footer" aria-label="Download list controls" hidden>
+            <button class="secondary" id="export-cancel" type="button">Close download list</button>
+          </footer>
         </section>
       </div>
     </main>
@@ -305,18 +326,24 @@
             <figcaption id="timeline-example-caption">Sample send · 2 photos</figcaption>
             <div id="timeline-example"></div>
           </figure>
-          <label>Inline images<select id="images"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-          <p>Images over 8 MiB are always shown as downloads.</p>
+          <div class="panel-copy">
+            <label>Inline images<select id="images"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
+            <p>Images over 8 MiB are always shown as downloads.</p>
+          </div>
           <label>Supported links<select id="links"><option value="card">Link cards</option><option value="address">Address only</option></select></label>
-          <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Load YouTube thumbnails automatically</label></div>
-          <p id="youtube-privacy">Loading a thumbnail shares your IP address and the video ID with YouTube (i.ytimg.com). Turn this off to load thumbnails by hand. For other public websites, choose Load preview to ask your Ferry server to contact the site.</p>
+          <div class="panel-copy">
+            <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Load YouTube thumbnails automatically</label></div>
+            <p id="youtube-privacy">Loading a thumbnail shares your IP address and the video ID with YouTube (i.ytimg.com). Turn this off to load thumbnails by hand. For other public websites, choose Load preview to ask your Ferry server to contact the site.</p>
+          </div>
           <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
         </section>
         <section class="access-settings" aria-labelledby="composer-title">
           <h2 id="composer-title">Writing and sending</h2>
           <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
-          <label>Pasted text over 64 KiB<select id="long-paste"><option value="ask">Ask before queuing a .txt file</option><option value="queue">Queue a .txt file directly</option></select></label>
-          <p>Send is always manual. Search can find a .txt filename, but not the text inside the file. Text messages are searchable and limited to 64 KiB.</p>
+          <div class="panel-copy">
+            <label>Pasted text over 64 KiB<select id="long-paste"><option value="ask">Ask before queuing a .txt file</option><option value="queue">Queue a .txt file directly</option></select></label>
+            <p>Send is always manual. Search can find a .txt filename, but not the text inside the file. Text messages are searchable and limited to 64 KiB.</p>
+          </div>
           <label>Physical keyboard<select id="enter-mode"><option value="enter">Enter sends · Shift+Enter adds a line</option><option value="modifier">Ctrl/⌘+Enter sends · Enter adds a line</option></select></label>
         </section>
         <section class="access-settings" aria-labelledby="general-title">

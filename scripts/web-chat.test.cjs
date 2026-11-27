@@ -351,6 +351,101 @@ test('a browser without a folder picker downloads an English transcript and the 
   assert.deepEqual(errors, []);
 });
 
+test('browser export panel layout contains long names, separates actions and preserves keyboard downloads', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const filename = 'crossing'.repeat(16) + '.bin', bytes = Buffer.from([0, 127, 255]);
+  await peer.locator('#file').setInputFiles(['berth.txt', filename].map(name => ({name, mimeType: 'application/octet-stream', buffer: bytes})));
+  await peer.locator('#send').click(); await row(peer, filename).waitFor();
+  await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {value: undefined}));
+  await page.reload(); await page.bringToFront(); await page.locator('#export-button').click();
+  const browserMethod = page.getByRole('region', {name: 'Browser downloads'});
+  assert.equal(await page.getByRole('region', {name: 'Folder export'}).count(), 0);
+  await browserMethod.locator('summary', {hasText: 'Download details'}).press('Enter');
+  await browserMethod.getByText(/Allow multiple downloads/).waitFor();
+  await browserMethod.locator('summary').press('Enter');
+  await page.locator('#export-prepare').press('Enter');
+  const group = page.getByRole('group', {name: 'Individual downloads'});
+  const files = group.getByRole('list', {name: 'Attachment downloads'}).getByRole('button');
+  await files.nth(1).waitFor(); assert.equal(await files.nth(1).textContent(), `Download ${filename}`);
+  const queue = browserMethod.getByRole('region', {name: 'Download all'});
+  await queue.getByRole('status').filter({hasText: '2 attachments'}).waitFor();
+  assert.ok(await queue.getByRole('heading').evaluate(e => e.matches(':focus')));
+  assert.ok(!await page.locator('#export-prepare').isVisible());
+  for (const width of [1280, 375, 320]) {
+    await page.setViewportSize({width, height: 840});
+    const actual = await group.evaluate(field => {
+      const panel = field.closest('section'), bounds = panel.getBoundingClientRect();
+      const box = sel => panel.querySelector(sel).getBoundingClientRect();
+      const buttons = [...field.querySelectorAll('li button')], last = buttons.at(-1), name = document.createRange();
+      name.selectNodeContents(last);
+      // Text can spill out of a correctly sized button, and body overflow-x:hidden
+      // can mask an oversized grid track. Check the rendered label and panel itself.
+      const rects = [...name.getClientRects()], b = last.getBoundingClientRect();
+      return {
+        viewport: document.documentElement.clientWidth, documentWidth: document.documentElement.scrollWidth,
+        rightInset: innerWidth - bounds.right,
+        contained: [...panel.querySelectorAll('h2, h3, summary, p, output, legend, ol, button')].filter(e => e.getClientRects().length).every(e => {
+          const r = e.getBoundingClientRect(); return r.left >= bounds.left + 8 && r.right <= bounds.right - 8;
+        }),
+        labelFits: rects.length > 0 && rects.every(r => r.left >= b.left && r.right <= b.right && r.top >= b.top && r.bottom <= b.bottom),
+        lines: rects.length, legendGap: box('legend').top - box('#export-bulk').bottom,
+        titleGap: box('#export-individual p').top - box('legend').bottom,
+        closeGap: box('#export-cancel').top - b.bottom,
+        fileGap: b.top - buttons[0].getBoundingClientRect().bottom,
+        fileIndent: box('li button').left - box('#export-transcript').left,
+      };
+    });
+    const why = `${width}px: ${JSON.stringify(actual)}`;
+    assert.equal(actual.documentWidth, actual.viewport, why);
+    assert.ok(actual.rightInset >= 8 && actual.contained && actual.labelFits, why);
+    if (width < 400) assert.ok(actual.lines > 1, why);
+    assert.ok(actual.legendGap >= 12 && actual.titleGap >= 4 && actual.fileGap >= 4 && actual.closeGap >= 12, why);
+    assert.ok(Math.abs(actual.fileIndent) < 8, why);
+  }
+  await browserMethod.locator('summary').focus();
+  for (const target of [page.locator('#export-all'), group.getByRole('button', {name: 'Download conversation.txt'}), files.first(), files.last()]) {
+    await page.keyboard.press('Tab');
+    assert.ok(await target.evaluate(e => e.matches(':focus-visible') && getComputedStyle(e).outlineStyle !== 'none'));
+  }
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
+  assert.equal(download.suggestedFilename(), filename); assert.deepEqual(await readFile(await download.path()), bytes);
+  await files.last().focus(); await page.keyboard.press('Tab');
+  const close = browserMethod.getByRole('button', {name: 'Close download list'});
+  assert.ok(await close.evaluate(e => e.matches(':focus-visible')));
+  await page.keyboard.press('Enter'); assert.ok(!await group.isVisible());
+  assert.ok(await page.locator('#export-prepare').evaluate(e => e.matches(':focus-visible')));
+  assert.deepEqual(errors, []);
+});
+
+test('narrow panel layout keeps Settings, Devices and the attachment choices within their own column', async t => {
+  const {page, errors} = await startFixture(t);
+  await page.setViewportSize({width: 320, height: 812});
+  await page.locator('#settings-button').click(); await page.locator('#theme').press('Tab');
+  assert.ok(await page.locator('#text-size').evaluate(e => e.matches(':focus-visible') && getComputedStyle(e).outlineStyle !== 'none'));
+  async function contains(container, child) {
+    const parent = await container.boundingBox(), box = await child.boundingBox();
+    assert.ok(parent && box && box.width > 0 && box.x >= parent.x && box.x + box.width <= parent.x + parent.width + 1,
+      JSON.stringify({parent, box}));
+  }
+  for (const panel of await page.locator('#settings-page .access-settings').all()) {
+    for (const select of await panel.locator('select').all()) await contains(panel, select);
+  }
+  const name = 'Notebook'.repeat(7);
+  const joined = await fetch(new URL('/api/v1/access/join', page.url()), {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({device_name: name, password: ''})});
+  assert.equal(joined.status, 201);
+  await page.locator('#device-button').click();
+  const device = page.locator('.device-row').filter({hasText: name});
+  await contains(page.locator('.device-list'), device.getByRole('button', {name: 'Revoke'}));
+  await contains(device.locator('.device-identity'), device.locator('.device-name'));
+  await page.locator('#timeline-button').click(); await page.locator('#attach').press('Enter');
+  await contains(page.locator('#composer'), page.locator('#attachment-menu'));
+  assert.ok(await page.locator('#choose-photos').evaluate(e => e.matches(':focus-visible')));
+  await page.keyboard.press('Tab'); assert.ok(await page.locator('#choose-files').evaluate(e => e.matches(':focus-visible')));
+  await page.keyboard.press('Escape'); assert.ok(await page.locator('#attach').evaluate(e => e.matches(':focus')));
+  assert.deepEqual(errors, []);
+});
+
 test('Download all: one server transfer at a time, transcript then every attachment across manifest pages', async t => {
   const {page, peer, errors} = await startFixture(t);
   // Leave one file on the first manifest page and two on the next.

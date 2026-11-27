@@ -406,7 +406,8 @@ const FerryExport = (() => {
     const transcript = document.querySelector('#export-transcript'), files = document.querySelector('#export-files');
     const more = document.querySelector('#export-more');
     const all = document.querySelector('#export-all'), stopQueue = document.querySelector('#export-stop');
-    const individual = document.querySelector('#export-individual');
+    const individual = document.querySelector('#export-individual'), bulk = document.querySelector('#export-bulk');
+    const footer = document.querySelector('#export-footer'), folderActions = document.querySelector('#export-folder-actions');
     function showBatch(items) {
       const rows = new Map();
       queue.replaceChildren();
@@ -432,25 +433,37 @@ const FerryExport = (() => {
       const controller = new AbortController();
       active = {controller, signal: controller.signal, identity, browser};
       identity.addEventListener('abort', stop, {once: true});
+      const transferFocus = document.activeElement === (browser ? prepare : start);
+      // Only one job can run. Keep its live feedback and cancel control in the
+      // method that owns it, including while the picker/manifest is pending.
+      (browser ? footer : folderActions).append(cancel);
+      (browser ? prepare : folderActions).after(status);
+      footer.hidden = !browser;
+      cancel.textContent = browser ? 'Cancel preparation' : 'Cancel export';
+      prepare.hidden = browser;
       start.disabled = prepare.disabled = true;
       cancel.hidden = false;
+      if (transferFocus) cancel.focus({preventScroll: true});
       showBatch([]);
       return active;
     }
-    function finish(job) {
+    function finish(job, lostButtonFocus = false) {
       if (active !== job) return;
       job.abortQueue?.();
       job.controller.abort();
       job.identity.removeEventListener('abort', stop);
       if (job.url) URL.revokeObjectURL(job.url);
+      const transferFocus = document.activeElement === cancel || downloads.contains(document.activeElement) ||
+        (lostButtonFocus && document.activeElement === document.body);
+      if (job.browser) prepare.after(status);
       downloads.hidden = true;
       files.replaceChildren();
       transcript.onclick = more.onclick = all.onclick = stopQueue.onclick = null;
       active = null;
       start.disabled = !supported;
-      prepare.disabled = false;
-      cancel.hidden = true;
-      cancel.textContent = 'Cancel export';
+      prepare.disabled = prepare.hidden = false;
+      footer.hidden = cancel.hidden = true;
+      if (transferFocus && !document.hidden) (job.browser ? prepare : start).focus();
     }
     function stop() {
       if (!active) return;
@@ -498,9 +511,11 @@ const FerryExport = (() => {
       job.abortQueue = () => { attempt?.abort(); attempt = null; };
       function pause(reason, action) {
         job.abortQueue();
+        const transferFocus = document.activeElement === stopQueue;
         stopQueue.hidden = true;
         all.hidden = false;
         all.textContent = action;
+        if (transferFocus) all.focus();
         status.textContent = `${reason} ${summary()} Check your browser’s downloads; Ferry cannot verify saved files.`;
       }
       individual.disabled = all.hidden = false;
@@ -517,8 +532,11 @@ const FerryExport = (() => {
         attempt = new AbortController();
         const {signal} = attempt;
         const live = () => !signal.aborted && current();
+        const transferFocus = document.activeElement === all;
+        bulk.append(status);
         all.hidden = individual.disabled = true;
         stopQueue.hidden = false;
+        if (transferFocus) stopQueue.focus();
         async function verify() {
           try { await bounded(signal, s => pages.verify(s)); }
           catch (error) { if (live()) discard(error); return false; }
@@ -557,6 +575,7 @@ const FerryExport = (() => {
             return;
           }
           job.abortQueue();
+          if (document.activeElement === stopQueue) document.querySelector('#export-bulk-title').focus();
           stopQueue.hidden = true;
           individual.disabled = false;
           all.disabled = true;
@@ -575,20 +594,21 @@ const FerryExport = (() => {
       if (!job) return;
       const {signal} = job, pages = manifest(request, signal);
       const current = () => !signal.aborted && !document.hidden && session() === job.identity;
-      function discard(error) {
+      function discard(error, lostButtonFocus) {
         if (!current()) return;
         const summary = job.queueSummary?.();
-        finish(job);
+        finish(job, lostButtonFocus);
         status.textContent = `Downloads unavailable: ${error.message} ${summary ? summary + ' Check your browser’s downloads before starting over.' : 'Prepare the list again.'}`;
       }
-      async function downloadOne(file) {
+      async function downloadOne(button, file) {
         if (!current() || individual.disabled) return;
-        const allDisabled = all.disabled;
+        const allDisabled = all.disabled, transferFocus = document.activeElement === button;
+        button.after(status); // Any manual handoff link follows the file the user chose.
         individual.disabled = all.disabled = true;
         const name = file?.name ?? 'conversation.txt';
         status.textContent = `Requesting ${name}…`;
         // A prepared list can sit open across edits, recalls or revocation.
-        try { await bounded(signal, s => pages.verify(s)); } catch (error) { discard(error); return; }
+        try { await bounded(signal, s => pages.verify(s)); } catch (error) { discard(error, transferFocus); return; }
         try {
           if (!current()) return;
           const url = file ? await bounded(signal, s => ticketFor(file, request, s)) : job.url;
@@ -604,7 +624,12 @@ const FerryExport = (() => {
           }
         } catch (error) {
           if (current()) status.textContent = `Could not request ${name}: ${error.message} Try again.`;
-        } finally { if (current()) { individual.disabled = false; all.disabled = allDisabled; } }
+        } finally {
+          if (current()) {
+            individual.disabled = false; all.disabled = allDisabled;
+            if (transferFocus && document.activeElement === document.body) button.focus({preventScroll: true});
+          }
+        }
       }
       status.textContent = 'Reading the timeline for browser downloads…';
       try {
@@ -614,7 +639,7 @@ const FerryExport = (() => {
         transcript.disabled = !job.url;
         transcript.textContent = job.url ? 'Download conversation.txt' : 'Transcript exceeds 32 MiB. Use ferry-export for the transcript.';
         configureQueue(job, list, pages, current, discard);
-        transcript.onclick = () => downloadOne();
+        transcript.onclick = () => downloadOne(transcript);
         function showMore() {
           const offset = files.childElementCount;
           for (const file of list.files.slice(offset, offset + 50)) {
@@ -622,7 +647,7 @@ const FerryExport = (() => {
             button.type = 'button';
             button.className = 'secondary';
             button.textContent = `Download ${file.name}`;
-            button.onclick = () => downloadOne(file);
+            button.onclick = () => downloadOne(button, file);
             li.append(button);
             files.append(li);
           }
@@ -630,9 +655,11 @@ const FerryExport = (() => {
         }
         more.onclick = showMore;
         showMore();
+        bulk.append(status);
         downloads.hidden = false;
         cancel.textContent = 'Close download list';
-        status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. ${job.url ? 'Choose what to download.' : 'Only attachments are available here; the transcript exceeds 32 MiB.'}`;
+        if (document.activeElement === cancel) document.querySelector('#export-bulk-title').focus();
+        status.textContent = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. ${job.url ? 'Transcript ready.' : 'Only attachments are available here; the transcript exceeds 32 MiB.'}`;
       } catch (error) { discard(error); }
     });
     return {stop, reset};
