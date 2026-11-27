@@ -429,6 +429,38 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/downloads/{ticket}/status:
+    get:
+      description: |
+        Only the device that issued the ticket can read its in-memory status.
+        All responses are no-store. HEAD and Range probes do not change state.
+        While any full GET is active the state is streaming, including retries.
+        Once all finish, sent means the server wrote the complete file at least
+        once, not that the browser saved it. Failed means none succeeded; the
+        byte URL can still be retried within its original five minutes.
+        The status normally expires with the byte URL. A GET already in progress
+        can report through the file transfer timeout and, if it finishes after
+        URL expiry, for one more minute. This never admits a new byte request.
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+      responses:
+        "200":
+          description: Current server-side transfer state for this ticket only.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                additionalProperties: false
+                properties:
+                  state: { type: string, enum: [pending, streaming, sent, failed] }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          $ref: "#/components/responses/Error"
+          description: Invalid, unknown, expired or another device's ticket.
   /api/v1/downloads/{ticket}:
     get:
       security: []

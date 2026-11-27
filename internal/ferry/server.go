@@ -80,6 +80,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
+	mux.Handle("GET /api/v1/downloads/{ticket}/status", noStore(s.requireDevice(http.HandlerFunc(s.downloadStatus))))
 	mux.Handle("/api/v1/", s.requireDevice(api))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
@@ -638,8 +639,10 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 
 // Give authenticated file transfers the same minimum sustained rate as the
 // former 64 MiB / 5 minute budget. Other requests keep the server defaults.
+const fileTransferTimeout = 40 * time.Minute
+
 func setFileDeadlines(w http.ResponseWriter, upload bool) error {
-	deadline := time.Now().Add(40 * time.Minute)
+	deadline := time.Now().Add(fileTransferTimeout)
 	controller := http.NewResponseController(w)
 	if upload {
 		if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -659,20 +662,21 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 	s.serveFile(w, r, r.PathValue("message_id"))
 }
 
-func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) {
+// serveFile reports whether the complete body was written to w.
+func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) bool {
 	message, file, err := s.store.OpenFile(r.Context(), messageID)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
-		return
+		return false
 	}
 	if err != nil {
 		s.internalError(w, err)
-		return
+		return false
 	}
 	defer file.Close()
 	if err := setFileDeadlines(w, false); err != nil {
 		s.internalError(w, err)
-		return
+		return false
 	}
 
 	w.Header().Set("Content-Type", message.File.MediaType)
@@ -680,9 +684,14 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": message.File.Name})
 	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, file); err != nil {
+	if r.Method == http.MethodHead {
+		return false
+	}
+	n, err := io.Copy(w, file)
+	if err != nil {
 		s.logger.Printf("stream file %s: %v", message.ID, err)
 	}
+	return err == nil && n == message.File.Size
 }
 
 func (s *server) domainError(w http.ResponseWriter, err error) {

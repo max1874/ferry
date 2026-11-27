@@ -13,6 +13,10 @@ import (
 // URL and then hand it to the system browser, which requests it again.
 const downloadLinkLifetime = 5 * time.Minute
 
+// A GET admitted before expiry may use the whole file transfer budget. Allow
+// one last poll after a late finish, without renewing the byte URL.
+const downloadResultGrace = time.Minute
+
 // downloadLinks holds short-lived URLs that each grant one file without the
 // Bearer header, for browsers that can only save a file by navigating to it.
 // They live in memory only: a restart ends them, and nothing reaches disk.
@@ -22,24 +26,74 @@ type downloadLinks struct {
 }
 
 type downloadLink struct {
-	messageID string
-	deviceID  string
-	expiresAt time.Time
+	messageID   string
+	deviceID    string
+	expiresAt   time.Time // admission deadline, never extended
+	statusUntil time.Time
+	active      int    // full GETs only; HEAD and Range probes are not attempts
+	result      string // pending, failed, or sent; active attempts take precedence
 }
 
 func (l *downloadLinks) add(hash [32]byte, link downloadLink, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.pruneLocked(now)
+	for key, entry := range l.entries {
+		if !now.Before(entry.statusUntil) {
+			delete(l.entries, key)
+		}
+	}
+	link.result = "pending"
+	link.statusUntil = link.expiresAt
 	l.entries[hash] = link
 }
 
-func (l *downloadLinks) lookup(hash [32]byte, now time.Time) (downloadLink, bool) {
+// retainedLocked may keep status beyond the admission deadline, but never
+// beyond its own deadline, not even for a stuck response writer.
+func (l *downloadLinks) retainedLocked(hash [32]byte, now time.Time) (downloadLink, bool) {
+	link, ok := l.entries[hash]
+	if ok && !now.Before(link.statusUntil) {
+		delete(l.entries, hash)
+		return downloadLink{}, false
+	}
+	return link, ok
+}
+
+func (l *downloadLinks) start(hash [32]byte, now time.Time, fullGET bool) (downloadLink, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.pruneLocked(now)
-	link, ok := l.entries[hash]
-	return link, ok
+	link, ok := l.retainedLocked(hash, now)
+	if !ok || !now.Before(link.expiresAt) {
+		return downloadLink{}, false
+	}
+	if fullGET {
+		link.active++
+		link.statusUntil = now.Add(fileTransferTimeout + downloadResultGrace)
+		l.entries[hash] = link
+	}
+	return link, true
+}
+
+func (l *downloadLinks) finish(hash [32]byte, now time.Time, sent bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	link, ok := l.retainedLocked(hash, now)
+	if !ok {
+		return
+	}
+	link.active--
+	// A failed sibling can't erase an earlier complete GET.
+	if sent {
+		link.result = "sent"
+	} else if link.result != "sent" {
+		link.result = "failed"
+	}
+	if link.active == 0 {
+		link.statusUntil = link.expiresAt
+		if !now.Before(link.expiresAt) {
+			link.statusUntil = now.Add(downloadResultGrace)
+		}
+	}
+	l.entries[hash] = link
 }
 
 func (l *downloadLinks) remove(hash [32]byte) {
@@ -48,12 +102,36 @@ func (l *downloadLinks) remove(hash [32]byte) {
 	delete(l.entries, hash)
 }
 
-func (l *downloadLinks) pruneLocked(now time.Time) {
-	for hash, link := range l.entries {
-		if !now.Before(link.expiresAt) {
-			delete(l.entries, hash)
+func (l *downloadLinks) status(hash [32]byte, now time.Time, deviceID string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	link, ok := l.retainedLocked(hash, now)
+	if !ok || link.deviceID != deviceID {
+		return "", false
+	}
+	if link.active > 0 {
+		return "streaming", true
+	}
+	return link.result, true
+}
+
+// Set no-store before authentication so rejected status reads aren't cached either.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
+	hash, ok := hashDeviceToken(r.PathValue("ticket"))
+	if ok {
+		if state, ok := s.links.status(hash, s.now(), currentDevice(r).ID); ok {
+			writeJSON(w, http.StatusOK, map[string]string{"state": state})
+			return
 		}
 	}
+	s.downloadLinkNotFound(w)
 }
 
 func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
@@ -94,10 +172,15 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	link, ok := s.links.lookup(hash, s.now())
+	fullGET := r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
+	link, ok := s.links.start(hash, s.now(), fullGET)
 	if !ok {
 		s.downloadLinkNotFound(w)
 		return
+	}
+	sent := false
+	if fullGET {
+		defer func() { s.links.finish(hash, s.now(), sent && r.Context().Err() == nil) }()
 	}
 	exists, err := s.store.DeviceExists(r.Context(), link.deviceID)
 	if err != nil {
@@ -109,7 +192,24 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	s.serveFile(w, r, link.messageID)
+	if !s.serveFile(w, r, link.messageID) || !fullGET {
+		return
+	}
+	// In particular a small body (or the headers of an empty file) can still
+	// be buffered when Copy returns. Catch a final transport write failure.
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.logger.Printf("flush download for file %s: %v", link.messageID, err)
+		return
+	}
+	// An already-open file can still be copied in full after it is unlinked.
+	// Do not acknowledge that copy if recall happened during the transfer.
+	var recalled bool
+	err = s.store.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM retractions WHERE message_id = ?)`, link.messageID).Scan(&recalled)
+	if err != nil {
+		s.logger.Printf("check download recall for file %s: %v", link.messageID, err)
+		return
+	}
+	sent = !recalled
 }
 
 func (s *server) downloadLinkNotFound(w http.ResponseWriter) {
