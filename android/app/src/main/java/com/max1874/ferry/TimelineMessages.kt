@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -28,11 +29,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 
 @Composable
 internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: FerryViewModel,
                          save: (String, FerryFile) -> Unit, focus: String?, reveal: String?, revealed: () -> Unit,
-                         expanded: Boolean, toggle: () -> Unit) {
+                         expanded: Boolean, toggle: () -> Unit, thumbnailViewport: LayoutBoundsHolder? = null, history: HistoryActions? = null) {
     val mine = row.members.first().isCurrentDevice
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(Modifier.fillMaxWidth(.94f), shape = MaterialTheme.shapes.large, tonalElevation = 2.dp) {
@@ -55,13 +59,13 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                             for (line in photos.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (file in line) key(file.id) { Box(Modifier.weight(1f)) {
                                     MessageRow(file, state, model, save, focus == file.id, grouped = true, tile = true,
-                                        onReveal = revealed.takeIf { reveal == file.id })
+                                        thumbnailViewport = thumbnailViewport, history = history, onReveal = revealed.takeIf { reveal == file.id })
                                 } }
                             }
                         }
                     }
                     for (file in files) key(file.id) { MessageRow(file, state, model, save, focus == file.id, grouped = true,
-                        onReveal = revealed.takeIf { reveal == file.id }) }
+                        thumbnailViewport = thumbnailViewport, history = history, onReveal = revealed.takeIf { reveal == file.id }) }
                 }
             }
         }
@@ -70,7 +74,8 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
 
 @Composable
 internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit,
-                        focused: Boolean, grouped: Boolean = false, tile: Boolean = false, onReveal: (() -> Unit)? = null) {
+                        focused: Boolean, grouped: Boolean = false, tile: Boolean = false, onReveal: (() -> Unit)? = null,
+                        thumbnailViewport: LayoutBoundsHolder? = null, history: HistoryActions? = null) {
     val id = message.id
     val mine = message.isCurrentDevice
     val batch = state.bulkRecall
@@ -91,7 +96,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         text = { Text("Remove it from the server and all devices. Copies, saved or in-progress downloads, and backups will remain.") },
         confirmButton = { TextButton({ confirm = false; model.recall(message) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } })
-    val interaction = if (batch == null) Modifier.messageContext { menu = it } else
+    val surface = history?.surface ?: PreviewSurface.Timeline
+    val interaction = if (history != null) Modifier else if (batch == null) Modifier.messageContext { menu = it } else
         Modifier.toggleable(selected, enabled = batch.phase == BulkRecallPhase.SELECTING, role = Role.Checkbox) { model.toggleRecallSelection(id) }
     Box(Modifier.fillMaxWidth().bringIntoViewRequester(requester).then(interaction)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine && !grouped) Alignment.End else Alignment.Start) {
@@ -106,15 +112,16 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 SelectionSlot(batch, selected)
             }
             when (message) {
-                is FerryMessage.Text -> if (mine) {
-                    Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
+                is FerryMessage.Text -> {
+                    val loadPreview: suspend (String) -> LinkPreview = { model.loadLinkPreview(message, it, surface) }
+                    if (mine) Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
                         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
-                            MessageText(message, state.display, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive)
+                            MessageText(message, state.display, thumbnailViewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, loadPreview)
                         }
-                    }
-                } else MessageText(message, state.display, Modifier.fillMaxWidth(), interactive)
+                    } else MessageText(message, state.display, thumbnailViewport, Modifier.fillMaxWidth(), interactive, loadPreview)
+                }
                 is FerryMessage.File -> Box {
-                    Column { Attachment(message, state, tile, interactive, load = { model.loadImage(message) }, save = { save(id, message.file) }) }
+                    Column { Attachment(message, state, tile, interactive, thumbnailViewport, load = { model.loadImage(message, surface) }, save = { save(id, message.file) }) }
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
                         Box(Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd)) {
@@ -126,6 +133,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (history != null) HistoryControls(message, history, state, model)
             if (recalling) Text("Deleting…", style = MaterialTheme.typography.labelSmall)
             if (id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
             state.favorites.errors[id]?.let { ErrorText(it) }
@@ -176,7 +184,7 @@ private fun OriginIcon(message: FerryMessage) {
 }
 
 @Composable
-private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, load: () -> Unit, save: () -> Unit) {
+private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, load: suspend () -> Unit, save: () -> Unit) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     var tapped by remember(message.id, state.display.automaticImages) { mutableStateOf(false) }
@@ -198,9 +206,12 @@ private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Bo
             }
         }
         preview && !resolved -> {
-            LaunchedEffect(message.id) { load() }
-            Surface(modifier = if (tile) imageSize else Modifier.size(176.dp, 118.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 1.dp) {
-                Box(contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "Loading preview of ${file.name}" }) }
+            VisibleCard(viewport) { visible ->
+                val lifecycle = LocalLifecycleOwner.current.lifecycle
+                if (visible) LaunchedEffect(message.id, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { load() } }
+                Surface(modifier = if (tile) imageSize else Modifier.size(176.dp, 118.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 1.dp) {
+                    Box(contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "Loading preview of ${file.name}" }) }
+                }
             }
         }
         else -> {

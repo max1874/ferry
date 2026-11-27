@@ -17,12 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
-private fun Secret(label: String, value: String, configured: Boolean = false, set: (String) -> Unit) {
-    // Keep the hint visible even when unfocused. It is never a field value.
-    if (configured) Text(label, style = MaterialTheme.typography.labelLarge)
-    OutlinedTextField(value, set, Modifier.fillMaxWidth().then(if (configured) Modifier.semantics { contentDescription = label } else Modifier),
+private fun Secret(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), configured: Boolean = false, set: (String) -> Unit) {
+    // The fixed hint is never a field value.
+    OutlinedTextField(value, set, modifier.then(if (configured) Modifier.semantics { contentDescription = label } else Modifier),
         label = if (configured) null else { { Text(label) } }, placeholder = if (configured) { { Text("********") } } else null, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         visualTransformation = PasswordVisualTransformation())
@@ -63,6 +63,58 @@ private fun CheckOption(label: String, selected: Boolean, set: (Boolean) -> Unit
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Checkbox(selected, onCheckedChange = null); Text(label)
     }
+}
+
+// null = editing a new value; a pending change holds the replacement only until proof or cancellation.
+private sealed interface LocalProof {
+    data object Remove : LocalProof
+    class Change(val replacement: String) : LocalProof
+}
+
+@Composable
+private fun LocalPasswordControl(configured: Boolean, busy: Boolean, change: (String, String?) -> Unit) {
+    var input by remember { mutableStateOf("") }
+    var proof by remember { mutableStateOf<LocalProof?>(null) }
+    fun clear() { input = ""; proof = null }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { clear() } }
+    BackHandler(enabled = proof != null) { clear() }
+    val label = if (proof == null) "New local password" else "Current local password"
+    if (configured) Text(label, style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Secret(label, input, Modifier.weight(1f), configured) { input = it }
+        if (proof != null) TextButton({ clear() }) { Text("Cancel") }
+        else if (configured) TextButton({ input = ""; proof = LocalProof.Remove },
+            Modifier.semantics { contentDescription = "Remove local opening password" }, enabled = !busy) { Text("Remove") }
+    }
+    val pending = proof
+    TextButton({
+        if (configured && pending == null) { proof = LocalProof.Change(input); input = "" }
+        else {
+            if (pending == null) change("", input) else change(input, (pending as? LocalProof.Change)?.replacement)
+            clear()
+        }
+    }, enabled = !busy && input.isNotEmpty()) { Text(when (pending) {
+        LocalProof.Remove -> "Confirm removal"
+        is LocalProof.Change -> "Confirm change"
+        null -> if (configured) "Change lock" else "Set lock"
+    }) }
+}
+
+@Composable
+private fun SharedPasswordControl(configured: Boolean, model: FerryViewModel) {
+    var input by remember { mutableStateOf("") }
+    var confirming by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { input = ""; confirming = false } }
+    if (configured) Text("New shared join password", style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Secret("New shared join password", input, Modifier.weight(1f), configured) { input = it }
+        if (configured) TextButton({ input = ""; confirming = true }, Modifier.semantics { contentDescription = "Remove shared join password" }) { Text("Remove") }
+    }
+    TextButton({ model.setSharedPassword(input); input = "" }, enabled = input.isNotBlank()) { Text(if (configured) "Change join password" else "Set join password") }
+    if (confirming) AlertDialog(onDismissRequest = { confirming = false }, title = { Text("Remove shared join password?") },
+        text = { Text("New devices will be able to join this server without a password. This device’s local opening password will not change.") },
+        confirmButton = { TextButton({ confirming = false; model.removeSharedPassword() }) { Text("Remove password") } },
+        dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } })
 }
 
 @Composable
@@ -107,15 +159,8 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             HorizontalDivider()
             Text("Local opening password", style = MaterialTheme.typography.titleMedium)
             Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
-            var current by remember { mutableStateOf("") }; var next by remember { mutableStateOf("") }
-            var repeat by remember { mutableStateOf("") }
-            if (state.lockConfigured) Secret("Current local password", current, configured = true) { current = it }
-            Secret("New local password", next) { next = it }; Secret("Confirm new local password", repeat) { repeat = it }
-            val ready = !state.lockBusy && (!state.lockConfigured || current.isNotEmpty())
-            Row {
-                TextButton({ model.changeLock(current, next); current = ""; next = ""; repeat = "" },
-                    enabled = ready && next.isNotEmpty() && next == repeat) { Text(if (state.lockConfigured) "Change lock" else "Set lock") }
-                if (state.lockConfigured) TextButton({ model.changeLock(current, null); current = ""; next = ""; repeat = "" }, enabled = ready) { Text("Remove") }
+            key(state.serverAddress, state.currentDevice?.id, state.lockConfigured) {
+                LocalPasswordControl(state.lockConfigured, state.lockBusy, model::changeLock)
             }
             if (state.lockBusy) Text("Checking…")
             state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -126,8 +171,15 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Choice("Message spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
             AppearancePreview(display)
             TextButton({}, enabled = false) { Text("Language — TO-DO") }
+            HorizontalDivider()
+            Text("Timeline content", style = MaterialTheme.typography.titleMedium)
+            TimelineContentPreview(display)
             Choice("Image previews", if (display.automaticImages) "Automatic" else "Tap to load", listOf("Automatic", "Tap to load")) { model.updateDisplay(display.copy(automaticImages = it == 0)) }
             Choice("Links", if (display.linkCards) "Local cards" else "Address only", listOf("Local cards", "Address only")) { model.updateDisplay(display.copy(linkCards = it == 0)) }
+            CheckOption("Load YouTube thumbnails automatically", display.automaticYouTubeThumbnails) {
+                model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
+            }
+            Text("Video thumbnails share your IP address and the video ID with Google. For other sites, Load preview asks your Ferry server to fetch the page. Address only loads neither.", style = MaterialTheme.typography.bodySmall)
             CheckOption("Group files", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
             CheckOption("Offer .txt for long pastes", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
             if (display.offerTextFile) {
@@ -140,17 +192,12 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Text("This password controls new devices joining the server. It does not lock this app.")
             Text(state.serverAddress)
             if (state.currentDevice == null) Text("Connect to a server to manage access.") else {
-                var shared by remember { mutableStateOf("") }
                 Text(when { panel.busy -> "Checking server…"; panel.required == null -> "Access setting unavailable"; panel.required -> "Join password enabled"; else -> "No join password" })
                 panel.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 TextButton({ model.requestAccess() }, enabled = !panel.busy) { Text("Refresh access") }
-                if (panel.required != null) {
-                    Secret("New shared join password", shared) { shared = it }
-                    Row {
-                        TextButton({ model.requestAccess(shared); shared = "" }, enabled = !panel.busy && shared.isNotEmpty()) { Text("Save join password") }
-                        if (panel.required) TextButton({ model.requestAccess(""); shared = "" }, enabled = !panel.busy) { Text("Disable join password") }
-                    }
-                }
+                panel.required?.let { configured -> key(state.serverAddress, state.currentDevice.id, configured) {
+                    SharedPasswordControl(configured, model)
+                } }
             }
             Spacer(Modifier.height(16.dp))
         }

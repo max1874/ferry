@@ -23,6 +23,7 @@ interface FerryService {
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
+    suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
@@ -74,6 +75,15 @@ class FerryClient(
                 token,
             ),
         )
+    }
+
+    override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        require(url.length in 1..4096)
+        val body = org.json.JSONObject().put("url", url).toString().toByteArray()
+        val bytes = jsonRequest(endpoint.url("/api/v1/messages/$id/link-preview"), "POST", token, body,
+            limit = LinkPreview.MAX_RESPONSE_BYTES)
+        LinkPreview.decode(bytes, url)
     }
 
     override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {
@@ -218,6 +228,7 @@ class FerryClient(
         token: String?,
         body: ByteArray? = null,
         headers: Map<String, String> = emptyMap(),
+        limit: Int = FerryJson.MAX_JSON_BYTES,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
         val cancellation = disconnectOnCancellation(connection)
@@ -229,7 +240,7 @@ class FerryClient(
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
-            readJsonResponse(connection)
+            readJsonResponse(connection, limit)
         } finally {
             cancellation?.dispose()
             connection.disconnect()
@@ -256,11 +267,11 @@ class FerryClient(
         }
     }
 
-    private fun readJsonResponse(connection: HttpURLConnection): ByteArray {
+    private fun readJsonResponse(connection: HttpURLConnection, limit: Int = FerryJson.MAX_JSON_BYTES): ByteArray {
         val status = connection.responseCode
         val bytes = readBounded(
             if (status in 200..299) connection.inputStream else connection.errorStream,
-            FerryJson.MAX_JSON_BYTES,
+            limit,
         )
         if (status !in 200..299) throw FerryJson.error(bytes, status)
         val mediaType = connection.contentType?.substringBefore(';')?.trim()?.lowercase()

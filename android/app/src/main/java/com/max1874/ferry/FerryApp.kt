@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutBoundsHolder
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -89,7 +91,11 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         onPickPhoto = { pickers.launch(PickKind.Photos) },
                         onPickFile = { pickers.launch(PickKind.Files) },
                         chooseFolder = { pickers.launch(PickKind.Folder) },
-                        onDownload = { id, _ -> (state.messages.find { it.id == id } as? FerryMessage.File)?.let { pickers.launch(PickKind.Save, it) } },
+                        onDownload = { id, file ->
+                            val live = model.state.value
+                            val source = live.search?.hits ?: live.messages
+                            (source.find { it.id == id } as? FerryMessage.File)?.takeIf { it.file == file }?.let { pickers.launch(PickKind.Save, it) }
+                        },
                     )
                 }
             }
@@ -191,16 +197,16 @@ private fun TimelineScreen(
         }
     }
     if (state.viewingFavorites) {
-        FavoritesScreen(state, close = model::closeFavorites, open = { id ->
-            if (model.state.value.favorites.starred(id)) {
-                focusOriginal(id)
+        FavoritesScreen(state, model, open = { member ->
+            if (model.state.value.favorites.starred(member.id)) {
+                focusOriginal(member.id)
                 model.closeFavorites()
             }
-        }, set = model::setFavorite)
+        }, save = onDownload)
         return
     }
     val jump = state.search?.jump
-    state.search?.takeIf { jump == null }?.let { SearchDialog(it, model) }
+    state.search?.takeIf { jump == null }?.let { SearchDialog(it, state, model, onDownload) }
     LaunchedEffect(jump) {
         if (jump != null) {
             focusOriginal(jump.id)
@@ -293,17 +299,18 @@ private fun TimelineScreen(
                 }
             }
         } else {
+            val viewport = remember { LayoutBoundsHolder() }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().layoutBounds(viewport),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
                 items(rows, key = { it.key }) { row ->
                     when (row) {
-                        is TimelineEntry.Item -> MessageRow(row.message, state, model, onDownload, focusedResult == row.key)
+                        is TimelineEntry.Item -> MessageRow(row.message, state, model, onDownload, focusedResult == row.key, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
                         is TimelineEntry.Batch -> BatchBubble(row, state, model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
-                            expanded = row.batch !in collapsed,
+                            expanded = row.batch !in collapsed, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect },
                             toggle = { collapsed = if (row.batch in collapsed) collapsed - row.batch else collapsed + row.batch })
                     }
                 }
@@ -437,7 +444,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             }
         }
         Text(
-            "Your data stays on this Ferry server.",
+            "Messages and files are stored on your Ferry server.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),

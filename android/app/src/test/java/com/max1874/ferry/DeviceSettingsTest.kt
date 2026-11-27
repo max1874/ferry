@@ -32,6 +32,13 @@ class DeviceSettingsTest {
         assertEquals(PasteChoice.Ask, DisplayOptions.decode("""{"paste":"unknown"}""").paste)
     }
 
+    @Test fun legacySettingsDefaultYouTubeOnAndPersistOptOutSeparatelyFromLanPreviews() {
+        val legacy = DisplayOptions.decode("""{"autoImages":false}""")
+        assertTrue(legacy.automaticYouTubeThumbnails); assertFalse(legacy.automaticImages)
+        val mixed = legacy.copy(automaticYouTubeThumbnails = false, automaticImages = true)
+        assertEquals(mixed, DisplayOptions.decode(mixed.encode()))
+    }
+
     @Test fun groupsCanonicalBatchesOnlyAndExpandedRowsLocateIndividualOriginals() {
         val a = "a".repeat(32); val b = "b".repeat(32)
         fun file(seq: Int, batch: String?) = FerryMessage.File("id$seq", seq.toLong(), "same name", DeviceKind.ANDROID,

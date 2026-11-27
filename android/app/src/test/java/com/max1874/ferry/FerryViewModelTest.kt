@@ -10,6 +10,7 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -444,10 +445,7 @@ class FerryViewModelTest {
             joinResult = { AccessClaim(device(), "token") }
             attachmentResult = { throw FerryProtocolException("no bytes") }
         }
-        val model = model(service, this)
-        model.updateServerAddress("http://10.0.0.2:42817")
-        model.connect()
-        runCurrent()
+        val model = connectedTimeline(service, imageMessage())
 
         model.loadImage(imageMessage())
         runCurrent()
@@ -467,30 +465,27 @@ class FerryViewModelTest {
             joinResult = { AccessClaim(device(), "token") }
             attachmentResult = { pending.await() }
         }
-        val model = model(service, this)
-        model.updateServerAddress("http://10.0.0.2:42817")
-        model.connect()
-        runCurrent()
+        val model = connectedTimeline(service, imageMessage())
 
-        model.loadImage(imageMessage())
+        val read = async { model.loadImage(imageMessage()) }
         runCurrent()
+        assertEquals(1, service.attachmentCalls)
         model.disconnect()
         pending.complete(ByteArray(4))
-        runCurrent()
+        read.await()
 
         assertTrue(model.state.value.images.isEmpty())
     }
 
     @Test fun oversizedImagesUseSaveableFileCardsWithoutFetchingPreviewBytes() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
-        val model = model(service, this)
-        model.updateServerAddress("http://10.0.0.2:42817")
-        model.connect()
-        runCurrent()
         val image = imageMessage()
+        val images = listOf(FerryFile.MAX_INLINE_IMAGE_BYTES + 1, 512L shl 20).mapIndexed { i, size ->
+            image.copy(id = "large$i", sequence = i + 1L, file = image.file.copy(size = size))
+        }
+        val model = connectedTimeline(service, *images.toTypedArray())
         assertTrue(image.file.copy(size = FerryFile.MAX_INLINE_IMAGE_BYTES).canPreviewInline)
-        for (size in listOf(FerryFile.MAX_INLINE_IMAGE_BYTES + 1, 512L shl 20)) {
-            val large = image.copy(file = image.file.copy(size = size))
+        for (large in images) {
             assertTrue(!large.file.canPreviewInline) // The row takes the normal FileCard/Save branch.
             model.loadImage(large)
         }
@@ -509,17 +504,9 @@ class FerryViewModelTest {
 
     @Test fun aNonImageAttachmentIsNeverFetchedForDisplay() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
-        val model = model(service, this)
-        model.updateServerAddress("http://10.0.0.2:42817")
-        model.connect()
-        runCurrent()
-
-        model.loadImage(
-            FerryMessage.File(
-                "m2", 2, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
-                FerryFile("notes.txt", "text/plain", 4, "/api/v1/files/m2"),
-            ),
-        )
+        val document = imageMessage().copy(file = FerryFile("notes.txt", "text/plain", 4, "/api/v1/files/m1"))
+        val model = connectedTimeline(service, document)
+        model.loadImage(document)
         runCurrent()
 
         assertEquals(0, service.attachmentCalls)
@@ -868,6 +855,44 @@ class FerryViewModelTest {
         model.finishExportPick(stale, "wrong session"); assertEquals("picked", dest.chosen); model.disconnect()
     }
 
+    @Test fun historyPreviewsUseOnlyTheActiveFilteredMembersAndDiscardLateResults() = runTest {
+        val photo = imageMessage().let { it.copy(batchId = "a".repeat(32), file = it.file.copy(name = "schedule.png")) }
+        val document = photo.copy(id = "m2", sequence = 2, file = FerryFile("schedule.txt", "text/plain", 4, "/api/v1/files/m2"))
+        val hidden = photo.copy(id = "m3", sequence = 3, file = photo.file.copy(name = "other.png", downloadUrl = "/api/v1/files/m3"))
+        val url = "https://example.org/schedule"
+        val old = textMessage(20).copy(text = "x".repeat(200) + " $url", editSequence = 3, editedBy = "Tablet")
+        val peer = FakeService().apply {
+            withFavorites = { p, cursor -> p.copy(nextFavoriteCursor = cursor) }
+            favoriteResult = { id, value -> FavoriteChange(id, value, if (value) 1 else 2) }
+            searchResult = { query, cursor ->
+                assertEquals("schedule", query.term)
+                if (cursor == 0L) SearchPage(listOf(old, document), document.sequence) else SearchPage(listOf(photo), 0)
+            }
+        }
+        val model = connectedTimeline(peer, photo, document, hidden)
+        model.setFavorite(photo.id, true); model.setFavorite(document.id, true); runCurrent(); model.openFavorites()
+        val grouped = model.state.value.let { timelineEntries(it.favorites.rows(it.messages), group = true).single() as TimelineEntry.Batch }
+        assertEquals(listOf(document, photo), grouped.members)
+        val bytes = CompletableDeferred<ByteArray>(); peer.attachmentResult = { bytes.await() }
+        model.loadImage(hidden, PreviewSurface.Favorites); model.loadImage(photo, PreviewSurface.Timeline)
+        assertEquals(0, peer.attachmentCalls)
+        val reading = async { model.loadImage(photo, PreviewSurface.Favorites) }; runCurrent()
+        model.setFavorite(photo.id, false); runCurrent(); bytes.complete(byteArrayOf()); reading.await()
+        assertEquals(1, peer.attachmentCalls); assertTrue(model.state.value.images.isEmpty()); assertTrue(peer.retractCalls.isEmpty())
+        model.closeFavorites(); model.openSearch(); model.updateSearch(SearchQuery(kind = SearchKind.ALL, text = "schedule"))
+        model.search(); runCurrent(); model.search(more = true); runCurrent()
+        assertEquals(listOf(old, document, photo), model.state.value.search!!.hits)
+        assertTrue(old !in model.state.value.messages)
+        model.loadImage(hidden, PreviewSurface.Search); assertEquals(1, peer.attachmentCalls)
+        val pending = CompletableDeferred<LinkPreview>(); var calls = 0
+        peer.previewResult = { id, token -> assertEquals(old.id, id); assertEquals(url, token); calls++; pending.await() }
+        assertTrue(runCatching { model.loadLinkPreview(old, url) }.isFailure)
+        assertTrue(runCatching { model.loadLinkPreview(old.copy(text = url), url, PreviewSurface.Search) }.isFailure)
+        val preview = async { runCatching { model.loadLinkPreview(old, url, PreviewSurface.Search) } }; runCurrent()
+        assertEquals(1, calls); model.closeSearch(); pending.complete(LinkPreview("Old title", null, null))
+        assertTrue(preview.await().isFailure); model.disconnect()
+    }
+
     @Test fun searchPagesAndRetriesUseTheirOwnCursorAndOpenAnUnloadedOriginalWithoutLosingTheDraft() = runTest {
         val calls = mutableListOf<Long>()
         val service = FakeService().apply { searchResult = { query, before ->
@@ -1114,6 +1139,47 @@ class FerryViewModelTest {
         assertTrue(!model.state.value.locked && !model.state.value.lockConfigured); assertTrue(peer.messageCursors.isEmpty())
     }
 
+    @Test fun sharedPasswordWritesRequireKnownStateAndOnlyRemoveCanDisable() = runTest {
+        val calls = mutableListOf<String?>()
+        val peer = FakeService().apply { accessResult = { calls += it; it != "" } }
+        val model = connectedTimeline(peer)
+        model.openSettings(); assertEquals(AccessPanel(busy = true), model.state.value.access)
+        model.removeSharedPassword(); model.setSharedPassword("premature"); runCurrent()
+        assertEquals(AccessPanel(true), model.state.value.access)
+        model.changeLock("", "local only"); runCurrent()
+        model.setSharedPassword(""); model.setSharedPassword(" "); runCurrent(); assertEquals(listOf<String?>(null), calls)
+        model.setSharedPassword("new shared"); runCurrent(); model.removeSharedPassword(); runCurrent()
+        assertEquals(AccessPanel(false), model.state.value.access); assertTrue(model.state.value.lockConfigured)
+        model.removeSharedPassword(); model.setSharedPassword("set shared"); runCurrent()
+        peer.accessResult = { calls += it; error("Unavailable") }
+        model.requestAccess(); assertNull(model.state.value.access?.required); runCurrent()
+        assertEquals(AccessPanel(error = "Unavailable"), model.state.value.access)
+        model.removeSharedPassword(); model.setSharedPassword("unknown"); runCurrent()
+        assertEquals(listOf(null, "new shared", "", "set shared", null), calls)
+        model.disconnect()
+    }
+
+    @Test fun linkPreviewIsBoundToTheExactLiveMessageTokenAndRejectsLateEditsAndHiddenSurfaces() = runTest {
+        val url = "HTTPS://Example.org/%6dap?q=%2F#top"
+        val message = textMessage(1).copy(text = "See ($url).")
+        val pending = CompletableDeferred<LinkPreview>()
+        val calls = mutableListOf<Pair<String, String>>()
+        val peer = FakeService().apply { previewResult = { id, raw -> calls += id to raw; pending.await() } }
+        val model = connectedTimeline(peer, message)
+        assertTrue(calls.isEmpty())
+        assertTrue(runCatching { model.loadLinkPreview(message, url.lowercase()) }.isFailure)
+        val tapped = async { runCatching { model.loadLinkPreview(message, url) } }
+        runCurrent(); assertEquals(listOf(message.id to url), calls)
+        val edited = message.copy(text = "Replaced", editSequence = 1)
+        peer.messagesResult = { _, _, _ -> MessagesPage(emptyList(), 1, editedMessages = listOf(edited), nextEditCursor = 1) }
+        advanceTimeBy(2001); runCurrent(); pending.complete(LinkPreview("Old", null, null))
+        assertTrue(tapped.await().isFailure)
+        assertTrue(runCatching { model.loadLinkPreview(message, url) }.isFailure)
+        model.openSettings(); model.updateDisplay(DisplayOptions(linkCards = false)); model.closeSettings()
+        assertTrue(runCatching { model.loadLinkPreview(edited, url) }.isFailure)
+        assertEquals(1, calls.size); model.disconnect()
+    }
+
     @Test fun oversizedPasteModesPreserveDraftBytesAndNeverPublish() = runTest {
         val sends = mutableListOf<String>(); val peer = FakeService().apply { sendTextResult = { sends += it; textMessage(1) } }
         val model = connectedComposer(MemoryContentStore(), peer)
@@ -1229,6 +1295,8 @@ class FerryViewModelTest {
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage {
             batches += batchId; return sendFileResult(file)
         }
+        var previewResult: suspend (String, String) -> LinkPreview = { _, _ -> error("unexpected preview") }
+        override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) = previewResult(id, url)
         var accessResult: suspend (String?) -> Boolean = { false }
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?) = accessResult(newPassword)
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =

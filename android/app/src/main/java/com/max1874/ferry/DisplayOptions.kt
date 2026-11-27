@@ -18,11 +18,13 @@ data class DisplayOptions(
     val automaticImages: Boolean = true,
     val linkCards: Boolean = true, val groupFiles: Boolean = true, val offerTextFile: Boolean = true,
     val paste: PasteChoice = PasteChoice.Ask,
+    val automaticYouTubeThumbnails: Boolean = true,
 ) {
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name)
         .put("autoImages", automaticImages).put("cards", linkCards).put("group", groupFiles)
-        .put("offerTextFile", offerTextFile).put("paste", paste.name).toString()
+        .put("offerTextFile", offerTextFile).put("paste", paste.name)
+        .put("autoYouTubeThumbnails", automaticYouTubeThumbnails).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, default: T): T =
@@ -31,7 +33,8 @@ data class DisplayOptions(
             DisplayOptions(optString("alias").take(64), optString("photo").takeIf { it.length in 1..MAX_PHOTO_ENCODING },
                 option("theme", ThemeChoice.System), option("size", MessageSize.Standard), option("spacing", Spacing.Comfortable),
                 optBoolean("autoImages", true), optBoolean("cards", true), optBoolean("group", true),
-                optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask))
+                optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
+                automaticYouTubeThumbnails = optBoolean("autoYouTubeThumbnails", true))
         }
     }
 }

@@ -8,8 +8,6 @@ import java.util.Locale
 internal sealed interface SiteLink {
     val openUrl: String
 
-    data class Website(override val openUrl: String, val address: String) : SiteLink
-
     data class YouTube(val id: String) : SiteLink {
         init { require(videoId.matches(id)) }
         override val openUrl get() = "https://www.youtube.com/watch?v=$id"
@@ -22,7 +20,7 @@ internal sealed interface SiteLink {
     }
 }
 
-internal data class MessageLink(val start: Int, val end: Int, val url: String, val card: SiteLink)
+internal data class MessageLink(val start: Int, val end: Int, val url: String, val card: SiteLink?, val canRequestPreview: Boolean)
 private val token = Regex("[^\\s\\p{Z}\\uFEFF]+")
 private val wrappers = mapOf('(' to ')', '[' to ']', '{' to '}', '<' to '>', '"' to '"', '\'' to '\'', '“' to '”', '‘' to '’')
 private val videoId = Regex("[A-Za-z0-9_-]{11}")
@@ -60,6 +58,14 @@ private fun providerCard(uri: URI): SiteLink? {
     }
 }
 
+// UI eligibility only; the server validates the actual destination. Never resolve a name here.
+private val localSuffixes = setOf("localhost", "local", "localdomain", "localnet", "lan", "internal", "intranet", "corp", "home", "private", "arpa", "test", "example", "invalid", "alt", "onion")
+private fun URI.ordinaryPublicPage(): Boolean {
+    val suffix = host.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return suffix.isNotEmpty() && suffix[0] in 'a'..'z' && suffix !in localSuffixes &&
+        (port == -1 || port == if (scheme.equals("https", true)) 443 else 80)
+}
+
 /** UTF-16 offsets point into the unchanged message. Parsing cannot resolve a host or fetch metadata. */
 internal fun messageLinks(text: String): List<MessageLink> {
     if (text.length > FerryJson.MAX_TEXT_BYTES) return emptyList()
@@ -76,12 +82,11 @@ internal fun messageLinks(text: String): List<MessageLink> {
             if (url.any { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) continue
             val uri = try { URI(url) } catch (_: URISyntaxException) { continue }
             if (uri.host.isNullOrEmpty() || uri.rawUserInfo != null || uri.port > 65535 || '%' in uri.rawAuthority) continue
-            val address = uri.rawAuthority + uri.rawPath.takeUnless { it == "/" }.orEmpty()
-            val card = providerCard(uri) ?: SiteLink.Website(url, if (address.length > 120) address.take(119) + "…" else address)
-            add(MessageLink(match.range.first + start, match.range.first + end, url, card))
+            val provider = providerCard(uri)
+            add(MessageLink(match.range.first + start, match.range.first + end, url, provider, provider == null && uri.ordinaryPublicPage()))
             if (size == 64) break
         }
     }
 }
 
-internal fun List<MessageLink>.localCards() = asSequence().map { it.card }.distinctBy { it.openUrl }.take(3).toList()
+internal fun List<MessageLink>.localCards() = asSequence().mapNotNull { it.card }.distinctBy { it.openUrl }.take(3).toList()

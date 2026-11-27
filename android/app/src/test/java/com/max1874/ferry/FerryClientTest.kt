@@ -69,7 +69,7 @@ class FerryClientTest {
         assertEquals("http://ferry.local/api/v1/search?q=%CE%B1%20%26%2B%25%3F%23&kind=all&before=0&limit=2", url)
         assertEquals("GET", connection.requestMethod); assertEquals("Bearer device-token", connection.getRequestProperty("Authorization"))
         assertEquals(listOf(id, second), page.messages.map { it.id }); assertEquals(3L, page.nextBefore)
-        assertEquals("100%.txt", page.messages.last().hit("").snippet)
+        assertEquals("100%.txt", (page.messages.last() as FerryMessage.File).file.name)
         listOf(SearchKind.TEXT, SearchKind.LINK, SearchKind.IMAGE, SearchKind.FILE).forEach { kind ->
             assertEquals("q=&kind=${kind.wire}&before=3&limit=2", SearchQuery(kind = kind).parameters(3))
         }
@@ -109,6 +109,33 @@ class FerryClientTest {
         assertEquals(8L, client.messages(server, "secret", 5, 4, 3, afterFavorite = 8).nextFavoriteCursor)
         assertEquals("http://ferry.local/api/v1/messages?after=5&after_retraction=4&after_edit=3&after_favorite=8&limit=2", url)
         assertEquals("GET", connection.requestMethod); assertEquals("Bearer secret", connection.getRequestProperty("Authorization"))
+    }
+
+    @Test fun previewPostsOnlyTheOriginalTokenToFerryAndRendersUsefulDetails() = runBlocking {
+        val url = "HTTPS://Example.org/harbor%2Fwest?a=b#arrival"
+        val connection = FakeConnection(200, """{"title":"Example.org","description":"Ferry timetable","image":null}""".toByteArray(), "application/json")
+        val calls = mutableListOf<String>()
+        val client = FerryClient(MemoryContentStore(), openConnection = { calls += it.toString(); connection })
+        assertEquals(LinkPreview(null, "Ferry timetable", null), client.linkPreview(ServerEndpoint.parse("http://ferry.local"), "joined", id, url))
+        assertEquals(listOf("http://ferry.local/api/v1/messages/$id/link-preview"), calls)
+        assertEquals("POST", connection.requestMethod); assertEquals(false, connection.instanceFollowRedirects)
+        assertEquals("Bearer joined", connection.getRequestProperty("Authorization")); assertEquals("application/json", connection.getRequestProperty("Content-Type"))
+        val body = JSONObject(connection.sent.toString(Charsets.UTF_8)); assertEquals(setOf("url"), body.keys().asSequence().toSet()); assertEquals(url, body.get("url"))
+    }
+
+    @Test fun previewRejectsRepeatedTextOversizeAndNonInlineImages() {
+        val url = "https://example.org/harbor"
+        val json = JSONObject().put("title", url).put("description", "example.org/harbor")
+        assertTrue(runCatching { LinkPreview.decode(json.put("image", JSONObject.NULL).toString().toByteArray(), url) }.isFailure)
+        json.put("title", "A real title")
+        for (image in listOf("https://images.example.org/photo.png", JSONObject().put("type", "image/svg+xml").put("data", "AAAA"),
+            JSONObject().put("type", "image/png").put("data", "_-00"),
+            JSONObject().put("type", "image/jpeg").put("data", java.util.Base64.getEncoder().encodeToString(ByteArray(LinkPreview.MAX_IMAGE_BYTES + 1))))) {
+            assertTrue(runCatching { LinkPreview.decode(json.put("image", image).toString().toByteArray(), url) }.isFailure)
+        }
+        assertTrue(runCatching { LinkPreview.decode(ByteArray(LinkPreview.MAX_RESPONSE_BYTES + 1), url) }.isFailure)
+        assertTrue(LinkPreview.validDimensions(2048, 1024)); assertTrue(!LinkPreview.validDimensions(2048, 1025))
+        assertTrue(!LinkPreview.validDimensions(1, 2049)); assertTrue(!LinkPreview.validDimensions(-1, -1))
     }
 
     @Test fun sharedAccessUsesAuthenticatedExistingEndpointAndStrictStatus() = runBlocking {

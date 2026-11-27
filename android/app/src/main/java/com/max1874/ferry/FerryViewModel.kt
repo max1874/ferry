@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -125,11 +126,10 @@ class FerryViewModel(
     private var exportJob: Job? = null
     private var downloadJob: Job? = null
     private var bulkRecallJob: Job? = null
-    private val loadingImages = mutableSetOf<String>()
     private var lockJob: Job? = null
     private var accessJob: Job? = null
     private var photoJob: Job? = null
-    private val auxiliary = mutableSetOf<Job>() // image reads and individual recalls
+    private val auxiliary = mutableSetOf<Job>() // individual recalls
     private var pick: PickRequest? = null
     private var pickUris: List<String?>? = null
     private var active = true
@@ -594,30 +594,50 @@ class FerryViewModel(
         }
     }
 
+    private fun FerryUiState.owns(surface: PreviewSurface, message: FerryMessage): Boolean = activePreviewSurface == surface && when (surface) {
+        PreviewSurface.Timeline -> message in messages
+        PreviewSurface.Favorites -> favorites.starred(message.id) && message in messages
+        PreviewSurface.Search -> message in search?.hits.orEmpty() // Search already invalidates recalled and superseded versions.
+    }
+
+    /** Called in the visible card's cancellable scope. Bind both admission and completion to the live original. */
+    internal suspend fun loadLinkPreview(message: FerryMessage.Text, url: String, surface: PreviewSurface = PreviewSurface.Timeline): LinkPreview {
+        val current = generation
+        fun live() = active && current == generation && state.value.let { it.display.linkCards && it.owns(surface, message) }
+        check(live() && messageLinks(message.text).any { it.url == url && it.canRequestPreview }) { "Preview no longer available." }
+        try {
+            val result = service.linkPreview(checkNotNull(endpoint), checkNotNull(token), message.id, url)
+            currentCoroutineContext().ensureActive()
+            check(live()) { "Preview no longer available." }
+            return result
+        } catch (error: FerryApiException) {
+            currentCoroutineContext().ensureActive()
+            if (live() && isUnauthorized(error)) handle(error, current, authenticated = true)
+            throw error
+        }
+    }
+
     // Fetches one image attachment. A message that already resolved -- decoded
     // or failed -- is never fetched again, and a response that outlives its
     // session is dropped instead of entering the timeline that replaced it.
-    fun loadImage(message: FerryMessage.File) {
-        if (!active || state.value.locked || !message.file.canPreviewInline) return
+    internal suspend fun loadImage(message: FerryMessage.File, surface: PreviewSurface = PreviewSurface.Timeline) {
+        val current = generation
+        fun live() = active && current == generation && state.value.owns(surface, message)
+        if (!live() || !message.file.canPreviewInline) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         if (mutableState.value.images.containsKey(message.id)) return
-        if (!loadingImages.add(message.id)) return
-        val current = generation
-        auxiliaryLaunch {
-            val decoded = try {
-                val bytes = service.attachment(parsed, credential, message.file)
-                withContext(ioDispatcher) { decodeInlinePreview(bytes) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                null
-            }
-            if (current != generation) return@auxiliaryLaunch
-            loadingImages.remove(message.id)
-            if (message.id in retracted) return@auxiliaryLaunch
-            mutableState.update { it.copy(images = it.images + (message.id to decoded)) }
+        // The visible row owns this coroutine. Leaving it cancels the body read, not just its spinner.
+        val decoded = try {
+            val bytes = service.attachment(parsed, credential, message.file)
+            withContext(ioDispatcher) { decodeInlinePreview(bytes) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
         }
+        currentCoroutineContext().ensureActive()
+        if (live()) mutableState.update { it.copy(images = it.images + (message.id to decoded)) }
     }
 
     fun download(file: FerryFile, messageId: String, destinationUri: String) {
@@ -708,7 +728,7 @@ class FerryViewModel(
 
     fun openSearch() {
         val state = mutableState.value
-        if (!active || state.currentDevice == null || state.search != null || state.edit != null || state.bulkRecall != null || state.export != null) return
+        if (!active || state.currentDevice == null || state.viewingFavorites || state.search != null || state.edit != null || state.bulkRecall != null || state.export != null) return
         mutableState.update { it.copy(search = ChatSearch()) }
     }
 
@@ -720,14 +740,22 @@ class FerryViewModel(
 
     fun closeSearch() {
         cancelSearchRequest()
-        mutableState.update { it.copy(search = null) }
+        mutableState.update { it.withSearch(null) }
+    }
+
+    // Off-timeline preview images belong to the submitted result set, not the timeline cache.
+    private fun FerryUiState.withSearch(panel: ChatSearch?): FerryUiState {
+        val removed = search?.hits.orEmpty().mapTo(mutableSetOf()) { it.id }
+        if (removed.isEmpty()) return copy(search = panel)
+        messages.forEach { removed.remove(it.id) }
+        return copy(search = panel, images = images - removed)
     }
 
     fun updateSearch(query: SearchQuery) {
         val panel = mutableState.value.search ?: return
         if (panel.query == query) return
         cancelSearchRequest()
-        mutableState.update { it.copy(search = ChatSearch(query)) }
+        mutableState.update { it.withSearch(ChatSearch(query)) }
     }
 
     private fun <T> searchRequest(panel: ChatSearch, fetch: suspend (ServerEndpoint, String) -> T,
@@ -738,7 +766,7 @@ class FerryViewModel(
         cancelSearchRequest()
         val current = generation
         val request = searchRevision
-        mutableState.update { it.copy(search = panel) }
+        mutableState.update { if (panel.hits.isEmpty()) it.withSearch(panel) else it.copy(search = panel) }
         searchJob = scope.launch {
             try {
                 val result = fetch(parsed, credential)
@@ -766,13 +794,13 @@ class FerryViewModel(
             val messages = mutableState.value.messages
             val hits = page.messages.filter { row -> row.id !in retracted && !(row is FerryMessage.Text &&
                 messages.any { it is FerryMessage.Text && it.id == row.id && it.editSequence > row.editSequence })
-            }.map { it.hit(live.query.term) }
+            }
             mutableState.update { it.copy(search = live.copy(hits = (live.hits + hits).distinctBy { hit -> hit.id },
                 nextBefore = page.nextBefore, loading = false, searched = true, changed = live.changed || hits.size < page.messages.size)) }
         }
     }
 
-    fun goToSearchHit(hit: SearchHit) {
+    fun goToSearchHit(hit: FerryMessage) {
         val panel = mutableState.value.search ?: return
         if (panel.busy || hit !in panel.hits) return
         // Fetch the current original even when the poller has not reached it yet. This targeted read
@@ -918,7 +946,7 @@ class FerryViewModel(
         generation++; pollRevision++
         sessionJob?.cancel(); restoreJob?.cancel(); pollJob?.cancel(); sendJob?.cancel(); editJob?.cancel(); downloadJob?.cancel()
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
-        auxiliary.toList().forEach { it.cancel() }; auxiliary.clear(); loadingImages.clear()
+        auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
         if (state.value.preparingFile) cancelPreparation()
         mutableState.update { s -> s.copy(locked = s.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, edit = null, bulkRecall = null, recalling = emptySet(), search = null,
@@ -974,11 +1002,21 @@ class FerryViewModel(
         accessJob?.cancel(); photoJob?.cancel(); lockJob?.cancel()
         mutableState.update { it.copy(access = null, settingsMessage = null, lockBusy = false, lockError = null) }
     }
-    fun requestAccess(newPassword: String? = null) {
+    fun requestAccess() = performAccess(null)
+
+    fun setSharedPassword(value: String) {
+        if (value.isNotBlank()) performAccess(value)
+    }
+
+    fun removeSharedPassword() {
+        if (state.value.access?.required == true) performAccess("")
+    }
+
+    private fun performAccess(newPassword: String?) {
         val parsed = endpoint ?: return; val credential = token ?: return
         val panel = state.value.access ?: return
         if (!active || state.value.locked || panel.busy || state.value.currentDevice == null || (newPassword != null && panel.required == null)) return
-        val pending = panel.copy(busy = true, error = null)
+        val pending = AccessPanel(busy = true)
         val current = generation
         mutableState.update { it.copy(access = pending) }
         accessJob = scope.launch {
@@ -1076,7 +1114,6 @@ class FerryViewModel(
         editCursor = 0
         editJob?.cancel(); editJob = null
         retracted.clear()
-        loadingImages.clear()
         mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false) }
     }
 
