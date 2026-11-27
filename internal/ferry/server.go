@@ -26,11 +26,13 @@ const (
 )
 
 type server struct {
-	store    *Store
-	logger   *log.Logger
-	accessMu sync.Mutex
-	now      func() time.Time
-	links    downloadLinks
+	store       *Store
+	logger      *log.Logger
+	accessMu    sync.Mutex
+	now         func() time.Time
+	links       downloadLinks
+	readPreview func(context.Context, *url.URL, bool) ([]byte, string)
+	previews    previewSlots
 }
 
 type HandlerOptions struct {
@@ -57,7 +59,15 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 		}
 		boundary.trusted = &origin
 	}
-	s := &server{store: store, logger: options.Logger, now: now, links: downloadLinks{entries: map[[32]byte]downloadLink{}}}
+	s := &server{
+		store: store, logger: options.Logger, now: now,
+		links:       downloadLinks{entries: map[[32]byte]downloadLink{}},
+		readPreview: publicPreviewWeb().read,
+	}
+	return s.routes(boundary)
+}
+
+func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
@@ -65,6 +75,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
+	api.HandleFunc("POST /api/v1/messages/{message_id}/link-preview", s.linkPreview)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)

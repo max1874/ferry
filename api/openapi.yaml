@@ -275,6 +275,53 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/link-preview:
+    post:
+      description: Only on explicit user request. Read a public HTTP(S) page linked in the current text and optionally one same-origin JPEG or PNG. No redirects, credentials, remote thumbnail service or cache. A bare homepage is eligible. On failure keep the original link usable.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url: { type: string, description: Exact original HTTP(S) token from the stored text, not a normalized href. }
+      responses:
+        "200":
+          description: Uncached display data. Text fields may be empty; never render them as HTML.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, description, image]
+                additionalProperties: false
+                properties:
+                  title: { type: string, maxLength: 200 }
+                  description: { type: string, maxLength: 400 }
+                  image:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        required: [type, data]
+                        additionalProperties: false
+                        properties:
+                          type: { type: string, enum: [image/jpeg, image/png] }
+                          data: { type: string, contentEncoding: base64, maxLength: 349528 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: No such link in a live text message. }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error", description: No useful preview can be returned. }
+        "429": { $ref: "#/components/responses/Error", description: Preview concurrency limit reached. }
   /api/v1/messages/{message_id}/favorite:
     put:
       description: Set the shared favorite state on any current message. The last committed state wins. Repeating the same value does not allocate a new version. Removing a favorite never recalls or edits the message.
