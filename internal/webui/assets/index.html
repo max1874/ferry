@@ -268,23 +268,27 @@
           <h2>Local app lock</h2>
           <p>Require a password when opening Ferry in this browser. This does not encrypt data or protect the server. Clearing site data removes the local lock.</p>
           <p id="lock-state"></p>
-          <div class="lock-current-row" id="lock-current-field" hidden>
-            <label>Current local password<input id="lock-current" type="password" autocomplete="current-password" aria-describedby="lock-state"></label>
-            <button class="secondary" id="lock-disable" type="button">Remove</button>
+          <div class="password-row">
+            <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
+            <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
+            <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
           </div>
-          <label>New local password<input id="lock-new" type="password" autocomplete="new-password" required></label>
-          <button class="secondary" id="lock-save" type="submit">Set local password</button>
+          <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
           <output id="lock-status" role="status"></output>
         </form>
-        <section class="access-settings" aria-labelledby="access-password-title">
+        <form class="access-settings" id="shared-access-settings" aria-labelledby="access-password-title">
           <div>
             <h2 id="access-password-title">Shared access password</h2>
-            <p>This server setting applies to all new devices, not the local app lock. Leave empty to let new devices join without a password.</p>
+            <p>This password is for new devices joining the server. It does not lock this browser.</p>
           </div>
-          <label>Password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password"></label>
-          <button class="secondary" id="save-access" type="button">Save access setting</button>
-          <output id="access-settings-status" aria-live="polite"></output>
-        </section>
+          <div class="password-row">
+            <label>Shared password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password" required disabled></label>
+            <button class="secondary" id="remove-access" type="button" aria-label="Remove shared password" hidden>Remove</button>
+          </div>
+          <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
+          <output id="access-settings-status" role="status"></output>
+          <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
+        </form>
         <section class="access-settings" aria-labelledby="appearance-title">
           <h2 id="appearance-title">Appearance</h2>
           <figure class="appearance-preview" aria-labelledby="appearance-preview-label">

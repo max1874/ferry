@@ -5,9 +5,15 @@ function createLocalGate({onOpen, onClose}) {
   const shell = $('app-shell'), gate = $('local-gate'), unlock = $('unlock-password');
   const prompt = $('unlock-form'), submit = prompt.querySelector('button');
   const management = $('lock-settings'), save = $('lock-save'), disable = $('lock-disable');
-  const status = $('lock-status'), current = $('lock-current'), next = $('lock-new');
+  const status = $('lock-status'), field = $('lock-new'), cancel = $('lock-cancel');
   let open = false, suspended = false, epoch = 0;
-  function clearPasswords() { unlock.value = current.value = next.value = ''; }
+  let configured = null, proof = null, replacement = '', writing = null;
+  function clearPasswords() {
+    writing?.abort(); writing = null;
+    configured = null; proof = null; replacement = '';
+    unlock.value = field.value = status.textContent = '';
+    render();
+  }
   function close() {
     shell.hidden = true;
     gate.hidden = true;
@@ -15,8 +21,8 @@ function createLocalGate({onOpen, onClose}) {
     const wasOpen = open;
     open = false;
     clearPasswords();
-    submit.disabled = save.disabled = disable.disabled = false;
-    status.textContent = $('unlock-error').textContent = '';
+    submit.disabled = false;
+    $('unlock-error').textContent = '';
     if (wasOpen) onClose();
   }
   function enter() {
@@ -56,40 +62,63 @@ function createLocalGate({onOpen, onClose}) {
       }
     } finally { if (epoch === attempt) submit.disabled = false; }
   });
-  function refresh() {
-    const enabled = FerryLocalLock.enabled();
-    $('lock-current-field').hidden = !enabled;
-    current.required = enabled;
-    current.placeholder = enabled ? '********' : '';
-    $('lock-state').textContent = enabled ? 'Password set. Enter your current password to change or remove it.' : 'No local password set.';
-    save.textContent = enabled ? 'Change local password' : 'Set local password';
+  function active() { return open && !$('settings-page').hidden && !document.hidden; }
+  function updateSave() { save.disabled = field.disabled || !field.value; }
+  function render() {
+    field.disabled = configured === null || !!writing;
+    field.placeholder = configured ? '********' : '';
+    field.autocomplete = proof ? 'current-password' : 'new-password';
+    $('lock-label').textContent = proof ? 'Current local password' : configured ? 'Replacement local password' : 'Local password';
+    $('lock-state').textContent = proof ? `Enter your current password to ${proof} the local lock.` :
+      configured === null ? '' : configured ? 'Local password set.' : 'No local password set.';
+    save.textContent = proof ? (proof === 'remove' ? 'Confirm removal' : 'Confirm change') :
+      configured ? 'Change local password' : 'Set local password';
+    disable.hidden = !configured || !!proof;
+    cancel.hidden = !proof;
+    updateSave();
   }
-  async function change(removing) {
-    if (!open || save.disabled || (removing && !current.reportValidity())) return;
-    const attempt = epoch;
-    save.disabled = disable.disabled = true;
-    status.textContent = 'Saving…';
+  function settings() {
+    clearPasswords();
+    if (!active()) return;
+    try { configured = FerryLocalLock.enabled(); render(); } catch { check(); }
+  }
+  function askCurrent(action) {
+    if (!active() || !configured || writing || proof) return;
+    proof = action;
+    replacement = action === 'change' ? field.value : '';
+    status.textContent = field.value = '';
+    render(); field.focus();
+  }
+  async function submitSetting() {
+    if (!active() || configured === null || writing || !field.value) return;
+    if (configured && !proof) return askCurrent('change');
+    const removing = proof === 'remove';
+    writing = new AbortController();
+    const signal = writing.signal;
     try {
-      if (removing) await FerryLocalLock.disable(current.value);
-      else await FerryLocalLock.set(current.value, next.value);
-      if (epoch !== attempt) return check();
-      clearPasswords();
-      refresh();
+      const result = removing ? FerryLocalLock.disable(field.value, signal) :
+        FerryLocalLock.set(proof ? field.value : '', proof ? replacement : field.value, signal);
+      field.value = ''; render(); status.textContent = 'Saving…';
+      await result;
+      if (signal.aborted) return;
+      settings();
       status.textContent = removing ? 'Local app lock removed.' : 'Local password saved. Required next time you open Ferry.';
     } catch {
-      if (epoch === attempt) status.textContent = 'Could not change the lock. Check the current password and browser storage.';
-    } finally { if (epoch === attempt) save.disabled = disable.disabled = false; }
+      if (signal.aborted) return;
+      writing = null; field.value = ''; render(); field.focus();
+      status.textContent = 'Could not change the lock. Check the password and browser storage.';
+    }
   }
-  management.addEventListener('submit', event => { event.preventDefault(); void change(false); });
-  disable.addEventListener('click', () => { void change(true); });
+  management.addEventListener('submit', event => { event.preventDefault(); void submitSetting(); });
+  disable.addEventListener('click', () => askCurrent('remove'));
+  cancel.addEventListener('click', () => { settings(); field.focus(); });
+  field.addEventListener('input', updateSave);
+  document.addEventListener('visibilitychange', () => { if (open && !$('settings-page').hidden) settings(); });
   window.addEventListener('storage', event => {
     if (event.storageArea === localStorage && (event.key === null || (typeof FerryLocalLock !== 'undefined' && event.key === FerryLocalLock.key))) check();
   });
   // Hide and invalidate *before* the browser can freeze the old document.
   window.addEventListener('pagehide', () => { suspended = true; close(); });
   window.addEventListener('pageshow', event => { if (event.persisted || suspended) { suspended = false; check(); } });
-  return {check, get open() { return open; }, settings() {
-    clearPasswords(); status.textContent = '';
-    try { refresh(); } catch { check(); }
-  }, clearPasswords};
+  return {check, get open() { return open; }, settings, clearPasswords};
 }

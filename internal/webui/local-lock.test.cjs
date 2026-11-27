@@ -15,8 +15,28 @@ test('LAN password worker agrees with independent PBKDF2-HMAC-SHA256, including 
   }
 });
 function gate(store){ const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
-  return vm.runInNewContext(source('local-lock.js')+';FerryLocalLock', {Uint8Array, TextEncoder, crypto:webcrypto,localStorage});
+  return vm.runInNewContext(source('local-lock.js')+';FerryLocalLock', {Uint8Array, TextEncoder, DOMException, crypto:webcrypto,localStorage});
 }
+test('local lock set and remove honor signals without throwIfAborted', async () => {
+  const store = new Map(), lock = gate(store);
+  function legacyController() {
+    const controller = new AbortController();
+    Object.defineProperty(controller.signal, 'throwIfAborted', {value: undefined});
+    return controller;
+  }
+  const active = legacyController().signal;
+  await lock.set('', 'fixture-opening', active);
+  const verifier = store.get(lock.key);
+  for (const operation of [signal => lock.set('fixture-opening', 'fixture-change', signal), signal => lock.disable('fixture-opening', signal)]) {
+    const controller = legacyController();
+    const pending = operation(controller.signal);
+    controller.abort();
+    await assert.rejects(pending, {name:'AbortError'});
+    assert.equal(store.get(lock.key), verifier);
+  }
+  await lock.disable('fixture-opening', active);
+  assert.equal(lock.enabled(), false);
+});
 test('lock changes require current password; persists only salted verifier and fails closed on corruption', async () => {
   const storage=new Map(), a=gate(storage), b=gate(storage), other=gate(new Map());
   assert.equal(a.enabled(),false); await a.set('', 'first local password');

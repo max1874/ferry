@@ -42,16 +42,27 @@ const FerryLocalLock = (() => {
     let diff = 0; for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ actual[i];
     actual.fill(0); return diff === 0;
   }
+  function checkSignal(signal) {
+    if (signal?.aborted) throw new DOMException('Local lock change cancelled.', 'AbortError');
+  }
   function unchanged(raw) { if (read() !== raw) throw new Error('The local lock changed. Please try again.'); }
   async function authorize(raw, password) { if (raw !== null && !await matches(raw,password)) throw new Error('Incorrect current opening password.'); unchanged(raw); }
   return Object.freeze({key,
-    enabled() { try { return read() !== null; } catch { return true; } },
+    enabled() { return read() !== null; },
     async verify(password) { const raw = read(); if (raw === null) return false; const ok = await matches(raw, password); unchanged(raw); return ok; },
-    async set(currentPassword, newPassword) {
-      const raw = read(); await authorize(raw,currentPassword);
+    async set(currentPassword, newPassword, signal) {
+      const raw = read();
+      if (raw === null && currentPassword) throw new Error('The local lock changed. Please try again.');
+      await authorize(raw,currentPassword);
+      checkSignal(signal);
       const salt = crypto.getRandomValues(new Uint8Array(16)), check = await derive(secret(newPassword),salt);
-      const value=JSON.stringify({v:1,rounds,salt:encode(salt),check:encode(check)}); check.fill(0); unchanged(raw); localStorage.setItem(key,value); unchanged(value);
+      const value=JSON.stringify({v:1,rounds,salt:encode(salt),check:encode(check)}); check.fill(0);
+      checkSignal(signal); unchanged(raw); localStorage.setItem(key,value); unchanged(value);
     },
-    async disable(currentPassword) { const raw=read(); if(raw === null) return; await authorize(raw,currentPassword); localStorage.removeItem(key); unchanged(null); },
+    async disable(currentPassword, signal) {
+      const raw = read(); if (raw === null) return;
+      await authorize(raw,currentPassword);
+      checkSignal(signal); unchanged(raw); localStorage.removeItem(key); unchanged(null);
+    },
   });
 })();

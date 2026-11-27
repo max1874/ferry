@@ -321,9 +321,10 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 #sidebar-photo { object-fit: cover; }
 #local-gate h1 { text-align: center; }
-.lock-current-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.lock-current-row label { flex: 1 1 12rem; }
-.lock-current-row button { min-height: 48px; }
+.password-row { display: flex; align-items: end; gap: 8px; }
+.password-row label { flex: 1; min-width: 0; }
+.password-row button { min-height: 48px; }
+#lock-save:disabled, #save-access:disabled { opacity: .55; cursor: default; }
 .appearance-preview { margin: 0; padding: 13px 16px; background: var(--base); border: 1px solid var(--border); border-radius: 14px; }
 .appearance-preview figcaption { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
 .appearance-samples { display: grid; gap: 18px; }

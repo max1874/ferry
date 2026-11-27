@@ -516,19 +516,115 @@ test('Settings isolates local preferences and opening lock from server admission
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'settings-panel.png')});
   await page.locator('#settings-password').fill('fixture-shared-join'); await page.locator('#save-access').click();
   await page.locator('#access-settings-status').filter({hasText:/enabled/i}).waitFor();
-  await page.locator('#lock-new').fill('fixture-opening-local'); await page.locator('#lock-save').click();
-  await page.locator('#lock-current').waitFor(); await page.locator('#lock-status').filter({hasText:/saved/i}).waitFor();
+  const local = page.locator('#lock-new'), saveLock = page.locator('#lock-save');
+  const removeLock = page.locator('#lock-disable'), cancelLock = page.locator('#lock-cancel');
+  const proof = page.getByLabel('Current local password', {exact:true});
+  async function fields() {
+    for (const id of ['lock-settings','shared-access-settings']) {
+      assert.equal(await page.locator(`#${id} input`).count(), 1);
+      assert.equal(await page.locator(`#${id} input`).getAttribute('type'), 'password');
+    }
+  }
+  await fields(); await local.fill('fixture-opening-local'); await saveLock.click();
+  await removeLock.waitFor(); await fields(); assert.equal(await local.getAttribute('placeholder'), '********');
   assert.equal(await peer.locator('.sidebar-brand #sidebar-name').innerText(), 'Ferry');
   const calls=[]; const observe=req=>{if(new URL(req.url()).pathname.startsWith('/api/')) calls.push(req.url())}; page.on('request', observe);
   await page.reload(); await page.locator('#local-gate').waitFor(); assert.ok(!await page.locator('#app-shell').isVisible()); assert.deepEqual(calls,[]);
   await page.locator('#unlock-password').fill('fixture-shared-join'); await page.locator('#unlock-password').press('Enter'); await page.locator('#unlock-error').filter({hasText:/unlock/i}).waitFor(); assert.deepEqual(calls,[]);
   await page.locator('#unlock-password').fill('fixture-opening-local'); await page.locator('#unlock-password').press('Enter'); await row(page,'private settings fixture').waitFor();
   assert.equal(await page.locator('#sidebar-name').innerText(),'Office PC'); assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
-  await page.locator('#settings-button').click(); await page.locator('#lock-current').fill('fixture-opening-local'); await page.locator('#lock-disable').click(); await page.locator('#lock-status').filter({hasText:/removed/i}).waitFor();
+  await page.locator('#settings-button').click();
+  await local.fill('fixture-replacement'); await saveLock.click(); await fields();
+  assert.equal(await proof.inputValue(), ''); await proof.fill('fixture-wrong'); await saveLock.click();
+  await page.locator('#lock-status').filter({hasText:/could not/i}).waitFor();
+  await proof.fill('fixture-opening-local'); await saveLock.click(); await removeLock.waitFor();
+  await page.reload(); await page.locator('#unlock-password').fill('fixture-opening-local'); await page.locator('#unlock-form button').click();
+  await page.locator('#unlock-error').filter({hasText:/could not/i}).waitFor();
+  await page.locator('#unlock-password').fill('fixture-replacement'); await page.locator('#unlock-form button').click();
+  await page.locator('#settings-button').click(); await removeLock.click(); await fields();
+  await proof.fill('fixture-replacement'); await cancelLock.click(); await removeLock.waitFor();
+  assert.equal(await local.inputValue(), ''); await removeLock.click();
+  await proof.fill('fixture-replacement'); await saveLock.click(); await page.locator('#lock-status').filter({hasText:/removed/i}).waitFor();
+  await fields(); assert.equal(await local.getAttribute('placeholder'), '');
   await page.reload();await row(page,'private settings fixture').waitFor();
   // Independent join uses neither the local lock nor the existing device token.
-  const context=await page.context().browser().newContext(); try {const newcomer=await context.newPage();await newcomer.goto(page.url());await newcomer.locator('#access-password').waitFor();assert.ok(!await newcomer.locator('#local-gate').isVisible());await newcomer.locator('#access-password').fill('fixture-shared-join');await newcomer.locator('#access-form button').click();await row(newcomer,'private settings fixture').waitFor();} finally {await context.close();}
+  const context=await fixtureContext(); try {const newcomer=await context.newPage();await newcomer.goto(page.url());await newcomer.locator('#access-password').waitFor();assert.ok(!await newcomer.locator('#local-gate').isVisible());await newcomer.locator('#access-password').fill('fixture-shared-join');await newcomer.locator('#access-form button').click();await row(newcomer,'private settings fixture').waitFor();} finally {await context.close();}
   assert.deepEqual(errors,[]);
+});
+
+test('shared password: empty and cancel never write; only confirmed removal opens admission', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const settings = p => p.locator('#settings-button').click();
+  const field = page.locator('#settings-password');
+  const save = page.locator('#save-access'), remove = page.locator('#remove-access');
+  const writes = []; // Record the operation, never retain credentials or request bodies.
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url().endsWith('/api/v1/settings/access')) writes.push(req.postDataJSON().password === '' ? 'remove' : 'change');
+  });
+  await settings(peer);
+  await peer.getByRole('button', {name:'Set shared password'}).waitFor();
+  await peer.locator('#settings-password').fill('synthetic-first');
+  await peer.locator('#save-access').click();
+  await peer.locator('#remove-access').waitFor();
+
+  // This client never set the password. Its mask must come from an authenticated read.
+  await page.reload(); await settings(page); await remove.waitFor();
+  assert.equal(await page.locator('#shared-access-settings input').count(), 1);
+  assert.equal(await page.locator('#lock-settings input').count(), 1);
+  assert.equal(await field.isEditable(), true);
+  assert.equal(await field.getAttribute('placeholder'), '********');
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await save.textContent(), 'Change shared password');
+  assert.equal(await save.isDisabled(), true);
+  await page.locator('#lock-state').filter({hasText:'No local password set.'}).waitFor();
+  if (process.env.FERRY_SCREENSHOTS) {
+    await page.locator('#lock-settings').evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 70));
+    const local = await page.locator('#lock-settings').boundingBox(), shared = await page.locator('#shared-access-settings').boundingBox();
+    const height = 701, y = Math.round((local.y + shared.y + shared.height - height) / 2);
+    assert.ok(y <= local.y && y + height >= shared.y + shared.height);
+    await page.screenshot({clip:{x:local.x, y, width:local.width, height}, path:path.join(process.env.FERRY_SCREENSHOTS,'passwords.png')});
+  }
+  await field.press('Enter');
+  // The handler itself must reject an empty submit even without native validation.
+  await page.locator('#shared-access-settings').dispatchEvent('submit');
+  let prompt;
+  page.once('dialog', d => { prompt = d.message(); return d.dismiss(); });
+  await remove.click();
+  assert.match(prompt, /new devices.*join without a password/i);
+  assert.match(prompt, /does not change the local app lock/i);
+  assert.deepEqual(writes, []);
+  const browser = page.context().browser();
+  const newcomer = await browser.newPage(); await newcomer.goto(page.url());
+  async function tryJoin(password, expectedStatus) {
+    await newcomer.locator('#access-password').fill(password);
+    const result = newcomer.waitForResponse(r => r.url().endsWith('/access/join'));
+    await newcomer.locator('#access-form button').click();
+    assert.equal((await result).status(), expectedStatus);
+  }
+  await tryJoin('synthetic-wrong', 401);
+  await newcomer.locator('#access-error').filter({hasText:/incorrect/i}).waitFor();
+  await page.bringToFront(); await remove.waitFor();
+  await field.fill('synthetic-replacement'); await save.click(); await remove.waitFor();
+  assert.equal(await field.inputValue(), '');
+  assert.deepEqual(writes, ['change']);
+  await tryJoin('synthetic-first', 401);
+  await tryJoin('synthetic-replacement', 201); await newcomer.locator('#composer').waitFor();
+
+  await page.bringToFront(); await remove.waitFor();
+  page.once('dialog', d => d.accept()); await remove.click();
+  await page.getByRole('button', {name:'Set shared password'}).waitFor();
+  assert.equal(await remove.isVisible(), false); assert.equal(await save.isDisabled(), true);
+  assert.equal(await field.getAttribute('placeholder'), '');
+  assert.deepEqual(writes, ['change', 'remove']);
+  // Brand new storage: not a previously admitted device resuming with its bearer token.
+  const fresh = await browser.newPage();
+  const join = fresh.waitForResponse(r => r.url().endsWith('/access/join'));
+  await fresh.goto(page.url()); await fresh.locator('#composer').waitFor();
+  const admitted = await join;
+  assert.equal(admitted.status(), 201);
+  assert.equal(admitted.request().postDataJSON().password, '');
+  assert.equal((await admitted.request().allHeaders()).authorization, undefined);
+  assert.deepEqual(errors, []);
 });
 
 test('real paste queues an intact UTF-8 file only on request and modified Enter remains explicit', async t => {

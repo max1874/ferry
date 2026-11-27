@@ -58,10 +58,7 @@ const exportManager = FerryExport.manager({
 });
 const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
-const settingsPasswordInput = document.querySelector("#settings-password");
-const saveAccessButton = document.querySelector("#save-access");
-let accessRead = 0;
-const accessSettingsStatus = document.querySelector("#access-settings-status");
+const sharedAccess = createSharedAccessSettings();
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
 const serverAddressInput = document.querySelector("#server-address");
@@ -303,7 +300,8 @@ document.addEventListener('visibilitychange', syncLinkThumbnails);
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   settingsPage.hidden = true;
   localGate.clearPasswords();
-  settingsPasswordInput.value = accessPasswordInput.value = "";
+  sharedAccess.disconnect();
+  accessPasswordInput.value = "";
   document.querySelectorAll('.viewer').forEach(viewer => viewer.click());
   favoritesPage.hidden = true;
   favorites.reset();
@@ -354,7 +352,7 @@ function selectView(view) {
   if (!localGate.open) return;
   if (activeView === 'settings' && view !== 'settings') {
     localGate.clearPasswords();
-    settingsPasswordInput.value = '';
+    sharedAccess.clear();
   }
   if (activeView === "search" && view !== "search") messageSearch.leave();
   activeView = view;
@@ -401,6 +399,10 @@ function selectView(view) {
   else timelineButton.removeAttribute("aria-current");
   if (devicesActive) deviceButton.setAttribute("aria-current", "page");
   else deviceButton.removeAttribute("aria-current");
+  if (settingsActive) {
+    localGate.settings();
+    void sharedAccess.load();
+  }
 }
 
 function showApp(device) {
@@ -1546,29 +1548,79 @@ async function openDevices() {
   try { await loadDevices(); } catch (error) { if (!signal.aborted) status.textContent = error.message; }
 }
 
-settingsButton.addEventListener('click', async () => {
-  selectView('settings');
-  localGate.settings();
-  accessSettingsStatus.textContent = '';
-  settingsPasswordInput.value = '';
-  if (saveAccessButton.disabled) return;
-  const revision = ++accessRead;
-  const signal = authController.signal;
-  try {
-    const response = await authenticatedFetch('/api/v1/settings/access', {cache: 'no-store', signal});
-    signal.throwIfAborted();
-    if (response.status === 401) {
-      showAccess("This device is no longer connected.");
-      return;
-    }
-    if (!response.ok) throw new Error(await readError(response));
-    const setting = await response.json();
-    signal.throwIfAborted();
-    if (revision === accessRead) accessSettingsStatus.textContent = setting.password_required ? "Password is enabled." : "No password is required.";
-  } catch (error) {
-    if (!signal.aborted && revision === accessRead) accessSettingsStatus.textContent = error.message;
+settingsButton.addEventListener('click', () => selectView('settings'));
+
+function createSharedAccessSettings() {
+  const form = document.querySelector('#shared-access-settings');
+  const field = form.querySelector('#settings-password'), save = form.querySelector('#save-access');
+  const remove = form.querySelector('#remove-access');
+  const retry = form.querySelector('#retry-access'), status = form.querySelector('output');
+  let required = null, visit = null, pendingWrite = null;
+  const active = () => localGate.open && currentDevice && !settingsPage.hidden && !document.hidden;
+  function updateSave() { save.disabled = required === null || !field.value; }
+  function render(state, message, failed = false) {
+    required = state;
+    remove.hidden = state !== true;
+    field.placeholder = state === true ? '********' : '';
+    field.disabled = state === null;
+    save.textContent = state === null ? 'Save new password' : state ? 'Change shared password' : 'Set shared password';
+    updateSave();
+    status.textContent = message;
+    retry.hidden = !failed;
   }
-});
+  function clear() {
+    visit?.abort();
+    visit = null;
+    field.value = '';
+    render(null, '');
+  }
+  async function request(view, options, expected) {
+    const current = () => !view.aborted && !options.signal.aborted && active();
+    // Never display response text (it might reflect the submitted password).
+    const failed = detail => render(null, `Could not confirm the shared password setting. ${detail}`, true);
+    try {
+      const response = await authenticatedFetch('/api/v1/settings/access', {cache: 'no-store', ...options});
+      if (!current()) return;
+      if (response.status === 401) { showAccess('This device is no longer connected.'); return; }
+      if (!response.ok) return failed(`Server returned HTTP ${response.status}.`);
+      const {password_required: confirmed} = await response.json();
+      if (!current()) return;
+      if (typeof confirmed !== 'boolean' || (expected !== undefined && confirmed !== expected)) return failed('Unexpected server response.');
+      render(confirmed, confirmed ? 'Password enabled for new devices.' : 'No password is required for new devices.');
+    } catch {
+      // A failed PUT may have reached the server. Retry reads status; it never replays a write.
+      if (current()) failed('Check the connection and retry.');
+    }
+  }
+  async function load() {
+    clear();
+    if (!active()) return;
+    const view = (visit = new AbortController()).signal;
+    render(null, 'Checking shared password…');
+    // Leaving Settings cancels a read, not a submitted change. On return, read *after* that change settles.
+    if (pendingWrite) await pendingWrite;
+    if (!view.aborted && active()) await request(view, {signal: view});
+  }
+  async function change(removing) {
+    if (!active() || pendingWrite || required === null) return;
+    if (removing) {
+      if (!required || !window.confirm('Remove the shared access password? New devices will be able to join without a password. This does not change the local app lock.')) return;
+    } else if (!field.value) return;
+    const body = JSON.stringify({password: removing ? '' : field.value});
+    clear();
+    const view = (visit = new AbortController()).signal;
+    render(null, removing ? 'Removing shared password…' : 'Saving shared password…');
+    const write = pendingWrite = request(view, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body, signal: authController.signal}, !removing);
+    await write;
+    if (pendingWrite === write) pendingWrite = null;
+  }
+  field.addEventListener('input', updateSave);
+  form.addEventListener('submit', event => { event.preventDefault(); void change(false); });
+  remove.addEventListener('click', () => void change(true));
+  retry.addEventListener('click', load);
+  document.addEventListener('visibilitychange', () => { if (!settingsPage.hidden) void load(); });
+  return {load, clear, disconnect() { clear(); pendingWrite = null; }};
+}
 
 // The address another device should open is the one this browser is using.
 // location.origin carries no path, query or fragment, and the device token
@@ -1635,36 +1687,6 @@ copyAddressButton.addEventListener("click", () => {
   }
 });
 serverAddressInput.addEventListener("focus", () => serverAddressInput.select());
-
-saveAccessButton.addEventListener("click", async () => {
-  saveAccessButton.disabled = true;
-  ++accessRead;
-  accessSettingsStatus.textContent = "Saving…";
-  const generation = authGeneration;
-  try {
-    const response = await authenticatedFetch("/api/v1/settings/access", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: settingsPasswordInput.value }),
-      signal: authController.signal,
-    });
-    if (generation !== authGeneration) return;
-    if (response.status === 401) {
-      showAccess("This device is no longer connected.");
-      return;
-    }
-    if (!response.ok) throw new Error(await readError(response));
-    const setting = await response.json();
-    if (generation !== authGeneration) return;
-    settingsPasswordInput.value = "";
-    accessSettingsStatus.textContent = setting.password_required ? "Password enabled for new devices." : "Password disabled; new devices join directly.";
-  } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
-    accessSettingsStatus.textContent = error.message;
-  } finally {
-    saveAccessButton.disabled = false;
-  }
-});
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();

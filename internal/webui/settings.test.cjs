@@ -83,9 +83,21 @@ test('a local lock precedes every startup including a fresh tab and cache restor
   const sibling = await ctx.newPage(); await sibling.goto(origin); await row(sibling,1).waitFor();
   await settings(page); await page.locator('#lock-new').fill('not-shared'); await page.locator('#lock-save').click();
   await status(page,'#lock-status','saved'); await allHidden(sibling);
-  assert.equal(await page.locator('#lock-current').getAttribute('placeholder'), '********');
-  assert.equal(await page.locator('#lock-current').inputValue(), '');
-  await page.locator('#lock-settings').getByRole('button', {name:'Remove', exact:true}).waitFor();
+  const field = page.locator('#lock-new'), save = page.locator('#lock-save');
+  const remove = page.locator('#lock-disable'), cancel = page.locator('#lock-cancel');
+  const element = await field.elementHandle();
+  async function singleField(proof, configured = true) {
+    assert.equal(await page.locator('#lock-settings input').count(), 1);
+    assert.equal(await page.locator('#shared-access-settings input').count(), 1);
+    assert.ok(await element.evaluate(el => el === document.querySelector('#lock-new')));
+    assert.equal(await field.getAttribute('type'), 'password');
+    assert.equal(await field.getAttribute('placeholder'), configured ? '********' : '');
+    assert.equal(await field.inputValue(), ''); assert.equal(await field.isEditable(), true);
+    assert.equal(await save.isDisabled(), true); assert.equal(await cancel.isVisible(), proof);
+    assert.equal(await remove.isVisible(), configured && !proof);
+    assert.equal(await field.getAttribute('autocomplete'), proof ? 'current-password' : 'new-password');
+  }
+  await singleField(false);
   const separate = await (await context()).newPage(); await separate.goto(origin); await row(separate,1).waitFor(); await separate.close();
   const tab = await ctx.newPage();
   const traffic = []; tab.on('request', req => { if (req.url().includes('/api/v1/')) traffic.push(req.url()); });
@@ -98,17 +110,156 @@ test('a local lock precedes every startup including a fresh tab and cache restor
   await tab.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})); window.dispatchEvent(new Event('fixture-poll')); });
   await allHidden(tab); assert.deepEqual(traffic, []);
   await unlock(tab,'not-shared'); await row(tab,1).waitFor();
-  await page.locator('#lock-current').fill('wrong'); await page.locator('#lock-new').fill('second'); await page.locator('#lock-save').click();
-  await status(page,'#lock-status','Could not'); assert.equal(await row(tab,1).isVisible(), true);
-  await page.locator('#lock-current').fill('not-shared'); await page.locator('#lock-save').click(); await allHidden(tab);
+  await page.bringToFront();
+  const record = () => page.evaluate(() => localStorage.getItem('ferry.local-lock.v1'));
+  const original = await record();
+  await page.locator('#lock-settings').dispatchEvent('submit'); await singleField(false);
+  await field.fill('discard-replacement'); await save.click(); await singleField(true);
+  await field.fill('discard-proof'); await cancel.click(); await singleField(false);
+  await field.fill('discard-on-leave'); await save.click(); await timeline(page); await settings(page); await singleField(false);
+  assert.equal(await record(), original);
+  await field.fill('second'); await save.click(); await singleField(true);
+  await field.fill('wrong'); await save.click(); await status(page,'#lock-status','Could not'); await singleField(true);
+  assert.equal(await record(), original); assert.equal(await row(tab,1).isVisible(), true);
+  await field.fill('not-shared'); await save.click(); await allHidden(tab); await singleField(false);
   await unlock(tab,'not-shared'); await status(tab,'#unlock-error','Could not');
   await unlock(tab,'second'); await row(tab,1).waitFor();
-  await page.locator('#lock-current').fill('wrong'); await page.locator('#lock-disable').click(); await status(page,'#lock-status','Could not');
-  await page.locator('#lock-current').fill('second'); await page.locator('#lock-disable').click(); await status(page,'#lock-status','removed');
-  assert.equal(await page.locator('#lock-disable').isVisible(), false);
-  assert.equal(await page.locator('#lock-current').getAttribute('placeholder'), '');
+  await page.bringToFront();
+  await field.fill('not-a-proof'); await remove.click(); await singleField(true);
+  await field.fill('second'); await cancel.click(); await singleField(false);
+  await remove.click(); await field.fill('wrong'); await save.click(); await status(page,'#lock-status','Could not'); await singleField(true);
+  assert.ok(await record());
+  await field.fill('second'); await save.click(); await status(page,'#lock-status','removed'); await singleField(false, false);
+  assert.equal(await record(), null);
   await page.reload(); await row(page,1).waitFor();
   assert.equal(requests.includes('PUT /api/v1/settings/access'),false);
+});
+
+test('leaving a local password proof discards the draft and prevents a late verifier commit', async t => {
+  const {page} = await fixture(t, () => {
+    const derive = SubtleCrypto.prototype.deriveBits;
+    SubtleCrypto.prototype.deriveBits = async function(...args) {
+      const bits = await derive.apply(this, args);
+      // Hold a completed derivation immediately before the verifier can commit to storage.
+      if (document.body.dataset.remaining && --document.body.dataset.remaining === 0) {
+        document.body.dataset.held = 'yes';
+        await new Promise(resolve => window.addEventListener('release-derive', resolve, {once:true}));
+        delete document.body.dataset.held; delete document.body.dataset.remaining;
+      }
+      return bits;
+    };
+  }, []);
+  await settings(page);
+  const field = page.locator('#lock-new'), save = page.locator('#lock-save'), remove = page.locator('#lock-disable');
+  const record = () => page.evaluate(() => localStorage.getItem('ferry.local-lock.v1'));
+  const proof = page.getByLabel('Current local password', {exact:true});
+  await field.fill('synthetic-opening'); await save.click(); await remove.waitFor();
+  const original = await record();
+  for (const boundary of ['cancel', 'leave', 'pagehide', 'disconnect']) {
+    if (boundary === 'cancel') await remove.click();
+    else { await field.fill('synthetic-replacement'); await save.click(); }
+    await proof.fill('synthetic-opening');
+    assert.equal(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]).includes('synthetic-')), false);
+    await page.locator('body').evaluate((el,n) => el.dataset.remaining = n, boundary === 'cancel' ? 1 : 2);
+    await save.click(); await page.locator('body[data-held]').waitFor({state:'attached'});
+    if (boundary === 'cancel') await page.locator('#lock-cancel').click();
+    else if (boundary === 'leave') await timeline(page);
+    else if (boundary === 'pagehide') await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+    else await page.evaluate(() => { localStorage.removeItem('ferry_device_token'); dispatchEvent(new StorageEvent('storage', {storageArea:localStorage, key:'ferry_device_token'})); });
+    await page.evaluate(() => dispatchEvent(new Event('release-derive')));
+    await page.locator('body[data-held]').waitFor({state:'detached'});
+    assert.equal(await record(), original); assert.equal(await field.inputValue(), '');
+    assert.equal(await proof.count(), 0); assert.equal(await page.locator('#lock-cancel').isVisible(), false);
+    if (boundary === 'pagehide') {
+      await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+      await allHidden(page); await unlock(page,'synthetic-opening');
+    }
+    if (boundary !== 'disconnect') { await settings(page); await remove.waitFor(); }
+  }
+});
+
+test('shared password fails closed on malformed reads and failed writes; retry reads, 401 disconnects', async t => {
+  const {page, state, requests} = await fixture(t, undefined, []);
+  state.password = true;
+  const api = '**/api/v1/settings/access', form = page.locator('#shared-access-settings');
+  const next = form.locator('#settings-password'), retry = form.locator('#retry-access');
+  const remove = form.locator('#remove-access'), save = form.locator('#save-access');
+  await settings(page); await remove.waitFor();
+  assert.equal(await form.locator('input').count(), 1);
+  assert.equal(await next.getAttribute('placeholder'), '********');
+  await page.route(api, route => route.fulfill({json:{password_required:'false'}}), {times:1});
+  await settings(page); await retry.waitFor();
+  assert.equal(await next.isDisabled(), true); assert.equal(await remove.isVisible(), false);
+  assert.equal(await next.getAttribute('placeholder'), '');
+  await form.dispatchEvent('submit'); await form.locator('#remove-access').dispatchEvent('click');
+  assert.equal(requests.includes('PUT /api/v1/settings/access'), false);
+  await retry.click(); await remove.waitFor();
+  let writes = 0;
+  await page.route(api, route => {
+    assert.equal(route.request().method(), 'PUT'); writes++;
+    return route.fulfill({status:503, json:{error:{message:'synthetic-secret-must-not-echo'}}});
+  }, {times:1});
+  await next.fill('synthetic-secret-must-not-echo'); await save.click(); await retry.waitFor();
+  assert.equal(await next.getAttribute('placeholder'), ''); assert.equal(await remove.isVisible(), false); assert.equal(await save.isDisabled(), true);
+  assert.equal(await next.inputValue(), ''); assert.doesNotMatch(await form.innerText(), /synthetic-secret/);
+  assert.equal(await page.evaluate(() => /synthetic-secret/.test(JSON.stringify([localStorage, sessionStorage]))), false);
+  await retry.click(); await remove.waitFor(); assert.equal(writes, 1);
+  assert.equal(requests.includes('PUT /api/v1/settings/access'), false, 'retry must not replay a write');
+  await page.route(api, route => route.fulfill({status:401}), {times:1});
+  page.once('dialog', d => d.accept()); await form.locator('#remove-access').click();
+  await page.locator('#access-error').filter({hasText:/no longer connected/}).waitFor();
+  assert.equal(await page.locator('#settings-page').isVisible(), false);
+  assert.equal(await next.getAttribute('placeholder'), ''); assert.equal(await remove.evaluate(el => el.hidden), true);
+});
+
+test('shared password ignores obsolete reads, serializes reopen after PUT, and clears on cross-tab lock', async t => {
+  const {page, ctx, requests, state} = await fixture(t, () => {
+    const fetch = window.fetch;
+    window.fetch = async (url, options) => {
+      const res = await fetch(url, options);
+      const method = options?.method || 'GET';
+      if (new URL(url, location.origin).pathname === '/api/v1/settings/access' && document.body.dataset.hold === method) {
+        const json = res.json.bind(res);
+        res.json = async () => {
+          const result = await json(); // Even aborting the network now can't recall these bytes.
+          delete document.body.dataset.hold; document.body.dataset.held = method;
+          await new Promise(resolve => window.addEventListener('release-setting', resolve, {once:true}));
+          delete document.body.dataset.held; return result;
+        };
+      }
+      return res;
+    };
+  }, []);
+  const hold = method => page.locator('body').evaluate((el, method) => el.dataset.hold = method, method);
+  const held = () => page.locator('body[data-held]').waitFor({state:'attached'});
+  const release = () => page.evaluate(() => window.dispatchEvent(new Event('release-setting')));
+  const reads = () => requests.filter(s => s === 'GET /api/v1/settings/access').length;
+  const set = page.getByRole('button', {name:'Set shared password'}), remove = page.locator('#remove-access');
+  const field = page.locator('#settings-password');
+  state.password = true;
+  await hold('GET'); await settings(page); await held();
+  assert.equal(await field.getAttribute('placeholder'), ''); assert.equal(await field.isDisabled(), true);
+  state.password = false;
+  await timeline(page); await settings(page); await set.waitFor();
+  await release(); assert.equal(await field.getAttribute('placeholder'), ''); assert.equal(await set.isVisible(), true);
+  await hold('PUT'); await field.fill('shared'); await set.click(); await held();
+  assert.equal(state.password, true); assert.equal(await field.inputValue(), '');
+  const before = reads();
+  await timeline(page); await settings(page);
+  assert.equal(await field.isDisabled(), true); assert.equal(reads(), before);
+  state.password = false; // Another device has already changed it since that PUT.
+  await release(); await set.waitFor(); assert.equal(reads(), before + 1);
+  assert.equal(await remove.isVisible(), false);
+
+  const sibling = await ctx.newPage(); await sibling.goto(origin); await settings(sibling);
+  await page.bringToFront(); await set.waitFor();
+  await hold('PUT'); await field.fill('shared'); await set.click(); await held();
+  await sibling.locator('#lock-new').fill('synthetic-local'); await sibling.locator('#lock-save').click();
+  await allHidden(page); const lockedReads = reads(); await release();
+  assert.equal(await remove.evaluate(el => el.hidden), true); assert.equal(await field.inputValue(), '');
+  assert.equal(await field.getAttribute('placeholder'), '');
+  assert.equal(await page.locator('#access-settings-status').textContent(), ''); assert.equal(reads(), lockedReads);
+  await unlock(page, 'synthetic-local'); await settings(page); await remove.waitFor();
 });
 
 test('late session, access and join bodies after another tab enables its lock cannot publish stale state', async t => {
@@ -158,6 +309,21 @@ test('plain LAN HTTP uses a local password worker without SubtleCrypto or sendin
   await status(page,'#lock-status','saved');
   assert.deepEqual(requests.filter(s=>s.startsWith('POST ') || s.startsWith('PUT ')),before);
   await page.reload(); await allHidden(page); await unlock(page,'fixture local only'); await row(page,1).waitFor();
+});
+
+test('unreadable local lock state closes Settings rather than displaying a configured or unset field', async t => {
+  const {page} = await fixture(t, () => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function(key) {
+      if (key === 'ferry.local-lock.v1' && document.body?.dataset.denyLockRead) throw new Error('Storage unavailable');
+      return get.call(this,key);
+    };
+  }, []);
+  await page.locator('#composer').waitFor();
+  await page.locator('body').evaluate(el => { el.dataset.denyLockRead = 'yes'; });
+  await settings(page); await allHidden(page); await status(page,'#unlock-error','unavailable');
+  assert.equal(await page.locator('#lock-new').getAttribute('placeholder'), '');
+  assert.equal(await page.locator('#settings-password').getAttribute('placeholder'), '');
 });
 
 test('corrupt lock never falls through to join or polling', async t => {
