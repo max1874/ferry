@@ -411,6 +411,21 @@ test('Search and Favorites show the original bytes in a filtered photo mosaic, n
   }));
   await peer.locator('#photo').setInputFiles(photos.map(({name,data})=>({name,mimeType:'image/png',buffer:Buffer.from(data,'base64')})));
   await peer.locator('#send').click();
+  // The same send has opposite edges on the two devices, even in a narrow chat.
+  for (const [client, outgoing] of [[peer, true], [page, false]]) {
+    const batch = client.locator('#messages > .file-batch[open]');
+    await batch.locator('article.message').nth(2).waitFor();
+    for (const width of [320, 1280]) {
+      await client.setViewportSize({width, height: 840});
+      const bounds = await batch.evaluate(el => {
+        const b = el.getBoundingClientRect(), chat = el.parentElement.getBoundingClientRect();
+        return {left: b.left - chat.left, right: chat.right - b.right, own: el.classList.contains('is-current-device')};
+      });
+      assert.equal(bounds.own, outgoing);
+      assert.ok(Math.abs(outgoing ? bounds.right : bounds.left) <= 1, `Wrong batch edge at ${width}px: ${JSON.stringify(bounds)}`);
+      assert.ok((outgoing ? bounds.left : bounds.right) > 4, 'The two sides must remain distinguishable');
+    }
+  }
   const photo = (root,name) => root.locator('article.message').filter({has:page.locator(`.message-image img[alt="${name}"]`)});
   const chat = page.locator('#messages'), ids = [];
   for (const {name} of [photos[2],photos[0]]) {
