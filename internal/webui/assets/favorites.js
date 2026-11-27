@@ -3,7 +3,7 @@
 function createFavorites({rows, recalled, messagesElement, put, session, reveal}) {
   const page = document.querySelector("#favorites-page"), list = document.querySelector("#favorites-results");
   const status = document.querySelector("#favorites-status");
-  const versions = new Map(), results = createResultList(list);
+  const versions = new Map(), pending = new Set(), results = createResultList(list);
   let cursor = 0, supported = null, catchingUp = true, syncError = "";
 
   function report() {
@@ -37,7 +37,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
     setActionLabel(unstar, 'Remove from favorites');
     unstar.append(createIcon(ACTION_ICON_PATHS.favorite, 'action-icon'));
     const star = original.article.querySelector('.favorite-action');
-    unstar.disabled = star.disabled;
+    unstar.disabled = pending.has(id);
     unstar.addEventListener('click', () => {
       if (results.rows.get(id) === result && versions.get(id)?.favorite) void toggle(original, star);
     });
@@ -59,6 +59,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
       const on = versions.get(id)?.favorite === true;
       setActionLabel(button, on ? "Remove from favorites" : "Add to favorites");
       button.setAttribute("aria-pressed", String(on));
+      button.disabled = pending.has(id);
     }
     updateResult(id);
   }
@@ -102,6 +103,33 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
     return more;
   }
 
+  // Search can contain originals not loaded in the timeline yet. The shared
+  // mutation belongs to the ID/session, never to a particular mounted button.
+  async function set(id, favorite, before, signal, requestSignal = signal) {
+    const current = () => signal && !signal.aborted && session() === signal && supported && !recalled.has(id);
+    if (!current()) throw new Error('Message no longer available.');
+    if (pending.has(id)) throw new Error('Another favorite change is in progress.');
+    if (!!versions.get(id)?.favorite === favorite) return;
+    if (versions.get(id) !== before) throw new Error('Favorite changed. Review its current state.');
+    pending.add(id);
+    const busy = value => {
+      const button = rows.get(id)?.article.querySelector('.favorite-action');
+      if (button) button.disabled = value;
+      const result = results.rows.get(id);
+      if (result) result.unstar.disabled = value;
+    };
+    busy(true);
+    try {
+      const c = await put(id, favorite, requestSignal);
+      requestSignal.throwIfAborted();
+      if (!current()) throw new Error('Favorite no longer available.');
+      if (!valid(c) || c.id !== id || c.favorite !== favorite) throw new Error('Invalid favorite confirmation.');
+      merge(c); report();
+    } finally {
+      if (session() === signal) { pending.delete(id); busy(false); }
+    }
+  }
+
   async function toggle(row, button) {
     const signal = session();
     const {id} = row.message;
@@ -116,13 +144,8 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
     row.article.querySelector('.favorite-error')?.remove();
     const result = results.rows.get(id);
     result?.article.querySelector('.favorite-error')?.remove();
-    if (result) result.unstar.disabled = true;
-    button.disabled = true;
     try {
-      const c = await put(id, favorite, signal);
-      if (!current()) return;
-      if (!valid(c) || c.id !== id || c.favorite !== favorite) throw new Error("Invalid favorite confirmation.");
-      merge(c); report();
+      await set(id, favorite, before, signal);
     } catch (error) {
       if (!current()) return;
       for (const container of [row.article, results.rows.get(id)?.article]) {
@@ -132,12 +155,6 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
         note.textContent = `Could not confirm favorite: ${error.message}`;
         container.append(note);
       }
-    } finally {
-      if (current()) {
-        button.disabled = false;
-        const result = results.rows.get(id);
-        if (result) result.unstar.disabled = false;
-      }
     }
   }
 
@@ -146,7 +163,7 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
   function reset() {
     cursor = 0; supported = null; catchingUp = true; syncError = "";
     messagesElement.classList.remove("supports-favorites");
-    versions.clear(); results.clear();
+    versions.clear(); pending.clear(); results.clear();
     for (const button of messagesElement.querySelectorAll('.favorite-action:disabled, .favorite-action[aria-pressed="true"]')) {
       button.disabled = false;
       button.setAttribute("aria-pressed", "false");
@@ -156,5 +173,6 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal}
     status.textContent = "";
     report();
   }
-  return {query: () => supported === false ? "" : `&after_favorite=${cursor}`, viewChanged, readPage, toggle, updateRow, forget, failed, reset, preferenceChanged: results.preferenceChanged};
+  return {query: () => supported === false ? "" : `&after_favorite=${cursor}`, viewChanged, readPage, toggle, updateRow, forget, failed, reset,
+    set, version: id => versions.get(id), get supported() { return supported === true; }, preferenceChanged: results.preferenceChanged};
 }

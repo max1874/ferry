@@ -151,7 +151,8 @@ test('tap previews stay per-file; toolbar checkboxes preserve every member and h
   const before = await geometry();
   await page.locator('#select-messages').click();
   assert.deepEqual(await geometry(), before);
-  assert.equal(await group.getByRole('checkbox').count(), 5);
+  assert.equal(await group.getByRole('checkbox').count(), 6);
+  const all = group.getByRole('checkbox', {name: 'Select all 5 files in this group'});
   const time = await group.locator('summary time').boundingBox();
   for (const n of [1,2,3,4,5]) {
     const choice = row(page,n).getByRole('checkbox');
@@ -159,8 +160,19 @@ test('tap previews stay per-file; toolbar checkboxes preserve every member and h
     const box = await choice.boundingBox();
     assert.ok(box.x >= time.x + time.width, `Member ${n}: checkbox at ${box.x} overlaps timestamp ending at ${time.x + time.width}`);
     await choice.check(); assert.ok(await choice.isChecked());
+    assert.equal(await all.evaluate(el => el.indeterminate), n !== 5);
   }
   assert.equal(await page.locator('#selection-count').innerText(), '5 selected');
+  assert.ok(await all.isChecked());
+  await group.locator('summary strong').click();
+  await group.locator('summary[aria-expanded="false"]').waitFor();
+  assert.equal(await group.getByRole('checkbox').count(), 1);
+  await all.press('Space');
+  assert.equal(await page.locator('#selection-count').innerText(), '0 selected');
+  await all.check();
+  assert.equal(await page.locator('#selection-count').innerText(), '5 selected');
+  assert.equal(await group.locator('summary').getAttribute('aria-expanded'), 'false');
+  await group.locator('summary strong').click();
   await page.locator('#cancel-selection').click();
   assert.equal(await group.getByRole('checkbox').count(), 0);
   assert.deepEqual(await geometry(), before);

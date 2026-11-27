@@ -352,7 +352,10 @@ const FerryExport = (() => {
 
   async function zipTicket(request, signal) {
     const response = await request('/api/v1/export/zip-link', signal, 'POST');
-    const {url, expires_at} = await response.json();
+    return zipURL(await response.json());
+  }
+
+  function zipURL({url, expires_at}) {
     if (typeof url !== 'string' || !/^\/api\/v1\/export\/downloads\/[A-Za-z0-9_-]{43}$/.test(url) ||
         typeof expires_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(expires_at) ||
         !Number.isFinite(Date.parse(expires_at))) throw new Error('Invalid ZIP ticket.');
@@ -366,6 +369,30 @@ const FerryExport = (() => {
     link.referrerPolicy = 'no-referrer';
     link.textContent = `Download ${name}`;
     return link;
+  }
+
+  // The ticket itself needs no Authorization. Prefer one browser-managed
+  // download; offer another gesture only if the first navigation was denied.
+  function handOffZIP(url, status, current) {
+    const link = downloadLink(url, '');
+    link.textContent = 'Download this ZIP';
+    document.body.append(link);
+    let handedOff;
+    try { handedOff = link.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window})); }
+    catch { handedOff = false; }
+    finally { link.remove(); }
+    if (!current()) return;
+    const requested = 'ZIP requested. Check your browser’s downloads.';
+    if (handedOff) status.textContent = requested;
+    else {
+      status.replaceChildren('Download blocked. ', link);
+      link.addEventListener('click', e => {
+        if (!status.contains(link) || !current()) {
+          e.preventDefault();
+          if (status.contains(link)) status.textContent = 'ZIP no longer available. Request it again.';
+        } else status.textContent = requested;
+      });
+    }
   }
 
   function handOff(link) {
@@ -573,30 +600,7 @@ const FerryExport = (() => {
       try {
         const url = await bounded(job.signal, signal => zipTicket(request, signal));
         if (!current()) return;
-        // No authenticated fetch of the archive itself. Let the download manager
-        // stream it and use the attachment filename supplied by the server.
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = '';
-        link.referrerPolicy = 'no-referrer';
-        link.textContent = 'Download this ZIP';
-        document.body.append(link);
-        let handedOff;
-        try { handedOff = link.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window})); }
-        catch { handedOff = false; } // A denied synthetic click can still allow a user-activated link.
-        finally { link.remove(); }
-        if (!current()) return;
-        if (handedOff) {
-          zipStatus.textContent = 'ZIP requested. Check your browser’s downloads.';
-        } else {
-          // Only offer a second gesture when the first navigation was cancelled,
-          // never on a timer or merely because the browser hasn't reported a save.
-          zipStatus.replaceChildren('Download blocked. ', link);
-          link.addEventListener('click', e => {
-            if (!zipStatus.contains(link) || session() !== job.identity || job.identity.aborted || document.hidden) return e.preventDefault();
-            zipStatus.textContent = 'ZIP requested. Check your browser’s downloads.';
-          });
-        }
+        handOffZIP(url, zipStatus, () => session() === job.identity && !job.identity.aborted && !document.hidden);
       } catch {
         if (current()) zipStatus.textContent = 'ZIP unavailable. Try Separate files below, or check for a server update.';
       } finally { finish(job); }
@@ -701,5 +705,5 @@ const FerryExport = (() => {
     });
     return {stop, reset};
   }
-  return {manager};
+  return {manager, zipURL, handOffZIP, bounded};
 })();

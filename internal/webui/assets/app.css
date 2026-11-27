@@ -112,9 +112,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .recall-failure { display: none; }
 /* Keep the same slot after the time in both modes. Hidden inputs cannot be
    tabbed to or activated, but the metadata and bubble do not jump. */
-.recall-choice { visibility: hidden; flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
+.recall-choice, .batch-choice { visibility: hidden; flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
 .is-selecting article.message, .is-selecting .recall-choice { cursor: pointer; }
-.is-selecting .recall-choice { visibility: visible; }
+.is-selecting :is(.recall-choice, .batch-choice) { visibility: visible; cursor: pointer; }
 .is-selecting .recall-failure:not(:empty) { display: block; margin: 4px 9px; font-size: 12px; }
 #recall-result.error, .recall-failure { color: #b32a20; }
 .message { display: flex; flex-direction: column; align-items: flex-start; }
@@ -138,7 +138,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .message-action:disabled { opacity: .45; cursor: default; }
 @media (pointer: coarse) {
   .message-action { min-height: 44px; }
-  .message-body { -webkit-touch-callout: none; }
+  .message-body, .file-batch > summary { -webkit-touch-callout: none; }
 }
 .action-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
@@ -317,7 +317,7 @@ textarea:disabled { color: var(--faint); }
 article.message:focus { outline: none; }
 article.message:focus-visible .message-body { outline: 2px solid var(--muted); outline-offset: 2px; }
 /* Menu focus moves to its controls. Mark only their owning bubble/tile. */
-article.message.context-target > .message-body { outline: 3px solid var(--contrast); outline-offset: 0; }
+.file-batch.context-target, article.message.context-target > .message-body { outline: 3px solid var(--contrast); outline-offset: 0; }
 .export-method h2 { font-size: 20px; }
 .export-method h3 { margin: 0; font-size: 16px; }
 #export-page .export-method + .export-method { margin-top: 18px; }
@@ -438,6 +438,12 @@ article.message.context-target > .message-body { outline: 3px solid var(--contra
 .file-batch > summary::after { content: ''; width: 6px; height: 6px; margin: 0 3px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .file-batch[open] > summary::after { transform: rotate(45deg); }
 .file-batch > summary strong { margin-inline-start: auto; }
+.group-feedback-panel { position: sticky; bottom: 8px; z-index: 4; display: flex; gap: 8px; align-items: start; width: fit-content; max-width: 100%; margin: 8px auto; padding: 8px 12px; background: var(--raised); border: 1px solid var(--focus-border); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+.composer-shell .group-feedback-panel { position: static; max-width: min(704px, 100%); margin-block: 0 6px; }
+.group-feedback { min-width: 0; max-height: 28vh; overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
+.group-feedback ul { max-height: 16vh; overflow: auto; margin-block: 6px; padding-inline-start: 1.5em; }
+.group-feedback-panel .secondary { min-height: 32px; font-size: 13px; }
+.group-feedback a { color: inherit; }
 .file-batch .batch-meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; }
 .file-batch .batch-meta .time::before { content: none; }
 .file-batch .batch-members, .file-batch .batch-files, .file-batch .batch-photos { display: grid; min-width: 0; }

@@ -137,9 +137,8 @@ let activeView = "timeline";
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
-const batches = fileBatchLayout(messagesElement, () => preferences['group-files']);
-const contextActions = messageContext(messagesElement, () =>
-  currentDevice && localGate.open && activeView === 'timeline' && !selectingMessages);
+const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true});
+const contextActions = batches.context;
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, put: putFavorite, reveal: focusTimelineMessage});
 const messageSearch = createMessageSearch({
@@ -318,6 +317,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  batches.clearActions();
   settingsPage.hidden = true;
   browserSettings.suspend();
   localGate.clearPasswords();
@@ -377,6 +377,7 @@ function selectView(view) {
     localGate.clearPasswords();
     sharedAccess.clear();
   }
+  if (activeView === 'timeline' && view !== 'timeline') batches.clearActions();
   if (activeView === "search" && view !== "search") messageSearch.leave();
   activeView = view;
   if (view !== "timeline") {
@@ -432,6 +433,7 @@ function showApp(device) {
   if (!localGate.open) return;
   imageGallery?.close();
   FerryLinkPreview.reset();
+  batches.clearActions();
   favorites.reset();
   messageSearch.reset();
   exportManager.reset();
@@ -845,12 +847,23 @@ async function saveEdit(e) {
   }
 }
 
-async function recallMessage(id) {
+async function recallMessage(id, signal = authController.signal) {
   const generation = authGeneration;
-  const response = await authenticatedFetch(`/api/v1/messages/${id}`, { method: "DELETE", signal: authController.signal });
+  const response = await authenticatedFetch(`/api/v1/messages/${id}`, {method: 'DELETE', signal});
   if (generation !== authGeneration) return;
+  signal.throwIfAborted();
   if (response.status === 401) { showAccess("This device is no longer connected."); return; }
-  if (!response.ok) throw new Error(await readError(response));
+  if (!response.ok) {
+    const error = await responseError(response);
+    if (generation !== authGeneration) return;
+    signal.throwIfAborted();
+    if (response.status !== 404 || error.code !== 'not_found') throw error;
+  } else {
+    const ack = await response.json();
+    if (generation !== authGeneration) return;
+    signal.throwIfAborted();
+    if (ack?.retracted_id !== id) throw new Error('The server did not confirm this recall.');
+  }
   removeMessage(id);
 }
 
@@ -892,6 +905,7 @@ function checkedMessages() {
 
 function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
+  if (selectingMessages) batches.syncSelection();
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
@@ -911,6 +925,7 @@ function resetMessageSelection() {
   for (const choice of messagesElement.querySelectorAll(".recall-choice:checked, .recall-choice:disabled")) {
     choice.checked = choice.disabled = false;
   }
+  batches.syncSelection();
   for (const failure of messagesElement.querySelectorAll(".recall-failure")) failure.remove();
   setRecallResult();
   renderRecallToolbar();
@@ -956,8 +971,9 @@ recallSelectedButton.addEventListener("click", async () => {
   const ids = Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
   if (!ids.length) return;
   const scope = `${ids.length} selected ${ids.length === 1 ? "message" : "messages"}`;
-  if (!window.confirm(`Recall ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`)) return;
   const generation = authGeneration;
+  if (!window.confirm(`Recall ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`) ||
+      generation !== authGeneration || !selectingMessages || activeView !== 'timeline') return;
   recallingSelection = true;
   for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = true;
   setRecallResult();
@@ -1370,7 +1386,7 @@ async function loadMessages() {
     more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
       (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
       (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
-    const nearBottom = !imageGallery && activeView === "timeline" && !document.activeElement?.closest("article.message") &&
+    const nearBottom = !imageGallery && activeView === "timeline" && !document.activeElement?.closest('article.message, .file-batch, .message-actions') &&
       window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
     for (const id of recalls) removeMessage(id);
     for (const message of edits) receiveEdit(message);

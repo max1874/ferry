@@ -1,8 +1,14 @@
-// The popup belongs to the original article: keyboard, pointer and touch all
-// expose the very same buttons that receive edit/favorite/recall updates.
-function messageContext(timeline, canOpen) {
-  let popup = null, anchorOffset, hold, heldPointer;
-  const surface = target => target.closest('.message-actions, .message-editor, .recall-choice') ? null : target.closest('article.message');
+// Keyboard, pointer and touch share one target. Articles keep their own action
+// buttons; a group snapshots this list's members when its popup opens.
+function messageContext(timeline, canOpen, groupMenu) {
+  let popup = null, owner, anchorOffset, hold, heldPointer;
+  function surface(target) {
+    if (target.closest('.message-actions, .message-editor, .recall-choice, .batch-choice')) return null;
+    const article = target.closest('article.message');
+    // Result tiles have their own navigation/controls, not chat context menus.
+    if (article) return article.matches('.message-result') ? null : article;
+    return target.closest('details.file-batch');
+  }
   function stopHold() {
     if (hold) clearTimeout(hold.timer);
     hold = null;
@@ -10,14 +16,14 @@ function messageContext(timeline, canOpen) {
   function close(restoreFocus = false) {
     stopHold();
     if (!popup) return;
-    const article = popup.closest('article');
-    popup.hidden = true;
-    article.classList.remove('context-target');
-    popup = null;
-    if (restoreFocus) article.focus({preventScroll: true});
+    const trigger = owner.matches('details') ? owner.firstElementChild : owner;
+    if (owner.matches('details')) popup.remove(); else popup.hidden = true;
+    owner.classList.remove('context-target');
+    owner = popup = null;
+    if (restoreFocus && trigger.isConnected) trigger.focus({preventScroll: true});
   }
   function place() {
-    const rect = popup.closest('article').getBoundingClientRect();
+    const rect = owner.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > window.innerHeight) return close();
     const x = rect.left + anchorOffset.x, y = rect.top + anchorOffset.y;
     const clamp = (v, max) => Math.max(4, Math.min(v, max - 4));
@@ -27,14 +33,22 @@ function messageContext(timeline, canOpen) {
   function controls() {
     return [...popup.querySelectorAll('button:enabled')].filter(el => el.getClientRects().length);
   }
-  function open(article, x, y) {
-    if (!article.isConnected || !canOpen()) return false;
+  function open(target, x, y) {
+    if (!timeline.contains(target) || !canOpen()) return false;
     close();
-    popup = article.querySelector('.message-actions');
-    const rect = article.getBoundingClientRect(), body = article.querySelector('.message-body').getBoundingClientRect();
+    const group = target.matches('details.file-batch');
+    popup = group ? groupMenu(target) : target.querySelector('.message-actions');
+    if (!popup) return false;
+    owner = target;
+    if (group) {
+      // Outside details so a collapsed header can still offer its actions.
+      timeline.after(popup);
+      popup.addEventListener('click', e => { if (e.currentTarget === popup && e.target.closest('button')) close(true); });
+    }
+    const rect = target.getBoundingClientRect(), body = target.querySelector(group ? 'summary' : '.message-body').getBoundingClientRect();
     anchorOffset = {x: (x ?? body.left) - rect.left, y: (y ?? body.bottom) - rect.top};
     popup.hidden = false;
-    article.classList.add('context-target');
+    target.classList.add('context-target');
     // A smooth follow-to-bottom can still be running when the user acts on
     // an earlier message. Stop following; keep the chosen target on screen.
     window.scrollTo({top: window.scrollY, behavior: 'instant'});
@@ -51,7 +65,7 @@ function messageContext(timeline, canOpen) {
     const touch = event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents;
     if (touch && !hold && heldPointer == null) return; // Already panned or cancelled.
     if (hold) heldPointer = hold.id;
-    if (!popup || popup.parentElement !== article) open(article, event.clientX, event.clientY);
+    if (owner !== article) open(article, event.clientX, event.clientY);
   });
   document.addEventListener('pointerdown', event => {
     stopHold();
@@ -89,7 +103,7 @@ function messageContext(timeline, canOpen) {
       event.preventDefault(); event.stopPropagation(); return;
     }
     // Close before the button runs so Edit can move focus into its form.
-    if (popup?.contains(event.target) && event.target.closest('.message-action')) close(true);
+    if (owner?.matches('article') && popup.contains(event.target) && event.target.closest('.message-action')) close(true);
   }, true);
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return;
@@ -112,6 +126,6 @@ function messageContext(timeline, canOpen) {
     if (popup && !popup.contains(event.target)) close();
   });
   return {close, removed(article) {
-    if (article && (popup?.parentElement === article || hold?.article === article)) close();
+    if (article && (owner === article || hold?.article === article)) close();
   }};
 }

@@ -1,7 +1,13 @@
 // A batch owns presentation, never message state. Keep the original articles,
 // controls and IDs; only a canonical batch_id from the server identifies a send.
-function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
+function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = false} = {}) {
   const groups = new Map();
+  const actions = createGroupActions(timeline);
+  const context = messageContext(timeline, () => currentDevice && localGate.open && !timeline.closest('[hidden], fieldset:disabled') &&
+    !(selectable && selectingMessages), line => {
+    const group = groups.get(line.dataset.batchId);
+    return group?.view?.line === line ? actions.menu(line, group.rows) : null;
+  });
   const order = node => (newestFirst ? -1 : 1) * Number(node.dataset.sequence);
   function key(row) {
     const {kind, batch_id} = row.message;
@@ -34,15 +40,43 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
   function sizeMosaic(photos) {
     photos.toggleAttribute('data-many', photos.childElementCount > 4);
   }
+  function syncChoice(group) {
+    const choice = group.view?.choice;
+    if (!choice) return;
+    const total = group.rows.size;
+    const checked = selectingMessages ? group.view.line.querySelectorAll('.recall-choice:checked').length : 0;
+    choice.checked = checked === total;
+    choice.indeterminate = checked > 0 && checked < total;
+    choice.disabled = recallingSelection;
+    choice.setAttribute('aria-label', `Select all ${total} files in this group`);
+  }
   function createView(group) {
     const line = document.createElement('details');
     line.className = 'file-batch';
+    line.dataset.batchId = group.id;
     const summary = document.createElement('summary');
     summary.setAttribute('role', 'button');
+    summary.setAttribute('aria-keyshortcuts', 'Shift+F10');
+    summary.title = 'Expand or collapse. Right-click, hold or press Shift+F10 for group actions.';
     const count = document.createElement('strong');
     const meta = document.createElement('span');
     meta.className = 'batch-meta';
-    summary.append(meta, count);
+    summary.append(meta);
+    let choice;
+    if (selectable) {
+      choice = document.createElement('input');
+      choice.type = 'checkbox'; choice.className = 'batch-choice';
+      choice.addEventListener('change', () => {
+        if (!selectingMessages || recallingSelection || !timeline.contains(line)) return;
+        for (const {article} of group.rows) {
+          article.querySelector('.recall-choice').checked = choice.checked;
+          article.querySelector('.recall-failure')?.remove();
+        }
+        setRecallResult(); renderRecallToolbar();
+      });
+      summary.append(choice);
+    }
+    summary.append(count);
     const members = div('batch-members'), photos = div('batch-photos'), files = div('batch-files');
     members.append(photos, files);
     line.append(summary, members);
@@ -59,13 +93,15 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
       sizeMosaic(photos);
       restoreFocus(active);
     });
-    const view = {line, count, meta, photos, files, observer};
+    const view = {line, choice, count, meta, photos, files, observer};
     for (const {article} of group.rows) place(view, article);
     observer.observe(members, {subtree: true, attributeFilter: ['class']});
     return view;
   }
   function draw(group, added) {
     const active = document.activeElement;
+    // A menu describes the highlighted set. Redraws never retarget an open menu.
+    if (group.view) context.removed(group.view.line);
     if (group.rows.size < 2 || !grouping()) {
       if (group.view) {
         group.view.observer.disconnect();
@@ -90,20 +126,25 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
         meta.replaceChildren(...Array.from(first.querySelectorAll('.message-head > .message-source-icon, .message-head > .time'), node => node.cloneNode(true)));
       }
       count.textContent = `${group.rows.size} files`;
+      syncChoice(group);
     }
     restoreFocus(active);
   }
   return {
+    context,
+    clearActions() { context.close(); actions.reset(); },
+    syncSelection() { for (const group of groups.values()) syncChoice(group); },
     add(row) {
       row.article.dataset.sequence = row.message.sequence || 0;
       const id = key(row);
       if (!id) return insert(timeline, row.article);
       let group = groups.get(id);
-      if (!group) groups.set(id, group = {rows: new Set(), view: null});
+      if (!group) groups.set(id, group = {id, rows: new Set(), view: null});
       group.rows.add(row);
       draw(group, row.article);
     },
     removed(row) {
+      actions.removed(row);
       const id = key(row), group = groups.get(id);
       if (!group) return;
       group.rows.delete(row);
@@ -114,6 +155,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false} = {}) {
     reveal(article) { const line = article.closest('details.file-batch'); if (line) setOpen(line, true); },
     expandAll() { for (const {view} of groups.values()) if (view) setOpen(view.line, true); },
     reset() {
+      context.close(); actions.reset();
       for (const {view} of groups.values()) view?.observer.disconnect();
       groups.clear();
     },

@@ -385,6 +385,59 @@ test('a browser without a folder picker downloads an English transcript and the 
   assert.deepEqual(errors, []);
 });
 
+// Independent ZIP reader; verify the actual downloaded entries rather than the UI handoff.
+async function readZIPMembers(download) {
+  assert.equal(await download.failure(), null);
+  return JSON.parse(execFileSync('python3', ['-c', `import base64,json,sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    print(json.dumps([[i.filename, i.compress_type, base64.b64encode(z.read(i)).decode('ascii')] for i in z.infolist()]))`, await download.path()], {encoding:'utf8'}));
+}
+
+test('filtered group actions save, favorite and recall just those originals across browsers', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const names = ['map.bin', 'private-notes.bin', 'map.bin'];
+  const payloads = [Buffer.from([0, 255, 128, 41]), Buffer.from('not in results'), Buffer.alloc(0)];
+  await sendText(peer, 'Keep this text outside the group');
+  await peer.locator('#file').setInputFiles(names.map((name,i) => ({name, mimeType:'application/octet-stream', buffer:payloads[i]})));
+  await peer.locator('#send').click(); await peer.locator('#messages .file-batch article').nth(2).waitFor();
+  await page.bringToFront(); await page.locator('#messages .file-batch article').nth(2).waitFor();
+  const all = await page.locator('#messages .file-batch article').evaluateAll(els => els.map(e => e.dataset.messageId));
+  const selected = [all[0], all[2]], groupMenu = page.getByRole('group', {name:'Group actions', exact:true});
+  const apply = async (view, name) => {
+    const group = page.locator(`#${view}-results .file-batch`);
+    await group.locator('summary').click({button:'right'}); await groupMenu.waitFor();
+    assert.ok(await group.evaluate(e => e.classList.contains('context-target')));
+    await groupMenu.getByRole('button', {name, exact:true}).click();
+  };
+  await page.locator('#search-button').click(); await page.locator('#search-query').fill('map.bin');
+  await page.locator('#search-submit').click(); await page.locator('#search-results .file-batch article').nth(1).waitFor();
+  const requests = [], downloads = [];
+  page.on('request', req => { if (req.method() !== 'GET') requests.push(req); });
+  page.on('download', d => downloads.push(d));
+  const saved = page.waitForEvent('download'); await apply('search', 'Save group');
+  const members = await readZIPMembers(await saved);
+  assert.deepEqual(members, selected.map((id,i) => [`files/${id}-map.bin`, 0, payloads[i*2].toString('base64')]));
+  assert.equal(downloads.length, 1); assert.equal(requests.length, 1);
+  assert.equal(new URL(requests[0].url()).pathname, '/api/v1/export/group-zip-link');
+  assert.deepEqual([...requests[0].postDataJSON().message_ids].sort(), [...selected].sort());
+  await apply('search', 'Favorite group');
+  await peer.locator('#favorites-button').click(); await peer.locator('#favorites-results .file-batch article').nth(1).waitFor();
+  assert.deepEqual(await peer.locator('#favorites-results article').evaluateAll(els => els.map(e => e.dataset.messageId).sort()), [...selected].sort());
+  await page.bringToFront(); await page.locator('#favorites-button').click(); await page.locator('#favorites-results .file-batch article').nth(1).waitFor();
+  const countBefore = requests.length;
+  page.once('dialog', d => d.dismiss()); await apply('favorites','Unfavorite group');
+  page.once('dialog', d => d.dismiss()); await apply('favorites','Delete group');
+  assert.equal(requests.length, countBefore); assert.equal(await page.locator('#favorites-results article').count(),2);
+  let prompt; page.once('dialog', d => { prompt = d.message(); return d.accept(); }); await apply('favorites','Delete group');
+  await peer.locator('#favorites-status').filter({hasText:'No favorites'}).waitFor(); assert.match(prompt,/\b2\b/);
+  assert.deepEqual(requests.filter(r => r.method() === 'DELETE').map(r => new URL(r.url()).pathname.split('/').pop()).sort(), [...selected].sort());
+  await peer.locator('#timeline-button').click(); const kept = peer.locator(`#messages article[data-message-id="${all[1]}"]`);
+  await kept.waitFor(); const original = peer.waitForEvent('download'); await kept.locator('.file-card').click();
+  assert.deepEqual(await readFile(await (await original).path()),payloads[1]);
+  await peer.locator('#messages .message-text').filter({hasText:'Keep this text outside the group'}).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('one ZIP download from Go, without folder access, manifest preparation or per-file requests', async t => {
   const {page, peer, errors} = await startFixture(t);
   await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {value: undefined}));
@@ -437,9 +490,7 @@ test('one ZIP download from Go, without folder access, manifest preparation or p
   assert.equal(manifest.items.length, 3); assert.equal(d.suggestedFilename(), `Ferry-${manifest.archive_id}.zip`);
   const expected = [['conversation.txt', Buffer.from(manifest.items.map(m => m.entry).join(''))],
     ...manifest.items.slice(1).map((m, i) => [`files/${m.id}-same.bin`, originals[i]])];
-  const members = JSON.parse(execFileSync('python3', ['-c', `import base64,json,sys,zipfile
-with zipfile.ZipFile(sys.argv[1]) as z:
-    print(json.dumps([[i.filename, i.compress_type, base64.b64encode(z.read(i)).decode('ascii')] for i in z.infolist()]))`, await d.path()], {encoding: 'utf8'}));
+  const members = await readZIPMembers(d);
   assert.deepEqual(members.sort(), expected.map(([name, bytes]) => [name, 0, bytes.toString('base64')]).sort());
   assert.deepEqual(errors, []);
 });

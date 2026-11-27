@@ -1,0 +1,227 @@
+// Synthetic app/API origin. Only the browser-managed ZIP GET reaches a loopback server.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {readFile} = require('node:fs/promises');
+const path = require('node:path');
+const {createServer} = require('node:http');
+const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
+const id = n => n.toString(16).padStart(32,'0'), batch = id(900);
+const file = n => ({id:id(n), sequence:n, kind:'file', batch_id:batch, sender_name:'Peer', sender_kind:'mac', created_at:'2026-11-01T12:00:00Z',
+  file:{name:`file-${n}.txt`, size:20, media_type:'text/plain', download_url:`/api/v1/files/${id(n)}`}});
+const change = (n, favorite, sequence) => ({id:id(n), favorite, sequence});
+const ticket = {url:'/api/v1/export/downloads/' + 'T'.repeat(43), expires_at:'2030-01-01T00:00:00Z'};
+const zipBytes = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+const defer = () => { let resolve; const promise = new Promise(r => {resolve = r;}); return {resolve,promise}; };
+async function fixture(t, {touch = false, files = [1,2,3], stars = [1,3], search = [3,1], before} = {}) {
+  const browser = await chromium.launch({executablePath:process.env.FERRY_CHROMIUM}); t.after(() => browser.close());
+  const page = await browser.newPage({hasTouch:touch, isMobile:touch, viewport:{width:touch ? 390 : 960,height:800}});
+  const api = {feed:files.map(n => typeof n === 'number' ? file(n) : n), changes:stars.map((n,i) => change(n,true,i+1)), recalled:[], search:search.map(n => typeof n === 'number' ? file(n) : n),
+    deletes:[], puts:[], posts:[], gets:[], errors:[], rev:stars.length,
+    del:n => ({json:{retracted_id:id(n)}}), put:(n,on) => ({json:change(n,on,++api.rev)}), zip:() => ({status:201,json:ticket})};
+  const server = createServer((req,res) => {
+    if (req.method !== 'GET' || req.url !== ticket.url) { api.errors.push(req.url); return res.writeHead(404).end(); }
+    api.gets.push(req.headers.authorization || 'no authorization');
+    res.writeHead(200, {'content-type':'application/zip','content-disposition':'attachment; filename="group.zip"'}).end(zipBytes);
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve)); t.after(() => server.close());
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  page.setDefaultTimeout(5000); page.on('pageerror', e => api.errors.push(e.message));
+  await page.addInitScript(() => {
+    const interval = window.setInterval;
+    window.setInterval = (fn,ms,...args) => ms === 1500 ? (window.addEventListener('test-poll',fn),0) : interval(fn,ms,...args);
+  });
+  if (before) await page.addInitScript(before);
+  await page.context().route('**/*', async route => {
+    const r = route.request(), u = new URL(r.url()), p = u.pathname, method = r.method();
+    const json = body => route.fulfill({json:body});
+    if (u.origin === origin) {
+      if (p === '/api/v1/access') return json({password_required:false});
+      if (p === '/api/v1/access/join') return json({token:'synthetic',device:{id:'me',name:'Fixture'}});
+      if (!p.startsWith('/api/')) return route.fulfill({path:path.join(__dirname,'assets',p === '/' ? 'index.html' : p)});
+      if (p === ticket.url) return route.continue();
+      assert.equal(r.headers().authorization, 'Bearer synthetic');
+      if (p === '/api/v1/messages') return json({messages:api.feed.filter(m => m.sequence > Number(u.searchParams.get('after'))),
+        next_cursor:api.feed.at(-1)?.sequence || 0, favorite_changes:api.changes.filter(c => c.sequence > Number(u.searchParams.get('after_favorite'))),
+        next_favorite_cursor:api.changes.at(-1)?.sequence || 0, retracted_ids:api.recalled});
+      if (p === '/api/v1/search') return json({messages:api.search, has_more:false, next_before:0});
+      if (method === 'POST' && p === '/api/v1/export/group-zip-link') {
+        assert.match(r.headers()['content-type'], /^application\/json/); api.posts.push(r.postDataJSON()); return route.fulfill(await api.zip());
+      }
+      const m = p.match(/^\/api\/v1\/messages\/([a-f0-9]{32})(\/favorite)?$/);
+      if (m) {
+        const n = parseInt(m[1],16);
+        if (m[2] && method === 'PUT') { const {favorite} = r.postDataJSON(); api.puts.push([n,favorite]); return route.fulfill(await api.put(n,favorite)); }
+        if (!m[2] && method === 'DELETE') { api.deletes.push(n); return route.fulfill(await api.del(n)); }
+      }
+    }
+    api.errors.push(`${method} ${u.href}`); return route.abort();
+  });
+  await page.goto(origin); await page.locator('#messages.supports-favorites').waitFor({state:'attached'});
+  t.after(() => assert.deepEqual(api.errors, []));
+  const poll = () => page.evaluate(() => dispatchEvent(new Event('test-poll')));
+  async function visit(view) {
+    await page.locator(`#${view}-button`).click();
+    if (view === 'search') { await page.locator('#search-query').fill('file'); await page.locator('#search-submit').click(); }
+    return page.locator(`#${view === 'timeline' ? 'messages' : view+'-results'} .file-batch`);
+  }
+  return {page,api,poll,visit};
+}
+const actions = page => page.getByRole('group',{name:'Group actions'});
+async function act(page, group, name) {
+  await group.locator('summary').press('Shift+F10'); await actions(page).getByRole('button',{name,exact:true}).click();
+}
+const feedback = (page,text) => page.locator('.group-feedback').filter({hasText:text}).waitFor();
+function answer(page, accept, count) {
+  return page.waitForEvent('dialog').then(async d => { const msg = d.message(); await (accept ? d.accept() : d.dismiss()); assert.match(msg, count); });
+}
+
+test('group background, keyboard and stationary touch target the entire group; closed disclosure and tile actions stay independent', async t => {
+  const {page,visit} = await fixture(t,{touch:true});
+  const group = await visit('timeline'), header = group.locator('summary');
+  await header.click(); await page.locator('details.file-batch:not([open])').waitFor();
+  const before = await group.boundingBox(); await header.press('ContextMenu'); await actions(page).waitFor();
+  assert.equal(await group.evaluate(el => getComputedStyle(el).outlineWidth), '3px');
+  assert.deepEqual(await group.boundingBox(),before);
+  assert.deepEqual(await actions(page).getByRole('button').evaluateAll(els => els.map(el => el.title)),['Save group','Favorite group','Delete group']);
+  await page.keyboard.press('Escape'); assert.ok(await header.evaluate(el => el === document.activeElement));
+  await header.click(); await page.locator('details.file-batch[open]').waitFor();
+  await group.click({position:{x:2,y:60},button:'right'}); await actions(page).waitFor();
+  await page.keyboard.press('Escape'); await group.locator('.file-card').first().click({button:'right'});
+  await page.getByRole('group',{name:'Message actions'}).getByRole('button',{name:'Save file'}).waitFor();
+  assert.equal(await actions(page).count(),0); await page.keyboard.press('Escape');
+  const box = await header.boundingBox(), cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+20,y:box.y+20}]});
+  await actions(page).waitFor(); await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.ok(await actions(page).isVisible()); assert.equal(await header.getAttribute('aria-expanded'),'true');
+});
+
+for (const view of ['timeline','favorites','search']) test(`${view}: one authorized ZIP ticket for this view only, immutable across later arrivals`, async t => {
+  const {page,api,visit,poll} = await fixture(t); const group = await visit(view);
+  const held = defer(); api.zip = () => held.promise;
+  await act(page, group, 'Save group'); await feedback(page,'Requesting group ZIP');
+  api.feed.push(file(4)); api.changes.push(change(4,true,++api.rev)); await poll();
+  await page.locator(`#messages article[data-message-id="${id(4)}"]`).waitFor({state:'attached'});
+  const download = page.waitForEvent('download'); held.resolve({status:201,json:ticket});
+  const archive = await download; assert.equal(archive.suggestedFilename(),'group.zip'); assert.deepEqual(await readFile(await archive.path()),zipBytes);
+  await feedback(page,'ZIP requested'); assert.deepEqual(api.gets,['no authorization']);
+  assert.equal(api.posts.length,1); assert.equal(api.posts[0].batch_id,batch);
+  assert.deepEqual(api.posts[0].message_ids.sort(), (view === 'timeline' ? [1,2,3] : [1,3]).map(id));
+});
+
+test('ZIP errors and invalid links are visible; a lost original suppresses a late ticket, not a best-effort subset', async t => {
+  const {page,api,visit,poll} = await fixture(t); const group = await visit('favorites');
+  api.zip = () => ({status:503,json:{error:{message:'Ticket busy'}}});
+  await act(page,group,'Save group'); await feedback(page,'Ticket busy');
+  api.zip = () => ({status:201,json:{...ticket,url:'//untrusted.example/zip'}});
+  await act(page,group,'Save group'); await feedback(page,'Invalid ZIP ticket');
+  const held = defer(); api.zip = () => held.promise; await act(page,group,'Save group'); await feedback(page,'Requesting');
+  api.changes.push(change(3,false,++api.rev)); await poll(); await group.waitFor({state:'detached'});
+  held.resolve({status:201,json:ticket}); await feedback(page,'view changed'); assert.deepEqual(api.gets,[]);
+});
+
+test('mixed search group stars only the missing hit, including an unloaded original; Favorites removal confirms once and excludes unstarred siblings', async t => {
+  const {page,api,visit,poll} = await fixture(t,{files:[1,2],stars:[1]});
+  const search = await visit('search'); await act(page,search,'Favorite group'); await feedback(page,'Updated 1 of 1');
+  assert.deepEqual(api.puts,[[3,true]]);
+  api.feed.push(file(3)); await poll(); await page.locator(`#messages article[data-message-id="${id(3)}"]`).waitFor({state:'attached'});
+  const fav = await visit('favorites');
+  await Promise.all([answer(page,false,/Remove 2 files from favorites for all devices/),act(page,fav,'Unfavorite group')]);
+  assert.deepEqual(api.puts,[[3,true]]); await Promise.all([answer(page,true,/stay in the timeline/),act(page,fav,'Unfavorite group')]);
+  await feedback(page,'Updated 2 of 2'); assert.deepEqual(api.puts,[[3,true],[3,false],[1,false]]);
+  assert.equal(await page.locator('#messages article').count(),3); assert.deepEqual(api.deletes,[]);
+});
+
+test('filtered group deletion: cancel, bad ACK, failure-only retry after dissolution, no hidden or later files', async t => {
+  const {page,api,visit,poll} = await fixture(t); const group = await visit('search');
+  await Promise.all([answer(page,false,/Recall 2 files.*from all devices/),act(page,group,'Delete group')]); assert.deepEqual(api.deletes,[]);
+  const held = defer(); api.del = n => n === 3 ? held.promise : {json:{retracted_id:id(999)}};
+  await Promise.all([answer(page,true,/Recall 2 files/),act(page,group,'Delete group')]);
+  api.feed.push(file(4)); await poll(); await page.locator(`#messages article[data-message-id="${id(4)}"]`).waitFor({state:'attached'});
+  held.resolve({json:{retracted_id:id(3)}}); await feedback(page,'1 not confirmed');
+  assert.deepEqual(api.deletes,[3,1]); await feedback(page,'file-1.txt: The server did not confirm this recall');
+  api.del = n => ({json:{retracted_id:id(n)}});
+  await Promise.all([answer(page,true,/Recall 1 file in this group/),page.getByRole('button',{name:'Retry failed deletions'}).click()]);
+  await feedback(page,'Recalled 1 of 1'); assert.deepEqual(api.deletes,[3,1,1]);
+  assert.deepEqual(await page.locator('#messages article').evaluateAll(els => els.map(el => el.dataset.messageId)), [id(2),id(4)]);
+});
+
+test('a peer unstar or recall withdraws that Favorites row from a confirmed queue; a new star never joins it', async t => {
+  const {page,api,visit,poll} = await fixture(t,{files:[1,2,3,4],stars:[1,2,3]}); const group = await visit('favorites');
+  const held = defer(); api.del = () => held.promise;
+  await Promise.all([answer(page,true,/Recall 3 files/),act(page,group,'Delete group')]);
+  api.changes.push(change(1,false,++api.rev),change(4,true,++api.rev)); api.recalled.push(id(2)); await poll();
+  await page.locator(`#favorites-results [data-message-id="${id(4)}"]`).waitFor();
+  held.resolve({json:{retracted_id:id(3)}}); await feedback(page,'2 no longer in this view'); assert.deepEqual(api.deletes,[3]);
+});
+
+test('a revoked session stops group writes; a superseded search cannot hand off an old ZIP', async t => {
+  const {page,api,visit} = await fixture(t,{stars:[]}); const search = await visit('search'); const held = defer(); api.zip = () => held.promise;
+  await act(page,search,'Save group'); await feedback(page,'Requesting'); api.search = [file(2)];
+  await page.locator('#search-submit').click(); await page.locator('#search-status').filter({hasText:'1 shown'}).waitFor(); held.resolve({status:201,json:ticket});
+  api.put = () => ({status:401,json:{}}); const timeline = await visit('timeline'); await act(page,timeline,'Favorite group');
+  await page.locator('#access-error').filter({hasText:'no longer connected'}).waitFor(); assert.deepEqual(api.gets,[]); assert.deepEqual(api.puts,[[1,true]]);
+});
+
+test('a blocked Favorites ZIP link is withdrawn when one of its originals is unstarred', async t => {
+  const {page,api,visit,poll} = await fixture(t); const group = await visit('favorites');
+  await page.evaluate(() => document.addEventListener('click',e => { if (!e.isTrusted && e.target.matches('a[download]')) e.preventDefault(); },true));
+  await act(page,group,'Save group'); const manual = page.getByRole('link',{name:'Download this ZIP'}); await manual.waitFor();
+  api.changes.push(change(3,false,++api.rev)); await poll(); await feedback(page,'Group changed');
+  assert.equal(await manual.count(),0); assert.deepEqual(api.gets,[]);
+});
+
+test('session loss during confirmation cannot authorize even the first DELETE', async t => {
+  const {page,api,visit} = await fixture(t,{before:() => { window.confirm = () => {
+    localStorage.setItem('ferry_device_token','replacement');
+    dispatchEvent(new StorageEvent('storage',{key:'ferry_device_token',storageArea:localStorage}));
+    return true;
+  }; }}); const group = await visit('timeline');
+  await act(page,group,'Delete group'); await page.locator('#access-error').filter({hasText:'saved connection changed'}).waitFor();
+  assert.deepEqual(api.deletes,[]);
+});
+
+test('collapsed checkboxes track live individuals and do not change another group or count themselves', async t => {
+  const other = n => ({...file(n),batch_id:id(901)});
+  const {page,api,poll} = await fixture(t,{files:[1,2,other(3),other(4)]});
+  const [one,two] = await page.locator('#messages .file-batch').all();
+  const first = one.locator('.batch-choice'), second = two.locator('.batch-choice');
+  await page.locator('#select-messages').click(); await first.check(); await two.locator('article input').first().check();
+  assert.ok(await second.evaluate(el => el.indeterminate));
+  await one.locator('summary strong').click(); api.feed.push(file(5)); await poll();
+  await one.locator('summary strong').filter({hasText:'3 files'}).waitFor();
+  assert.ok(await first.evaluate(el => !el.checked && el.indeterminate));
+  assert.equal(await page.locator('#selection-count').innerText(),'3 selected');
+  const cdp = await page.context().newCDPSession(page), ax = await cdp.send('Accessibility.getFullAXTree');
+  assert.ok(ax.nodes.some(n => !n.ignored && n.role.value === 'checkbox' && n.name.value === 'Select all 3 files in this group' &&
+    n.properties.some(p => p.name === 'checked' && p.value.value === 'mixed')));
+  api.recalled.push(id(5)); await poll(); await one.locator('summary strong').filter({hasText:'2 files'}).waitFor();
+  assert.ok(await first.isChecked()); await first.uncheck(); assert.equal(await page.locator('#selection-count').innerText(),'1 selected');
+  assert.ok(await second.evaluate(el => el.indeterminate)); await page.locator('#cancel-selection').click();
+  assert.equal(await page.locator('#messages input:checked').count(),0);
+});
+
+for (const view of ['timeline','favorites','search']) test(`${view}: deep in history, blocked ZIP and retry remain onscreen even after group dissolution`, async t => {
+  const files = Array.from({length:50},(_,i) => ({...file(i+1),batch_id:i < 2 || i > 47 ? batch : ''}));
+  // Put just one group near the bottom in this view's order.
+  for (const m of files) if (view === 'timeline' ? m.sequence < 3 : m.sequence > 48) m.batch_id = '';
+  const {page,api,visit} = await fixture(t,{files,stars:files.map(m => m.sequence),search:files.slice(0,20).reverse()}); const group = await visit(view);
+  await group.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+  const painted = loc => loc.evaluate(el => {
+    const r = el.getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  });
+  await page.evaluate(() => document.addEventListener('click',e => { if (!e.isTrusted && e.target.matches('a[download]')) e.preventDefault(); },true));
+  await act(page,group,'Save group'); const manual = page.getByRole('link',{name:'Download this ZIP'}); await manual.waitFor();
+  assert.ok(await painted(manual)); assert.deepEqual(api.gets,[]);
+  const saving = page.waitForEvent('download'); await manual.click(); assert.deepEqual(await readFile(await (await saving).path()),zipBytes);
+  await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+  let count = 0; api.del = n => ++count === 1 ? {status:500,json:{error:{message:'File busy'}}} : {json:{retracted_id:id(n)}};
+  await Promise.all([answer(page,true,/Recall 2 files/),act(page,group,'Delete group')]); await feedback(page,'File busy');
+  assert.equal(await group.count(),0); assert.ok(await painted(page.getByRole('button',{name:'Retry failed deletions'})));
+  assert.ok(await page.evaluate(() => scrollY > innerHeight));
+});
+
+test('oversize ZIP fails upfront without truncation; delete still confirms all 201 originals', async t => {
+  const {page,api,visit} = await fixture(t,{files:Array.from({length:201},(_,i)=>i+1)}); const group = await visit('timeline');
+  await act(page,group,'Save group'); await feedback(page,'up to 200 files'); assert.deepEqual(api.posts,[]);
+  await Promise.all([answer(page,false,/Recall 201 files/),act(page,group,'Delete group')]); assert.deepEqual(api.deletes,[]);
+});
