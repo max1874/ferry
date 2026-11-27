@@ -193,10 +193,18 @@
     <main class="devices-page" id="export-page" hidden>
       <div class="devices-content">
         <header class="devices-head"><p>Ferry timeline</p><h1>Export</h1></header>
+        <section class="access-settings export-method" id="export-archive" aria-labelledby="export-archive-title">
+          <div class="panel-copy">
+            <h2 id="export-archive-title">ZIP archive</h2>
+            <p>Get conversation.txt and all original attachments in one download. Each ZIP is a full copy, stored without compression.</p>
+          </div>
+          <button class="primary" id="export-zip" type="button">Download all (.zip)</button>
+          <output id="export-zip-status" role="status"></output>
+        </section>
         <section class="access-settings export-method" id="export-folder" aria-labelledby="export-folder-title" hidden>
           <div class="panel-copy">
             <h2 id="export-folder-title">Folder export</h2>
-            <p>Save conversation.txt and its attachments together. Choose the same parent folder next time to download only missing files.</p>
+            <p>Keep an incremental copy. Choose the same parent folder next time to update the transcript and skip attachments already saved there.</p>
           </div>
           <details class="export-details"><summary>Folder details</summary>
             <p>Ferry creates an export folder with attachments in files/. Keep this tab visible and leave that folder unchanged until the export finishes. Saved files stay on your computer after recall.</p>
@@ -212,23 +220,23 @@
         <section class="access-settings export-method" id="export-browser" aria-labelledby="export-title">
           <header class="export-band">
             <div class="panel-copy">
-              <h2 id="export-title">Browser downloads</h2>
-              <p>Save the transcript and attachments as separate files. No folder access needed.</p>
+              <h2 id="export-title">Separate files</h2>
+              <p>Choose individual files, or download them one at a time with their original names.</p>
             </div>
             <details class="export-details" id="export-help"><summary>Download details</summary>
-              <p>Download all requests the transcript first when available, then each attachment. Allow multiple downloads from this site if your browser asks. Check your browser’s downloads: Ferry can confirm a server transfer, not a saved file.</p>
-              <p>Starting over may download another copy. Saved files stay on your computer after recall. For a verified folder export on plain HTTP, use ferry-export on your computer.</p>
+              <p>Allow multiple downloads from this site if your browser asks. This permission does not turn off Save As dialogs. Only your browser’s download settings control whether it asks where to save each file.</p>
+              <p>Starting over may download another copy. Files already saved survive recall. For incremental copies on plain HTTP, use the ferry-export command-line tool.</p>
             </details>
-            <button class="secondary" id="export-prepare" type="button">Prepare browser downloads</button>
+            <button class="secondary" id="export-prepare" type="button">List separate files</button>
             <output id="export-status" role="status"></output>
           </header>
           <div id="export-downloads" hidden>
             <section class="export-band" id="export-bulk" aria-labelledby="export-bulk-title">
               <div class="panel-copy">
-                <h3 id="export-bulk-title" tabindex="-1">Download all</h3>
-                <p>Keep this tab visible while Ferry requests each available file in turn.</p>
+                <h3 id="export-bulk-title" tabindex="-1">Sequential downloads</h3>
+                <p>Keep this tab visible for the transcript and then each attachment. Your browser may ask where to save each one. <span id="export-folder-tip" hidden>For incremental updates, use Folder export instead.</span></p>
               </div>
-              <button class="primary" id="export-all" type="button">Download all</button>
+              <button class="secondary" id="export-all" type="button">Download all separately</button>
               <button class="secondary" id="export-stop" type="button" hidden>Stop queue</button>
             </section>
             <div class="export-band">

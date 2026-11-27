@@ -350,6 +350,15 @@ const FerryExport = (() => {
     return url;
   }
 
+  async function zipTicket(request, signal) {
+    const response = await request('/api/v1/export/zip-link', signal, 'POST');
+    const {url, expires_at} = await response.json();
+    if (typeof url !== 'string' || !/^\/api\/v1\/export\/downloads\/[A-Za-z0-9_-]{43}$/.test(url) ||
+        typeof expires_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(expires_at) ||
+        !Number.isFinite(Date.parse(expires_at))) throw new Error('Invalid ZIP ticket.');
+    return new URL(url, location.origin).href;
+  }
+
   function downloadLink(url, name) {
     const link = document.createElement('a');
     link.href = url;
@@ -401,6 +410,7 @@ const FerryExport = (() => {
   function manager({session, request}) {
     const start = document.querySelector('#export-start'), cancel = document.querySelector('#export-cancel');
     const status = document.querySelector('#export-status');
+    const zip = document.querySelector('#export-zip'), zipStatus = document.querySelector('#export-zip-status');
     const batch = document.querySelector('#export-batch'), queue = document.querySelector('#export-queue');
     const prepare = document.querySelector('#export-prepare'), downloads = document.querySelector('#export-downloads');
     const transcript = document.querySelector('#export-transcript'), files = document.querySelector('#export-files');
@@ -426,13 +436,22 @@ const FerryExport = (() => {
       typeof navigator.locks?.request === 'function' && typeof AbortSignal.prototype.throwIfAborted === 'function' &&
       'indexedDB' in window && !!crypto.subtle;
     document.querySelector('#export-folder').hidden = start.hidden = start.disabled = !supported;
+    document.querySelector('#export-folder-tip').hidden = !supported;
 
-    function begin(browser) {
+    function begin(method) {
       const identity = session();
       if (!identity || identity.aborted || active || document.hidden) return null;
       const controller = new AbortController();
-      active = {controller, signal: controller.signal, identity, browser};
+      active = {controller, signal: controller.signal, identity, method};
       identity.addEventListener('abort', stop, {once: true});
+      zipStatus.replaceChildren(); // Discard any unused manual link.
+      start.disabled = prepare.disabled = true;
+      if (method === 'zip') {
+        zip.setAttribute('aria-disabled', 'true'); // Keep keyboard focus; active guards repeated clicks.
+        return active;
+      }
+      zip.disabled = true;
+      const browser = method === 'separate';
       const transferFocus = document.activeElement === (browser ? prepare : start);
       // Only one job can run. Keep its live feedback and cancel control in the
       // method that owns it, including while the picker/manifest is pending.
@@ -441,7 +460,6 @@ const FerryExport = (() => {
       footer.hidden = !browser;
       cancel.textContent = browser ? 'Cancel preparation' : 'Cancel export';
       prepare.hidden = browser;
-      start.disabled = prepare.disabled = true;
       cancel.hidden = false;
       if (transferFocus) cancel.focus({preventScroll: true});
       showBatch([]);
@@ -452,22 +470,28 @@ const FerryExport = (() => {
       job.abortQueue?.();
       job.controller.abort();
       job.identity.removeEventListener('abort', stop);
+      active = null;
+      start.disabled = !supported;
+      prepare.disabled = zip.disabled = false;
+      zip.removeAttribute('aria-disabled');
+      if (job.method === 'zip') return;
       if (job.url) URL.revokeObjectURL(job.url);
       const transferFocus = document.activeElement === cancel || downloads.contains(document.activeElement) ||
         (lostButtonFocus && document.activeElement === document.body);
-      if (job.browser) prepare.after(status);
+      const browser = job.method === 'separate';
+      if (browser) prepare.after(status);
       downloads.hidden = true;
       files.replaceChildren();
       transcript.onclick = more.onclick = all.onclick = stopQueue.onclick = null;
-      active = null;
-      start.disabled = !supported;
-      prepare.disabled = prepare.hidden = false;
+      prepare.hidden = false;
       footer.hidden = cancel.hidden = true;
-      if (transferFocus && !document.hidden) (job.browser ? prepare : start).focus();
+      if (transferFocus && !document.hidden) (browser ? prepare : start).focus();
     }
     function stop() {
+      zipStatus.replaceChildren();
       if (!active) return;
-      if (!active.browser) return active.controller.abort(); // Let the writer unwind before releasing the lock.
+      if (active.method === 'zip') return finish(active);
+      if (active.method === 'folder') return active.controller.abort(); // Let the writer unwind before releasing the lock.
       const summary = active.queueSummary?.();
       finish(active);
       status.textContent = summary ? `Download list closed. ${summary} Requests already handed to your browser may still finish. Check its downloads before starting over.` : 'Download list closed.';
@@ -476,8 +500,48 @@ const FerryExport = (() => {
     cancel.addEventListener('click', stop);
     document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
     window.addEventListener('pagehide', stop);
+    zip.addEventListener('keydown', event => {
+      if (event.repeat && event.key === 'Enter') event.preventDefault();
+    });
+    zip.addEventListener('click', async event => {
+      if (event.detail > 1) return;
+      const job = begin('zip');
+      if (!job) return;
+      const current = () => !job.signal.aborted && !document.hidden && session() === job.identity;
+      zipStatus.textContent = 'Requesting ZIP…';
+      try {
+        const url = await bounded(job.signal, signal => zipTicket(request, signal));
+        if (!current()) return;
+        // No authenticated fetch of the archive itself. Let the download manager
+        // stream it and use the attachment filename supplied by the server.
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = '';
+        link.referrerPolicy = 'no-referrer';
+        link.textContent = 'Download this ZIP';
+        document.body.append(link);
+        let handedOff;
+        try { handedOff = link.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window})); }
+        catch { handedOff = false; } // A denied synthetic click can still allow a user-activated link.
+        finally { link.remove(); }
+        if (!current()) return;
+        if (handedOff) {
+          zipStatus.textContent = 'ZIP requested. Check your browser’s downloads.';
+        } else {
+          // Only offer a second gesture when the first navigation was cancelled,
+          // never on a timer or merely because the browser hasn't reported a save.
+          zipStatus.replaceChildren('Download blocked. ', link);
+          link.addEventListener('click', e => {
+            if (!zipStatus.contains(link) || session() !== job.identity || job.identity.aborted || document.hidden) return e.preventDefault();
+            zipStatus.textContent = 'ZIP requested. Check your browser’s downloads.';
+          });
+        }
+      } catch {
+        if (current()) zipStatus.textContent = 'ZIP unavailable. Try Separate files below, or check for a server update.';
+      } finally { finish(job); }
+    });
     start.addEventListener('click', async () => {
-      const job = supported && begin(false);
+      const job = supported && begin('folder');
       if (!job) return;
       const {identity, signal} = job;
       status.textContent = 'Choose the parent folder.';
@@ -521,7 +585,7 @@ const FerryExport = (() => {
       individual.disabled = all.hidden = false;
       stopQueue.hidden = true;
       all.disabled = !job.url && !count;
-      all.textContent = job.url ? 'Download all' : 'Download attachments only';
+      all.textContent = job.url ? 'Download all separately' : 'Download attachments only';
       stopQueue.onclick = () => {
         if (!attempt) return;
         pause(`Queue stopped.${ticket ? ` ${progress(list.files[sent])} may still finish.` : ''}`, 'Resume queue');
@@ -590,7 +654,7 @@ const FerryExport = (() => {
       };
     }
     prepare.addEventListener('click', async () => {
-      const job = begin(true);
+      const job = begin('separate');
       if (!job) return;
       const {signal} = job, pages = manifest(request, signal);
       const current = () => !signal.aborted && !document.hidden && session() === job.identity;

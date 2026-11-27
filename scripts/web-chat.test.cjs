@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const {clickMessageAction, openMessageActions} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdtemp, open, readFile, rm } = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
@@ -351,6 +351,65 @@ test('a browser without a folder picker downloads an English transcript and the 
   assert.deepEqual(errors, []);
 });
 
+test('one ZIP download from Go, without folder access, manifest preparation or per-file requests', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {value: undefined}));
+  await page.reload();
+  await sendText(peer, 'Crossing at noon ⛴\nBring notes.');
+  const originals = [Buffer.from([0x00, 0x80, 0xff, 0x0d, 0x0a]), Buffer.alloc(0)];
+  await peer.locator('#file').setInputFiles(originals.map(buffer => ({name: 'same.bin', mimeType: 'application/octet-stream', buffer})));
+  await peer.locator('#send').click(); await peer.locator('.file-title').nth(1).waitFor();
+  await page.bringToFront();
+  const requests = [], downloads = [];
+  page.on('request', req => { if (/^\/api\/v1\/(export\b|files\/|downloads\/)/.test(new URL(req.url()).pathname)) requests.push(req); });
+  page.on('download', d => downloads.push(d));
+  await page.locator('#export-button').click();
+  const zip = page.getByRole('button', {name: 'Download all (.zip)', exact: true});
+  assert.equal(await page.getByRole('region', {name: 'Folder export'}).count(), 0);
+  assert.equal(await page.locator('#export-downloads').isVisible(), false);
+  for (const [width, colorScheme] of [[320, 'dark'], [1280, 'light']]) {
+    await page.setViewportSize({width, height: 812}); await page.emulateMedia({colorScheme});
+    const b = await zip.boundingBox(), secondary = await page.locator('#export-browser').boundingBox();
+    assert.ok(b.x >= 0 && b.x + b.width <= width && b.y >= 0 && b.y + b.height <= Math.min(812, secondary.y));
+    assert.ok(await zip.isEnabled());
+    assert.deepEqual(await page.locator('#export-page button.primary:visible').allTextContents(), ['Download all (.zip)']);
+  }
+  assert.deepEqual(requests, []); assert.deepEqual(downloads, []);
+  const issue = page.waitForResponse('**/api/v1/export/zip-link');
+  const [d] = await Promise.all([page.waitForEvent('download'), zip.click()]);
+  const response = await issue, ticket = await response.json();
+  assert.equal(response.status(), 201); assert.equal(response.request().method(), 'POST');
+  assert.ok((await response.request().allHeaders()).authorization?.startsWith('Bearer '));
+  assert.equal(response.request().postData(), null);
+  assert.match(ticket.url, /^\/api\/v1\/export\/downloads\/[A-Za-z0-9_-]{43}$/);
+  assert.ok(d.url() === new URL(ticket.url, page.url()).href); // Not a JS-created Blob URL.
+  assert.equal(await d.failure(), null);
+  await page.locator('#export-zip-status').filter({hasText: 'ZIP requested.'}).waitFor();
+  await page.locator('#timeline-button').click();
+  // Browser-managed GETs can bypass Playwright request events. The real download
+  // above is authoritative. No fetch/XHR of ZIP bytes, list, ticket or originals.
+  assert.deepEqual(requests.filter(r => r.method() !== 'GET').map(r => new URL(r.url()).pathname), ['/api/v1/export/zip-link']);
+  const gets = requests.filter(r => r.method() === 'GET'); assert.ok(gets.length <= 1);
+  for (const r of gets) {
+    assert.equal(r.url(), d.url()); assert.ok(!['xhr', 'fetch'].includes(r.resourceType()));
+    assert.equal((await r.allHeaders()).authorization, undefined);
+  }
+  assert.equal(downloads.length, 1); assert.ok(downloads[0] === d);
+  // Independent oracle *after* download, from the other device. Exact UTF-8
+  // transcript (including timestamps), relative paths and original binary data.
+  const manifest = await peer.evaluate(async () => (await fetch('/api/v1/export', {
+    headers: {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`},
+  })).json());
+  assert.equal(manifest.items.length, 3); assert.equal(d.suggestedFilename(), `Ferry-${manifest.archive_id}.zip`);
+  const expected = [['conversation.txt', Buffer.from(manifest.items.map(m => m.entry).join(''))],
+    ...manifest.items.slice(1).map((m, i) => [`files/${m.id}-same.bin`, originals[i]])];
+  const members = JSON.parse(execFileSync('python3', ['-c', `import base64,json,sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    print(json.dumps([[i.filename, i.compress_type, base64.b64encode(z.read(i)).decode('ascii')] for i in z.infolist()]))`, await d.path()], {encoding: 'utf8'}));
+  assert.deepEqual(members.sort(), expected.map(([name, bytes]) => [name, 0, bytes.toString('base64')]).sort());
+  assert.deepEqual(errors, []);
+});
+
 test('browser export panel layout contains long names, separates actions and preserves keyboard downloads', async t => {
   const {page, peer, errors} = await startFixture(t);
   const filename = 'crossing'.repeat(16) + '.bin', bytes = Buffer.from([0, 127, 255]);
@@ -358,7 +417,7 @@ test('browser export panel layout contains long names, separates actions and pre
   await peer.locator('#send').click(); await row(peer, filename).waitFor();
   await page.addInitScript(() => Object.defineProperty(window, 'showDirectoryPicker', {value: undefined}));
   await page.reload(); await page.bringToFront(); await page.locator('#export-button').click();
-  const browserMethod = page.getByRole('region', {name: 'Browser downloads'});
+  const browserMethod = page.getByRole('region', {name: 'Separate files'});
   assert.equal(await page.getByRole('region', {name: 'Folder export'}).count(), 0);
   await browserMethod.locator('summary', {hasText: 'Download details'}).press('Enter');
   await browserMethod.getByText(/Allow multiple downloads/).waitFor();
@@ -367,7 +426,7 @@ test('browser export panel layout contains long names, separates actions and pre
   const group = page.getByRole('group', {name: 'Individual downloads'});
   const files = group.getByRole('list', {name: 'Attachment downloads'}).getByRole('button');
   await files.nth(1).waitFor(); assert.equal(await files.nth(1).textContent(), `Download ${filename}`);
-  const queue = browserMethod.getByRole('region', {name: 'Download all'});
+  const queue = browserMethod.getByRole('region', {name: 'Sequential downloads'});
   await queue.getByRole('status').filter({hasText: '2 attachments'}).waitFor();
   assert.ok(await queue.getByRole('heading').evaluate(e => e.matches(':focus')));
   assert.ok(!await page.locator('#export-prepare').isVisible());
@@ -446,7 +505,7 @@ test('narrow panel layout keeps Settings, Devices and the attachment choices wit
   assert.deepEqual(errors, []);
 });
 
-test('Download all: one server transfer at a time, transcript then every attachment across manifest pages', async t => {
+test('Download all separately: one server transfer at a time, transcript then every attachment across manifest pages', async t => {
   const {page, peer, errors} = await startFixture(t);
   // Leave one file on the first manifest page and two on the next.
   await peer.evaluate(async () => {
@@ -478,7 +537,7 @@ test('Download all: one server transfer at a time, transcript then every attachm
   const entries = (await Promise.all(manifest.map(r => r.json()))).flatMap(p => p.items);
   assert.equal(entries.length, 27);
   assert.deepEqual(events, []); assert.deepEqual(downloads, []);
-  await page.getByRole('button', {name: 'Download all', exact: true}).click();
+  await page.getByRole('button', {name: 'Download all separately', exact: true}).click();
   await page.locator('#export-status').filter({hasText: '3 of 3 attachments sent by the server'}).waitFor();
   assert.deepEqual(downloads.map(d => d.suggestedFilename()), ['conversation.txt', ...names]);
   const actual = await Promise.all(downloads.map(async d => readFile(await d.path())));

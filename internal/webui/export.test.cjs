@@ -18,6 +18,8 @@ const message = (i, entry) => ({id: id(i), sequence: i, entry});
 const start = page => page.locator('#export-start').click();
 const prepare = page => page.locator('#export-prepare').click();
 const transcript = 'conversation.txt';
+const zipPost = '/api/v1/export/zip-link', zipPath = '/api/v1/export/downloads/' + 'z'.repeat(43);
+const zipReply = (url = zipPath) => ({status: 201, json: {url, expires_at: new Date(Date.now() + 60000).toISOString()}});
 const wait = (page, text) => page.locator('#export-status').filter({hasText: text}).waitFor();
 
 async function fixture(t, {insecure = false, redeem} = {}) {
@@ -79,7 +81,15 @@ async function fixture(t, {insecure = false, redeem} = {}) {
       assert.equal(req.headers().authorization, 'Bearer test');
       return route.fulfill(await state.data.get(p)());
     }
-    if (server && p.startsWith('/api/v1/downloads/')) return route.continue();
+    if (server && (p.startsWith('/api/v1/downloads/') || p.startsWith('/api/v1/export/downloads/'))) return route.continue();
+    if (p === zipPost) {
+      assert.equal(req.method(), 'POST');
+      assert.equal(req.headers().authorization, 'Bearer test');
+      assert.equal(req.headers()['content-type'], undefined);
+      assert.equal(req.postData(), null);
+      requests.push(p);
+      return route.fulfill(await state.data.get(p)());
+    }
     if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
     if (p === '/api/v1/messages') return route.fulfill({json: {messages: [], next_cursor: 0}});
@@ -103,7 +113,7 @@ async function fixture(t, {insecure = false, redeem} = {}) {
   });
   await page.goto(origin);
   await page.locator('#export-button').click();
-  assert.deepEqual(queries, []);
+  assert.deepEqual(queries, []); assert.deepEqual(requests, []);
   return {page, state, requests, queries, context, origin};
 }
 
@@ -353,7 +363,106 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   assert.equal(await page.locator('#export-status a').count(), 0);
 });
 
-test('Download all waits for sent; Stop aborts the wait and resume observes the same ticket', {timeout: 30000}, async t => {
+test('ordinary HTTP ZIP handoff: one request and one download even on a double click', async t => {
+  const gets = [], downloads = [];
+  const {page, state, requests, queries} = await fixture(t, {redeem(req, res) {
+    gets.push([req.method, req.url, req.headers.authorization, req.headers.referer]);
+    res.writeHead(200, {'Content-Disposition': `attachment; filename="${directory}.zip"`}); res.end('handoff');
+  }});
+  const zip = page.getByRole('button', {name: 'Download all (.zip)', exact: true});
+  assert.equal(await page.evaluate(() => window.isSecureContext), false);
+  assert.equal(await page.locator('#export-folder').isVisible(), false);
+  state.data.set(zipPost, () => zipReply());
+  page.on('download', d => downloads.push(d));
+  const [d] = await Promise.all([page.waitForEvent('download'), zip.dblclick()]);
+  assert.equal(d.suggestedFilename(), `${directory}.zip`);
+  assert.equal(await readFile(await d.path(), 'utf8'), 'handoff');
+  await page.locator('#export-zip-status').filter({hasText: 'ZIP requested.'}).waitFor();
+  assert.equal(await page.locator('#export-zip-status a').count(), 0);
+  assert.deepEqual(requests, [zipPost]); assert.deepEqual(queries, []);
+  assert.deepEqual(gets, [['GET', zipPath, undefined, undefined]]); assert.equal(downloads.length, 1);
+  await zip.focus();
+  const [keyboard] = await Promise.all([page.waitForEvent('download'), page.keyboard.down('Enter')]);
+  assert.equal(await keyboard.failure(), null);
+  await page.keyboard.down('Enter'); await page.keyboard.up('Enter'); // Holding the key is one action.
+  assert.deepEqual(requests, [zipPost, zipPost]); assert.equal(gets.length, 2); assert.equal(downloads.length, 2);
+});
+
+test('cancelled ZIP navigation offers only the same ticket for an explicit manual handoff', async t => {
+  const gets = [];
+  const {page, state, requests, queries} = await fixture(t, {redeem(req, res) {
+    gets.push([req.url, req.headers.authorization]);
+    res.writeHead(200, {'Content-Disposition': 'attachment; filename="manual.zip"'}); res.end('manual');
+  }});
+  state.data.set(zipPost, () => zipReply());
+  await page.addScriptTag({content: `document.addEventListener('click', e => {
+    if (!e.isTrusted && e.target.pathname?.startsWith('/api/v1/export/downloads/')) e.preventDefault();
+  })`});
+  const link = page.locator('#export-zip-status a');
+  await page.locator('#export-zip').click(); await link.waitFor();
+  assert.equal(new URL(await link.getAttribute('href')).pathname, zipPath);
+  assert.deepEqual(gets, []);
+  await checkDownload(page, link, 'manual.zip', Buffer.from('manual'));
+  assert.equal(await link.count(), 0);
+  assert.deepEqual(requests, [zipPost]); assert.deepEqual(queries, []);
+  assert.deepEqual(gets, [[zipPath, undefined]]);
+});
+
+test('ZIP fails closed on old servers, unsafe tickets or session loss; no separate downloads are started', async t => {
+  const {page, state, requests, queries, origin} = await fixture(t);
+  const status = page.locator('#export-zip-status');
+  const replies = [{status: 404, body: 'Not Found'}, {status: 201, json: {url: zipPath, expires_at: 'not a timestamp'}}, ...[origin + zipPath, '//elsewhere.invalid' + zipPath, zipPath + '?key=any',
+    zipPath + '#fragment', zipPath + '\n', zipPath.slice(0, -1), zipPath.replace('/export/', '/'), '/bad/..' + zipPath].map(zipReply)];
+  await page.addScriptTag({content: `document.addEventListener('click', e => {
+    if (e.target.tagName === 'A') { document.body.dataset.unexpectedLink = 'yes'; e.preventDefault(); }
+  })`});
+  for (const reply of replies) {
+    state.data.set(zipPost, () => reply);
+    await page.locator('#export-zip').click(); await status.filter({hasText: 'Separate files'}).waitFor();
+    assert.ok(!await page.locator('#export-prepare').isDisabled());
+    assert.equal(await status.locator('a').count(), 0);
+  }
+  state.data.set(zipPost, () => ({status: 401, json: {}}));
+  await page.locator('#export-zip').click(); await page.getByText('This device is no longer connected.').waitFor();
+  assert.equal(await status.textContent(), ''); assert.equal(await page.locator('#export-page').isVisible(), false);
+  assert.equal(await page.locator('body').getAttribute('data-unexpected-link'), null);
+  assert.deepEqual(queries, []); assert.deepEqual(requests, Array(replies.length + 1).fill(zipPost));
+});
+
+test('leaving Export or locking while ZIP JSON is pending cannot hand off a stale ticket', async t => {
+  const {page, state, requests, queries} = await fixture(t);
+  state.data.set(zipPost, () => zipReply());
+  await page.addScriptTag({content: `const readJSON = Response.prototype.json;
+    Response.prototype.json = async function() {
+      const body = await readJSON.call(this);
+      if (this.url.endsWith('/export/zip-link')) await new Promise(resolve => {
+        window.releaseZIP = resolve; document.body.dataset.waiting = 'yes';
+      });
+      return body;
+    };
+    document.addEventListener('click', e => {
+      if (e.target.tagName === 'A') { document.body.dataset.unexpectedLink = 'yes'; e.preventDefault(); }
+    });`});
+  for (const action of ['switch', 'lock']) {
+    await page.locator('#export-zip').evaluate(b => { b.click(); b.click(); });
+    await page.locator('body[data-waiting=yes]').waitFor();
+    if (action === 'switch') {
+      await page.locator('#timeline-button').click(); await page.locator('#export-button').click();
+    } else {
+      await page.evaluate(() => {
+        localStorage.setItem('ferry.local-lock.v1', 'locked');
+        dispatchEvent(new StorageEvent('storage', {storageArea: localStorage, key: 'ferry.local-lock.v1'}));
+      });
+      await page.locator('#local-gate').waitFor();
+    }
+    await page.addScriptTag({content: `window.releaseZIP(); delete document.body.dataset.waiting;`});
+    assert.equal(await page.locator('#export-zip-status').textContent(), '');
+    assert.equal(await page.locator('body').getAttribute('data-unexpected-link'), null);
+  }
+  assert.deepEqual(requests, [zipPost, zipPost]); assert.deepEqual(queries, []);
+});
+
+test('Download all separately waits for sent; Stop aborts the wait and resume observes the same ticket', {timeout: 30000}, async t => {
   const a = attachment(1, 1), b = attachment(2, 1), c = attachment(3, 1);
   const ticket = n => '/api/v1/downloads/' + String(n).repeat(43);
   const redeemed = [], downloads = [];
@@ -377,7 +486,7 @@ test('Download all waits for sent; Stop aborts the wait and resume observes the 
   assert.deepEqual(requests, []); assert.deepEqual(downloads, []);
   await page.locator('#export-all').evaluate(button => { button.click(); button.click(); });
   await thirdPoll;
-  const queue = page.getByRole('region', {name: 'Download all'});
+  const queue = page.getByRole('region', {name: 'Sequential downloads'});
   assert.ok(!await page.locator('#export-prepare').isVisible());
   await queue.getByRole('button', {name: 'Stop queue'}).waitFor();
   assert.deepEqual(requests, [post(a)]);
@@ -416,7 +525,7 @@ test('blocked automatic download pauses with a usable same-ticket link; no autom
   await page.evaluate(() => document.addEventListener('click', e => {
     if (!e.isTrusted && e.target.pathname?.startsWith('/api/v1/downloads/')) e.preventDefault();
   }));
-  await prepare(page); await page.getByRole('button', {name: 'Download all'}).click();
+  await prepare(page); await page.getByRole('button', {name: 'Download all separately', exact: true}).click();
   await wait(page, 'no full transfer confirmed');
   assert.deepEqual(requests, [post]); assert.deepEqual(redeemed, []);
   await checkDownload(page, page.locator('#export-status a'), a.file.name, Buffer.from('z'));
