@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -13,7 +14,11 @@ struct MessageRow: View {
     let favorite: Bool
     let setFavorite: (Bool) async -> Void
     let edit: (MessagePayload, String) async throws -> Void
+    let selection: MessageSelection
+    var inBatch = false
+    var highlighted = false
     var prefs = LocalPreferences()
+    @State private var saving = FileSave()
     @State private var editing: MessagePayload?
     @State private var starring = false
     @State private var revealImage = false
@@ -25,72 +30,68 @@ struct MessageRow: View {
 
     private var mine: Bool { message.isCurrentDevice }
 
-    /// "iPhone · 14:08". The server writes RFC 3339 with up to nanosecond
-    /// fractions, which the ISO 8601 parser rejects, and minutes are enough.
-    private var meta: String {
-        let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
-        return [message.senderName, date?.formatted(date: .omitted, time: .shortened), message.editedBy.map { "Edited by " + $0 }]
-            .compactMap(\.self).joined(separator: " · ")
+    private var showingImage: Bool { isImage && (prefs.autoImages || revealImage) }
+    private var tile: Bool {
+        if case .some(.none) = image { return false }
+        return inBatch && showingImage
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit
     // in a bubble on the trailing side, as in a chat. Attachments keep their shape.
     var body: some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
-            Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if !inBatch {
+                HStack(spacing: 5) {
+                    MessageMetadata(message: message)
+                    checkmark.opacity(selection.active ? 1 : 0)
+                }.accessibilityElement(children: .combine).accessibilityActions { actions }
+            }
             Group {
                 if let text = message.text {
-                    if mine {
-                        Text(text).textSelection(.enabled)
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
-                            .accessibilityIdentifier("message-text")
-                    } else {
-                        Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("message-text")
-                    }
-                    if prefs.linkCards, let link = LocalSiteLink.first(in: text) {
-                        SiteCard(link: link).id(link.url)
-                    }
-                } else if isImage, !prefs.autoImages, !revealImage, let file = message.file {
-                    FileCard(file: file, load: loadFile)
-                    Button("Preview image", systemImage: "photo") { revealImage = true }
-                } else if isImage, let file = message.file {
-                    // No entry yet means the fetch is still running; an entry
-                    // holding nil means it failed, and the file card stays.
-                    switch image {
-                    case .some(.some(let decoded)):
-                        Image(uiImage: decoded).resizable().scaledToFit()
-                            .frame(maxWidth: 260, maxHeight: 320)
-                            .clipShape(.rect(cornerRadius: 18))
-                            .onTapGesture { viewing = true }
-                            .accessibilityIdentifier("message-image")
-                            .accessibilityLabel(file.name)
-                    case .some(.none):
-                        Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
-                        FileCard(file: file, load: loadFile)
-                    case .none:
-                        RoundedRectangle(cornerRadius: 18).fill(.quaternary)
-                            .frame(width: 176, height: 118)
-                            .overlay { ProgressView() }
-                            .task(id: active) { if active { await loadImage() } }
+                    let linked = LinkedMessageText(text)
+                    ChatText(text: linked.body, mine: mine).accessibilityIdentifier("message-text")
+                    if prefs.linkCards {
+                        ForEach(linked.cards, id: \.url) { SiteCard(link: $0) }
                     }
                 } else if let file = message.file {
-                    FileCard(file: file, load: loadFile)
+                    attachment(file)
                 }
             }
             .font(prefs.textSize.font)
-            .padding(mine ? .leading : .trailing, mine ? 56 : 0)
-            actions
+            .padding(mine ? .leading : .trailing, mine && !inBatch ? 56 : 0)
+            if favorite { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
+            if copied { Text("Copied").font(.caption) }
+            if saving.busy { ProgressView("Downloading…").font(.caption) }
+            if let error = selection.failures[message.id] { Text(error).font(.caption).foregroundStyle(.red) }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-        .confirmationDialog("Recall this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
-            Button("Recall", role: .destructive) { Task { await recall() } }
+        .background(highlighted ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+        .contentShape(.rect)
+        .contextMenu { if !selection.active { actions } }
+        .accessibilityElement(children: .contain)
+        .accessibilityActions { if !selection.active { actions } }
+        .allowsHitTesting(!selection.active).accessibilityHidden(selection.active)
+        .overlay(alignment: .topTrailing) {
+            if selection.active && tile {
+                batchChoice.background(.regularMaterial, in: .capsule).allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if selection.active {
+                Button { selection.toggle(message.id) } label: { Color.clear.contentShape(.rect) }
+                    .buttonStyle(.plain).disabled(selection.busy)
+                    .accessibilityLabel("Select \(message.file?.name ?? message.text ?? "message") from \(message.senderName)")
+                    .accessibilityAddTraits(selection.selected.contains(message.id) ? .isSelected : [])
+                    .accessibilityValue(selection.failures[message.id] ?? "")
+            }
+        }
+        .modifier(FileSavePresentation(save: saving))
+        .confirmationDialog("Delete this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await recall() } }
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("Copies and downloads already saved will remain.")
         }
-        .accessibilityElement(children: .contain)
         .onChange(of: prefs.autoImages) { revealImage = false }
         .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
         .fullScreenCover(isPresented: $viewing) {
@@ -98,50 +99,79 @@ struct MessageRow: View {
                 ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
             }
         }
+        .layoutValue(key: BatchImageTile.self, value: tile)
     }
 
-    private enum Action: String, CaseIterable { case copy, favorite, edit, recall }
-
-    private func direct(_ action: Action) -> Bool {
-        switch action { case .copy: prefs.copy; case .favorite: prefs.favorite; case .edit: prefs.edit; case .recall: prefs.recall }
+    private var checkmark: some View {
+        Image(systemName: selection.selected.contains(message.id) ? "checkmark.square.fill" : "square")
+            .font(.callout).foregroundStyle(Color.accentColor).frame(width: 20).accessibilityHidden(true)
     }
 
-    private var actions: some View {
-        let available = Action.allCases.filter { message.text != nil || ($0 != .copy && $0 != .edit) }
-        return HStack(spacing: 0) {
-            ForEach(available.filter(direct), id: \.self) { button($0, inline: true) }
-            if available.contains(where: { !direct($0) }) {
-                Menu {
-                    ForEach(available.filter { !direct($0) }, id: \.self) { button($0, inline: false) }
-                } label: { Label("More", systemImage: "ellipsis").labelStyle(.iconOnly).frame(width: 44, height: 44) }
+    private var batchChoice: some View {
+        HStack(spacing: 4) { MessageTime(message: message); checkmark }
+            .font(.caption).padding(4).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func attachment(_ file: FileInfo) -> some View {
+        if showingImage {
+            switch image {
+            case .some(.some(let decoded)):
+                Button { viewing = true } label: {
+                    if inBatch {
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                            .overlay { Image(uiImage: decoded).resizable().scaledToFill() }.clipped()
+                    } else {
+                        Image(uiImage: decoded).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 320)
+                    }
+                }.buttonStyle(.plain).clipShape(.rect(cornerRadius: inBatch ? 8 : 18))
+                    .accessibilityIdentifier("message-image").accessibilityLabel("Preview \(file.name)")
+                    .accessibilityActions { actions }
+            case .some(.none):
+                Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
+                fileButton(file)
+            case .none:
+                RoundedRectangle(cornerRadius: 12).fill(.quaternary)
+                    .aspectRatio(inBatch ? 1 : 1.5, contentMode: .fit).frame(maxWidth: inBatch ? .infinity : 176)
+                    .overlay { ProgressView() }.accessibilityLabel("Loading \(file.name)")
+                    .task(id: active) { if active { await loadImage() } }
             }
-        }
-        .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+        } else { fileButton(file) }
     }
 
-    private func button(_ action: Action, inline: Bool) -> some View {
-        let (name, icon): (String, String) = switch action {
-        case .copy: (copied ? "Copied" : "Copy", copied ? "checkmark" : "square.on.square")
-        case .favorite: (favorite ? "Remove favorite" : "Favorite", favorite ? "star.fill" : "star")
-        case .edit: ("Edit", "pencil")
-        case .recall: (recalling ? "Recalling…" : "Recall", "trash")
-        }
-        return Button(role: action == .recall ? .destructive : nil) {
-            switch action {
-            case .copy: if let text = message.text { copy(text) }
-            case .favorite:
-                let next = !favorite
-                starring = true
-                Task { await setFavorite(next); starring = false }
-            case .edit: editing = message
-            case .recall: confirmingRecall = true
-            }
+    private func fileButton(_ file: FileInfo) -> some View {
+        let preview = isImage && !showingImage && !saving.busy
+        return Button {
+            if preview { revealImage = true } else { saving.toggle(load: loadFile) }
         } label: {
-            if inline { Label(name, systemImage: icon).labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(.rect) }
-            else { Label(name, systemImage: icon) }
+            FileCard(file: file, symbol: preview ? "photo" : "doc.fill") {
+                if inBatch { batchChoice.opacity(selection.active ? 1 : 0) }
+            }
+        }.buttonStyle(.plain)
+            .accessibilityHint(preview ? "Preview image" : saving.busy ? "Cancel download" : "Save original file")
+            .accessibilityActions { actions }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let text = message.text {
+            Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
+            Button("Edit", systemImage: "pencil") { editing = message }.accessibilityIdentifier("edit-message")
         }
-        .disabled((action == .favorite && starring) || (action == .recall && recalling))
-        .accessibilityIdentifier(action.rawValue + "-message")
+        if message.file != nil {
+            if isImage && !showingImage {
+                Button("Preview image", systemImage: "photo") { revealImage = true }
+            } else if case .some(.some(_)) = image {
+                Button("View image", systemImage: "photo") { viewing = true }
+            }
+            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") {
+                saving.toggle(load: loadFile)
+            }.accessibilityIdentifier("save-file")
+        }
+        Button(favorite ? "Remove favorite" : "Favorite", systemImage: favorite ? "star.slash" : "star") {
+            let next = !favorite; starring = true
+            Task { await setFavorite(next); starring = false }
+        }.disabled(starring).accessibilityIdentifier("favorite-message")
+        Button(recalling ? "Deleting…" : "Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
+            .disabled(recalling).accessibilityIdentifier("recall-message")
     }
 
     /// The only place Ferry writes the pasteboard. Nothing here runs without a
@@ -196,21 +226,22 @@ private struct EditMessageView: View {
     }
 }
 
-private struct FileCard: View {
+private struct FileCard<Trailing: View>: View {
     let file: FileInfo
-    let load: () async -> TransferFile?
+    let symbol: String
+    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "doc.fill").foregroundStyle(.cyan)
+            Image(systemName: symbol).foregroundStyle(.cyan)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.body.weight(.medium)).lineLimit(1)
                     .accessibilityIdentifier("message-file-name")
                 Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Spacer(minLength: 12)
-            SaveControl(name: file.name, load: load)
+            Spacer(minLength: 0)
+            trailing()
         }
         .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
@@ -242,24 +273,39 @@ private struct ImageViewer: View {
     }
 }
 
+@MainActor @Observable private final class FileSave {
+    var document: TransferFile?
+    private var fetch: Task<Void, Never>?
+    var busy: Bool { fetch != nil }
+
+    func toggle(load: @escaping () async -> TransferFile?) {
+        if let fetch { fetch.cancel(); return }
+        fetch = Task {
+            defer { fetch = nil }
+            if let file = await load(), !Task.isCancelled { document = file }
+        }
+    }
+    func cancel() { fetch?.cancel() }
+}
+
+// Present from the owning row/viewer, not from an ephemeral menu button.
+private struct FileSavePresentation: ViewModifier {
+    @Bindable var save: FileSave
+    func body(content: Content) -> some View {
+        content.onDisappear { save.cancel() }
+            .sheet(item: $save.document) { file in DocumentSavePicker(file: file) { save.document = nil } }
+    }
+}
+
 private struct SaveControl: View {
     let name: String
     let load: () async -> TransferFile?
-    @State private var document: TransferFile?
-    @State private var fetch: Task<Void, Never>?
+    @State private var save = FileSave()
     var body: some View {
-        Button(fetch == nil ? "Save" : "Cancel download", systemImage: "square.and.arrow.down") {
-            if let fetch { fetch.cancel(); return }
-            fetch = Task {
-                defer { fetch = nil }
-                if let file = await load(), !Task.isCancelled { document = file }
-            }
-        }
-        .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
-        .accessibilityLabel(fetch == nil ? "Save \(name)" : "Cancel download of \(name)")
-        .accessibilityIdentifier("save-file")
-        .onDisappear { fetch?.cancel() }
-        .sheet(item: $document) { file in DocumentSavePicker(file: file) { document = nil } }
+        Button(save.busy ? "Cancel download" : "Save", systemImage: "square.and.arrow.down") { save.toggle(load: load) }
+            .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
+            .accessibilityLabel(save.busy ? "Cancel download of \(name)" : "Save \(name)")
+            .accessibilityIdentifier("save-file").modifier(FileSavePresentation(save: save))
     }
 }
 

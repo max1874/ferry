@@ -6,37 +6,77 @@ struct LocalSiteLink {
     let url: URL
     let title: String
     let videoID: String?
+    let label: String
 
-    /// Parse literal HTTPS authorities/paths before any URL normalization. Only
-    /// validated identifiers, not arbitrary hosts or tracking data, leave Ferry.
-    static func first(in text: String) -> Self? {
-        for token in text.split(whereSeparator: \.isWhitespace) {
-            guard !token.contains("\\"), !token.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-                  let match = token.wholeMatch(of: /(?i:https):\/\/([^\/?#]+)(\/[^?#]*)(?:\?([^#]*))?(?:#.*)?/) else { continue }
-            var host = match.1.lowercased()
-            if host.hasSuffix(":443") { host.removeLast(4) }
-            let path = match.2
-            if host == "github.com" {
-                guard let repo = path.wholeMatch(of: /\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)\/([a-zA-Z0-9._-]{1,100})\/?/),
-                      repo.2 != ".", repo.2 != ".." else { continue }
+    // Keep provider recognition on the literal path, not a normalized URL.
+    static func describe(_ token: Substring) -> Self? {
+        let prefix = token.prefix(8).lowercased()
+        guard prefix.hasPrefix("https://") || prefix.hasPrefix("http://"),
+              !token.unicodeScalars.contains(where: { rejected.contains($0) }),
+              let match = token.wholeMatch(of: /(?i:https?):\/\/([^\/?#@%]+)(\/[^?#]*)?(?:\?([^#]*))?(?:#.*)?/),
+              let authority = match.1.wholeMatch(of: /(?:\[[a-fA-F0-9:.]+\]|[^:\[\]]+)(?::([0-9]{1,5}))?/),
+              authority.1.map({ UInt16($0) != nil }) ?? true,
+              let url = URL(string: String(token)), let host = url.host, !host.isEmpty, host.utf8.count <= 253,
+              url.user == nil, url.password == nil else { return nil }
+        let path = match.2 ?? ""
+        if url.scheme?.lowercased() == "https" {
+            var authority = match.1.lowercased()
+            if authority.hasSuffix(":443") { authority.removeLast(4) }
+            if authority == "github.com",
+               let repo = path.wholeMatch(of: /\/([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?)\/([a-zA-Z0-9._-]{1,100})\/?/),
+               repo.2 != ".", repo.2 != ".." {
                 let name = "\(repo.1)/\(repo.2)"
-                if let url = URL(string: "https://github.com/" + name) { return Self(url: url, title: name, videoID: nil) }
-                continue
+                if let clean = URL(string: "https://github.com/" + name) {
+                    return Self(url: clean, title: name, videoID: nil, label: "GitHub repository")
+                }
             }
             var id: Substring?
-            if host == "youtu.be" { id = path.dropFirst() }
-            else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) {
+            if authority == "youtu.be" { id = path.dropFirst() }
+            else if ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(authority) {
                 if path.hasPrefix("/shorts/") { id = path.dropFirst(8) }
                 else if path == "/watch", let query = match.3 {
                     let values = query.split(separator: "&").filter { $0.hasPrefix("v=") }
                     if values.count == 1 { id = values[0].dropFirst(2) }
                 }
             }
-            guard let id, id.wholeMatch(of: /[a-zA-Z0-9_-]{11}/) != nil,
-                  let url = URL(string: "https://www.youtube.com/watch?v=\(id)") else { continue }
-            return Self(url: url, title: "Watch \(id) on YouTube", videoID: String(id))
+            if let id, id.wholeMatch(of: /[a-zA-Z0-9_-]{11}/) != nil,
+               let clean = URL(string: "https://www.youtube.com/watch?v=\(id)") {
+                return Self(url: clean, title: "Watch \(id) on YouTube", videoID: String(id), label: "YouTube video")
+            }
         }
-        return nil
+        // Don't repeat tracking queries or fragments in the generated title.
+        let title = String(match.1) + (path == "/" ? "" : String(path.prefix(80))) + (path.count > 80 ? "…" : "")
+        return Self(url: url, title: title, videoID: nil, label: "Website")
+    }
+
+    private static let rejected = CharacterSet.controlCharacters
+        .union(CharacterSet(charactersIn: "\\<>\"\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+}
+
+struct LinkedMessageText {
+    var body = AttributedString()
+    var cards: [LocalSiteLink] = []
+
+    init(_ text: String) {
+        // No detectors, HTML, remote metadata, icons or thumbnail requests.
+        let wrappers: [Character: Character] = ["(": ")", "[": "]", "{": "}", "<": ">", "\"": "\"", "'": "'", "“": "”", "‘": "’"]
+        var cursor = text.startIndex, count = 0
+        if text.utf8.count <= 65_536 {
+            for word in text.split(whereSeparator: \.isWhitespace) where word.utf8.count <= 4096 {
+                var token = word, closers: [Character] = []
+                while let c = token.first, let end = wrappers[c] { closers.append(end); token = token.dropFirst() }
+                while let c = token.last, ".,;!?".contains(c), !token.hasSuffix("/.") && !token.hasSuffix("/..") { token = token.dropLast() }
+                for end in closers.reversed() where token.last == end { token = token.dropLast() }
+                guard let card = LocalSiteLink.describe(token) else { continue }
+                body.append(AttributedString(String(text[cursor..<token.startIndex])))
+                var span = AttributedString(String(token)); span.link = card.url; body.append(span)
+                cursor = token.endIndex
+                if cards.count < 3 && !cards.contains(where: { $0.url == card.url }) { cards.append(card) }
+                count += 1
+                if count == 64 { break }
+            }
+        }
+        body.append(AttributedString(String(text[cursor...])))
     }
 }
 
@@ -49,7 +89,7 @@ struct SiteCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(link.videoID == nil ? "GitHub repository" : "YouTube video").font(.caption.bold())
+            Text(link.label).font(.caption.bold())
             Link(link.title, destination: link.url)
             if link.videoID != nil {
                 if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 200).accessibilityLabel("YouTube thumbnail") }

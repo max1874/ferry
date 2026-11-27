@@ -12,18 +12,13 @@ private struct TimelineBlock: Identifiable {
         for message in messages {
             // The canonical key already scopes the send to its authenticated
             // device. Never infer a batch from adjacent sequences, name or time.
-            if grouped, message.file != nil, let key = message.batchID, !key.isEmpty {
+            if grouped, message.file != nil, let key = message.batchID, key.wholeMatch(of: /[0-9a-f]{32}/) != nil {
                 if let i = batchIndex[key] { result[i].members.append(message) }
                 else { batchIndex[key] = result.count; result.append(Self(id: "batch:" + key, members: [message])) }
             } else { result.append(Self(id: message.id, members: [message])) }
         }
         return result
     }
-}
-
-private enum TimelineEntry: Identifiable {
-    case group(String, Int, String), message(MessagePayload)
-    var id: String { switch self { case .group(let id, _, _): id; case .message(let row): row.id } }
 }
 
 struct TimelineView: View {
@@ -34,7 +29,10 @@ struct TimelineView: View {
     @State private var pendingPaste: LongTextPaste?
     @State private var decidingPaste = false
     @State private var tool: HistoryTool?
-    @State private var expanded = Set<String>()
+    @State private var collapsed = Set<String>()
+    @State private var memberJump: String?
+    @State private var selection = MessageSelection()
+    @State private var confirmingDelete = false
     @State private var pendingJump: MessagePayload?
     @State private var readingID: String?
     @State private var prep = QueuePreparation()
@@ -44,35 +42,19 @@ struct TimelineView: View {
     @State private var pendingFiles: [URL] = []
     @State private var pickerSession: UUID?
 
-    private var entries: [TimelineEntry] {
-        TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).flatMap { block -> [TimelineEntry] in
-            guard block.members.count > 1 else { return block.members.map(TimelineEntry.message) }
-            let header = TimelineEntry.group(block.id, block.members.count, block.members[0].senderName)
-            return [header] + (expanded.contains(block.id) ? block.members.map(TimelineEntry.message) : [])
-        }
-    }
+    private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: prefs.compact ? 10 : 22) {
+                    LazyVStack(spacing: prefs.timelineSpacing) {
                         if model.messages.isEmpty {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
-                        ForEach(entries) { entry in
-                            switch entry {
-                            case .group(let id, let count, let sender):
-                                Button {
-                                    if !expanded.insert(id).inserted { expanded.remove(id) }
-                                } label: {
-                                    Label("\(count) files · \(sender)", systemImage: expanded.contains(id) ? "chevron.down" : "chevron.right")
-                                }.accessibilityValue(expanded.contains(id) ? "Expanded" : "Collapsed").id(id)
-                            case .message(let message):
-                                row(message).id(message.id)
-                                    .background(readingID == message.id ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
-                            }
+                        ForEach(blocks) { block in
+                            blockView(block, proxy: proxy).id(block.id)
                         }
                     }
                     .frame(maxWidth: 760)
@@ -82,68 +64,66 @@ struct TimelineView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 .onDrop(of: QueuePreparation.dropTypes, isTargeted: $hovering) { providers in
-                    guard tool == nil else { return false }
+                    guard tool == nil, !selection.active else { return false }
                     return prep.drop(providers, model: model)
                 }
                 .overlay(alignment: .top) {
                     if hovering { Label("Drop files to queue — Send publishes", systemImage: "plus.circle").padding().background(.regularMaterial, in: .capsule).allowsHitTesting(false) }
                 }
                 .onChange(of: model.messages.last?.sequence) { old, new in
-                    guard readingID == nil, tool == nil, (new ?? 0) > (old ?? 0), let last = entries.last else { return }
+                    guard readingID == nil, tool == nil, !selection.active, (new ?? 0) > (old ?? 0), let last = blocks.last else { return }
                     withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
                 .safeAreaInset(edge: .top) {
                     if readingID != nil {
                         Button("Back to latest", systemImage: "arrow.down") {
-                            readingID = nil
-                            if let last = entries.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
+                            readingID = nil; memberJump = nil
+                            if let last = blocks.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                         }.buttonStyle(.glass)
                     }
                 }
                 .sheet(item: $tool, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil
-                    if model.messages.contains(where: { $0.id == target.id }) {
-                        readingID = target.id; withAnimation { proxy.scrollTo(target.id, anchor: .center) }
-                    } else { model.fileImportFailed(TransferIssue("That message was recalled.")) }
+                    guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
+                        model.fileImportFailed(TransferIssue("That message was recalled.")); return
+                    }
+                    readingID = target.id
+                    // An off-screen LazyVStack block must exist before its nested
+                    // member ID is scrollable. Finish in the member's onChange.
+                    memberJump = block.id == target.id ? nil : target.id
+                    proxy.scrollTo(block.id, anchor: .center)
                 }) { tool in
                     switch tool {
                     case .search, .favorites:
                         HistoryBrowser(model: model, favoritesOnly: tool == .favorites) { target in
-                            if let group = target.batchID { expanded.insert("batch:" + group) }; pendingJump = target
+                            if let group = target.batchID { collapsed.remove("batch:" + group) }; pendingJump = target
                         }
                     case .export: ArchiveExportView(model: model)
-                    case .recall: RecallSelectionView(model: model)
                     }
                 }
             }
             .navigationTitle("FerryDrop")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Label {
-                        Text(prefs.alias.isEmpty ? model.currentDevice?.name ?? "Device" : prefs.alias).lineLimit(1)
-                    } icon: {
-                        if !prefs.photo.isEmpty, let photo = UIImage(data: prefs.photo) {
-                            Image(uiImage: photo).resizable().scaledToFill().frame(width: 26, height: 26).clipShape(Circle())
-                        } else { Image(systemName: "iphone") }
+                if selection.active {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Cancel") { selection.close() }.disabled(selection.busy)
                     }
-                    .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Button("Search history", systemImage: "magnifyingglass") { tool = .search }
-                        Button("Favorites", systemImage: "star") { tool = .favorites }
-                        Button("Export conversation", systemImage: "folder") { tool = .export }
-                        Button("Select to recall", systemImage: "checklist") { tool = .recall }
-                            .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
-                        Button("Add photos or videos", systemImage: "photo.on.rectangle") {
-                            pickerSession = model.sessionID; pickingMedia = true
-                        }.disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
-                    } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
-                }
-                ToolbarItem(placement: .topBarTrailing) { SettingsLink(model: model) }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if selection.busy {
+                            Button(selection.stopping ? "Stopping…" : "Stop") { selection.stopping = true }.disabled(selection.stopping)
+                        } else {
+                            let count = selection.liveIDs(model).count
+                            Button("Delete \(count)", role: .destructive) { confirmingDelete = true }.disabled(count == 0)
+                                .confirmationDialog("Delete \(count) selected item(s) from all devices?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                                    Button("Delete selected", role: .destructive) { selection.deleteConfirmed(selection.liveIDs(model), model: model) }
+                                    Button("Cancel", role: .cancel) {}
+                                } message: { Text("Copies and downloads already saved remain. Failed items stay selected for retry.") }
+                        }
+                    }
+                } else { conversationTools }
             }
-            .safeAreaInset(edge: .bottom) { composer }
+            .safeAreaInset(edge: .bottom) { composer.disabled(selection.active) }
         }
         .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {
@@ -155,12 +135,38 @@ struct TimelineView: View {
                       maxSelectionCount: max(1, TransferIO.queueLimit - model.files.count), selectionBehavior: .ordered,
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .onChange(of: media) { consumePicks() }
-        .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop() } }
-        .onDisappear { prep.stop() }
+        .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
+        .onDisappear { prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
             Button("Queue .txt") { model.queueTextFile(paste.text); pendingPaste = nil }
             Button("Keep as text", role: .cancel) { paste.keepAsText(); pendingPaste = nil }
         } message: { _ in Text("Only Send publishes it. Search can find the filename but not the text inside the file.") }
+    }
+
+    @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Label {
+                Text(prefs.alias.isEmpty ? model.currentDevice?.name ?? "Device" : prefs.alias).lineLimit(1)
+            } icon: {
+                if !prefs.photo.isEmpty, let photo = UIImage(data: prefs.photo) {
+                    Image(uiImage: photo).resizable().scaledToFill().frame(width: 26, height: 26).clipShape(Circle())
+                } else { Image(systemName: "iphone") }
+            }
+            .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Button("Search history", systemImage: "magnifyingglass") { tool = .search }
+                Button("Favorites", systemImage: "star") { tool = .favorites }
+                Button("Export conversation", systemImage: "folder") { tool = .export }
+                Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
+                    .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
+                Button("Add photos or videos", systemImage: "photo.on.rectangle") {
+                    pickerSession = model.sessionID; pickingMedia = true
+                }.disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
+            } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
+        }
+        ToolbarItem(placement: .topBarTrailing) { SettingsLink(model: model) }
     }
 
     private func consumePicks() {
@@ -169,11 +175,47 @@ struct TimelineView: View {
         if !media.isEmpty { prep.photos(media, model: model); media = [] }
     }
 
-    private func row(_ message: MessagePayload) -> some View {
+    @ViewBuilder private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
+        let first = block.members[0]
+        if block.id == first.id { row(first) }
+        else {
+            let grouped = block.members.count > 1, open = !collapsed.contains(block.id)
+            VStack(spacing: 8) {
+                if grouped {
+                    Button {
+                        if !collapsed.insert(block.id).inserted { collapsed.remove(block.id) }
+                    } label: {
+                        HStack {
+                            Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
+                            Spacer(); MessageMetadata(message: first)
+                        }
+                    }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
+                        .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
+                }
+                if !grouped || open {
+                    BatchLayout {
+                        ForEach(block.members) { member in
+                            row(member, inBatch: grouped).id(member.id)
+                                .onChange(of: memberJump, initial: true) { _, id in
+                                    guard id == member.id else { return }
+                                    memberJump = nil; proxy.scrollTo(member.id, anchor: .center)
+                                }
+                        }
+                    }
+                }
+            }
+            .padding(grouped ? 10 : 0)
+            .background(grouped ? Color(.secondarySystemBackground) : .clear, in: .rect(cornerRadius: 18))
+            .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? 24 : 0)
+        }
+    }
+
+    private func row(_ message: MessagePayload, inBatch: Bool = false) -> some View {
         MessageRow(message: message, active: model.isActive, image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
                    loadFile: { await model.fileForSaving(message) }, recalling: model.retracting.contains(message.id),
                    recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
-                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) })
+                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
+                   selection: selection, inBatch: inBatch, highlighted: readingID == message.id)
     }
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -229,7 +271,7 @@ struct TimelineView: View {
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
                         .disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
                         .accessibilityIdentifier("attach-file")
-                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: true,
+                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
                     Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)

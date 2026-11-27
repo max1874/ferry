@@ -25,6 +25,13 @@ struct SettingsView: View {
             LocalLockSection(lock: model.localLock)
             if model.currentDevice != nil { SharedAccessSection(model: model) }
             Section("Appearance") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Preview").font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: prefs.timelineSpacing) {
+                        ChatText(text: AttributedString("Meet at the ferry?"), mine: false)
+                        ChatText(text: AttributedString("See you at the pier."), mine: true)
+                    }.font(prefs.textSize.font)
+                }.padding(.vertical, 6)
                 Picker("Theme", selection: prefs.$theme) {
                     Text("System").tag(LocalPreferences.Theme.system); Text("Light").tag(LocalPreferences.Theme.light); Text("Dark").tag(LocalPreferences.Theme.dark)
                 }
@@ -34,15 +41,11 @@ struct SettingsView: View {
                 Picker("Timeline spacing", selection: prefs.$compact) { Text("Comfortable").tag(false); Text("Compact").tag(true) }
             }
             Section {
-                Toggle("Copy", isOn: prefs.$copy); Toggle("Favorite", isOn: prefs.$favorite)
-                Toggle("Edit", isOn: prefs.$edit); Toggle("Recall", isOn: prefs.$recall)
-            } header: { Text("Message actions") } footer: { Text("Show these actions under each applicable message. Others stay available in More.") }
-            Section {
                 Picker("Inline images", selection: prefs.$autoImages) { Text("Automatic").tag(true); Text("Tap to preview").tag(false) }
                 Picker("Supported links", selection: prefs.$linkCards) { Text("Site card").tag(true); Text("Address only").tag(false) }
                 Toggle("Group files from the same Send", isOn: prefs.$groupFiles)
             } header: { Text("Timeline content") } footer: {
-                Text("Images over 8 MiB remain downloads. YouTube and GitHub cards are created locally. Thumbnails load only on request.")
+                Text("Images over 8 MiB remain downloads. Website cards are created locally. YouTube thumbnails load only on request.")
             }
             Section {
                 Toggle("Offer .txt for long pastes", isOn: prefs.$offerTextFile)
@@ -71,11 +74,21 @@ private struct LocalLockSection: View {
 
     var body: some View {
         Section {
-            if lock.enabled { SecureField("Current local password", text: $current) }
+            if lock.enabled {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Current local password").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        SecureField("Current local password", text: $current, prompt: Text(verbatim: "********"))
+                            .textContentType(.password)
+                        Button("Remove", role: .destructive) { save(nil) }
+                            .buttonStyle(.borderless).disabled(current.isEmpty)
+                            .accessibilityLabel("Remove local password")
+                    }
+                }
+            }
             SecureField("New local password", text: $replacement)
             Button(lock.enabled ? "Change local password" : "Set local password") { save(replacement) }
                 .disabled(replacement.isEmpty || (lock.enabled && current.isEmpty))
-            if lock.enabled { Button("Disable local lock", role: .destructive) { save(nil) }.disabled(current.isEmpty) }
             if !feedback.isEmpty { Text(feedback).font(.footnote) }
         } header: { Text("Local app lock") } footer: {
             Text("Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.")

@@ -17,10 +17,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.groupFiles") var groupFiles = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true
-    @AppStorage("ferry.actions.copy") var copy = true
-    @AppStorage("ferry.actions.edit") var edit = true
-    @AppStorage("ferry.actions.favorite") var favorite = true
-    @AppStorage("ferry.actions.recall") var recall = true
+
+    var timelineSpacing: CGFloat { compact ? 10 : 22 }
 
     enum Theme: String { case system, light, dark
         var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }

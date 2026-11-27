@@ -1,7 +1,8 @@
+import Observation
 import SwiftUI
 
 enum HistoryTool: String, Identifiable {
-    case search, favorites, recall, export
+    case search, favorites, export
     var id: Self { self }
 }
 
@@ -18,9 +19,8 @@ private struct HistorySummary: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(message.senderName).font(.caption.weight(.semibold))
+            MessageMetadata(message: message, includeDate: true)
             Text(verbatim: snippet).lineLimit(3)
-            Text(message.createdAt).font(.caption).foregroundStyle(.secondary)
         }.accessibilityElement(children: .combine)
     }
 }
@@ -120,60 +120,39 @@ struct HistoryBrowser: View {
     }
 }
 
-struct RecallSelectionView: View {
-    let model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var selected = Set<String>()
-    @State private var failures: [String: String] = [:]
-    @State private var confirming = false
-    @State private var stopping = false
-    @State private var job: Task<Void, Never>?
-    private var liveSelection: [String] { model.messages.compactMap { selected.contains($0.id) ? $0.id : nil } }
-    var body: some View {
-        NavigationStack {
-            List {
-                Text("Select individual messages and files. Recall removes the originals from all connected devices, not copies already saved.")
-                ForEach(model.messages.reversed()) { row in
-                    Button {
-                        if !selected.insert(row.id).inserted { selected.remove(row.id) }; failures[row.id] = nil
-                    } label: {
-                        HStack {
-                            Image(systemName: selected.contains(row.id) ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
-                            VStack(alignment: .leading) {
-                                HistorySummary(message: row)
-                                if let error = failures[row.id] { Text(error).font(.caption).foregroundStyle(.red) }
-                            }
-                        }
-                    }.accessibilityAddTraits(selected.contains(row.id) ? .isSelected : []).disabled(job != nil)
-                }
-            }
-            .navigationTitle("Select to recall")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(job != nil) }
-                ToolbarItem(placement: .confirmationAction) {
-                    if job != nil { Button(stopping ? "Stopping…" : "Stop") { stopping = true }.disabled(stopping) }
-                    else { Button("Recall \(liveSelection.count)", role: .destructive) { confirming = true }.disabled(liveSelection.isEmpty) }
-                }
-            }
-            .confirmationDialog("Recall \(liveSelection.count) selected item(s) from all devices?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Recall selected", role: .destructive) { start() }; Button("Cancel", role: .cancel) {}
-            } message: { Text("Copies and downloads already saved remain. Failed items stay selected for retry.") }
-            .interactiveDismissDisabled(job != nil)
-            .onChange(of: model.isActive) { _, active in if !active { stopping = true } }
-            .onDisappear { job?.cancel() }
-        }
+// The selection UI stays on the original rows. Only acknowledged IDs leave
+// the worklist; a failed or stopped recall can be retried after confirmation.
+@MainActor @Observable final class MessageSelection {
+    var active = false
+    var stopping = false
+    private(set) var selected = Set<String>()
+    private(set) var failures: [String: String] = [:]
+    private var job: Task<Void, Never>?
+    var busy: Bool { job != nil }
+
+    func liveIDs(_ model: AppModel) -> [String] {
+        model.messages.compactMap { selected.contains($0.id) ? $0.id : nil }
     }
-    private func start() {
-        guard job == nil else { return }
-        let ids = liveSelection; stopping = false; failures = [:]
+    func toggle(_ id: String) {
+        guard active, !busy else { return }
+        if !selected.insert(id).inserted { selected.remove(id) }
+        failures[id] = nil
+    }
+    func close() {
+        job?.cancel(); active = false; selected = []; failures = [:]
+    }
+    func deleteConfirmed(_ ids: [String], model: AppModel) {
+        guard active, !busy, !ids.isEmpty else { return }
+        let session = model.sessionID
+        stopping = false
         job = Task {
             defer { job = nil }
             for id in ids {
-                guard !Task.isCancelled, !stopping, model.isActive else { break }
-                do { try await model.recallOne(id); selected.remove(id) }
-                catch { failures[id] = error.localizedDescription }
+                guard !Task.isCancelled, !stopping, model.isActive, model.sessionID == session else { break }
+                do { try await model.recallOne(id); selected.remove(id); failures[id] = nil }
+                catch { if !Task.isCancelled { failures[id] = error.localizedDescription } }
             }
-            if liveSelection.isEmpty && !Task.isCancelled { dismiss() }
+            if liveIDs(model).isEmpty && !Task.isCancelled { close() }
         }
     }
 }

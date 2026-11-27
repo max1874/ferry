@@ -29,6 +29,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let sequence: Int64
     let kind: Kind
     let senderName: String
+    let senderKind: String?
     let createdAt: String
     let isCurrentDevice: Bool
     let text: String?
@@ -40,7 +41,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
         case batchID = "batch_id", editSequence = "edit_sequence", editedBy = "edited_by"
-        case senderName = "sender_name"
+        case senderName = "sender_name", senderKind = "sender_kind"
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
     }
@@ -51,6 +52,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         sequence = try values.decode(Int64.self, forKey: .sequence)
         kind = try values.decode(Kind.self, forKey: .kind)
         senderName = try values.decode(String.self, forKey: .senderName)
+        senderKind = try values.decodeIfPresent(String.self, forKey: .senderKind)
         createdAt = try values.decode(String.self, forKey: .createdAt)
         isCurrentDevice = try values.decodeIfPresent(Bool.self, forKey: .isCurrentDevice) ?? false
         text = try values.decodeIfPresent(String.self, forKey: .text)
