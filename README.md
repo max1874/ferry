@@ -22,18 +22,84 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 [![Web chat with a group of sent files on the right and a reply from another device on the left](docs/images/fork/overview.png)](docs/images/fork/overview.png)
 
-Messages from **this device** appear on the **right**; messages from **other devices** appear on the **left**. Attachment groups follow the same rule. “Your data stays on this Ferry server.” now appears in smaller type under **Ferry Server** (select its icon in the compact sidebar). It refers to stored chat history; [link previews](PRIVACY.md) can still contact outside sites.
+Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. LAN chat, QR joining, sending original files, viewing a single photo, recalling one message, and backing up the server were already there. Here’s what you can do in the fork that you couldn’t do in the original. **Web** means the browser app. The screenshots use example content.
 
-| Action | Compared with [upstream Ferry](https://github.com/max1874/ferry) |
-| --- | --- |
-| Send | [Drop or pick files](docs/images/fork/queue.png) up to **512 MiB each**. Only **Send** publishes; retry skips acknowledged files. Files sent together share [one expanded bubble](docs/images/fork/batch.png), with a mosaic for photos. [Long pastes](docs/images/fork/paste-options.png) can become a queued `.txt` instead of being cut off. |
-| Organize | [Right-click or long-press a message](docs/images/fork/context-menu.png) for actions like [Edit](docs/images/fork/edit.png). Use [the group header or background](docs/images/fork/group-actions.png) to save, favorite, unfavorite or delete the displayed files together; a tile targets just one. In [Select messages](docs/images/fork/recall.png), the group checkbox shows none, some or all selected. Unstarring or deleting a group asks you to confirm the affected count. |
-| Find and browse | [Search all history](docs/images/fork/search.png) by text, URL or filename, or open shared [Favorites](docs/images/fork/favorites.png). Group actions here leave nonmatching or unstarred siblings alone. Open a photo and use the side arrows, arrow keys or [thumbnail strip](docs/images/fork/image-gallery.png) to browse eligible attachments in that view. **Save** downloads the displayed original. |
-| Save | **Save group** downloads only that group’s displayed original files in a streamed ZIP, without a transcript. [Incremental export](docs/images/fork/export.png) updates a transcript and skips saved attachments. No folder picker? [Download all (.zip)](docs/images/fork/export-browser.png) saves `conversation.txt` and the original attachments in one browser download. Ferry streams the ZIP **without compressing or storing it on the server**. Need just one file? Hover or focus it in the download list to preview it, then choose whether to save it. |
-| Personalize | Open [Local profile](docs/images/fork/settings.png) from your avatar. Choose a photo, [pan, zoom or rotate](docs/images/fork/profile-crop.png), then **Save** the crop in this browser or **Cancel** to keep your old avatar. Nothing is uploaded. Preview [appearance](docs/images/fork/appearance-preview.png) and [timeline settings](docs/images/fork/timeline-content.png). The [local and server passwords](docs/images/fork/passwords.png) are separate; neither encrypts files. |
-| Preview links | [Link cards](docs/images/fork/card.png) can fetch metadata automatically. For a supported YouTube link, the published title opens the original video; activating the thumbnail loads a privacy-enhanced YouTube player **in the chat**. A description appears below the media when available. **Address only** turns off these previews. |
+### Send files
 
-These controls are described for the **Web app**. The screenshots use example content, not live publisher media. Embedded playback depends on the video, browser and network; the original link remains available.
+- Send a file up to **512 MiB** instead of 64 MiB.
+- [Pick several photos, videos or documents](docs/images/fork/queue.png) at once, or drag files into the chat.
+- Review the queue and remove individual files before pressing **Send**.
+- If a transfer fails, retry the files that remain without resending those already confirmed.
+- In the native apps, cancel preparation or stop after the current file. The iOS port also adds multi-select from Photos and lets you cancel a file download.
+
+### Write and edit
+
+- [Paste a long text as a `.txt` file](docs/images/fork/paste-options.png) instead of cutting it short. Above 64 KiB of text, choose whether Ferry asks first, queues it directly, or leaves paste alone. Pasting never sends.
+- **Web:** choose whether Enter sends a message or starts a new line. If Enter starts a line, Ctrl/⌘+Enter sends.
+- [Correct a message after sending it](docs/images/fork/edit.png), even from another joined device. It stays in its original place, with the original sender and time.
+- See who last edited a message. If two devices edit at once, an older draft won’t silently replace the newer text.
+
+### Organize messages and files
+
+- [See files sent together in one group](docs/images/fork/batch.png). Collapse or expand it, or turn grouping off. Photos appear in a grid; each file remains separate.
+- [Open actions on a message](docs/images/fork/context-menu.png) by right-clicking or holding it. On Web you can also use the keyboard; the outline shows exactly what you’re acting on.
+- [Recall several messages at once](docs/images/fork/recall.png). Select them without shifting the chat, check the count and confirm. If only some fail, retry just those.
+- **Web:** [star, unstar or delete a whole group](docs/images/fork/group-actions.png). Opening a file’s menu still acts on that file alone.
+- **Web:** select or clear a group with one checkbox, even when collapsed. A dash means only some files are selected.
+
+### Find things again
+
+- [Search the entire history](docs/images/fork/search.png) for text, a link or a filename, not just the messages already on screen. Ferry doesn’t search inside attachments.
+- Filter by text, links, images or other files. You can browse one type without entering a search term.
+- Jump from a search result directly to the original message, however old it is.
+- [Star messages and files](docs/images/fork/favorites.png) to find them in Favorites on any joined device. Unstarring keeps the message; on Web, Ferry asks first.
+- See photos, link previews and file groups directly in Search and Favorites. If only two files from a group match, only those two appear or take part in a group action.
+
+### Browse photos
+
+- Choose whether chat images open automatically or only when tapped. Images over **8 MiB** stay available as downloads.
+- **Web:** [browse the photos in the current chat, search or favorites view](docs/images/fork/image-gallery.png) with the side arrows or keyboard. The arrows wrap from the last photo to the first.
+- **Web:** pick a photo from the bottom thumbnail strip. The current photo stays centered, even at either end.
+- **Web:** save the photo you’re currently viewing with its original filename and quality, or save one attachment straight from its message menu.
+
+### Preview links and play videos
+
+- Open links directly inside a text message; copying the message still gives you the original text.
+- [See a website’s title, description and image](docs/images/fork/card.png) when available, including for GitHub repositories. If there’s nothing useful to show, only the link appears.
+- See a YouTube video’s published title and thumbnail for regular links, Shorts and `youtu.be` links. Turn off video previews separately, or choose **Address only** to turn off all link previews.
+- **Web:** click a video title to open its original YouTube page, or click its thumbnail to play it inside the chat. Nothing plays before you choose. Some videos don’t allow embedding.
+- **Web:** read up to two lines of the video’s published description below the thumbnail or player. [Privacy](PRIVACY.md) explains when a preview contacts an outside site.
+
+### Export and download
+
+- Export a readable `conversation.txt` with dates, senders, current text, last editors, stars and links to the original attachments in `files/`.
+- [Update an existing export folder](docs/images/fork/export.png). Even after reopening Ferry, it skips verified copies, keeps unrelated files and preserves earlier `conversa.txt` exports. This works in browsers with writable folder access and in the native clients’ folder workflows.
+- **Web:** download just the conversation text, without attachments.
+- **Web:** find one original file in the download list by name and type. Hover or focus it to see details and a preview for supported images.
+- **Web:** [download the entire conversation as one ZIP](docs/images/fork/export-browser.png), even without a folder picker. It includes the transcript and all remaining attachments.
+- **Web:** download just one group as a ZIP: up to 200 original files shown in that view, without the transcript or other files.
+- Neither ZIP is compressed or left on the server, even temporarily. These are readable copies, not backups for restoring Ferry.
+- Use the [command-line exporter](cmd/ferry-export/) to update an export folder without opening a browser, including on a plain HTTP LAN connection.
+
+### Personalize your chat
+
+- Give this installation a [local nickname and photo](docs/images/fork/settings.png). They don’t rename the device in other people’s chat. Open your profile from the avatar.
+- **Web:** enlarge your saved avatar. For a replacement, [move, zoom or rotate the photo](docs/images/fork/profile-crop.png) while seeing the dimmed area outside the frame. Only **Save** changes the avatar; nothing is uploaded.
+- Choose a light or dark theme instead of following the system.
+- Change message text size and choose compact or comfortable spacing independently.
+- Preview [appearance](docs/images/fork/appearance-preview.png) and [timeline settings](docs/images/fork/timeline-content.png) on sample messages without touching your chat.
+- **Web:** the composer sits near the bottom. The server notice is a small sidebar footnote instead of taking up space near the input. Sender and editor details remain available beside the timestamp.
+
+### Protect access
+
+- Set a [local opening password](docs/images/fork/passwords.png) so someone opening Ferry on this installation can’t immediately read the chat. It is separate from the shared password for joining the server; neither encrypts files.
+- On mobile, sensitive screens can be hidden from the recent-apps view when the local lock is enabled.
+- Manage the shared join password from native Settings as well as Web. An empty field no longer removes protection by accident: removing the shared password asks for confirmation; changing or removing the local one requires the current password.
+
+### Run the fork or connect another tool
+
+- The default Docker setup builds **your checkout**, not the original project’s release. The [migration guide](docs/fork-guide.md#update-and-back-up) shows how to keep an existing chat when switching.
+- For integrations, the [API](api/openapi.yaml) lets a client search history, follow edits and stars, request previews and export a consistent copy. A device can also check the transfer status of its individual download links; that doesn’t prove the browser saved the file.
 
 **Native apps:** [Android App](android/) (8+) and [iOS project](ios/Ferry/Ferry.xcodeproj) (26+). Build the native clients from this checkout; their controls differ from the Web app’s. The iOS port was **source-reviewed only**, not built or tested.
 
