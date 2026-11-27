@@ -565,7 +565,14 @@ function displayTextVersion(row, version) {
   appendSiteCard(body, version.text);
   const marker = article.querySelector(".edited-by");
   marker.hidden = !editVersion(version);
-  marker.textContent = marker.hidden ? "" : (version.edited_by ? `Edited by ${version.edited_by}` : "Edited");
+  marker.textContent = marker.hidden ? '' : 'Edited';
+  marker.title = !marker.hidden && version.edited_by ? `Edited by ${version.edited_by}` : '';
+  if (marker.title) {
+    const detail = document.createElement('span');
+    detail.className = 'sr-only';
+    detail.textContent = ` by ${version.edited_by}`;
+    marker.append(detail);
+  }
   article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
 }
 
@@ -616,15 +623,16 @@ function renderMessage(message) {
   const sourceIcon = document.createElement("span");
   sourceIcon.className = "message-source-icon";
   sourceIcon.append(createDeviceIcon(message.sender_kind));
-  sourceIcon.setAttribute("aria-hidden", "true");
+  sourceIcon.title = message.sender_name || 'Unknown device';
   const sender = document.createElement("span");
-  sender.className = "sender";
-  sender.textContent = message.sender_name;
+  sender.className = "sender sr-only";
+  sender.textContent = sourceIcon.title;
+  sourceIcon.append(sender);
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  head.append(sourceIcon, sender, time);
+  head.append(sourceIcon, time);
 
   const actions = document.createElement("div");
   actions.className = "message-actions";
@@ -634,7 +642,7 @@ function renderMessage(message) {
     body.append(text);
     const marker = document.createElement("span");
     marker.className = "edited-by";
-    head.append(marker);
+    time.before(marker);
     const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
     edit.classList.add("edit-action");
     edit.dataset.action = 'edit';

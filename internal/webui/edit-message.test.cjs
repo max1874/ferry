@@ -90,6 +90,10 @@ test('Cancel and Save are separate from the ordinary draft; text, Copy, card, ed
   assert.equal(await r.locator('.message-text').textContent(), draft);
   assert.equal(await r.locator('.edited-by').textContent(), 'Edited by PC');
   assert.equal(await r.locator('.sender').textContent(), 'Original');
+  assert.equal(await r.locator('.message-source-icon').getAttribute('title'), 'Original');
+  assert.equal(await r.locator('.sender').evaluate(el => getComputedStyle(el).position), 'absolute');
+  assert.equal(await r.locator('.edited-by').getAttribute('title'), 'Edited by PC');
+  assert.equal(await r.locator('.edited-by + time').count(), 1);
   assert.equal(await r.locator('.link-preview a').getAttribute('href'), 'https://github.com/max1874/ferry');
   assert.equal(await r.locator('.recall-choice').getAttribute('aria-label'), `Select message from Original: ${draft}`);
   await r.getByRole('button', {name: 'Copy'}).click();
