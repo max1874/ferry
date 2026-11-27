@@ -6,18 +6,7 @@ const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
 const sidebar = document.querySelector("#sidebar");
-// On the collapsed rail, the server icon discloses the same note by touch or keyboard.
-const serverDetails = sidebar.querySelector('.sidebar-server');
-const compactRail = window.matchMedia('(max-width: 640px)');
-function syncServerDetails() { serverDetails.open = !compactRail.matches; }
-syncServerDetails();
-compactRail.addEventListener('change', syncServerDetails);
-document.addEventListener('pointerdown', event => {
-  if (compactRail.matches && !serverDetails.contains(event.target)) serverDetails.open = false;
-});
-serverDetails.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && compactRail.matches) serverDetails.open = false;
-});
+const sidebarUI = createSidebar(sidebar);
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
 const composerShell = document.querySelector("#composer-shell");
@@ -431,7 +420,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
     updateComposer();
   }
   accessElement.hidden = !localGate.open;
-  sidebar.hidden = true;
+  sidebar.hidden = true; sidebarUI.reset();
   passwordField.hidden = !passwordRequired;
   // Behind a deployer's TLS proxy the page itself is HTTPS, and the warning
   // would be false.

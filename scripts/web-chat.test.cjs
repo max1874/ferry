@@ -24,23 +24,177 @@ async function dropFiles(page, files) {
   }, files);
 }
 
-test('server notice stays on the rail and the idle or active composer stays near the bottom', async t => {
+async function sidebarState(page, expanded, width = expanded ? 257 : 56) {
+  const name = expanded ? 'Collapse sidebar' : 'Expand sidebar';
+  const button = page.getByRole('button', {name, exact:true, expanded});
+  await button.waitFor();
+  assert.equal(await button.getAttribute('id'), 'sidebar-toggle');
+  assert.equal(await button.getAttribute('aria-expanded'), String(expanded));
+  await button.locator('svg:visible').first().waitFor();
+  await page.waitForFunction(width => {
+    const w = document.querySelector('#sidebar').getBoundingClientRect().width;
+    return width === null ? w > 56 && w < innerWidth : w === width;
+  }, width, {timeout:5000});
+}
+
+test('desktop sidebar reclaims space, remembers collapse and can explicitly restore the full rail', async t => {
   const {page, errors} = await startFixture(t);
-  const details = page.locator('.sidebar-server'), note = details.locator('.server-notice');
+  const toggle = page.locator('#sidebar-toggle');
+  async function desktop(expanded) {
+    await sidebarState(page, expanded);
+    assert.equal((await page.locator('#conversation').boundingBox()).x, expanded ? 257 : 56);
+    assert.ok(!await page.locator('#sidebar-shade').isVisible());
+  }
+  await desktop(true);
+  await toggle.press('Enter'); await desktop(false);
+  await page.reload(); await desktop(false);
+  // A temporary phone drawer must not replace the saved desktop preference.
+  await page.setViewportSize({width:640, height:812}); await sidebarState(page, false);
+  await toggle.click(); await sidebarState(page, true, null);
+  await page.setViewportSize({width:641, height:812}); await desktop(false);
+  await toggle.click(); await desktop(true);
+  await page.reload(); await desktop(true);
+  assert.deepEqual(errors, []);
+});
+
+async function visibleServerNotice(page) {
+  const note = page.getByRole('tooltip');
+  await note.waitFor();
+  assert.equal(await note.getAttribute('id'), 'server-notice');
+  assert.equal(await note.innerText(), 'Your data stays on this Ferry server.');
+  assert.ok((await page.locator('#server-info').getAttribute('aria-describedby') || '').split(/\s+/).includes('server-notice'));
+  assert.ok(await note.evaluate(el => {
+    const b = el.getBoundingClientRect();
+    return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight &&
+      el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2));
+  }), 'The tooltip must be readable, not clipped by the rail');
+}
+
+test('server notice belongs to Local or its compact icon, not the Ferry Server label', async t => {
+  const {page, errors} = await startFixture(t);
+  await page.bringToFront();
+  const info = page.locator('#server-info'), local = info.getByText('Local', {exact:true});
+  const label = page.getByText('Ferry Server', {exact:true}), note = page.locator('#server-notice');
+  await local.waitFor();
+  assert.ok(!await note.isVisible());
+  await label.hover({position:{x:5, y:5}}); assert.ok(!await note.isVisible());
+  await local.hover(); await visibleServerNotice(page);
+  await page.locator('#sidebar-toggle').hover(); await note.waitFor({state:'hidden'});
+  await local.hover(); await visibleServerNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state:'hidden'});
+  await info.click(); await visibleServerNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state:'hidden'});
+  await label.hover(); await info.press('Shift+Tab'); await page.keyboard.press('Tab');
+  assert.ok(await info.evaluate(e => e.matches(':focus-visible')));
+  await visibleServerNotice(page); await page.keyboard.press('Escape'); await note.waitFor({state:'hidden'});
+  await page.locator('#sidebar-toggle').click(); await sidebarState(page, false);
+  await info.locator('img:visible').hover(); await visibleServerNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state:'hidden'});
+  assert.deepEqual(errors, []);
+});
+
+test('narrow sidebar overlays the timeline without disturbing the draft, checked original or scroll offset', async t => {
+  const {page, peer, errors} = await startFixture(t, undefined, undefined, {contextOptions:{viewport:{width:640, height:650}, hasTouch:true}});
+  const toggle = page.locator('#sidebar-toggle'), shade = page.locator('#sidebar-shade');
+  await sidebarState(page, false); // Fresh load at the inclusive breakpoint.
+  await page.setViewportSize({width:320, height:650}); await sidebarState(page, false);
+  await page.locator('#server-info img:visible').tap(); await visibleServerNotice(page);
+  await page.keyboard.press('Escape'); await page.locator('#server-notice').waitFor({state:'hidden'});
+  const history = Array(60).fill('Pier').join('\n');
+  await sendText(peer, 'Selected crossing'); await sendText(peer, history); await page.bringToFront();
+  await row(page, 'Pier').waitFor();
+  const checked = row(page, 'Selected crossing').locator('input[type="checkbox"]');
+  await page.locator('#text').fill('Unsent crossing');
+  await page.locator('#file').setInputFiles({name:'draft.txt', mimeType:'text/plain', buffer:Buffer.from('unsent')});
+  const queued = page.locator('#attachment-queue .file-name'); await queued.waitFor();
+  await page.locator('#select-messages').click();
+  await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'})); await checked.check();
+  await page.evaluate(() => window.scrollTo({top:240, behavior:'instant'}));
+  const position = () => page.locator('#conversation').evaluate(el => {
+    const {left, width} = el.getBoundingClientRect(); return {left, width, y:scrollY};
+  });
+  const initial = await position(); assert.equal(initial.y, 240);
+  async function drawer(expanded) {
+    await sidebarState(page, expanded, expanded ? null : 56);
+    assert.equal(await shade.isVisible(), expanded);
+    assert.deepEqual(await position(), initial, 'Overlay must not push or scroll the timeline');
+    assert.equal(await page.locator('#text').inputValue(), 'Unsent crossing');
+    assert.equal(await queued.innerText(), 'draft.txt');
+    assert.ok(await checked.isChecked());
+    assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
+  }
+  await toggle.tap(); await drawer(true); await toggle.tap(); await drawer(false);
+  await toggle.tap(); await drawer(true); await page.keyboard.press('Escape'); await drawer(false);
+  await toggle.tap(); await drawer(true);
+  const b = await shade.boundingBox(); // The center of a full-width shade is behind the drawer at 320px.
+  await shade.tap({position:{x:b.width - 3, y:b.height / 2}}); await drawer(false);
+  await toggle.tap(); await drawer(true); await page.locator('#search-button').tap();
+  await page.locator('#search-query').waitFor(); await sidebarState(page, false); assert.ok(!await shade.isVisible());
+  await page.locator('#timeline-button').tap(); assert.equal(await page.locator('#text').inputValue(), 'Unsent crossing');
+  assert.deepEqual(errors, []);
+});
+
+test('320px compact rail has no horizontal overflow and short-height sidebar controls remain reachable', async t => {
+  const {page, errors} = await startFixture(t);
+  await page.bringToFront();
+  // Use a named timeline so Remove is genuinely tabbable too.
+  await page.locator('#timeline-new').click(); await page.locator('#timeline-name').fill('Short rail');
+  await page.locator('#timeline-add').click(); await page.locator('#timeline-remove:enabled').waitFor();
+  await sendText(page, 'Short rail layout');
+  for (const [height, expanded] of [[650, false], [250, false], [250, true]]) {
+    await page.setViewportSize({width:320, height});
+    await page.waitForFunction(h => innerWidth === 320 && innerHeight === h, height);
+    if (expanded) await page.locator('#sidebar-toggle').click();
+    await sidebarState(page, expanded, expanded ? null : 56);
+    const overflow = await page.evaluate(() => {
+      const rail = document.querySelector('#sidebar'), rr = rail.getBoundingClientRect();
+      const nav = document.querySelector('#timeline-button').closest('nav');
+      const bad = [];
+      function check(el, left, right, measureScroll = true) {
+        const b = el.getBoundingClientRect();
+        if (b.width <= 0 || b.left < left - 0.5 || b.right > right + 0.5 || (measureScroll && el.scrollWidth > el.clientWidth))
+          bad.push({element:el.id || el.className || el.tagName, left:b.left, right:b.right, scroll:el.scrollWidth, client:el.clientWidth});
+      }
+      for (const el of document.querySelectorAll('html, body, #conversation, #composer-shell, #timeline-chooser, #recall-toolbar')) check(el, 0, document.documentElement.clientWidth);
+      // The viewport alone can pass with overflow-x:hidden; the upper scrollport can still pan or clip its own buttons.
+      for (let el = nav; el && el !== rail.parentElement; el = el.parentElement) check(el, rr.left, rr.right);
+      const top = nav.parentElement.getBoundingClientRect();
+      for (const el of [nav, document.querySelector('#profile-button'), document.querySelector('#sidebar-photo')]) check(el, top.left, top.right, false);
+      const nr = nav.getBoundingClientRect();
+      for (const el of nav.querySelectorAll('button, svg')) check(el, nr.left, nr.right, false);
+      return bad;
+    });
+    assert.deepEqual(overflow, [], `${expanded ? 'overlay' : 'compact'} overflow at 320×${height}`);
+    if (height !== 250) continue;
+    const ids = ['profile-button', 'timeline-select', 'timeline-new', 'timeline-remove', 'timeline-button', 'search-button',
+      'favorites-button', 'export-button', 'sidebar-toggle', 'device-button', 'settings-button', 'server-info'];
+    const reached = [];
+    await page.locator('#profile-button').focus();
+    for (let i = 0; i < ids.length; i++) {
+      if (i) await page.keyboard.press('Tab');
+      const id = await page.evaluate(() => document.activeElement.id);
+      assert.ok(ids.includes(id), `Focus left the sidebar before reaching all controls: ${reached.join(', ')}`);
+      await page.waitForFunction(id => {
+        const el = document.activeElement, b = el.getBoundingClientRect();
+        return el.id === id && el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2));
+      }, id, {timeout:3000});
+      reached.push(id);
+    }
+    assert.deepEqual(reached.sort(), ids.sort(), 'Tab should bring each control into actual hit-testing range');
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('idle or active composer stays near the bottom, including on send failure and retry', async t => {
+  const {page, errors} = await startFixture(t);
   const status = page.locator('#status');
   const gap = () => page.locator('#composer').evaluate(e => innerHeight - e.getBoundingClientRect().bottom);
   await page.locator('#welcome-guide').waitFor();
-  assert.ok(await note.isVisible()); assert.equal(await note.innerText(), 'Your data stays on this Ferry server.');
-  const noticeSize = () => note.evaluate(e => getComputedStyle(e).fontSize);
-  assert.equal(await noticeSize(), '10px');
   assert.equal(await status.innerText(), ''); assert.equal(await status.isVisible(), false);
-  assert.ok(await gap() <= 10, 'empty chat composer is at the bottom');
+  const idle = await gap(); assert.ok(idle >= 0 && idle <= 10, 'empty chat composer is at the bottom');
   await sendText(page, 'A compact composer');
   await page.setViewportSize({width:320, height:650});
-  await note.waitFor({state:'hidden'}); const toggle = details.locator('summary');
-  await toggle.focus(); await toggle.press('Enter'); await note.waitFor(); assert.equal(await noticeSize(), '10px');
-  const box = await note.boundingBox(); assert.ok(box.x >= 0 && box.x + box.width <= 320);
-  await toggle.press('Escape'); await note.waitFor({state:'hidden'});
+  await page.waitForFunction(() => innerWidth === 320 && innerHeight === 650);
   const before = await gap(); assert.ok(before >= 0 && before <= 10);
   await page.route('**/api/v1/messages/text', r => r.fulfill({status:503, json:{error:{message:'Upload interrupted'}}}), {times:1});
   await page.locator('#text').fill('Retry this draft'); await page.locator('#send').click();

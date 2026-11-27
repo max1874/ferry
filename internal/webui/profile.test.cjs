@@ -189,10 +189,17 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   await page.reload(); await profileButton(page, alias).click(); await checkPhoto(page);
   for (const width of [320,1280]) {
     await page.setViewportSize({width, height:800}); await page.emulateMedia({colorScheme:width === 320 ? 'dark' : 'light'});
-    const panel = await page.locator('#local-profile').boundingBox();
-    for (const el of await page.locator('#local-profile :is(input, img, button):visible').all()) {
-      const box = await el.boundingBox(); assert.ok(box.x > panel.x && box.x + box.width < panel.x + panel.width);
-    }
+    // Resizing crosses the auto-collapse breakpoint; measure one settled layout,
+    // not an old panel box against controls from the next animation frame.
+    await page.waitForFunction(width => innerWidth === width &&
+      document.querySelector('#sidebar').getBoundingClientRect().width === (width <= 640 ? 56 : 257), width);
+    const outside = await page.locator('#local-profile').evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      return [...panel.querySelectorAll('input, img, button')].filter(el => {
+        const b = el.getBoundingClientRect(); return b.width && b.height && (b.left <= bounds.left || b.right >= bounds.right);
+      }).map(el => el.id);
+    });
+    assert.deepEqual(outside, [], `${width}px: profile controls stay inside the panel`);
     await screenshot(page, `profile-${width}`);
   }
   assert.equal(await page.locator('.sender').textContent(), 'Joined browser');

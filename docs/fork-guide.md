@@ -35,9 +35,15 @@ Under **Settings → Authentication**, the two password controls work independen
 - **Local app lock** controls opening Ferry on this installation. Its single field is empty when no password is set. Once set, the same field shows the fixed `********` placeholder with **Remove** beside it. To change the password, enter the replacement, then enter the current password in that same field. Removing the lock also requires the current password. Cancel keeps the existing lock. It does not encrypt files or exports; on the Web, clearing site data for that origin removes it.
 - **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**. They can edit, star or recall shared items, not copies already saved elsewhere.
 
+## Navigate the Web app
+
+Use **Collapse sidebar** above **Devices** to leave just the icons. Use the same button (**Expand sidebar**) to show the labels again. The same six destinations are available either way: **Timeline**, **Search**, **Favorites**, **Export**, **Devices** and **Settings**. Your avatar still opens your local profile. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
+
+For the server notice, hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
+
 ## Work in a shared timeline (Web)
 
-The timeline name is a native dropdown below the avatar in the desktop sidebar. On narrow screens, look beside the avatar in the header. Select a name to switch; there’s no separate Open step.
+The timeline name is a native dropdown. Look below the avatar in the expanded sidebar, or in the header when the sidebar is compact. Select a name to switch; there’s no separate Open step.
 
 Two small buttons are stacked beside the dropdown. To create a timeline, use the upper **+**, enter a distinct name in the dialog and choose **Add and open**. Names must be 1–64 UTF-8 bytes after trimming; names differing only by case are not distinct. A server can hold 64 timelines including Default.
 

@@ -42,6 +42,12 @@ The first version sticks to deliberate sending. Automatically watching the syste
 
 - **Decided (Max, 2026-09-09)**: Ferry never reads or writes any device's clipboard on its own. Content enters Ferry through the system's own paste and leaves through the copy control on each message. Automatic synchronisation was implemented once and withdrawn in full; the reasons and measured evidence are in `docs/clipboard-sync.md`.
 
+## Web sidebar acceptance
+
+- On desktop, toggling between the full sidebar and compact icons must keep the current view and timeline. Reopening Ferry in the same browser must restore the choice. At viewport widths of **640 px or less**, the compact sidebar must expand as a temporary overlay, without changing the saved desktop choice.
+- In both layouts, all navigation destinations, the profile and timeline controls must remain reachable by keyboard and touch. Icon-only controls need accessible names; the toggle must indicate whether the sidebar is expanded.
+- Do not show a permanent privacy footnote. Show “Your data stays on this Ferry server.” only when the user hovers over, focuses or taps **Local** (the server icon in compact mode). The tooltip must not cover the UI at rest.
+
 ## Shared timelines (Web and Server)
 
 **Decided (fork)**: let people keep separate histories, for example work files and family photos, on one Ferry Server. A timeline organizes what joined devices share; it is not a private room. Any joined device using the timeline-aware API may read or send there, clear its history or remove a named timeline. Devices and the join password belong to the server. The local profile, opening lock and display preferences belong to the installation, not the timeline.
@@ -49,7 +55,7 @@ The first version sticks to deliberate sending. Automatically watching the syste
 Acceptance criteria:
 
 - After upgrading, **Default** must contain the existing history, attachments and stars and retain its export identity so prior export receipts still apply. Unscoped clients (including the native apps and CLI exporter) must continue to use Default only.
-- Show the current timeline name in an inline native Web select below the desktop sidebar avatar; in a narrow layout the controls may sit beside the header avatar. Selecting a different name must initiate the switch without a separate chooser or Open action.
+- Show the current timeline name in an inline native Web select below the avatar in the expanded sidebar; in compact mode the controls may sit in the header. Selecting a different name must initiate the switch without a separate chooser or Open action.
 - Stack two small buttons beside the select: **+** above **−**. **+** opens the add dialog; submitting a valid new name creates and opens the timeline. **−** opens the removal confirmation directly for the current named timeline. On **Default** it must be visible and disabled.
 - Two Web tabs must be able to work in different timelines. Switching must not send a draft or queued file to the wrong timeline or display a late response from the previous one. History, Search, Favorites, previews, files and exports must stay within the chosen timeline; a removed timeline must show an error, not redirect a write to Default.
 - **Clear history** must recall every live message in that timeline, including unloaded items, and remove its stored attachments and stars without touching another timeline. Keep the timeline for reuse. Removing a named timeline must also remove its entry; Default cannot be removed. After a clear, clients must receive recalls from their existing cursors, without resetting the feed. Neither action can retrieve copies, downloads or backups.
