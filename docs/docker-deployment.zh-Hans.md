@@ -5,9 +5,11 @@
 新安装请看 [README](../README.zh-Hans.md)。已有部署请[先停止写入、备份整个数据卷，再更新](user-guide.zh-Hans.md#更新与备份)。保留原来的 Compose 项目名、自定义网络配置和 `ferry-data:/data` 挂载。
 
 - **稳定版：** [v1.0.5 部署包](releases/1.0.5.zh-Hans.md)默认运行 `ghcr.io/max1874/ferry:1.0.5`。在解压后的目录运行 `docker compose up -d`，不需要构建源码。
-- **当前源码（含未发布改动）：** 在 [max1874/ferry](https://github.com/max1874/ferry) 的源码目录运行 `docker compose up -d --build`，Compose 会用该目录里的文件构建服务端和 Web 应用。PR 合并前请检出 PR 对应的提交，而不是 `main`。用 `git rev-parse HEAD` 核对提交号，再用 `docker compose config` 确认 `ferry` 服务的 `build.context` 指向该源码目录。不能只凭镜像名判断用了哪份源码。
+- **当前源码（含未发布改动）：** 请检出 [Xalalau/ferry](https://github.com/Xalalau/ferry) 的 `main` 分支，在该目录运行 `docker compose up -d --build` 构建本分支的服务端和 Web 应用；上游发布的部署包不包含这些改动。用 `git rev-parse HEAD` 核对提交号，再用 `docker compose config` 确认 `ferry` 服务的 `build.context` 指向该源码目录。不能只凭镜像名判断用了哪份源码。
 
 源码构建可能需要下载 Go/Alpine 基础镜像和 Go 模块，无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；即使 `.env` 中残留了 `FERRY_IMAGE`，源码部署也不会改用发布镜像。
+
+存储指示器显示附件目录（按上述挂载方式为 `/data/blobs`）所在文件系统的容量；同一文件系统上的其他数据也占用空间。它既不统计卷中 Ferry 文件的大小，也不是单条时间线的配额。
 
 [AI 兼容](user-guide.zh-Hans.md#ai-兼容)默认关闭。在有操作权限的已加入设备上打开 **Settings → Integrations**，勾选 **AI compatibility**，再点 **Generate AI token**。请只将令牌交给实现 [Ferry 通信协议](ai-connector-protocol.zh-Hans.md)且你信任的连接器，不要写进 `.env`。开启此功能不需要重新构建或重启。Compose 不会启动连接器或模型服务。浏览器向 Ferry 提交请求，连接器向 Ferry 轮询领取任务，并决定如何处理、在哪里处理。Ferry 仍须部署在可信私网内。
 

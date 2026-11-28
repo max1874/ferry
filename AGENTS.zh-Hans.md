@@ -6,8 +6,8 @@
 
 ## 当前阶段
 
-- Ferry 是准备公开的自托管局域网剪贴板与文件共享项目，包含 Go Server、内嵌 Web、iOS 26 App 与 Android 8+ App；产品边界以 `docs/product-core.md` 为准。
-- 当前四个组件均已有 MVP。Android 已有真实设备安装/启动证据。跨 Web/iOS/Android 的完整局域网旅程没有做过真机端到端验收；**Decided（Max，2026-09-11）**：不把它作为公开仓库的前置条件。不要把单测或模拟器结果说成这条旅程的验收证据。
+- Ferry 是自托管局域网剪贴板与文件共享项目，包含 Go Server、内嵌 Web、iOS 26 App 与 Android 8+ App；产品边界以 `docs/product-core.md` 为准。
+- 当前四个组件均已有 MVP。上游 Android 发布版已有真机证据；各版本的验证范围见[发布记录](docs/release-process.zh-Hans.md)。这些结果不能证明从本分支构建的版本已经过真机验证。跨 Web/iOS/Android 的完整局域网旅程没有做过真机端到端验收；**Decided（Max，2026-09-11）**：不把它作为公开仓库的前置条件。不要把单测或模拟器结果说成这条旅程的验收证据。
 - 当前不做 TLS、公网部署、自动剪贴板或后台传输；新增这些方向前必须由用户明确决定。
 - **Decided（Max，2026-09-13，issue #1）**：支持部署者在私有网络里用自己的 TLS 反向代理（如 Caddy）挂 Ferry，Server 通过显式的 `-trusted-origin` 只放行这一个 origin。Ferry 自身仍不做 TLS、不读 `X-Forwarded-*`，公网暴露仍不支持。
 - **Decided（Max，2026-09-14）**：监听地址交给部署者选择，以选项提供而不是强制限制。带 `-lan` 时，Ferry 接受 `0.0.0.0` / `[::]`；Docker 里对应 `FERRY_LISTEN_HOST`，默认值仍是容器唯一的 IP。不带 `-lan` 时，Ferry 仍然只监听 loopback，主机名和公网地址仍被拒绝。

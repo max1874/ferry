@@ -4,7 +4,7 @@
 
 > **v1.0.5:** the trash icon under a message asks for confirmation before recalling that one item. The contract and interface design below describe that release.
 >
-> **Current source:** open a message’s menu to recall one item, or use **Select messages** to recall several. On Web, **Delete** opens a Ferry dialog with **Cancel** focused. Press Escape to keep the message. **Clear history** applies to the entire selected timeline, including messages not loaded on screen. If the server reports `timeline_cleanup_incomplete`, recalls have been recorded but file cleanup is not finished. See the [user guide](user-guide.md) before clearing a timeline.
+> **Current source:** open a message’s menu to recall one item, or use **Select messages** to recall several. On Web, **Delete** opens a Ferry dialog with **Cancel** focused. Press Escape to keep the message. The Web category filter is read-only: return to **All messages** to select items for deletion or to clear history. **Clear history** requires `Delete all` and applies to the entire selected timeline, not just the loaded pages. It is not **Remove timeline**, which requires `Delete timeline`. If the server reports `timeline_cleanup_incomplete`, recalls have been recorded but file cleanup is not finished. See the [user guide](user-guide.md) before clearing a timeline.
 
 ## Contract and acceptance — 2026-11-01
 

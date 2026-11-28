@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) | 简体中文
 
-Ferry 通过[带版本号的 Release](https://github.com/max1874/ferry/releases) 发布 Server、内嵌 Web 应用和签名 Android APK；iOS 单独分发。测试尚未发布的改动时，请从检出的源码构建；各平台的状态和验证范围见 [README](README.zh-Hans.md)。说明 v1.0.5 已发布的功能时，以[该版发布说明](docs/releases/1.0.5.zh-Hans.md)为准。请把贡献视为公开可见的内容。报告漏洞请遵循[安全策略](SECURITY.zh-Hans.md)：安全修复针对 `main` 和最新 Release。
+测试本分支时，请从 [Xalalau/ferry 的 `main`](https://github.com/Xalalau/ferry/tree/main) 构建。已发布的 Server、内嵌 Web 应用和签名 Android APK 来自[上游 Release](https://github.com/max1874/ferry/releases)；iOS 单独分发。本分支各平台的状态和验证范围见 [README](README.zh-Hans.md)。说明 v1.0.5 已发布的功能时，以[该版发布说明](docs/releases/1.0.5.zh-Hans.md)为准。请把贡献视为公开可见的内容。报告漏洞时请按[安全策略](SECURITY.zh-Hans.md)联系受影响仓库的维护者。
 
 ## 改代码之前
 
@@ -14,7 +14,7 @@ Ferry 通过[带版本号的 Release](https://github.com/max1874/ferry/releases)
 ## 开发要求
 
 - 优先使用平台原生代码和仓库里已有的机制。
-- **Web 消息渲染：** 修改气泡布局时改 `internal/webui/assets/app.js` 中共用的 `messageFrame`；修改分组时改 `file-batches.js` 的 `fileBatchLayout`。搜索和收藏都通过 `message-results.js` 为同一套消息行添加导航。先筛选再分组，不能把不匹配或未收藏的同组消息带入结果。请在这三个视图中检查改动。
+- **Web 消息渲染：** 修改气泡布局时改 `internal/webui/assets/app.js` 中共用的 `messageFrame`；修改分组时改 `file-batches.js` 的 `fileBatchLayout`。搜索、收藏和时间线分类筛选都通过 `message-results.js` 从结果定位原消息。搜索和收藏只将匹配项分组；分类筛选在服务端查询整条选中的时间线，结果逐条显示、从新到旧，不提供分组或批量操作。请用不在聊天首屏 50 条内的匹配文件和同批不匹配的文件检查；翻页和 **Go to message**（定位消息）都不应发送草稿或推进实时更新游标。
 - 线上行为改变时，保持 Server/OpenAPI/Web/iOS/Android 各处合约一致。要修改当前的附件大小上限，请改 `api/openapi.yaml` 中的 `FileSizeBytes.maximum`，再运行 `python3 scripts/sync-file-limit.py`，将生成的各端常量一并提交。旧版 v1.0.5 读取接口的上限独立固定，不随之改变。
 - 每个确认的缺陷都要加回归测试。
 - 失败要可见地报告出来；不要藏在重试或加载状态后面。
@@ -25,7 +25,7 @@ Ferry 通过[带版本号的 Release](https://github.com/max1874/ferry/releases)
 
 - **独立文本连接器：**将 `FERRY_BIN` 设为本机 Ferry 可执行文件，运行 `node --test scripts/local-ai/protocol-client.test.mjs`（需 Node 22+ 和 Python 3）。测试直接运行入门文档中的 Python 代码，核对两个语言版本的代码相同，并在没有 Pi 或模型的情况下验证纯文本连接器。
 - **AI 连接器往返测试（以 pi-ferry 为例）：**此测试使用一种 [Ferry 连接器协议](docs/ai-connector-protocol.zh-Hans.md)实现。将 `FERRY_BIN`（刚构建的服务端）和 `FERRY_AGENT_CLI`（pi-ferry 的 `ferry/connect.mjs`）设为绝对路径并导出，然后运行 `node --test scripts/local-ai/real-connector.test.mjs`。测试使用临时 Pi 会话和回环地址上的模拟模型服务，不接入个人会话或真实模型服务。将 `FERRY_BROWSER_DRIVER` 指向已安装的兼容 Playwright 的模块，即可加入两个独立的浏览器配置；可用 `FERRY_CHROMIUM` 指定浏览器可执行文件。
-- **Web 和存储回归测试：**备好 Chromium 和驱动后，运行 `node --test scripts/web-local-ai.test.cjs` 测试服务端内嵌的 Web 界面。用支持命名时间线和集成令牌、尚无 AI 兼容功能的旧版程序运行 `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"`，在临时数据上演练迁移和回退。
+- **Web 回归测试：**将 `FERRY_BIN` 指向构建好的服务端，按上文配置 Chromium 驱动，用 `node --test` 运行相关测试。`scripts/web-local-ai.test.cjs` 针对 Agent 界面，`scripts/web-storage.test.cjs` 针对存储指示器；历史翻页和分类筛选分别见 `scripts/web-paging.test.cjs` 和 `scripts/web-timeline-filter.test.cjs`。用支持命名时间线和集成令牌、尚无 AI 兼容功能的旧版程序运行 `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"`，在临时数据上演练迁移和回退。
 
 ## 改动与评审
 

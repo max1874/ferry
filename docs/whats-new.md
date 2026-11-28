@@ -2,7 +2,7 @@
 
 [简体中文](whats-new.zh-Hans.md) · [README](../README.md) · [Setup and backup](user-guide.md)
 
-These ten examples show unreleased changes in the Ferry source since [v1.0.5](releases/1.0.5.md), the latest stable version. To try the changes before merge, build from the PR checkout. Select an image to see it at full size. The screenshots show the English Web app with fictional messages and files. The Docker and API illustrations are reference guides, not installation screenshots.
+These ten examples show what’s in the [Xalalau/ferry source](https://github.com/Xalalau/ferry) beyond the [upstream v1.0.5 release](releases/1.0.5.md). Select an image to see it at full size. The screenshots use fictional messages and files in the English Web app; the Docker and API illustrations are reference guides, not installation screenshots.
 
 ## 1. Send files
 
@@ -10,7 +10,13 @@ The limit is **512 MiB per file**, up from 64 MiB. Pick or drop multiple items, 
 
 [![Interrupted send with the remaining files still queued](images/features/retry-queue.png)](images/features/retry-queue.png)
 
-[Queue before sending](images/features/queue.png). On Android you can cancel preparation or stop the queue after the current upload. The iOS source also includes multi-select from Photos and cancellation of an individual download; no iOS device capture is shown here.
+[Queue before sending](images/features/queue.png). In an ordinary Web timeline, sending queued files leaves the text draft in the composer. The microphone also prepares a file: **Stop** keeps a take, **Send** shares it. On plain LAN HTTP the browser offers an audio picker instead of live recording.
+
+[![Recording timer, Stop and Discard in the Web composer](images/features/voice-recording.png)](images/features/voice-recording.png)
+
+This is the real Web recorder with a synthetic microphone input, not a recording of a person.
+
+In the native apps, the camera beside the microphone lets you take a photo or video for the queue in **Default**. Confirming in the camera is not sending. Android can cancel preparation or stop the queue after the current upload; the iOS source also supports multi-select from Photos and cancellation of an individual download. These are not native device captures.
 
 ## 2. Write and edit messages
 
@@ -22,7 +28,7 @@ Two devices can correct the same text. If someone saved first, you can compare t
 
 ## 3. Organize messages and files
 
-Right-click or long-press the group to act on its files together. The outline shows the target. Opening an individual file’s menu acts only on that original. When selecting for deletion, a dash in the group checkbox means only some members are selected.
+Right-click or long-press the group to act on its files together. The outline shows the target. Opening a file tile’s menu acts only on that original. In Search or Favorites, a group action excludes siblings not represented there. Use **Select messages** to pick a different set: a dash in the group checkbox means only some members are selected. The Ferry delete dialog names the scope and defaults to **Cancel**; confirming recalls the originals for everyone, not external copies.
 
 [![The outlined file group and its actions](images/features/group-actions.png)](images/features/group-actions.png)
 
@@ -30,15 +36,19 @@ Right-click or long-press the group to act on its files together. The outline sh
 
 ## 4. Search history and save favorites
 
-Here, **Images** with a blank search field finds the two photos from a three-file send. The document is excluded. Each result has its own **Go to message** control. Search covers the selected timeline, not just the rows already on screen.
+In sidebar **Search**, choose **Images** and leave the query blank to find the two photos from a three-file send, without the document. To look for words instead, enter part of the text, URL or filename (up to 256 UTF-8 bytes). Ferry searches the current timeline, not file contents, and returns up to 50 matches per page.
 
 [![Image-only search with two results and an empty query](images/features/search-by-type.png)](images/features/search-by-type.png)
 
-[Search by filename](images/features/search.png) · [See stars from another browser](images/features/favorites.png). Removing a star keeps the message.
+[Search by filename](images/features/search.png) · [See stars from another browser](images/features/favorites.png). Removing a shared star keeps the message.
+
+To browse without a query, use the **funnel in the timeline itself**. It lists individual matches from the whole timeline, including items older than the loaded chat. **Go to message** opens that original; **All messages** restores your place and draft. There is no selection or clear-history action in the filtered view. Back in chat, the down-arrow above the composer returns to the latest message without sending anything.
+
+[![Timeline filter in the Web chat toolbar for browsing messages by type](images/features/timeline-filter.png)](images/features/timeline-filter.png)
 
 ## 5. Browse photos
 
-Open an eligible image in the chat, Search or Favorites. Use the arrows or choose a thumbnail; the current image stays centered in the strip. **Save** downloads the original file, not the thumbnail. Images over **8 MiB** are download-only.
+Open an eligible image in chat, the filtered timeline, Search or Favorites. Use the arrows or choose a thumbnail; the current image stays centered in the strip. **Save** downloads the original file, not the thumbnail. Images over **8 MiB** are download-only.
 
 [![Image gallery with navigation, thumbnail strip and Save](images/features/image-gallery.png)](images/features/image-gallery.png)
 
@@ -48,7 +58,9 @@ Open a video’s **title** to visit YouTube, or its **thumbnail** to play it her
 
 [![A video preview and a website preview in one message](images/features/card.png)](images/features/card.png)
 
-[Preview settings](images/features/timeline-content.png): turn off YouTube previews separately, or choose **Address only** for all links.
+[Preview settings](images/features/timeline-content.png): turn off YouTube previews separately, or choose **Address only** to skip link-preview requests. Links in the managed Agent timeline are always address-only in the current Web app.
+
+An **attached video** is different: **Play** streams the file from your Ferry server; the file heading downloads the original. Supported audio also plays on request. Codec support varies, and MKV is download-only on Web, Android and iOS; Ferry does not transcode it.
 
 ## 7. Export conversations and download files
 
@@ -56,17 +68,21 @@ Download one original, just `conversation.txt`, or the entire timeline as one ZI
 
 [![Full ZIP and separate downloads in the Web export view](images/features/export-browser.png)](images/features/export-browser.png)
 
-In **Individual downloads**, each file’s type and size are visible. Move the pointer over a supported image to preview it; keyboard focus alone does not load the preview. Choose a file to download the original.
+In **Individual downloads**, page through 25 attachments at a time; `conversation.txt` is separate. Each file’s type and size are visible. Move the pointer over a supported image to preview it; keyboard focus alone does not load the preview. Choose a file to download the original.
 
 [Incremental folder export](images/features/export.png) · [Two CLI runs against the same folder](images/features/cli-incremental-export.png). The CLI example shows which files were verified and reused; the CLI reads **Default** only.
 
 ## 8. Personalize the chat
 
-Give this browser a nickname and picture without renaming its messages on other devices. When changing a photo, the dimmed area is excluded from the crop. Only **Save** replaces the old picture.
+In **Settings**, the shortcuts **Profile**, **Timeline** and **Access** jump within one page. Under **Profile & appearance**, give this browser a nickname and picture without changing its device or sender name. The dimmed area is outside the crop. Only **Save** replaces the old picture.
 
 [![Local profile photo editor with crop, zoom and rotation controls](images/features/profile-crop.png)](images/features/profile-crop.png)
 
 [Local profile](images/features/settings.png) · [Dark theme, size and spacing preview](images/features/appearance-preview.png) · [Sidebar and bottom composer](screenshot-web.png) · [Notice shown on Local](images/features/server-notice.png)
+
+The default ring around the server icon fills as the server’s attachment volume fills; it isn’t your device’s disk or the size of this timeline. Blue through 50%, amber around 70% and yellow-to-red from 80–95% signal increasing use. Hover, focus or tap for free space, total capacity and percent used. **Appearance** can hide the meter or change its style just for this installation.
+
+[![Example server volume at 70% used: the amber ring and tooltip show 300 GB free of 1 TB](images/features/server-storage.png)](images/features/server-storage.png)
 
 ## 9. Protect access
 
@@ -76,12 +92,16 @@ The **local app lock** controls opening Ferry in this browser. The **shared acce
 
 ## 10. Build from source and connect other tools
 
-In the source checkout, Compose builds the server and Web app from the files in that directory. In the v1.0.5 release bundle, Compose runs the pinned release image instead. The diagram illustrates the checkout build, not a live deployment. Stop writes and back up the whole data volume before upgrading.
+Clone `https://github.com/Xalalau/ferry.git` for this fork. Its `docker compose up -d --build` builds the server and embedded Web app as `xalalau/ferry:local`. The upstream v1.0.5 Compose bundle runs `ghcr.io/max1874/ferry:1.0.5` instead. [Back up the stopped data volume](user-guide.md#update-and-back-up) before switching versions.
 
 [![From the source checkout to a local Docker image and persistent volume](images/features/checkout-compose.png)](images/features/checkout-compose.png)
 
 [API field guide](images/features/api-field-guide.png) · [OpenAPI specification](../api/openapi.yaml). For an individual download, `sent` means the server wrote the response; it does **not** certify that the browser saved it.
 
-**Two ways to connect tools:** In **Settings → Integrations**, use **Manage API tokens** for read-only or read-and-write tools. To let a trusted connector claim work from the shared AI timeline, check [**AI compatibility**](user-guide.md#ai-compatibility) (off by default) and choose **Generate AI token**. Any connector implementing the [Ferry protocol](ai-connector-protocol.md) can use this restricted token; pi-ferry is one example. To replace or revoke it later, use **Manage AI token** on the issuing device.
+**Two ways to connect tools:** In **Settings → Integrations**, use **Manage API tokens** for read-only or read-and-write tools. To let a trusted connector claim work from the shared AI timeline, check [**AI compatibility**](user-guide.md#ai-compatibility) (off by default) and choose **Generate AI token**. Enabling AI alone neither issues the restricted token nor sends history. A [compatible connector](ai-connector-protocol.md) (for example pi-ferry) receives explicit submissions and may forward them to its backend. Prompts, replies and returned files are shared with other readers. Turning AI off hides the managed timeline; it does not erase its history. Manage or revoke the token on the issuing device.
 
-**Also in the Web sidebar:** [switch timelines](images/features/timeline-picker.png) or [review a clear-history confirmation](images/features/clear-history.png). Type `Delete all` to clear the history, or `Delete timeline` to remove an ordinary named timeline. Default and the managed AI timeline can be cleared, but not removed or renamed.
+[![A media turn and a connector’s returned file in the managed Agent timeline on Web](images/features/agent-media.png)](images/features/agent-media.png)
+
+In this packaged Web app, one **Send** submits the selected originals and optional caption as one turn. A local demonstration connector returned the result file; it is not output from a real model.
+
+**Managing history:** [switch timelines in the sidebar](images/features/timeline-picker.png). In unfiltered chat, [review the timeline name and full count](images/features/clear-history.png) and type `Delete all` to clear its history. To remove an ordinary named timeline itself, choose **Remove timeline** in the manager and type `Delete timeline` instead. Default and the managed AI timeline can be cleared, but not removed or renamed.

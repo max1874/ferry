@@ -4,7 +4,7 @@
 
 > **v1.0.5：**点击消息下方的垃圾桶图标，确认后撤回该条消息。下文的约定和界面设计描述的是这个版本。
 >
-> **当前源码：**从消息菜单撤回一条消息，或用 **Select messages**（选择消息）批量撤回。Web 端选择 **Delete**（删除）会打开 Ferry 自己的对话框，焦点默认在 **Cancel**（取消）上；按 Esc 可保留消息。**Clear history**（清空历史）作用于整条选中的时间线，包括尚未加载的消息。若服务器返回 `timeline_cleanup_incomplete`，说明撤回已记录，但文件清理尚未完成。清空时间线前请参阅[用户指南](user-guide.zh-Hans.md)。
+> **当前源码：**从消息菜单撤回一条消息，或用 **Select messages**（选择消息）批量撤回。Web 端选择 **Delete**（删除）会打开 Ferry 自己的对话框，焦点默认在 **Cancel**（取消）上；按 Esc 可保留消息。Web 分类筛选是只读视图；要选择消息删除或清空历史，须先返回 **All messages**（全部消息）。**Clear history**（清空历史）要求输入 `Delete all`，作用于整条选中的时间线，不限于已加载的页面。它不同于移除时间线，后者要求输入 `Delete timeline`。若服务器返回 `timeline_cleanup_incomplete`，说明撤回已记录，但文件清理尚未完成。清空时间线前请参阅[用户指南](user-guide.zh-Hans.md)。
 
 ## 约定与验收 — 2026-11-01
 

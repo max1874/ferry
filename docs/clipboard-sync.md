@@ -4,7 +4,7 @@
 
 ## In three sentences
 
-Automatic cross-device clipboard synchronisation was implemented once on 2026-09-08 across Web, iOS and Android, then withdrawn in full together with the LAN TLS introduced for it. It was withdrawn not because it was unfinished, but because all three platforms require the app to be in the foreground and focused to read or write the clipboard, so "automatic" only works while the user is already looking at Ferry, which is exactly when it is least needed. Ferry now never touches any device's clipboard on its own: content enters Ferry through the system's own paste and leaves through the copy control on each message.
+Automatic cross-device clipboard synchronisation was implemented once on 2026-09-08 across Web, iOS and Android, then withdrawn in full together with the LAN TLS introduced for it. It was withdrawn not because it was unfinished, but because all three platforms require the app to be in the foreground and focused to read or write the clipboard, so "automatic" only works while the user is already looking at Ferry, which is exactly when it is least needed. Ferry now never touches any device's clipboard on its own: pasting into the composer is a user action, as is choosing Copy from a text message’s menu. Neither action enables synchronization.
 
 This document exists so the next proposal does not have to rerun the same measurements.
 
@@ -59,9 +59,9 @@ This document exists so the next proposal does not have to rerun the same measur
 
 | Rule | Mechanism | Counterexample and check |
 | --- | --- | --- |
-| Ferry does not read the clipboard without a user action | No platform has a code path that reads the clipboard | A repository-wide search finds no `clipboard.read`, no `primaryClip` read and no reader of `UIPasteboard.general.string` |
+| Ferry does not read the clipboard without a user action | The composer reads pasted content in response to the user’s Paste command | Native paste handlers can read text or an image; opening a conversation does not import clipboard contents. See [native image paste](native-image-paste.md) |
 | Ferry does not write the clipboard without a user action | Writes happen only inside the copy control's click handler | Receiving a new message leaves the clipboard unchanged |
-| A write never hangs | `execCommand` returns synchronously, and the click itself proves the window is frontmost | On `false` the button shows `Press Ctrl+C` instead of failing silently |
+| A write never hangs | `execCommand` returns synchronously, and the click itself proves the window is frontmost | If Web copy fails, Ferry selects the text and prompts the user to use the platform’s copy shortcut |
 | No secure context needed | `navigator.clipboard` is not used | The copy button works on a plain HTTP LAN page |
 
 ## Known boundaries
@@ -72,7 +72,7 @@ This document exists so the next proposal does not have to rerun the same measur
 
 ## Acceptance
 
-1. On a plain HTTP LAN page, tapping Copy on a text message changes the button to Copied and the system clipboard receives the message's exact text.
+1. On a plain HTTP LAN page, choosing Copy on a text message puts its exact text on the system clipboard.
 2. Receiving a new message leaves the clipboard unchanged.
 3. On iOS and Android, after tapping Copy, the same text can be pasted in another app.
 4. File messages have no Copy control.

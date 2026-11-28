@@ -2,6 +2,8 @@
 
 > English | [简体中文](devices-page.zh-Hans.md)
 
+> This records the move from a Devices dialog to a main page. In the current Web app, **Devices** is for joining and revoking devices. Passwords are on the separate **Settings** page: choose the **Access** shortcut, then **Authentication**. The local app lock applies to this browser; the shared password applies to new devices joining the server. **Integrations** in the same section manages API and AI tokens.
+
 ## Scope and decision
 
 - Requested (Max, 2026-09-01): clicking the left-side Devices item must not open a disconnected panel on the far right; visual interactions must be exercised before delivery.

@@ -5,7 +5,9 @@
 For a new installation, start with the [README](../README.md). For an existing installation, [stop writes and back up the whole volume before updating](user-guide.md#update-and-back-up). Keep the same Compose project name, network overrides and `ferry-data:/data` mount.
 
 - **Stable release:** The [v1.0.5 bundle](releases/1.0.5.md) runs `ghcr.io/max1874/ferry:1.0.5` by default. Run `docker compose up -d` from the unpacked bundle. No source build is needed.
-- **Current source (unreleased changes):** In a checkout of [max1874/ferry](https://github.com/max1874/ferry), `docker compose up -d --build` builds the server and Web app from the files in that directory. Before merge, check out the PR revision, not `main`. Use `git rev-parse HEAD` to check the commit and `docker compose config` to check that the `ferry` service’s `build.context` is that directory. The image name does not establish what was built.
+- **Current source (unreleased changes):** Check out `main` from [Xalalau/ferry](https://github.com/Xalalau/ferry). From that checkout, `docker compose up -d --build` builds the fork’s server and Web app; the upstream release bundle does not contain these changes. Use `git rev-parse HEAD` to check the commit and `docker compose config` to check that the `ferry` service’s `build.context` is that directory. The image name does not establish what was built.
+
+The storage indicator reports capacity on the filesystem backing the attachment directory (`/data/blobs` with this mount), including space used by other data on that filesystem. It is not a measure of the volume’s Ferry files or a per-timeline quota.
 
 The source build may fetch Go/Alpine base images and Go modules. It needs neither `COMPOSE_FILE` nor `FERRY_IMAGE`. The old `compose.build.yaml` override is a no-op; a stale `FERRY_IMAGE` in `.env` does not turn the checkout into a release deployment.
 

@@ -2,6 +2,8 @@
 
 > English | [简体中文](grok-web-ui.zh-Hans.md)
 
+> These are early Web layout experiments and their deployment measurements. The exclusions below (including search, theme switching and message editing) applied to those experiments, not to today’s Web app. For the current sidebar, Settings and timeline controls, see the [user guide](user-guide.md).
+
 ## S0 — Scope card
 
 - **REQUESTED (Max)**: `ui 有点丑，开一个浏览器 1:1 复制 grok 的 ui` (“the UI is a bit ugly; open a browser and copy Grok's UI 1:1”).

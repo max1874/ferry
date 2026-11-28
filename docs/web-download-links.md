@@ -3,6 +3,8 @@
 > English | [简体中文](web-download-links.zh-Hans.md)
 
 > **Current source:** v1.0.5 already issued five-minute links to single files. With named timelines, request the link in the file’s timeline, then open the URL exactly as returned. The five-minute window is for starting a download. The new `GET /api/v1/downloads/{ticket}/status` endpoint requires the issuing device’s Bearer token. `sent` means the server wrote the complete response, not that the browser saved it. ZIP exports use separate tickets; see the [API](../api/openapi.yaml).
+>
+> **Play is separate from Save.** Listing an audio or video attachment does not request a playback ticket. On Play, current clients request a single-file link and append `?play=1` for inline playback and range seeks. Playback requests do not count as completed downloads. Codec support depends on the player; Ferry does not transcode. Web, Android and iOS offer MKV/Matroska as an original download only, even though the server recognizes Matroska for playback requests. A `.mkv` filename does not get a player merely because the upload says `video/mp4`.
 
 ## Problem
 

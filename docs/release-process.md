@@ -2,7 +2,7 @@
 
 > English | [简体中文](release-process.zh-Hans.md)
 
-Ferry publishes releases only from [max1874/ferry](https://github.com/max1874/ferry). The latest stable release is [v1.0.5](releases/1.0.5.md); its Compose bundle runs a pinned image. The [user guide](user-guide.md) also covers unreleased changes built from a source checkout. Before merge, build from the PR revision to review those changes. The dated acceptance records below apply only to the versions they name. Account secrets never belong here.
+This is the upstream release process. Ferry publishes releases only from [max1874/ferry](https://github.com/max1874/ferry). The latest stable release is [v1.0.5](releases/1.0.5.md); its Compose bundle runs a pinned image. For the unreleased features in this fork, build from [Xalalau/ferry `main`](https://github.com/Xalalau/ferry/tree/main) as described in the [user guide](user-guide.md), not from the upstream bundle. The dated acceptance records below apply only to the versions they name. Account secrets never belong here.
 
 ## Release identity
 

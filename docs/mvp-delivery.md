@@ -2,6 +2,8 @@
 
 > English | [简体中文](mvp-delivery.zh-Hans.md)
 
+> This is the acceptance record for the loopback-only Server and Web prototype, before device admission. Its 64 MiB boundary checks are not tests of the current 512 MiB attachment limit. For current deployment and access, see [Docker deployment](docker-deployment.md).
+
 ## S0 — Confirmed scope
 
 - **REQUESTED**: an open-source project (made public once finished) with iOS, Android, a self-hosted Web app and a Server, sharing the LAN clipboard and files through a chat interface, with a UI modelled on ChatGPT.

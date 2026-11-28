@@ -2,7 +2,7 @@
 
 > [English](release-process.md) | 简体中文
 
-Ferry 只从官方仓库 [max1874/ferry](https://github.com/max1874/ferry) 发布版本。最新稳定版为 [v1.0.5](releases/1.0.5.zh-Hans.md)，其 Compose 部署包运行固定版本的镜像。[使用指南](user-guide.zh-Hans.md)也介绍了尚未发布的源码改动；要在合并前评审这些改动，须检出 PR 对应的提交并构建。下文带日期的验收记录只适用于各条注明的版本。账号密钥永远不写在这里。
+本文记录上游的发布流程。Ferry 只从官方仓库 [max1874/ferry](https://github.com/max1874/ferry) 发布版本。最新稳定版为 [v1.0.5](releases/1.0.5.zh-Hans.md)，其 Compose 部署包运行固定版本的镜像。要试用本分支尚未发布的功能，请按[使用指南](user-guide.zh-Hans.md)从 [Xalalau/ferry 的 `main`](https://github.com/Xalalau/ferry/tree/main) 构建，不要使用上游部署包。下文带日期的验收记录只适用于各条注明的版本。账号密钥永远不写在这里。
 
 ## 发布身份
 

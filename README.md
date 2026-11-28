@@ -14,16 +14,16 @@ Ferry is a chat for your own devices on a **trusted private network**. Send a li
 
 [![Ferry on desktop (left) playing a video and on mobile web (right) showing shared photos. The same views appear in light mode above and dark mode below.](docs/images/features/showcase.en.png)](docs/images/features/showcase.en.png)
 
-[Watch the Web demo](docs/demo.en.gif) · [Try the interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
+[Watch the Web demo](docs/demo.en.gif) · [Try the upstream interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
 
 ## Features
 
 - **Connect your devices.** Open Ferry’s address in a browser or scan its QR code on the same Wi-Fi. Set an optional shared password for new joins, see which devices have joined, and revoke a device when you no longer use it. The [native apps](#native-apps) are optional.
 - **Pass text and links between screens.** Paste a note, URL or command into chat, press Send, then copy it on another device. The conversation stays on the server so you can pick it up later. Edit sent text, recall one or several messages, or queue a long paste as a `.txt` attachment.
-- **Share original files.** Pick or drop photos, videos and documents into the send queue. Review them before sending and retry the remaining items if a transfer stops. Files sent together can appear as one group; each keeps its name and quality and can be downloaded separately. Web shows the file type and size before you download it.
+- **Share original files.** Pick or drop photos, videos and documents into the send queue. Review them before sending and retry the remaining items if a transfer stops. Files sent together can appear as one group; each keeps its name and quality and can be downloaded separately. Record a voice note, or use the camera in the native apps; the recording stays in the queue until you send. On Web, play supported audio and video inline or save the original. MKV files are download-only.
 - **Browse photos and links.** Preview a photo inline or open the Web gallery to browse and save originals. Link cards can show a site’s title and thumbnail. A YouTube link opens the original page; selecting its thumbnail can play the video in chat. Choose **Address only** if you don’t want external preview requests.
-- **Find and organize your history.** Search message text, links and filenames, filter by type, jump to the original or star an item to find it later from another device. Keep separate [timelines](docs/user-guide.md#work-in-a-shared-timeline-web) for different projects on Web. They share the same joined devices; they are not private rooms. Native apps use **Default**.
-- **Make the chat yours.** Set a nickname and photo for this installation, choose a theme, and adjust text size and spacing. On Web, you can collapse the sidebar and choose whether Enter sends or starts a new line. An optional local password locks the chat screen on that device; it doesn’t encrypt files or replace the server’s join password.
+- **Find and organize your history.** Use the funnel above the Web chat to browse **Media, Files, Links, Music, Voice or GIFs** across the whole timeline. **All messages** restores your place and draft; the ↓ above the composer returns to the latest message. To find a particular phrase or filename, use **Search**; to keep an item handy across devices, give it a star. Keep separate [timelines](docs/user-guide.md#work-in-a-shared-timeline-web) for different projects on Web. They share the same joined devices; they are not private rooms. Native apps use **Default**.
+- **Make the chat yours.** Set a nickname and photo for this installation, choose a theme, and adjust text size and spacing. On Web, collapse the sidebar or choose whether Enter sends or starts a new line. The ring around the server icon shows how full the **server’s attachment disk** is; focus or tap it for the numbers. An optional local password locks the chat screen on that device; it doesn’t encrypt files or replace the server’s join password.
 - **Keep a copy or restore your server.** [Export a conversation](docs/user-guide.md#export-the-full-conversation) as a readable transcript with its original files, update an export folder incrementally, or download a timeline or file group as a ZIP on Web. The [CLI](cmd/ferry-export/) exports Default; the [HTTP API](api/openapi.yaml) supports other tools. To restore history, files and device access together, use a [server backup](#upgrade-and-back-up), not an export.
 - **Connect a tool.** In Web **Settings → Integrations → Manage API tokens**, issue an **API token** for read-only or read-and-write access to shared content. These tokens cannot run an AI connector.
 - **Chat with an AI connector.** In **Settings → Integrations**, enable [**AI compatibility**](docs/user-guide.md#ai-compatibility) and choose **Generate AI token**. Give it to a trusted connector, choose **Open Agent**, then send a message directly—no `/ask`. Prompts and replies are shared; the connector decides where to process them. With a media-capable connector, [send selected files with an optional caption and receive file results](docs/user-guide.md#send-files-to-the-connector). Default and other timelines stay ordinary chats. See the [protocol and runnable Python example](docs/ai-connector-protocol.md), or use [pi-ferry](https://github.com/xalalau/pi-ferry) to connect Pi. AI is off by default; turning it off again hides Agent without deleting its history.
@@ -51,10 +51,10 @@ Keep the extracted layout: `compose.yaml`, `.env.example` and `scripts/ferry-dat
 
 ### Build the image from source
 
-Clone the repository and check out the revision you want to run. When testing an unmerged change, use the pull request’s revision. For a new installation:
+To run the features shown above, clone this fork, not the upstream release bundle. Check out the revision you want to run. For a new installation:
 
 ```sh
-git clone https://github.com/max1874/ferry.git
+git clone https://github.com/Xalalau/ferry.git
 cd ferry
 # For a pull request, check out its revision here before building.
 cp .env.example .env
@@ -68,7 +68,7 @@ In this source tree the [default Compose file](compose.yaml) already builds loca
 
 1. Open **<http://127.0.0.1:42817>** on the server computer for local-only use. To connect a phone, set `FERRY_HOST_IP` in `.env` to the computer’s **private LAN IP** (e.g. `192.168.1.20`) and run the same Compose `up` command again. To find the IP: `hostname -I` on Linux, `ipconfig getifaddr en0` for Wi-Fi on most Macs, or `ipconfig` on Windows.
 2. Open the **LAN address** on the computer (e.g. `http://192.168.1.20:42817`), then **Devices → Connect another device**. Scan the QR code from a phone on the same Wi-Fi, or type the LAN URL in its browser. The phone joins directly unless a shared join password is set.
-3. Send a line of text from the phone and choose **Copy** on the computer. Look beneath the message or open its menu (right-click or long-press). Send a photo or file back and open or download it on the phone.
+3. Send a line of text from the phone and choose **Copy** on the computer. In the current Web app, right-click or long-press the message to open its menu; in v1.0.5, look beneath the message. Send a photo or file back and open or download it on the phone.
 
 ### Deploy with your agent
 

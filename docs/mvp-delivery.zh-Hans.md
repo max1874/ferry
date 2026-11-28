@@ -2,6 +2,8 @@
 
 > [English](mvp-delivery.md) | 简体中文
 
+> 本文是仅监听回环地址的服务端与 Web 原型的验收记录，当时尚无设备准入机制。其中的 64 MiB 边界测试不是对当前 512 MiB 附件上限的验证。当前部署与接入方式见 [Docker 部署](docker-deployment.zh-Hans.md)。
+
 ## S0 — Confirmed scope
 
 - **REQUESTED**：开源项目（完成后再 public），包含 iOS、Android、self-host Web 与 Server，通过聊天界面实现局域网剪贴板和文件共享，UI 学 ChatGPT。

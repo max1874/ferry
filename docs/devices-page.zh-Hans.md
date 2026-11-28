@@ -2,6 +2,8 @@
 
 > [English](devices-page.md) | 简体中文
 
+> 本文记录 Devices 从对话框改为主页面的过程。当前 Web 的 **Devices** 用于引导新设备加入和撤销设备。密码在单独的 **Settings** 页面：点 **Access** 跳转到 **Authentication**。本机启动锁只锁定当前浏览器；共享密码控制新设备加入服务器。同一分区的 **Integrations** 用于管理 API 和 AI 令牌。
+
 ## 范围与决策
 
 - 需求（Max，2026-09-01）：点击左侧的 Devices 不能在最右边打开一个脱节的面板；视觉交互必须在交付前实际走过。
