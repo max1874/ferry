@@ -564,7 +564,7 @@ class FerryViewModelTest {
 
     @Test fun playbackIsTapOnlyExclusiveAndStaleTicketsCannotStartAPlayer() = runTest {
         val a = imageMessage().copy(file = FerryFile("voice.mp3", "audio/mpeg", 4, "/api/v1/files/m1"))
-        val b = a.copy(id = "m2", sequence = 2, file = FerryFile("clip.mkv", "video/x-matroska", 8, "/api/v1/files/m2"))
+        val b = a.copy(id = "m2", sequence = 2, file = FerryFile("clip.webm", "video/webm", 8, "/api/v1/files/m2"))
         var late: Continuation<String>? = null
         val posts = mutableListOf<String>(); val played = mutableListOf<String>()
         val peer = FakeService().apply { playbackResult = { m -> posts += m.id; if (m == a) suspendCoroutine { late = it } else "second" } }

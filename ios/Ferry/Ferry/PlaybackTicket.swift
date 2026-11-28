@@ -6,17 +6,17 @@ extension FileInfo {
     // Ferry normalizes Content-Type on upload. Only a generic binary upload can
     // borrow a type from its filename; this is container eligibility, not a codec check.
     nonisolated var playbackKind: PlaybackKind? {
-        guard size > 0, size <= TransferIO.fileLimit else { return nil }
+        guard size > 0, size <= TransferIO.fileLimit, !name.lowercased().hasSuffix(".mkv") else { return nil }
         switch mediaType.prefix(while: { $0 != ";" }).trimmingCharacters(in: .whitespaces).lowercased() {
         case "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mpeg", "audio/mp3", "audio/x-mp3",
              "audio/aac", "audio/x-aac", "audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave",
              "audio/ogg", "audio/opus", "audio/flac", "audio/x-flac", "audio/webm": return .audio
-        case "video/mp4", "video/x-m4v", "video/webm", "video/ogg", "video/quicktime", "video/matroska", "video/x-matroska": return .video
+        case "video/mp4", "video/x-m4v", "video/webm", "video/ogg", "video/quicktime": return .video
         case "application/octet-stream":
             guard let dot = name.lastIndex(of: ".") else { return nil }
             switch name[dot...].lowercased() {
             case ".m4a", ".mp3", ".aac", ".wav", ".ogg", ".oga", ".opus", ".flac", ".weba": return .audio
-            case ".mp4", ".m4v", ".webm", ".ogv", ".mov", ".qt", ".mkv": return .video
+            case ".mp4", ".m4v", ".webm", ".ogv", ".mov", ".qt": return .video
             default: return nil
             }
         default: return nil

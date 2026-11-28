@@ -58,15 +58,23 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
     await card.locator('.video-toggle').waitFor();
     assert.ok(await card.locator(controls).evaluate(v => v.paused && !v.currentSrc && !v.hasAttribute('src')));
   }
-  for (const name of [mp4, webm, mkv, bad]) await idle(row(page, name));
-  await clickMessageAction(row(page, mp4), 'Add to favorites');
-  await row(page, mp4).locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
+  async function downloadOnly(card) {
+    await card.locator('.file-card').waitFor();
+    assert.equal(await card.locator('ferry-media, video, audio').count(), 0, 'MKV must not offer inline playback');
+  }
+  for (const name of [mp4, webm, bad]) await idle(row(page, name));
+  await downloadOnly(row(page, mkv));
+  for (const name of [mp4, mkv]) {
+    await clickMessageAction(row(page, name), 'Add to favorites');
+    await row(page, name).locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
+  }
   for (const view of ['search', 'favorites']) {
     await page.locator(`#${view}-button`).click();
     if (view === 'search') {
-      await page.locator('#search-query').fill(mp4); await page.locator('#search-submit').click();
+      await page.locator('#search-query').fill('Signal'); await page.locator('#search-submit').click();
     }
     await idle(row(page, mp4, `#${view}-results`));
+    await downloadOnly(row(page, mkv, `#${view}-results`));
     await page.locator('#timeline-button').click();
   }
   await page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/messages') && new URL(r.url()).searchParams.has('after'));
@@ -125,9 +133,8 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
   assert.ok(await el.evaluate(released), 'Starting audio releases the video');
   await activate(webm, 'video');
   assert.ok(await oldAudio.evaluate(released), 'Starting video releases the audio');
-  await activate(mkv, 'video');
   await activate(bad, 'video'); await save(bad);
   assert.deepEqual(downloads, [mp4, webm, mkv, bad, bad], 'Playback never initiates a download');
-  assert.equal(transfers.filter(r => r.method() === 'POST').length, 10, 'One ticket per explicit play or save');
+  assert.equal(transfers.filter(r => r.method() === 'POST').length, 9, 'One ticket per explicit play or save');
   assert.deepEqual(errors, []);
 });

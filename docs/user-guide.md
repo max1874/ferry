@@ -212,7 +212,7 @@ The Web recorder adapts [MDN Web Dictaphone](https://github.com/mdn/dom-examples
 
 ### Play or save an attached recording
 
-Tap **Play** on a supported audio or video attachment to stream it from your Ferry server. Playback and saving are separate: use the file card or its save action to keep the original, even if playback fails. MP4 with H.264 video and AAC audio is a good choice across devices. Other containers, including WebM, MOV and MKV, depend on the codecs your browser or phone can decode; Ferry does not convert them. Update the server as well as the client for seekable playback.
+Tap **Play** on a supported audio or video attachment to stream it from your Ferry server. Playback and saving are separate: use the file card or its save action to keep the original, even if playback fails. MP4 with H.264 video and AAC audio is a good choice across devices. MKV attachments have no inline player. Download the original to open it in a compatible player. WebM and MOV playback depends on the codecs your browser or phone can decode; Ferry does not convert them. Update the server as well as the client for seekable playback.
 
 ### Follow a video link or play it here (Web)
 

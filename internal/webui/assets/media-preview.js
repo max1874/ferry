@@ -15,13 +15,15 @@ const FerryMedia = (() => {
   });
 
   function kind(file) {
+    // Some senders label MKV as another video type. Keep the original download, not an audio-only player.
+    if (/\.mkv$/i.test(file.name)) return null;
     const type = (file.media_type || '').split(';', 1)[0].trim().toLowerCase();
     if (type === 'application/octet-stream') {
       if (/\.(?:mp3|m4a|aac|wav|ogg|oga|opus|flac|weba)$/i.test(file.name)) return 'audio';
-      if (/\.(?:mp4|m4v|webm|mov|qt|ogv|mkv)$/i.test(file.name)) return 'video';
+      if (/\.(?:mp4|m4v|webm|mov|qt|ogv)$/i.test(file.name)) return 'video';
     }
     if (/^audio\/(?:mpeg|mp3|x-mp3|mp4|m4a|x-m4a|aac|x-aac|wav|wave|x-wav|vnd\.wave|ogg|opus|flac|x-flac|webm)$/.test(type)) return 'audio';
-    if (/^video\/(?:mp4|x-m4v|webm|ogg|quicktime|(?:x-)?matroska)$/.test(type)) return 'video';
+    if (/^video\/(?:mp4|x-m4v|webm|ogg|quicktime)$/.test(type)) return 'video';
     return null;
   }
 

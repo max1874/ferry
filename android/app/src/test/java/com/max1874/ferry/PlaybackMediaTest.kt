@@ -13,14 +13,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackMediaTest {
-    @Test fun matchesServerTypesAndBinaryFallbackWithoutTrustingAnExplicitNonMediaSuffix() {
+    @Test fun offersInlinePlaybackOnlyForSupportedAttachmentTypes() {
         val file = FerryFile("unnamed", "application/octet-stream", FerryJson.MAX_FILE_BYTES, "unused")
         val types = mapOf(PlaybackKind.Audio to "audio/mp4 audio/mpeg audio/aac audio/wav audio/ogg audio/flac audio/webm audio/m4a audio/x-m4a audio/mp3 audio/x-mp3 audio/x-aac audio/wave audio/x-wav audio/vnd.wave audio/opus audio/x-flac",
-            PlaybackKind.Video to "video/mp4 video/x-m4v video/webm video/ogg video/quicktime video/matroska video/x-matroska")
+            PlaybackKind.Video to "video/mp4 video/x-m4v video/webm video/ogg video/quicktime")
         for ((kind, values) in types) for (type in values.split(' ')) assertEquals(type, kind, file.copy(mediaType = "${type.uppercase()}; codecs=custom").playbackKind)
-        for ((kind, values) in mapOf(PlaybackKind.Audio to "mp3 m4a aac wav ogg oga opus flac weba", PlaybackKind.Video to "mp4 m4v webm ogv mov qt mkv")) {
+        for ((kind, values) in mapOf(PlaybackKind.Audio to "mp3 m4a aac wav ogg oga opus flac weba", PlaybackKind.Video to "mp4 m4v webm ogv mov qt")) {
             for (ext in values.split(' ')) assertEquals(ext, kind, file.copy(name = "test.${ext.uppercase()}").playbackKind)
         }
+        for (type in listOf("application/octet-stream", "video/mp4", "audio/mp4")) assertNull(file.copy(name = "clip.MKV", mediaType = type).playbackKind)
+        for (type in listOf("video/matroska", "video/x-matroska")) assertNull(file.copy(mediaType = type).playbackKind)
         for (other in listOf(file, file.copy(name = "mp4"), file.copy(name = "x.mp4.exe"), file.copy(name = "page.mp4", mediaType = "text/html"),
             file.copy(name = "x.ogg", mediaType = "audio/unknown"), file.copy(name = "empty.mp3", size = 0))) assertNull(other.playbackKind)
     }
