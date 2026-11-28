@@ -228,6 +228,16 @@ internal fun VoicePreviewButton(name: String, descriptor: FileDescriptor) {
 
 private fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
+/** Gives a started player its picture back. After [MediaPlayer.setSurface] with null, Android's player shuts the video
+ * decoder down; a new surface brings it back with a seek of the whole player to the previous sync frame, which for a
+ * clip with sparse keyframes is its start (frameworks/av NuPlayer, kWhatSetVideoSurface). Read the position first and
+ * seek back to it frame-exactly afterwards, as a user seek does; the player applies that seek after its own. */
+internal fun <S> reattach(surface: S, position: () -> Int, setSurface: (S) -> Unit, seekExact: (Long) -> Unit) {
+    val at = position()
+    setSurface(surface)
+    seekExact(at.toLong())
+}
+
 internal sealed interface PlaybackCommand {
     data object Toggle : PlaybackCommand
     data object Update : PlaybackCommand
@@ -252,10 +262,13 @@ internal class RowPlayer {
     var aspect by mutableFloatStateOf(16f / 9f); private set
     fun command(action: PlaybackCommand) { commands.trySend(action) }
 
-    /** Main thread, from a row's surface callback. A returning row shows the picture again. */
+    /** Main thread, from a row's surface callback. A returning row shows the picture again, from where the sound is. */
     fun attach(surface: Surface) {
         if (firstSurface.complete(surface)) return
-        synchronized(lock) { output = surface; started?.let { runCatching { it.setSurface(surface) } } }
+        synchronized(lock) {
+            output = surface
+            started?.let { media -> runCatching { reattach(surface, { media.currentPosition }, media::setSurface) { media.seekTo(it, MediaPlayer.SEEK_CLOSEST) } } }
+        }
     }
 
     /** Main thread, before [surface] is released. A started player keeps the sound without a picture, synchronously,

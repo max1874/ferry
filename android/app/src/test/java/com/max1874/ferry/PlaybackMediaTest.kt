@@ -13,6 +13,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackMediaTest {
+    @Test fun aReturningVideoPictureResumesWhereTheSoundIsNotAtThePreviousKeyframe() {
+        // Model of Android's player: a new surface seeks to the previous sync frame (here the start of the clip).
+        var clock = 12_345; val calls = mutableListOf<String>()
+        reattach("surface", { calls += "position"; clock }, { calls += "set $it"; clock = 0 }) { calls += "seek $it"; clock = it.toInt() }
+        assertEquals(listOf("position", "set surface", "seek 12345"), calls)
+        assertEquals(12_345, clock)
+    }
+
     @Test fun offersInlinePlaybackOnlyForSupportedAttachmentTypes() {
         val file = FerryFile("unnamed", "application/octet-stream", FerryJson.MAX_FILE_BYTES, "unused")
         val types = mapOf(PlaybackKind.Audio to "audio/mp4 audio/mpeg audio/aac audio/wav audio/ogg audio/flac audio/webm audio/m4a audio/x-m4a audio/mp3 audio/x-mp3 audio/x-aac audio/wave audio/x-wav audio/vnd.wave audio/opus audio/x-flac",
