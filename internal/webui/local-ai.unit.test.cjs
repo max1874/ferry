@@ -478,9 +478,13 @@ test('Settings embeds a native AI compatibility checkbox alongside, not inside, 
   assert.doesNotMatch(html,/This device ID|FERRY_AI_OPERATOR_DEVICE_IDS|AI integrations|<option value="ai_bridge"/i);
 });
 
-test('shipped UI copy is connector-neutral, including setup, composer and status',()=>{
+test('AI settings link to one example connector; other UI copy stays connector-neutral',()=>{
+  const example = '<a href="https://github.com/Xalalau/pi-ferry" target="_blank" rel="noopener noreferrer">Example: pi-ferry</a>';
+  const panel = source('index.html').match(/id="ai-settings">[\s\S]*?id="ai-enabled"/)[0];
+  assert.ok(panel.includes(example));
   for (const file of readdirSync(join(__dirname,'assets')).filter(f=>/\.(?:html|js|css)$/.test(f))) {
-    assert.ok(!/\b(?:pi(?:-ferry)?|telegram|openai|anthropic|chatgpt|claude|gemini)\b/i.test(source(file).replace(/\bMath\.PI\b/g,'')), `Provider-specific text in ${file}`);
+    const copy = file === 'index.html' ? source(file).replace(example,'') : source(file);
+    assert.ok(!/\b(?:pi(?:-ferry)?|telegram|openai|anthropic|chatgpt|claude|gemini)\b/i.test(copy.replace(/\bMath\.PI\b/g,'')), `Provider-specific text in ${file}`);
   }
   const description=source('index.html').match(/<p id="ai-description">([^<]+)<\/p>/)[1];
   assert.match(description,/\bconnector\b/i); assert.match(description,/\bAgent timeline\b/);
