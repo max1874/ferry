@@ -397,6 +397,44 @@ test('Search and Favorites render without byte reads and play only within the na
   assert.deepEqual(errors, []);
 });
 
+test('turning the play bar off in Settings hides it and leaves playback with its row', async t => {
+  const {tracks:[file]} = await fixtures(t, false);
+  const {page, peer, errors} = await startFixture(t), transfers = watchTransfers(page);
+  await send(peer, file); await page.bringToFront();
+  const row = fileRow(page, file); await row.waitFor();
+  const bar = page.locator('#app-shell > .play-bar'), setting = page.locator('#play-bar');
+  const first = await play(page, row, transfers); await bar.waitFor();
+  // Turning it off while something plays in the bar ends that playback.
+  await openView(page, 'settings'); await setting.waitFor();
+  assert.ok(await setting.isChecked(), 'On by default');
+  assert.ok(!await first.element.evaluate(a => a.paused), 'Still playing on Settings with the bar on');
+  await setting.uncheck(); await bar.waitFor({state:'hidden'});
+  assert.ok(await first.element.evaluate(a => a.paused && !a.hasAttribute('src')), 'Turning it off ended the playback it carried');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.play-bar')), 'false');
+  // Off: no bar, and leaving the view stops playback as before. Play resumes where it stopped.
+  const replay = async () => {
+    const gate = row.locator('button.audio-toggle'); await gate.scrollIntoViewIfNeeded();
+    await Promise.all([page.waitForResponse(ticketResponse(await row.getAttribute('data-message-id'))), gate.click()]);
+    const element = await row.locator(controls).elementHandle();
+    await page.waitForFunction(a => !a.paused && a.currentTime > 0, element, {timeout:10000});
+    return {element};
+  };
+  await page.locator('#timeline-button').click(); await row.waitFor();
+  const {element} = await replay();
+  assert.equal(await page.locator('.play-bar:visible').count(), 0, 'No bar while off');
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('has-play-bar')), false);
+  await openView(page, 'settings'); await setting.waitFor();
+  assert.ok(await element.evaluate(a => a.paused && !a.hasAttribute('src')), 'Leaving the view stops playback while off');
+  // Back on: the bar returns for the next playback, and survives Settings again.
+  await setting.check();
+  await page.locator('#timeline-button').click(); await row.waitFor();
+  const again = await replay(); await bar.waitFor();
+  await openView(page, 'settings'); await setting.waitFor();
+  assert.ok(await bar.isVisible() && !await again.element.evaluate(a => a.paused));
+  await bar.locator('.play-bar-close').click(); await bar.waitFor({state:'hidden'});
+  assert.deepEqual(errors, []);
+});
+
 test('recalling the playing message ends playback wherever it is shown', async t => {
   const {tracks:[file]} = await fixtures(t, false);
   const {page, peer, errors} = await startFixture(t), transfers = watchTransfers(page);

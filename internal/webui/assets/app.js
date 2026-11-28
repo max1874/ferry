@@ -2539,6 +2539,7 @@ updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
   if (id === 'storage-enabled' || id === 'storage-style') { sidebarUI.appearance(); return; }
+  if (id === 'play-bar') { FerryMedia.check(); return; }
   if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id);
   messageSearch.preferenceChanged(id);

@@ -3,19 +3,24 @@
 // Ferry opens one protected attachment; the browser handles playback, seeking and fullscreen.
 const FerryMedia = (() => {
   // The one session: its element, the message it plays and the row (if any) that shows it.
-  // A row that leaves the DOM (another view, a closed filter, a re-render) parks the element
-  // in the play bar, and a new row for the same message takes it back. Removing a media element
-  // pauses it; moving it within one task does not. Only the session, timeline, lock, recall,
-  // the page being hidden, recording, Close or the end of playback end it.
+  // With the play bar (a preference, on by default), a row that leaves the DOM (another view, a
+  // closed filter, a re-render) parks the element in the bar, and a new row for the same message
+  // takes it back. Removing a media element pauses it; moving it within one task does not. Only the
+  // session, timeline, lock, recall, the page being hidden, recording, Close or the end of playback
+  // end it. Without the bar, playback stays with its row: hiding or removing that row ends it.
   let active = null;
+  const barOn = () => preferences['play-bar'] !== false;
   // A tap may start playback only from a row that is shown and not covered.
   function startable(root) {
     return root.isConnected && !document.hidden && !root.closest('[hidden], details:not([open]), .is-selecting') && !document.querySelector('dialog[open], .composer.is-recording');
   }
   function check() {
     if (active && (document.hidden || !localGate.open || !currentDevice || document.querySelector('.composer.is-recording'))) active.stop();
+    if (active && !barOn() && !(active.root && startable(active.root))) active.stop();
+    render();
   }
   document.addEventListener('visibilitychange', check);
+  document.addEventListener('toggle', check, true); // A closed <details> hides its row.
   window.addEventListener('pagehide', () => active?.stop());
   customElements.define('ferry-media', class extends HTMLElement {
     connectedCallback() { this.ferryAttach?.(); }
@@ -41,7 +46,7 @@ const FerryMedia = (() => {
     if (!bound) return;
     const {media, name} = bound, opening = !media.hasAttribute('src');
     const duration = Number.isFinite(media.duration) ? media.duration : 0, playing = !opening && !media.paused;
-    bar.hidden = !opening && media.ended;
+    bar.hidden = !barOn() || (!opening && media.ended);
     document.documentElement.classList.toggle('has-play-bar', !bar.hidden);
     barToggle.disabled = opening; barSeek.disabled = opening || !duration;
     barToggle.classList.toggle('is-playing', playing); named(barToggle, `${playing ? 'Pause' : 'Play'} ${name}`);
@@ -134,6 +139,7 @@ const FerryMedia = (() => {
     root.ferryAttach = () => { if (active?.id === message.id && !active.root) host(); };
     root.ferryDetach = () => {
       if (!hosting()) return;
+      if (!barOn()) { active.stop(); return; } // Without the bar, playback stays with its row.
       parking.append(active.media); // Same task as the removal, so it keeps playing.
       holder.replaceChildren(element(message, kind));
       active.root = active.view = null;
