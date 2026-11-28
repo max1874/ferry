@@ -67,17 +67,31 @@ If you lose the secret, **regenerate** it and update the tool: the old value sto
 2. **Enable the timeline.** On an allowlisted device, open **Settings → AI integrations** and enable local AI. Open the timeline offered there; it may be named `Agent (2)` if `Agent` already exists. The switch does not issue a token, start Pi or load a model. For a phone on the LAN and a connector on the Docker host, see the [source Compose loopback override](docker-deployment.md).
 3. **Connect Pi separately.** In **Settings → Integrations → Manage tokens**, issue an **AI bridge** (`ai_bridge`) token for the enabled timeline. Give only this token to the connector, not your device or `read_write` token. Store it in an owner-only directory (0700) and file (0600 or 0400); never put the secret in chat, URLs or logs.
 
-From a prepared companion connector checkout with its Pi dependencies, start the standalone connector explicitly. Example (use your own absolute token-file path, ports and model ID):
+**Try the local fixture first.** Use a Ferry Server/Web revision with V2 controls and a matching [pi-ferry checkout](https://github.com/xalalau/pi-ferry) on the host. No Telegram account, bot, Pi TUI or existing Pi Web session is needed. From the checkout root with Node ≥22.19.0, run `npm ci --ignore-scripts --no-audit --no-fund` if its locked dependencies aren't installed. Start `node ferry/test/model-fixture.mjs` in one terminal. This disposable test service prints its own loopback origin and returns canned answers; it does not load model weights. In another terminal in the same checkout, start one foreground connector (replace `PORT` with the printed port and use your actual Ferry port and token-file path):
 
 ```sh
-node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817 \
-  --token-file /private/path/bridge.token \
-  --model-origin http://127.0.0.1:8081 --model-id your-local-model
+env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817 \
+  --token-file "$HOME/.ferry-pi-private/bridge.token" \
+  --model-origin http://127.0.0.1:PORT --model-id fixture
 ```
 
-Ferry and the OpenAI-compatible model service must both be reachable from the connector at literal `http://127.0.0.1` origins on different ports. This starts a dedicated in-memory Pi session, not a model service or a previously opened conversation. **Connector online** means Ferry received a heartbeat; it does not prove the model can answer.
+In the authorized browser, wait for **Connector online**, open **Commands**, choose `/start` and press **Send** to see the panel. Selecting a command only fills the draft. `/status` checks the session without calling the model; a short prompt tests the model path. With the fixture, try `Hello`, then choose **Shorter**. Stop both processes with Ctrl-C when done. The default connector owns tool-free, in-memory Pi sessions for this run only; it does not list or attach to personal Pi Web sessions.
 
-In that timeline, **Send** submits your text to Pi. `/` or **Commands** offers `/help`, `/status`, `/queue`, `/abort` and `/stop`. Selecting one fills the draft; press Send to submit it. `/status` checks the session without asking the model; choosing a reply button submits one follow-up. `/abort` interrupts only the connector’s own active turn; `/stop` also clears its waiting turns. Elsewhere slash text is ordinary text. Sharing a file, editing text or opening Search, Favorites or Export never sends that content to Pi. If offline, keep your draft; there is no automatic cloud fallback. If delivery is uncertain, use **Check receipt**, not a second Send. After a restart, a clear, or turning AI off and on, check outstanding receipts and explicitly start a fresh connector session; it does not replay the timeline.
+For real inference, replace the fixture origin and ID with those of an already running local OpenAI-compatible streaming service. Both origins must be literal `http://127.0.0.1:PORT` on different ports. Register only models served at that origin: repeat `--model-id` for 1–16 unique IDs (first is default). Use `--reasoning-model-id` only for a registered ID whose backend supports reasoning effort. The connector neither discovers nor downloads models. A heartbeat is not a model health check.
+
+**Which commands are available?** The chooser follows the active connector. V1 offers only `/help`, `/status`, `/queue`, `/abort` and `/stop`, without arguments; start with `/help` on that version. The 16 base commands below require a fresh V2 heartbeat. A V2 connector needs a server that accepts its version; it does not retry as V1. In the managed timeline **Send as text** sends an unrecognized slash draft as a literal model prompt, not a control. In ordinary timelines slash text stays shared text.
+
+| V2 controls | What they do |
+| --- | --- |
+| `/start`, `/help`, `/status` | Open the panel, list commands, or inspect the selected session without inference. |
+| `/sessions`, `/new`, `/disconnect` | List this connector’s sessions with `/sessions active` or `/sessions archived`. Use `/sessions page N` to page through the list, then `/sessions N` or `/sessions ID` to select (numbers 1–999). Confirm `/new` to start a fresh session. Disconnect detaches without deleting the conversation during this run. |
+| `/model`, `/thinking`, `/settings`, `/name` | Use `/model ID` or choose a registered model. `/thinking` shows the levels available for that model (e.g. `/thinking low` if supported). `/settings` takes no arguments; use its buttons. `/name Sample` renames the Pi session, not the Ferry timeline (up to 80 UTF-8 bytes). Names, labels and panel text are shared; do not use personal data. |
+| `/compact`, `/continue` | Confirm compaction to summarize eligible context using the local model. `/continue` queues one model turn in arrival order; it does not interrupt the active turn. |
+| `/queue`, `/next`, `/abort`, `/stop` | `/queue` shows waiting turns; `/queue clear` cancels just those turns. `/next` interrupts the connector’s own active turn only if another turn is waiting. `/abort` interrupts that active turn and keeps the queue; `/stop` also clears waiting turns. None stops the model service. |
+
+**If Ferry reports `409 ai_session_busy`**, nothing was submitted and no choice was consumed. Creating, selecting or detaching a session, or using a button with a private selection ticket, requires all prior work to settle. Once such an operation is queued or claimed, Ferry refuses even new control commands until it settles. You can still read history and check receipts for earlier submissions. Reopen the menu if needed: claiming such an operation invalidates earlier buttons. Model-generated buttons can only send follow-up prompts, even when their text looks like a command.
+
+Sharing a file, editing text or opening Search, Favorites or Export never sends that content to Pi. If offline, keep your draft; there is no automatic cloud fallback. If delivery is uncertain, use **Check receipt**, not a second Send. After a restart, a clear, or turning AI off and on, check outstanding receipts and explicitly start a fresh connector session; it does not replay the timeline.
 
 **To stop using AI**, disable it and disconnect the connector; revoke its token if no longer needed. Only the managed timeline disappears from the timeline list and selector, and its Open button is hidden in **Settings → AI integrations**. Disabling does not delete history or change who can read it by timeline ID. Re-enable AI to see the same timeline and history again.
 

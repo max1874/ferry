@@ -67,17 +67,31 @@ Web 版的 **Settings → Authentication（身份验证）** 下面有两项彼�
 2. **开启托管时间线。** 在允许名单内的设备上打开 **Settings → AI integrations**，开启本地 AI。从那里打开托管时间线；如果已有名为 `Agent` 的时间线，新建的可能叫作 `Agent (2)`。开关不会签发令牌、启动 Pi 或加载模型。如果手机在局域网上访问，连接器运行在 Docker 宿主机，请参见[源码 Compose 的回环端口覆盖配置](docker-deployment.zh-Hans.md)。
 3. **单独连接 Pi。** 在 **Settings → Integrations → Manage tokens** 中为已开启的托管时间线签发 **AI bridge**（`ai_bridge`）令牌。只把这个令牌交给连接器，不要用设备令牌或 `read_write` 令牌代替。在仅本人可访问的目录（0700）中保存令牌文件（0600 或 0400），不要把秘密放进聊天、网址或日志。
 
-在已备好 Pi 依赖的配套连接器源码目录中，手动启动独立连接器。示例（请换成自己的令牌文件绝对路径、端口和模型 ID）：
+**先用本地模拟服务试运行。** 选择支持 V2 命令的 Ferry 服务端和 Web 版本，在宿主机上准备版本匹配的 [pi-ferry 源码](https://github.com/xalalau/pi-ferry)。无需 Telegram 账号、机器人、Pi TUI 或已有的 Pi Web 会话。使用 Node ≥22.19.0；若尚未安装锁文件指定的依赖，请在 pi-ferry 根目录运行 `npm ci --ignore-scripts --no-audit --no-fund`。在一个终端启动 `node ferry/test/model-fixture.mjs`。这个临时测试服务会输出自己的回环地址并返回预设回复，不加载模型权重。在另一个终端进入同一目录，在前台启动一个连接器（将 `PORT` 替换为刚输出的端口，并核对 Ferry 端口和令牌文件路径）：
 
 ```sh
-node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817 \
-  --token-file /private/path/bridge.token \
-  --model-origin http://127.0.0.1:8081 --model-id your-local-model
+env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817 \
+  --token-file "$HOME/.ferry-pi-private/bridge.token" \
+  --model-origin http://127.0.0.1:PORT --model-id fixture
 ```
 
-连接器必须能通过字面地址 `http://127.0.0.1` 和两个不同的端口分别访问 Ferry 和兼容 OpenAI 接口的模型服务。此命令新建内存中的专用 Pi 会话，不会启动模型服务或接管已有会话。**Connector online** 只说明 Ferry 收到了心跳，不代表模型一定能回答。
+在已获授权的浏览器中看到 **Connector online** 后，打开 **Commands**，选择 `/start` 并点 **Send** 查看面板。选择命令只会填入草稿。`/status` 可查看会话状态，不调用模型；要检查模型连接，可发送一句简短的提示词。使用模拟服务时，试着发送 `Hello`，再点 **Shorter**。试用结束后，在两个终端分别按 Ctrl-C 停止进程。默认连接器只管理本次运行期间创建的内存 Pi 会话，不带工具，不会列出或接管个人 Pi Web 会话。
 
-在托管时间线中，**Send** 会把输入的文字提交给 Pi。输入 `/` 或点 **Commands** 可选 `/help`、`/status`、`/queue`、`/abort` 和 `/stop`；选择命令只填入草稿，点 Send 才会提交。`/status` 只查询会话状态，不调用模型；点击回复按钮则会提交一次后续请求。`/abort` 只中断连接器自己的当前任务，`/stop` 还会清空其等待队列。在其他时间线，斜杠开头的文本照常按原样发送。共享文件、编辑文本或打开搜索、收藏和导出都不会把内容发给 Pi。离线时请保留草稿，不会自动改用云端模型。不确定是否送达时，请点 **Check receipt** 查询回执，不要再点一次发送。重启、清空托管时间线或关闭再开启 AI 后，先核对未确认的回执，再手动启动新的连接器会话；不会重放时间线内容。
+若要使用真实模型，请将模拟服务的地址和 ID 换成已启动的本地推理服务（须支持兼容 OpenAI 的流式接口）及其模型 ID。Ferry 与模型服务的地址都必须采用 `http://127.0.0.1:PORT` 的字面形式，端口不能相同。只注册该地址实际提供的模型：可重复使用 `--model-id` 指定 1 至 16 个不重复的 ID，第一个为默认模型。仅当后端支持调整推理强度时，才用 `--reasoning-model-id` 标明对应的已注册 ID。连接器不会发现或下载模型。收到心跳不代表模型可以正常回答。
+
+**哪些命令可用？** 以当前连接器提供的 **Commands** 列表为准。V1 只提供不带参数的 `/help`、`/status`、`/queue`、`/abort` 和 `/stop`，可先试 `/help`。只有 V2 心跳有效时，才会列出下表中的 16 个基本命令。V2 连接器需要能识别该版本的服务端，不会改用 V1 重试。在托管时间线中，**Send as text** 会将无法识别的斜杠草稿作为提示词原样提交，而不是执行命令。在普通时间线中，斜杠开头的文字仍是共享文本。
+
+| V2 命令 | 用途 |
+| --- | --- |
+| `/start`、`/help`、`/status` | 打开面板、列出命令或查看所选会话状态，均不调用模型。 |
+| `/sessions`、`/new`、`/disconnect` | 用 `/sessions active` 或 `/sessions archived` 列出本连接器的会话，用 `/sessions page N` 翻页，再用 `/sessions N` 或 `/sessions ID` 选择（编号和页码均为 1 至 999）。确认 `/new` 后才会新建会话。断开只会取消选中，本次运行期间对话仍保留。 |
+| `/model`、`/thinking`、`/settings`、`/name` | 可用 `/model ID` 或菜单选择已注册的模型。`/thinking` 显示该模型支持的推理级别（例如支持时可用 `/thinking low`）。`/settings` 不带参数，通过按钮选择设置。`/name Sample` 更改 Pi 会话名称（最多 80 个 UTF-8 字节），不更改 Ferry 时间线名称。名称、标签、面板文字均会共享，请勿填写个人信息。 |
+| `/compact`、`/continue` | 确认压缩后，本地模型可对符合条件的上下文生成摘要。`/continue` 按到达顺序排入一轮模型请求，不中断当前轮次。 |
+| `/queue`、`/next`、`/abort`、`/stop` | `/queue` 查看等待中的轮次；`/queue clear` 只取消等待中的轮次。只有队列非空时，`/next` 才会中断连接器自己的当前轮次。`/abort` 中断当前轮次、保留队列；`/stop` 还会清空等待队列。这些命令都不会关闭模型服务。 |
+
+**如果 Ferry 返回 `409 ai_session_busy`**，本次操作没有提交，按钮也没有被消耗。新建、选择或断开会话，以及使用带私有选择凭据的按钮，都须等之前的任务全部结束；一旦这类操作入队或被领取，直至结束，Ferry 不再接受新任务，包括新的控制命令。期间仍可阅读历史并核对先前提交的回执。必要时重新打开菜单：连接器一旦领取这类操作，先前的按钮就会失效。模型生成的按钮只能提交后续提示词，即使文字看起来像命令也一样。
+
+共享文件、编辑文本或打开搜索、收藏和导出都不会把内容发给 Pi。离线时请保留草稿，不会自动改用云端模型。不确定是否送达时，请点 **Check receipt** 查询回执，不要再点一次发送。重启、清空托管时间线或关闭再开启 AI 后，先核对未确认的回执，再手动启动新的连接器会话；不会重放时间线内容。
 
 **不再使用 AI 时**，关闭开关，断开连接器；不再需要令牌时请撤销。时间线列表和选择器只隐藏这条托管时间线，**Settings → AI integrations** 中打开它的按钮也会隐藏。关闭 AI 不会删除记录，也不改变按时间线 ID 读取记录的权限。再次开启即可看到同一条时间线和原有记录。
 

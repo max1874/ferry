@@ -13,6 +13,8 @@ The optional [local AI setup](user-guide.md#local-ai) is separate from network p
 
 **Phone on the LAN + connector on the Docker host:** a port published only on the private LAN IP is not available on host loopback. Keep `FERRY_HOST_IP` set to the specific private LAN address and add `-f compose.yaml -f compose.ai-loopback.yaml` to the source Compose commands. Before starting, inspect `docker compose -f compose.yaml -f compose.ai-loopback.yaml config`: it should publish only the chosen private address and `127.0.0.1` on the same Ferry port. The phone uses the former; the connector uses the latter. Do not publish the model port to the LAN. Skip this override if Ferry is already published on loopback, e.g. with a private TLS proxy for browsers. A connector in a separate bridge container has its own loopback and cannot use the host mapping directly.
 
+**Connector version:** Compose starts neither Pi nor an inference service. For the 16-command catalogue, pair this V2-capable server with the standalone `pi-ferry` CLI on the host. The [local fixture quickstart](user-guide.md#local-ai) uses a private token file and one registered test model on loopback; it needs no Telegram setup. A V1 connector on this server still gets only its original commands.
+
 ## Listen address options
 
 | `FERRY_LISTEN_HOST` | Listener inside the container | Who can reach Ferry | Use when |

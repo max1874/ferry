@@ -51,6 +51,8 @@ Ferry stores the binding, interaction receipts, queued input and any active repl
 
 Disabling AI hides the managed timeline from the list but does not erase its history or change who can read it by ID. Re-enabling shows the same timeline and history. You cannot delete or rename the managed timeline, but you can confirm **Clear history** to remove its Ferry messages. Recall or clearing history cannot erase data already received by Pi or the model service, copies, exports or backups. See [setup and recovery](docs/user-guide.md#local-ai).
 
+With V2 controls, Ferry stores a button’s private command or follow-up payload separately from its visible label. Choosing it records the label in shared history. This does **not** make a control panel private: typed commands and arguments, session or model names printed in replies, and button labels can all be seen by other readers. Use non-sensitive names. Model-generated choices are always prompts, never permission to run commands.
+
 ## Network security
 
 Ferry is designed for a trusted private network and uses unencrypted HTTP unless the deployer puts it behind their own TLS reverse proxy. Other people on the same network may be able to observe traffic. See [SECURITY.md](SECURITY.md).
