@@ -8,6 +8,7 @@ import "net/http"
 func (s *server) registerTimelineRoutes(api *protectedAPI) {
 	api.route("GET /api/v1/timelines", readContent, s.listTimelines)
 	api.HandleFunc("POST /api/v1/timelines", s.createTimeline)
+	api.HandleFunc("PATCH /api/v1/timelines/{timeline_id}", s.renameTimeline)
 	api.route("GET /api/v1/timelines/{timeline_id}", readContent, s.timelineDetail)
 	api.HandleFunc("POST /api/v1/timelines/{timeline_id}/clear", s.clearTimeline)
 	api.HandleFunc("DELETE /api/v1/timelines/{timeline_id}", s.deleteTimeline)

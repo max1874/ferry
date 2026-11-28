@@ -39,7 +39,18 @@ async function sidebarState(page, expanded, width = expanded ? 257 : 56) {
   const top = await button.boundingBox(), profile = rail.locator('#profile-button');
   const switcher = rail.locator('button#timeline-switcher');
   if (expanded) {
-    await rail.locator('#timeline-chooser select#timeline-select').waitFor();
+    const chooser = rail.locator('#timeline-chooser');
+    const native = chooser.locator('select#timeline-select'); await native.waitFor();
+    const select = await native.boundingBox();
+    const manage = chooser.getByRole('button', {name:'Manage timelines', exact:true});
+    const icon = await manage.boundingBox();
+    assert.ok(select && icon && icon.x >= select.x + select.width && Math.abs((icon.y+icon.height/2) - (select.y+select.height/2)) <= 1,
+      'The select and its single manager button share one row');
+    assert.deepEqual(await chooser.locator('button:not(select button)').evaluateAll(els => els.map(el => el.id)), ['timeline-manage']);
+    assert.ok(await manage.locator('svg').isVisible()); assert.equal((await manage.innerText()).trim(), '');
+    if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+      assert.ok(select.height >= 44 && icon.width >= 44 && icon.height >= 44, 'Keep the touch targets usable');
+    } else assert.ok(Math.max(select.height,icon.height) < 50, 'Do not reserve the old two-button stack height');
     const b = await profile.boundingBox();
     assert.ok(b && b.x + b.width <= top.x + 1 && Math.abs((b.y + b.height/2) - (top.y + top.height/2)) <= 1,
       'The toggle is on the profile row, to its right');
@@ -269,8 +280,15 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
     assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
   }
   await page.locator('#timeline-switcher').tap();
-  await page.locator('#timeline-menu:modal #timeline-menu-close').tap(); await drawer(false);
-  await toggle.tap(); await drawer(true); await toggle.tap(); await drawer(false);
+  const manager = page.getByRole('dialog', {name:'Manage timelines', exact:true});
+  assert.ok(await manager.getByRole('combobox', {name:'Timeline', exact:true}).isVisible());
+  await manager.locator('#timeline-menu-close').tap(); await drawer(false);
+  await toggle.tap(); await drawer(true); await page.locator('#timeline-manage').tap();
+  assert.equal(await manager.getByRole('combobox').count(), 0);
+  await manager.locator('#timeline-new').tap(); await manager.locator('#timeline-name').fill('Not a new room');
+  await page.keyboard.press('Escape'); await manager.locator('#timeline-new').waitFor();
+  await page.keyboard.press('Escape'); await manager.waitFor({state:'hidden'}); await drawer(true);
+  await toggle.tap(); await drawer(false);
   await toggle.tap(); await drawer(true);
   const select = page.getByRole('combobox', {name:'Timeline', exact:true});
   await select.tap(); await select.getByRole('option', {name:'Default', exact:true}).waitFor();
@@ -288,9 +306,10 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
 test('320px compact rail has no horizontal overflow and short-height sidebar controls remain reachable', async t => {
   const {page, errors} = await startFixture(t);
   await page.bringToFront();
-  // Use a named timeline so Remove is genuinely tabbable too.
-  await page.locator('#timeline-new').click(); await page.locator('#timeline-name').fill('Short rail');
-  await page.locator('#timeline-add').click(); await page.locator('#timeline-remove:enabled').waitFor();
+  // Use a named timeline so Rename and Remove are genuinely tabbable too.
+  await page.locator('#timeline-manage').click(); await page.locator('#timeline-new').click();
+  await page.locator('#timeline-name').fill('Short rail'); await page.locator('#timeline-add').click();
+  await page.locator('#timeline-select option:checked').filter({hasText:'Short rail'}).waitFor({state:'attached'});
   await sendText(page, 'Short rail layout');
   for (const [height, expanded] of [[650, false], [250, false], [250, true]]) {
     await page.setViewportSize({width:320, height});
@@ -311,7 +330,7 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
       for (let el = nav; el && el !== rail.parentElement; el = el.parentElement) check(el, rr.left, rr.right);
       const top = nav.parentElement.getBoundingClientRect();
       const header = document.querySelector('#sidebar-toggle').getAttribute('aria-expanded') === 'true'
-        ? ['#profile-button', '#sidebar-photo', '#timeline-chooser'] : ['#timeline-switcher'];
+        ? ['#profile-button', '#sidebar-photo', '#timeline-chooser', '#timeline-select', '#timeline-manage'] : ['#timeline-switcher'];
       for (const s of ['#sidebar-toggle', ...header]) check(document.querySelector(s), top.left, top.right);
       check(nav, top.left, top.right, false);
       const nr = nav.getBoundingClientRect();
@@ -320,7 +339,7 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
     });
     assert.deepEqual(overflow, [], `${expanded ? 'overlay' : 'compact'} overflow at 320×${height}`);
     if (height !== 250) continue;
-    const header = expanded ? ['profile-button', 'sidebar-toggle', 'timeline-select', 'timeline-new', 'timeline-remove']
+    const header = expanded ? ['profile-button', 'sidebar-toggle', 'timeline-select', 'timeline-manage']
       : ['sidebar-toggle', 'timeline-switcher'];
     const ids = [...header, 'timeline-button', 'search-button', 'favorites-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
     const reachable = async id => {
@@ -334,10 +353,12 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
     for (const id of ids) {
       if (id !== ids[0]) await page.keyboard.press('Tab');
       await reachable(id);
-      if (id === 'timeline-switcher') {
-        await page.keyboard.press('Enter'); await reachable('timeline-select');
-        for (const control of ['timeline-new', 'timeline-remove', 'timeline-menu-close']) {
-          await page.keyboard.press('Tab'); await reachable(control);
+      if (id === 'timeline-switcher' || id === 'timeline-manage') {
+        await page.keyboard.press('Enter');
+        const controls = [...(expanded ? [] : ['timeline-select']), 'timeline-new', 'timeline-rename', 'timeline-remove', 'timeline-menu-close'];
+        for (const control of controls) {
+          if (control !== controls[0]) await page.keyboard.press('Tab');
+          await reachable(control);
         }
         await page.keyboard.press('Enter'); await reachable(id);
       }

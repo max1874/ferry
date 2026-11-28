@@ -8,18 +8,20 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const validID = value => value === 'default' || typeof value === 'string' && hex.test(value);
   const validRoom = room => validID(room?.id) && typeof room.name === 'string' && !!room.name.trim();
   const base = '/api/v1/timelines', detailPath = `${base}/${id}`;
-  const chooser = $('timeline-chooser'), picker = $('timeline-picker'), select = $('timeline-select');
-  const switcher = $('timeline-switcher'), menu = $('timeline-menu');
+  const chooser = $('timeline-chooser'), select = $('timeline-select');
+  const switcher = $('timeline-switcher'), manage = $('timeline-manage'), menu = $('timeline-menu');
+  const overview = $('timeline-overview'), form = $('timeline-create'), input = $('timeline-name'), submit = $('timeline-add');
   const confirm = $('timeline-confirm-dialog'), field = $('timeline-confirmation'), apply = $('timeline-confirm');
   const confirmationPhrase = $('timeline-confirm-phrase').textContent;
   const summary = $('timeline-confirm-summary'), feedback = $('timeline-confirm-status');
   const pickerStatus = $('timeline-picker-status'), switchStatus = $('timeline-switch-status'), problem = $('timeline-problem-status');
-  const addButton = $('timeline-new'), removeButton = $('timeline-remove');
-  let rooms = [], refreshing = null, lastCheck = 0;
+  const addButton = $('timeline-new'), renameButton = $('timeline-rename'), removeButton = $('timeline-remove');
+  let rooms = [], refreshing = null, lastCheck = 0, expectedName = null;
   let supported = false, ready = false, name = '', leaving = false, visit = null, writing = false, removing = false, proof = null;
 
   function label(value) {
     name = value;
+    $('timeline-current').textContent = value ? `Current timeline: ${value}` : 'No timeline is open.';
     select.title = value || 'Choose timeline';
     switcher.title = value ? `Choose timeline: ${value}` : 'Choose timeline';
     switcher.setAttribute('aria-label', switcher.title);
@@ -29,29 +31,34 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       header.textContent = supported && value ? `Timeline: ${value}` : 'Ferry timeline';
     }
   }
-  function close() {
-    visit?.abort(); visit = null; proof = null; writing = removing = false;
-    field.value = $('timeline-name').value = '';
-    field.disabled = apply.disabled = true;
-    $('timeline-cancel').disabled = $('timeline-picker-close').disabled = false;
+  function endVisit() {
+    visit?.abort(); visit = null; proof = expectedName = null; writing = removing = false;
+    field.value = input.value = ''; field.disabled = apply.disabled = true;
+    $('timeline-cancel').disabled = false;
+    form.hidden = true; overview.hidden = false;
+    summary.textContent = feedback.textContent = pickerStatus.textContent = $('timeline-form-info').textContent = '';
+    delete pickerStatus.dataset.error;
+    syncControls();
     if (confirm.open) confirm.close();
-    if (picker.open) picker.close();
-    summary.textContent = feedback.textContent = pickerStatus.textContent = '';
   }
-  function showChooser(show) {
-    if (!show && menu.open) menu.close();
-    switcher.hidden = chooser.hidden = !show;
+  function close() {
+    endVisit();
+    if (menu.open) menu.close();
   }
+  function stopRefresh() {
+    refreshing?.abort(); refreshing = null;
+  }
+  function showChooser(show) { switcher.hidden = chooser.hidden = !show; }
   function disconnect() {
-    close(); supported = ready = leaving = false; showChooser(false); label('');
-    rooms = []; refreshing = null; lastCheck = 0; switchStatus.textContent = '';
+    stopRefresh(); close(); supported = ready = leaving = false; showChooser(false); label('');
+    rooms = []; lastCheck = 0; switchStatus.textContent = ''; delete switchStatus.dataset.error;
     select.options.length = 0; syncControls();
     problem.textContent = ''; $('timeline-problem').hidden = true;
   }
   function unavailable(reason) {
     const wasReady = ready;
     ready = false;
-    close(); problem.textContent = reason;
+    stopRefresh(); close(); label(''); problem.textContent = reason;
     $('timeline-problem-title').textContent = 'Timeline unavailable';
     renderRooms(); $('timeline-default').hidden = id === 'default';
     if (wasReady) onLost();
@@ -78,16 +85,19 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     const identity = session();
     if (!supported || !identity || !signal || signal.aborted || leaving) throw new DOMException('Timeline request cancelled.', 'AbortError');
     // A dropped reply is not confirmation. Bound both headers and body, then
-    // return control to the user; never retry a POST/DELETE in the background.
+    // return control to the user; never retry a mutation in the background.
     return FerryExport.bounded(signal, async pending => {
-      const current = () => { identity.throwIfAborted(); pending.throwIfAborted(); };
+      const current = () => {
+        identity.throwIfAborted(); pending.throwIfAborted();
+        if (identity !== session() || leaving) throw new DOMException('Timeline request cancelled.', 'AbortError');
+      };
       const response = await request(path, {method, signal: pending, cache: 'no-store', ...(body ? {
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
       } : {})});
       current();
       if (response.status === 401) { lostSession(); current(); }
       if (response.status !== (method === 'POST' && path === base ? 201 : 200)) {
-        const error = await responseError(response); current();
+        const error = await responseError(response); current(); error.status = response.status;
         if (error.code === 'timeline_not_found' && path !== base) { missing(); current(); }
         throw error;
       }
@@ -109,7 +119,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       $('timeline-problem-title').textContent = 'Opening timeline';
       problem.textContent = 'Checking the selected timeline…'; $('timeline-default').hidden = id === 'default';
       onReadyChange();
-      const signal = refreshing = session(); lastCheck = Date.now();
+      const {signal} = refreshing = new AbortController(); lastCheck = Date.now();
       try {
         const list = await catalog(signal); signal.throwIfAborted();
         rooms = list; lastCheck = Date.now();
@@ -119,7 +129,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       } catch (error) {
         if (!signal.aborted) unavailable(`Could not open the selected timeline: ${error.message}`);
         return;
-      } finally { if (refreshing === signal) refreshing = null; }
+      } finally { if (refreshing?.signal === signal) refreshing = null; }
     }
     ready = true; renderRooms(); onReadyChange();
   }
@@ -129,7 +139,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   }
   function navigate(target) {
     if (!validID(target) || leaving || !session()) return;
-    leaving = true;
+    leaving = true; stopRefresh();
     location.assign(target === 'default' ? '/' : `/?timeline=${target}`);
   }
   window.addEventListener('beforeunload', event => {
@@ -142,11 +152,13 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   $('timeline-default').onclick = () => { if (mayLeave(problem)) navigate('default'); };
 
   function syncControls() {
-    select.disabled = addButton.disabled = !rooms.length || leaving;
-    removeButton.disabled = !ready || id === 'default' || leaving || select.value !== id;
+    select.disabled = addButton.disabled = manage.disabled = switcher.disabled = !rooms.length || leaving;
+    renameButton.disabled = removeButton.disabled = !ready || id === 'default' || leaving || select.value !== id;
+    renameButton.title = id === 'default' ? 'Default cannot be renamed' : 'Rename timeline';
     removeButton.title = id === 'default' ? 'Default cannot be removed' : 'Remove timeline';
-    $('timeline-name').disabled = writing;
-    $('timeline-add').disabled = writing || !$('timeline-name').value.trim();
+    input.disabled = writing;
+    const value = input.value.trim();
+    submit.disabled = writing || !value || (expectedName !== null && (name !== expectedName || value === expectedName));
     $('timeline-picker-close').disabled = writing;
   }
   function renderRooms() {
@@ -159,25 +171,34 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     select.append(...options);
     select.value = ready ? id : ''; syncControls();
   }
-  // The native list is usable immediately. Refresh it after peer changes without
-  // rebuilding an unchanged open menu or letting a stale read switch this tab.
+  function updateRooms(list) {
+    const selected = list.find(room => room.id === id);
+    if (ready && !selected) { rooms = list; missing(); return; }
+    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name)) return;
+    rooms = list;
+    if (ready) label(selected.name);
+    renderRooms();
+    if (expectedName !== null && name !== expectedName) {
+      pickerStatus.textContent = `Timeline name has changed to “${name}”. Cancel and reopen Rename timeline to review the new name.`;
+    }
+  }
+  // Polls update labels, not the form's draft or its captured rename precondition.
+  // A read begun before a mutation must never overwrite its acknowledgment.
   async function refresh(force = false) {
-    const signal = session();
-    if (!supported || !signal || leaving || visit || document.hidden || refreshing === signal ||
+    if (!supported || !session() || leaving || writing || confirm.open || document.hidden || refreshing ||
         (!force && Date.now() - lastCheck < 15000)) return;
-    refreshing = signal; lastCheck = Date.now();
+    const {signal} = refreshing = new AbortController(); lastCheck = Date.now();
     try {
-      const list = await catalog(signal);
-      if (signal !== session() || leaving || visit) return;
+      const list = await catalog(signal); signal.throwIfAborted();
       if (switchStatus.dataset.error) { delete switchStatus.dataset.error; switchStatus.textContent = ''; }
-      if (ready && !list.some(room => room.id === id)) { rooms = list; missing(); return; }
-      if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name)) return;
-      rooms = list; renderRooms();
+      if (pickerStatus.dataset.error) { delete pickerStatus.dataset.error; pickerStatus.textContent = ''; }
+      updateRooms(list);
     } catch (error) {
-      if (signal === session() && !signal.aborted && !leaving && !visit) {
-        switchStatus.dataset.error = 'true'; switchStatus.textContent = `Could not refresh timelines: ${error.message}`;
+      if (!signal.aborted && !leaving) {
+        const status = menu.open && form.hidden && !menu.contains(chooser) ? pickerStatus : switchStatus;
+        status.dataset.error = 'true'; status.textContent = `Could not refresh timelines: ${error.message}`;
       }
-    } finally { if (refreshing === signal) refreshing = null; }
+    } finally { if (refreshing?.signal === signal) refreshing = null; }
   }
   select.onfocus = () => void refresh(true);
   select.onchange = () => {
@@ -187,32 +208,77 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     if (!supported || !session() || leaving || visit || !rooms.some(room => room.id === target) || (ready && target === id)) return;
     if (mayLeave(switchStatus)) navigate(target);
   };
-  addButton.onclick = () => {
-    if (!supported || !session() || leaving || visit || addButton.disabled) return;
-    visit = new AbortController(); switchStatus.textContent = '';
-    syncControls(); picker.showModal();
+  manage.onclick = switcher.onclick = () => {
+    if (!supported || !session() || leaving || visit || menu.open) return;
+    menu.showModal();
+    (menu.contains(chooser) ? select : addButton).focus();
+    void refresh(true);
   };
-  $('timeline-name').oninput = syncControls;
-  $('timeline-create').onsubmit = async event => {
+  function closeMenu() {
+    close();
+    (menu.contains(chooser) ? switcher : manage).focus({preventScroll: true});
+  }
+  $('timeline-menu-close').onclick = closeMenu;
+  function editName(rename) {
+    if (!menu.open || !session() || leaving || visit || (rename ? renameButton : addButton).disabled) return;
+    visit = new AbortController(); expectedName = rename ? name : null;
+    input.value = expectedName ?? '';
+    overview.hidden = true; form.hidden = false;
+    pickerStatus.textContent = ''; delete pickerStatus.dataset.error;
+    $('timeline-form-title').textContent = rename ? 'Rename timeline' : 'Add timeline';
+    $('timeline-name-label').textContent = rename ? 'Timeline name' : 'New timeline name';
+    $('timeline-form-info').textContent = rename ? `Change “${name}” for all joined devices. Its history stays here.` :
+      'All devices joined to this server can open this timeline.';
+    submit.textContent = rename ? 'Save name' : 'Add and open';
+    syncControls(); input.focus(); if (rename) input.select();
+  }
+  function backToActions(message = '') {
+    const trigger = expectedName === null ? addButton : renameButton;
+    endVisit(); pickerStatus.textContent = message;
+    trigger.focus();
+  }
+  addButton.onclick = () => editName(false);
+  renameButton.onclick = () => editName(true);
+  $('timeline-picker-close').onclick = () => { if (!writing) backToActions(); };
+  input.oninput = syncControls;
+  form.onsubmit = async event => {
     event.preventDefault();
-    const newName = $('timeline-name').value.trim();
-    if (!visit || writing || !picker.open || !select.options.length || !newName || !mayLeave(pickerStatus)) return;
+    const newName = input.value.trim(), rename = expectedName !== null;
+    if (!visit || !menu.open || form.hidden || !session() || leaving || document.hidden || writing || !rooms.length || !newName || submit.disabled ||
+        (rename ? !ready || id === 'default' || name !== expectedName : !mayLeave(pickerStatus))) return;
     const signal = visit.signal;
-    writing = true; syncControls(); pickerStatus.textContent = 'Adding timeline…';
+    stopRefresh(); writing = true; syncControls(); pickerStatus.textContent = rename ? 'Renaming timeline…' : 'Adding timeline…';
     try {
-      const room = await json(base, {method: 'POST', body: {name: newName}, signal}); signal.throwIfAborted();
-      if (!validRoom(room) || room.id === 'default' || [...select.options].some(o => o.value === room.id)) throw new Error('Invalid new timeline response.');
-      navigate(room.id);
-    } catch (error) { if (!signal.aborted) pickerStatus.textContent = `Could not confirm the new timeline: ${error.message}`; }
-    finally { if (!signal.aborted) { writing = false; syncControls(); } }
+      const room = rename ? await json(detailPath, {method: 'PATCH', body: {name: newName, expected_name: expectedName}, signal}) :
+        await json(base, {method: 'POST', body: {name: newName}, signal});
+      signal.throwIfAborted();
+      if (!validRoom(room) || room.name !== newName || room.id === 'default' || (rename ? room.id !== id : rooms.some(other => other.id === room.id))) {
+        throw new Error('Invalid timeline response.');
+      }
+      if (rename) {
+        backToActions(`Renamed timeline to “${room.name}”.`);
+        updateRooms(rooms.map(other => other.id === id ? room : other));
+      } else navigate(room.id);
+    } catch (error) {
+      if (signal.aborted) return;
+      pickerStatus.textContent = `Could not confirm the ${rename ? 'rename' : 'new timeline'}: ${error.message}`;
+      if (error.status === 409) {
+        try {
+          const list = await catalog(signal); signal.throwIfAborted(); updateRooms(list);
+        } catch (readError) {
+          if (!signal.aborted) pickerStatus.textContent += ` Could not refresh timelines: ${readError.message}`;
+        }
+      }
+    } finally {
+      if (!signal.aborted) { writing = false; syncControls(); if (!leaving) input.focus(); }
+    }
   };
-  $('timeline-picker-close').onclick = () => { if (!writing) close(); };
 
   function updateConfirm() { apply.disabled = !proof || writing || field.value !== confirmationPhrase; }
   field.oninput = updateConfirm;
   async function review(remove) {
-    if (!ready || !supported || !session() || leaving || writing || confirm.open || (remove && (id === 'default' || select.value !== id))) return;
-    close();
+    if (!ready || !supported || !session() || leaving || visit || confirm.open || (remove ? !menu.open || removeButton.disabled : menu.open)) return;
+    stopRefresh(); endVisit();
     const signal = (visit = new AbortController()).signal;
     const title = remove ? 'Permanently remove timeline' : 'Clear history';
     $('timeline-confirm-title').textContent = title; apply.textContent = title;
@@ -223,6 +289,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       if (!validRoom(detail) || detail.id !== id || typeof detail.revision !== 'string' || !hex.test(detail.revision) || !Number.isSafeInteger(detail.message_count) || detail.message_count < 0) {
         throw new Error('Invalid timeline detail.');
       }
+      if (detail.name !== name) updateRooms(rooms.map(other => other.id === id ? {id, name: detail.name} : other));
       const count = detail.message_count;
       summary.textContent = `“${detail.name}” — ${count} ${count === 1 ? 'message' : 'messages'}. ` + (remove ?
         'This permanently removes the timeline itself and recalls its entire history from joined devices.' :
@@ -255,9 +322,21 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       if (!signal.aborted) feedback.textContent = `Not confirmed: ${error.message} Close and review the latest timeline before trying again.`;
     } finally { if (!signal.aborted) { writing = removing = false; $('timeline-cancel').disabled = false; } }
   };
-  $('timeline-cancel').onclick = () => { if (!writing) close(); };
-  for (const dialog of [picker, confirm]) dialog.addEventListener('cancel', event => { event.preventDefault(); if (!writing) close(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && !writing && visit) close(); });
+  function cancelReview() {
+    if (writing) return;
+    endVisit();
+    if (menu.open) removeButton.focus();
+    else $('clear-history').focus();
+  }
+  $('timeline-cancel').onclick = cancelReview;
+  confirm.addEventListener('cancel', event => { event.preventDefault(); cancelReview(); });
+  menu.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (!writing && !confirm.open) { if (form.hidden) closeMenu(); else backToActions(); }
+  });
+  // Disarm destructive consent on backgrounding. A name draft can wait for the
+  // user to return; disconnect/lock, unlike a tab change, wipes both dialogs.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && !writing && confirm.open) cancelReview(); });
   return {connect, disconnect, route, refresh, id,
     // A settings response can confirm a newly created ID before the catalog poll.
     openManaged(target, status) {

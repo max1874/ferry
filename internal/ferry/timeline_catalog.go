@@ -25,7 +25,7 @@ const (
 var (
 	errTimelineNameTaken = errors.New("a timeline with that name already exists")
 	errTimelineLimit     = errors.New("the timeline limit has been reached")
-	errTimelineDefault   = errors.New("the default timeline cannot be deleted")
+	errTimelineDefault   = errors.New("the default timeline cannot be renamed or deleted")
 	errTimelineChanged   = errors.New("the timeline changed; review it again before confirming")
 	errTimelineCleanup   = errors.New("recalls were recorded but cleanup is incomplete")
 )
@@ -108,14 +108,22 @@ func requireCatalogWriter(ctx context.Context, tx *sql.Tx, deviceID string) erro
 	return nil
 }
 
-func (s *Store) addTimeline(ctx context.Context, deviceID, name string) (timelineEntry, error) {
-	var entry timelineEntry
+func normalizeTimelineName(name string) (string, error) {
 	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
-		return entry, fmt.Errorf("%w: timeline name contains invalid characters", ErrInvalid)
+		return "", fmt.Errorf("%w: timeline name contains invalid characters", ErrInvalid)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > maxTimelineNameBytes {
-		return entry, fmt.Errorf("%w: timeline name must be 1 to %d UTF-8 bytes", ErrInvalid, maxTimelineNameBytes)
+		return "", fmt.Errorf("%w: timeline name must be 1 to %d UTF-8 bytes", ErrInvalid, maxTimelineNameBytes)
+	}
+	return name, nil
+}
+
+func (s *Store) addTimeline(ctx context.Context, deviceID, name string) (timelineEntry, error) {
+	var entry timelineEntry
+	name, err := normalizeTimelineName(name)
+	if err != nil {
+		return entry, err
 	}
 	tx, err := s.beginCatalogWrite(ctx)
 	if err != nil {

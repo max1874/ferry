@@ -369,6 +369,38 @@ paths:
                   message_count: { type: integer, format: int64, minimum: 0 }
         "401": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
+    patch:
+      summary: Rename a named timeline as a joined device
+      description: |
+        Compare expected_name with the stored name exactly, then apply the trimmed name. Case-only
+        changes are allowed. Renaming preserves history, timeline and file URLs, and the export archive ID.
+        A changed name advances the revision, invalidating earlier clear/delete confirmations and
+        revision-bound export requests or ZIP tickets. An unchanged name keeps the revision.
+      requestBody:
+        required: true
+        description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, expected_name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, description: 'Same rules as creation: no control characters, 1–64 UTF-8 bytes after trimming, unique under simple Unicode case folding.' }
+                expected_name: { type: string, minLength: 1, description: Last observed timeline name. Compared without trimming or case folding. }
+      responses:
+        "200":
+          description: The same timeline ID and its current trimmed display name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimelineEntry' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or invalid name.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be renamed; timeline_name_taken — another timeline (including Default) uses the name; timeline_changed — expected_name no longer matches. Refresh before retrying.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
     delete:
       summary: Recall all content and remove a named timeline
       description: Requires the same JSON confirmation as clear. Removing Default is not allowed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.

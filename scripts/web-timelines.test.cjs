@@ -13,7 +13,10 @@ const origin = p => new URL(p.url()).origin;
 const room = p => new URL(p.url()).searchParams.get('timeline') || 'default';
 const file = (name, buffer) => ({name, mimeType:'application/octet-stream', buffer});
 const article = (p, text) => p.locator('#messages article.message').filter({hasText:text});
-const fixture = t => startFixture(t, undefined, undefined, {independentPeer:true, contextOptions:{deviceScaleFactor:1.5, reducedMotion:'reduce', locale:'en-US', colorScheme:'light'}});
+const fixture = (t, hasTouch = false) => startFixture(t, undefined, undefined, {independentPeer:true, contextOptions:{hasTouch, deviceScaleFactor:1.5, reducedMotion:'reduce', locale:'en-US', colorScheme:'light'}});
+async function screenshot(p, filename) {
+  if (process.env.FERRY_SCREENSHOTS) await p.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, filename), animations:'disabled'});
+}
 
 async function api(p, pathname, method = 'GET', body) {
   return p.evaluate(async ({pathname, method, body}) => {
@@ -26,16 +29,45 @@ async function get(p, pathname) {
   assert.equal(status, 200, pathname); return json;
 }
 const switcher = (p, label) => p.getByRole('button', {name:`Choose timeline: ${label}`, exact:true});
-async function openCompactMenu(p, label) {
-  const button = switcher(p, label);
-  await button.waitFor(); assert.equal(await button.getAttribute('id'), 'timeline-switcher');
-  assert.ok(await p.locator(selector).isHidden());
-  await button.click();
-  const menu = p.getByRole('dialog', {name:'Choose timeline', exact:true});
+const manage = p => p.locator('#timeline-chooser').getByRole('button', {name:'Manage timelines', exact:true});
+const focused = async loc => assert.ok(await loc.evaluate(el => el.matches(':focus')), `Expected focus on ${loc}`);
+async function uncovered(loc) {
+  assert.ok(await loc.evaluate(el => {
+    const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+  }), `${loc} is clipped or covered`);
+}
+async function manager(p, compactLabel, via = 'click') {
+  await p.bringToFront();
+  const opener = compactLabel ? switcher(p, compactLabel) : manage(p);
+  await opener.waitFor(); assert.equal(await opener.getAttribute('id'), compactLabel ? 'timeline-switcher' : 'timeline-manage');
+  assert.equal(await opener.getAttribute('aria-controls'), 'timeline-menu');
+  assert.equal(await opener.getAttribute('aria-haspopup'), 'dialog');
+  if (via === 'keyboard') {
+    await p.locator(compactLabel ? '#sidebar-toggle' : selector).press('Tab'); await focused(opener); await p.keyboard.press('Enter');
+  } else if (via === 'touch') await opener.tap();
+  else await opener.click();
+  const menu = p.getByRole('dialog', {name:'Manage timelines', exact:true});
   await menu.waitFor(); assert.ok(await menu.evaluate(el => el.matches('dialog#timeline-menu:modal')));
-  assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
-  assert.ok(await menu.locator('select#timeline-select').evaluate(el => el.matches(':focus')));
+  assert.equal(await p.locator('select#timeline-select').count(), 1);
+  if (compactLabel) {
+    assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
+    const quick = menu.getByRole('combobox', {name:'Timeline', exact:true});
+    assert.equal(await quick.getAttribute('id'), 'timeline-select'); await focused(quick);
+    assert.ok(await manage(p).isHidden());
+  } else {
+    assert.equal(await menu.locator('select').count(), 0, 'Expanded quick switch stays in the sidebar');
+    await focused(menu.locator('#timeline-new'));
+  }
+  for (const [id, label] of [['timeline-new','Add timeline'],['timeline-rename','Rename timeline'],['timeline-remove','Remove timeline']]) {
+    const action = menu.getByRole('button', {name:label, exact:true});
+    assert.equal(await action.getAttribute('id'), id); assert.equal(await action.innerText(), label);
+  }
   return menu;
+}
+async function protectedActions(menu) {
+  for (const id of ['timeline-rename','timeline-remove']) {
+    const action = menu.locator(`#${id}`); assert.ok(await action.isVisible()); assert.ok(await action.isDisabled());
+  }
 }
 async function chosen(p, label, compact = false) {
   if (compact) {
@@ -51,8 +83,11 @@ async function chosen(p, label, compact = false) {
   await p.locator('#composer').waitFor();
 }
 async function create(p) {
-  await click(p, '#timeline-new'); await p.locator('#timeline-picker #timeline-name').fill(name);
-  await click(p, '#timeline-add'); await chosen(p, name);
+  const menu = await manager(p); await menu.locator('#timeline-new').click();
+  assert.equal(await p.locator('dialog#timeline-picker').count(), 0);
+  const input = menu.getByRole('textbox', {name:'New timeline name', exact:true});
+  await focused(input); await input.fill(name);
+  await menu.getByRole('button', {name:'Add and open', exact:true}).click(); await chosen(p, name);
   const id = room(p); assert.match(id, /^[0-9a-f]{32}$/); return id;
 }
 async function choose(p, id, label, {compactFrom} = {}) {
@@ -61,7 +96,7 @@ async function choose(p, id, label, {compactFrom} = {}) {
   const previous = room(p), select = p.locator(selector);
   await p.bringToFront();
   if (compactFrom) {
-    await p.setViewportSize({width:320, height:812}); await openCompactMenu(p, compactFrom);
+    await p.setViewportSize({width:320, height:568}); await manager(p, compactFrom);
   } else await select.focus();
   const option = select.locator(`option[value="${id}"]`); await option.waitFor({state:'attached',timeout:22000});
   assert.equal(await option.evaluate(el => el.label), label);
@@ -111,8 +146,8 @@ async function checkViews(p, {text, textID, f, fileID}) {
   assert.match(fileHeader, /^\[.+\] .+ \[★\]$/); assert.deepEqual(attachment, [`File: ${f.name}`, ref]);
   await click(p, '#timeline-button'); return download.suggestedFilename();
 }
-async function layout(p, width) {
-  const height = 812, mobile = width <= 640;
+async function layout(p, width, height, currentName) {
+  const mobile = width <= 640;
   await p.bringToFront(); await p.setViewportSize({width, height});
   // Chromium can acknowledge emulation before the document has applied its new
   // viewport. Wait for the actual CSS viewport and rail, including at exactly 640px.
@@ -121,7 +156,7 @@ async function layout(p, width) {
     (!mobile || document.querySelector('#sidebar').getBoundingClientRect().width === 56),
   {width, height, mobile}, {timeout:5000});
   const inside = async loc => {
-    const b = await loc.boundingBox(); assert.ok(b && b.width > 0 && b.height > 0 && b.x >= 0 && b.x+b.width <= width+1 && b.y >= 0 && b.y+b.height <= 813, `${width}px: ${loc} ${JSON.stringify(b)}`); return b;
+    const b = await loc.boundingBox(); assert.ok(b && b.width > 0 && b.height > 0 && b.x >= 0 && b.x+b.width <= width+1 && b.y >= 0 && b.y+b.height <= height+1, `${width}×${height}: ${loc} ${JSON.stringify(b)}`); return b;
   };
   const rail = p.locator('#sidebar'), railBox = await inside(rail);
   if (mobile) assert.equal(railBox.width, 56, `${width}px: preserve the icon rail`);
@@ -134,61 +169,102 @@ async function layout(p, width) {
   }
   for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].y >= bottom(boxes[i-1])-1, 'Rail controls must not overlap');
   const [timeline, , favorites, exportButton, devices] = boxes.slice(-6);
-  assert.ok(devices.y > 812/2 && devices.y-exportButton.y > exportButton.y-favorites.y, 'Global navigation is separated at the bottom');
+  assert.ok(devices.y > height/2 && devices.y-exportButton.y > exportButton.y-favorites.y, 'Global navigation is separated at the bottom');
   assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','search-button','favorites-button','export-button']);
   assert.deepEqual(await rail.getByRole('navigation', {name:'Server and browser'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['device-button','settings-button']);
   const selection = await inside(p.locator('#select-messages')), clear = await inside(p.locator('#clear-history'));
   assert.ok(Math.abs(selection.y-clear.y) < Math.max(selection.height,clear.height)/2 && (right(selection) <= clear.x+1 || right(clear) <= selection.x+1), 'Clear history beside selection');
   await inside(p.locator('#composer')); assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth === innerWidth));
-  let menu;
-  if (mobile) {
+  if (!mobile) {
+    assert.ok(await rail.locator('#timeline-switcher').isHidden());
+    const chooser = rail.locator('#timeline-chooser'), row = await inside(chooser);
+    const profile = await inside(rail.locator('#profile-button')), toggle = boxes[0], photo = await inside(rail.locator('#sidebar-photo'));
+    const select = await inside(chooser.locator('#timeline-select')), action = await inside(manage(p));
+    // A customizable native select can contain its own inert presentation button.
+    assert.deepEqual(await chooser.locator('button:not(select button)').evaluateAll(es=>es.map(e=>e.id)), ['timeline-manage']);
+    await uncovered(chooser.locator('#timeline-select')); await uncovered(manage(p));
+    assert.ok(right(profile) <= toggle.x && Math.abs((profile.y+profile.height/2)-(toggle.y+toggle.height/2)) <= 1, 'Toggle to the right of profile');
+    assert.ok(Math.abs(select.x-photo.x) <= 1 && row.y >= bottom(profile)-1 && bottom(row) <= timeline.y+1, 'Chooser below avatar, before timeline views');
+    assert.ok(row.height < 40 && right(select) < action.x && right(action) <= right(row)+1 && Math.abs(action.y-select.y) <= 1, 'Fine pointer: one slim selector row, no stacked actions');
+    await screenshot(p, 'rail-desktop-review.png');
+  } else {
     assert.ok(await rail.locator('#profile-button').isHidden());
     assert.equal(await p.getByRole('combobox').count(), 0, 'Compact chat has no in-content selector');
     assert.ok(selection.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
-    menu = await openCompactMenu(p, name); await inside(menu);
-  } else assert.ok(await rail.locator('#timeline-switcher').isHidden());
-  const chooser = (menu || rail).locator('#timeline-chooser');
-  const controls = [];
-  for (const id of ['timeline-select','timeline-new','timeline-remove']) {
-    const control = chooser.locator(`#${id}`), box = await inside(control);
-    assert.ok(await control.evaluate(el => {
-      const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x+b.width/2, b.y+b.height/2));
-    }), `${width}px: ${id} must not be clipped or covered`);
-    controls.push(box);
   }
-  const [select, plus, minus] = controls;
-  // A clipped select can be clickable while hiding its name.
+  const menu = await manager(p, mobile ? currentName : null, 'keyboard'); await inside(menu);
+  if (mobile) { await inside(menu.locator('#timeline-select')); await uncovered(menu.locator('#timeline-select')); }
+  for (const id of ['timeline-new','timeline-rename','timeline-remove','timeline-menu-close']) {
+    const action = menu.locator(`#${id}`); await inside(action); await uncovered(action);
+  }
+  // Even a clickable native select can clip a short name.
   const label = await p.locator(selector).evaluate(el => {
     const style = getComputedStyle(el), ctx = document.createElement('canvas').getContext('2d');
     ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const name = el.selectedOptions[0].label;
     return {name, textWidth:ctx.measureText(name).width, available:el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
   });
-  assert.equal(label.name, name); assert.ok(label.available > label.textWidth, `${width}px: show the selected room name`);
-  const edge = right(menu ? await inside(menu) : railBox);
-  for (const button of [plus,minus]) {
-    assert.ok(button.x-right(select) >= 4 && edge-right(button) >= 4, `${width}px: leave space on both sides of the action column`);
-  }
-  assert.ok(bottom(plus) <= minus.y && Math.abs((plus.x+plus.width/2)-(minus.x+minus.width/2)) <= 1, `${width}px: stack + above − in one column`);
-  assert.ok(Math.abs(plus.y-select.y) <= 1, `${width}px: align the top of + with the top of the select`);
-  assert.ok(Math.abs(bottom(minus)-bottom(select)) <= 1, `${width}px: align the bottom of − with the bottom of the select`);
-  if (!mobile) {
-    const profile = await inside(rail.locator('#profile-button')), toggle = boxes[0];
-    assert.ok(right(profile) <= toggle.x && Math.abs((profile.y+profile.height/2)-(toggle.y+toggle.height/2)) <= 1, 'Toggle to the right of profile');
-    const photo = await inside(rail.locator('#sidebar-photo'));
-    assert.ok(Math.abs(select.x-photo.x) <= 1, `${width}px: align the select's left edge with the profile photo`);
-    assert.ok(controls.every(b => b.y >= bottom(profile)-1 && bottom(b) <= timeline.y+1), 'Chooser between profile and timeline views');
-  }
-  await click(p, '#timeline-new'); await inside(p.locator('#timeline-picker')); await inside(p.locator('#timeline-name')); await inside(p.locator('#timeline-add'));
-  await click(p, '#timeline-picker-close'); await p.locator('#timeline-picker').waitFor({state:'hidden'});
-  if (menu) {
-    assert.ok(await chooser.locator('#timeline-new').evaluate(el => el.matches(':focus')));
-    await menu.getByRole('button', {name:'Close', exact:true}).click(); await menu.waitFor({state:'hidden'});
-    assert.ok(await switcher(p, name).evaluate(el => el.matches(':focus')));
-  }
+  assert.equal(label.name, currentName); assert.ok(label.available > label.textWidth, `${width}px: show the selected room name`);
+  const add = menu.locator('#timeline-new'); await add.press('Enter');
+  const input = menu.locator('#timeline-name'); await inside(input); await inside(menu.locator('#timeline-add')); await focused(input);
+  assert.equal(await p.locator('dialog:modal').count(), 1, 'Editor is inline, not a second Add dialog');
+  await p.keyboard.press('Escape'); await input.waitFor({state:'hidden'}); await focused(add);
+  await p.keyboard.press('Escape'); await menu.waitFor({state:'hidden'}); await focused(mobile ? switcher(p, currentName) : manage(p));
 }
 
-test('two joined browsers and independent tabs isolate sends, search, stars and original ZIP bytes; navigation and settings stay global', async t => {
+async function rename(p, from, to, compact) {
+  const url = p.url(), id = room(p), documentStart = await p.evaluate(() => performance.timeOrigin);
+  const menu = await manager(p, compact ? from : null, 'keyboard'), size = compact ? '320' : 'desktop';
+  if (!compact) assert.equal(await menu.locator('#timeline-current').innerText(), `Current timeline: ${from}`);
+  await screenshot(p, `timeline-manager-${size}.png`);
+  const action = menu.locator('#timeline-rename'); await action.press('Enter');
+  const input = menu.getByRole('textbox', {name:'Timeline name',exact:true}), save = menu.getByRole('button', {name:'Save name',exact:true});
+  assert.equal(await input.getAttribute('id'), 'timeline-name'); assert.equal(await save.getAttribute('id'), 'timeline-add');
+  await focused(input); assert.equal(await input.inputValue(), from); assert.ok(await save.isDisabled());
+  await input.fill(to); await screenshot(p, `timeline-rename-${size}.png`);
+  const endpoint = origin(p)+`${catalog}/${id}`;
+  const [reply] = await Promise.all([p.waitForResponse(r => r.url() === endpoint && r.request().method() === 'PATCH'), compact ? save.click() : input.press('Enter')]);
+  assert.deepEqual(reply.request().postDataJSON(), {name:to,expected_name:from});
+  assert.equal(reply.status(), 200); assert.deepEqual(await reply.json(), {id,name:to});
+  await menu.locator('#timeline-picker-status').filter({hasText:`Renamed timeline to “${to}”.`}).waitFor(); await focused(action);
+  await menu.getByRole('button', {name:'Close', exact:true}).click(); await focused(compact ? switcher(p,to) : manage(p));
+  await chosen(p, to, compact); assert.equal(p.url(), url); assert.equal(await p.evaluate(() => performance.timeOrigin), documentStart, 'Rename does not navigate');
+}
+
+async function exerciseRenames(page, peer, home, id, history) {
+  const scope = `${catalog}/${id}`, before = await get(peer, scope+'/export');
+  // Keep independent, unsent work in both the writer and the reading tab.
+  const drafts = [[page,'Keep desktop notes','desktop.bin'], [peer,'Keep mobile notes','mobile.bin']];
+  for (const [p,text,filename] of drafts) {
+    await p.locator('#text').fill(text); await p.locator('#file').setInputFiles(file(filename, Buffer.from(text)));
+    await p.locator('#attachment-queue .file-name').filter({hasText:filename}).waitFor();
+  }
+  const next = 'Evening ferry', last = 'Night crossing';
+  await search(peer); await peer.locator('#search-status').filter({hasText:'2 shown'}).waitFor();
+  await rename(page, name, next, false);
+  const stale = await api(peer, scope, 'PATCH', {name:'Outdated copy',expected_name:name});
+  assert.equal(stale.status, 409); assert.equal(stale.json.error.code, 'timeline_changed');
+  // A different tab of the *same profile* stays in Default but refreshes its
+  // catalog. The independent compact client must also refresh the active label.
+  await home.bringToFront(); await home.locator(selector).focus();
+  const option = home.locator(selector).locator(`option[value="${id}"]`).filter({hasText:next});
+  await option.waitFor({state:'attached', timeout:22000}); await chosen(home, 'Default');
+  await peer.bringToFront(); await switcher(peer, next).waitFor({timeout:22000});
+  await peer.locator('#search-page').waitFor(); assert.equal(await peer.locator('#search-page .devices-head > p').textContent(), `Timeline: ${next}`);
+  assert.deepEqual(await ids(peer, '#search-results'), [history.fileID,history.textID]);
+  await click(peer, '#timeline-button'); await chosen(peer, next, true);
+  await rename(peer, next, last, true);
+  await page.bringToFront(); await page.locator(selector).focus(); await chosen(page, last);
+  for (const [p,text,filename] of drafts) {
+    assert.equal(room(p), id); assert.deepEqual(await ids(p, '#messages'), [history.textID,history.fileID]);
+    assert.equal(await p.locator('#text').inputValue(), text); assert.deepEqual(await p.locator('#attachment-queue .file-name').allTextContents(), [filename]);
+    await p.locator('#attachment-queue .remove-file').click(); await p.locator('#text').fill('');
+  }
+  const after = await get(page, scope+'/export'); assert.equal(after.archive_id, before.archive_id); assert.deepEqual(after.items, before.items);
+  return last;
+}
+
+test('two joined browsers and independent tabs isolate sends, search, stars and ZIPs; desktop and compact renames preserve drafts and history', async t => {
   const {page, peer, errors} = await fixture(t);
   await chosen(page, 'Default'); await chosen(peer, 'Default');
   const home = await page.context().newPage(); await home.goto(origin(page)); await chosen(home, 'Default');
@@ -215,15 +291,16 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
     await click(p, '#settings-button'); assert.equal(await p.locator('#profile-name').inputValue(), 'Office PC');
     await click(p, '#timeline-button');
   }
-  for (const width of [1280,640,320]) await layout(page, width);
-  assert.equal(await page.locator('#composer-timeline').innerText(), `Timeline: ${name}`);
-  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, 'rail-320-review.png')});
+  const renamed = await exerciseRenames(page, peer, home, id, b);
+  for (const [width,height] of [[1280,700],[640,600],[320,568]]) await layout(page, width, height, renamed);
+  assert.equal(await page.locator('#composer-timeline').innerText(), `Timeline: ${renamed}`);
+  await screenshot(page, 'rail-320-review.png');
   await click(page, '#select-messages'); await article(page, b.text).getByRole('checkbox').check();
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected'); assert.ok(!await page.locator('#clear-history').isVisible());
   await click(page, '#cancel-selection'); await page.locator('#clear-history').waitFor();
 
   // The local lock is global to this profile; a proof typed in another tab must
-  // not survive locking it. Explicitly clearing Default later keeps Harbor trip intact.
+  // not survive locking it. Clearing Default must keep the renamed history intact.
   await home.bringToFront(); await home.setViewportSize({width:320, height:812});
   await confirmation(home, '#clear-history', 2, 'Default'); await home.locator('#timeline-confirmation').fill(phrase);
   await page.bringToFront(); await click(page, '#settings-button'); await page.locator('#lock-new').fill('local-demo-only');
@@ -234,14 +311,15 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
   await article(home, a.text).waitFor(); await confirmation(home, '#clear-history', 2, 'Default');
   assert.deepEqual(await (await confirm(home, catalog+'/default/clear', 'POST', 200)).json(), {id:'default',cleared:2});
   await home.locator('#welcome-guide').waitFor(); assert.deepEqual(await ids(home, '#messages'), []);
-  assert.equal(await checkViews(peer, b), archiveB);
+  assert.equal(await checkViews(peer, b), archiveB, 'Renaming preserves the ZIP identity, transcript and original file bytes');
   assert.deepEqual(errors, []);
 });
 
 async function confirmation(p, button, count, label = name) {
+  if (button === '#timeline-remove') await manager(p);
   await click(p, button);
   await p.locator('#timeline-confirmation:enabled').waitFor();
-  const dialog = p.locator('#timeline-confirm-dialog');
+  const dialog = p.locator('dialog#timeline-confirm-dialog:modal'); await focused(dialog.locator('#timeline-cancel'));
   const summary = await dialog.locator('#timeline-confirm-summary').innerText();
   assert.ok(summary.includes(label), summary); assert.match(summary, new RegExp(`\\b${count}\\b`));
   const box = await dialog.boundingBox(), vp = p.viewportSize();
@@ -256,15 +334,45 @@ async function confirm(p, endpoint, method, status) {
   return response;
 }
 
+async function shortTouchManager(p) {
+  // At this height the dialog can scroll. Controls must remain reachable by
+  // touch without sideways panning in both the compact rail and expanded drawer.
+  const viewport = p.viewportSize(); await p.setViewportSize({width:320,height:250});
+  const toggle = p.locator('#sidebar-toggle');
+  for (const compact of [true,false]) {
+    if (!compact) await toggle.tap();
+    const opener = compact ? switcher(p, name) : manage(p); await opener.waitFor();
+    const size = await opener.boundingBox(); assert.ok(size.height >= 44 && (compact || size.width >= 44), 'Coarse-pointer target, not the slim desktop icon');
+    const menu = await manager(p, compact ? name : null, 'touch');
+    const fits = async () => assert.ok(await menu.evaluate(el => {
+      const b = el.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth+1 && b.top >= 0 && b.bottom <= innerHeight+1 && el.scrollWidth <= el.clientWidth;
+    }), 'Short viewport: dialog stays inside the screen without horizontal overflow');
+    await fits(); const action = menu.locator('#timeline-rename'); await action.tap();
+    const input = menu.locator('#timeline-name'); await focused(input); await input.fill('Do not publish'); await fits();
+    const cancel = menu.getByRole('button', {name:'Cancel', exact:true});
+    await p.keyboard.press('Tab'); await focused(cancel); await uncovered(cancel); await cancel.tap(); await focused(action);
+    if (!compact) {
+      const remove = menu.locator('#timeline-remove'); await remove.tap();
+      const review = p.locator('dialog#timeline-confirm-dialog:modal'); await review.locator('#timeline-confirmation:enabled').waitFor();
+      const back = review.getByRole('button', {name:'Cancel', exact:true}); await focused(back); await back.tap(); await focused(remove);
+    }
+    await menu.getByRole('button', {name:'Close', exact:true}).tap(); await menu.waitFor({state:'hidden'}); await focused(opener);
+  }
+  await p.setViewportSize(viewport); await chosen(p, name);
+}
+
 test('clear requires exact current confirmation and affects only one timeline; a peer cannot send to Default after removal', async t => {
-  const {page, peer, errors} = await fixture(t);
+  const {page, peer, errors} = await fixture(t, true);
   const a = await seed(page, 'Keep the morning crossing.', [7,0,247]);
   const before = await get(page, '/api/v1/export');
   await chosen(peer, 'Default'); await chosen(page, 'Default');
-  const remove = page.locator('#timeline-chooser #timeline-remove'); assert.ok(await remove.isVisible()); assert.ok(await remove.isDisabled());
+  const defaultMenu = await manager(page); await protectedActions(defaultMenu); await defaultMenu.getByRole('button', {name:'Close', exact:true}).click();
+  const protectedRename = await api(page, `${catalog}/default`, 'PATCH', {name:'Not Default',expected_name:'Default'});
+  assert.equal(protectedRename.status, 409); assert.equal(protectedRename.json.error.code, 'default_timeline');
   const protectedDefault = await api(page, `${catalog}/default`, 'DELETE', {confirmation:phrase, revision:before.revision});
   assert.equal(protectedDefault.status, 409); assert.equal(protectedDefault.json.error.code, 'default_timeline');
   const id = await create(page), scope = `${catalog}/${id}`, clear = scope+'/clear';
+  await shortTouchManager(page);
   await choose(peer, id, name); const b = await seed(peer, 'Clear the evening crossing.', [8,0,248]);
   await article(page, b.f.name).waitFor(); const snapshot = await get(peer, scope+'/export');
   const writes = []; page.on('request', req => { if (req.url() === origin(page)+clear && req.method()==='POST') writes.push(req.postDataJSON()); });
@@ -343,7 +451,7 @@ test('clear requires exact current confirmation and affects only one timeline; a
   await watching.bringToFront(); await watching.locator('#timeline-problem').waitFor();
   assert.equal(room(watching), id); assert.ok(!await watching.locator('#composer').isVisible());
   assert.equal(await watching.locator(selector).inputValue(), '');
-  const minus = watching.locator('#timeline-remove'); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+  const missingMenu = await manager(watching); await protectedActions(missingMenu); await missingMenu.getByRole('button', {name:'Close', exact:true}).click();
   await watching.locator(selector).selectOption('default'); await chosen(watching, 'Default'); await article(watching, a.text).waitFor();
   await chosen(page, 'Default'); await article(page, a.text).waitFor(); assert.deepEqual(await ids(page, '#messages'), [a.textID,a.fileID]);
   assert.deepEqual(await get(page, '/api/v1/export'), before); assert.deepEqual((await get(page, catalog)).timelines, [{id:'default',name:'Default'}]);

@@ -38,6 +38,11 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
     if (p === catalog && method === 'POST') { const id = 'f'.repeat(32), name = call.body.name; f.rooms.set(id,name); return route.fulfill({status:201,json:{id,name}}); }
     if (!f.rooms.has(id)) return route.fulfill({status:404,json:{error:{code:'timeline_not_found',message:'Room removed'}}});
     if (!suffix && method === 'GET') return route.fulfill({json:{id,name:f.rooms.get(id),revision:rev,message_count:f.counts.get(id) || 0}});
+    if (!suffix && method === 'PATCH' && id !== 'default') {
+      const {name,expected_name} = call.body;
+      if (expected_name !== f.rooms.get(id)) return route.fulfill({status:409,json:{error:{code:'timeline_changed',message:'Timeline name has changed'}}});
+      f.rooms.set(id,name); return route.fulfill({json:{id,name}});
+    }
     if (!suffix && method === 'DELETE' || suffix === 'clear') {
       if (!suffix) f.rooms.delete(id);
       const cleared = f.counts.get(id) || 0; f.counts.set(id,0);
@@ -65,7 +70,7 @@ const waitText = (p, sel, s) => p.locator(sel).filter({hasText:s}).waitFor();
 const phrase = 'Delete all';
 const fillProof = (p,s = phrase) => p.locator('#timeline-confirmation').fill(s);
 const mutations = f => f.calls.filter(c => c.p.endsWith('/clear') || c.method === 'DELETE');
-const select = p => p.locator('#sidebar #timeline-chooser select#timeline-select');
+const select = p => p.locator('select#timeline-select');
 const choose = (p,id) => select(p).selectOption(id);
 const selected = p => select(p).evaluate(el => [el.value, el.selectedOptions[0]?.label]);
 
@@ -100,34 +105,58 @@ test('named scope at 320px: all authenticated content uses the exact namespace; 
 });
 
 const switcher = (p, name) => p.getByRole('button', {name:`Choose timeline: ${name}`, exact:true});
-const menu = p => p.getByRole('dialog', {name:'Choose timeline', exact:true});
+const menu = p => p.locator('dialog#timeline-menu');
+const lock = p => p.evaluate(() => {
+  const key = 'ferry.local-lock.v1'; localStorage.setItem(key,'bad-record'); dispatchEvent(new StorageEvent('storage',{storageArea:localStorage,key}));
+});
+const manage = p => p.locator('#timeline-chooser').getByRole('button', {name:'Manage timelines', exact:true});
 const focused = async loc => assert.ok(await loc.evaluate(el => el.matches(':focus')), `Expected focus on ${loc}`);
 
-test('compact rail moves the same controls into a modal; cancelling returns keyboard focus through each layer', async t => {
+test('both rails open the same manager; cancelling returns keyboard focus through each layer', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page;
   await waitText(p,'#messages','Only Work');
-  // Keep actual node identities, not locators that could silently resolve to a second set.
-  const controls = await p.evaluateHandle(() => ['timeline-chooser','timeline-select','timeline-new','timeline-remove'].map(id => document.getElementById(id)));
-  const sameControls = async inMenu => assert.ok(await controls.evaluate(([chooser,...els], inMenu) =>
-    chooser.closest('#sidebar') && Boolean(chooser.closest('dialog#timeline-menu')) === inMenu &&
-    els.every(el => chooser.contains(el)) && [chooser,...els].every(el => el.isConnected && document.querySelectorAll('#'+el.id).length === 1), inMenu));
-  await sameControls(false);
+  const manager = manage(p), dialog = menu(p), add = dialog.locator('#timeline-new'), rename = dialog.locator('#timeline-rename'), remove = dialog.locator('#timeline-remove');
+  const name = dialog.locator('#timeline-name');
+  assert.equal(await manager.getAttribute('id'),'timeline-manage');
+  for (const opener of [manager,p.locator('#timeline-switcher')]) {
+    assert.equal(await opener.getAttribute('aria-controls'),'timeline-menu');
+    assert.equal(await opener.getAttribute('aria-haspopup'),'dialog');
+  }
+  // Track the live manager and actions, not locators that might resolve to a second set.
+  const controls = await dialog.evaluateHandle(el => [el,...['timeline-new','timeline-rename','timeline-remove','timeline-name'].map(id => el.querySelector('#'+id))]);
+  const native = await select(p).elementHandle();
+  const sameManager = async () => {
+    assert.ok(await controls.evaluate(([el,...actions]) => el.matches(':modal') && actions.every(action =>
+      el.contains(action) && document.querySelectorAll('#'+action.id).length === 1)));
+    assert.ok(await native.evaluate(el => el === document.querySelector('#timeline-select') && el.closest('#timeline-chooser')));
+    assert.equal(await p.getByRole('dialog',{name:'Manage timelines',exact:true}).getAttribute('id'),'timeline-menu');
+  };
+  await manager.press('Enter'); await sameManager(); assert.equal(await dialog.getByRole('combobox').count(),0);
+  await p.keyboard.press('Escape'); await dialog.waitFor({state:'hidden'}); await focused(manager);
   await p.setViewportSize({width:320,height:680});
   const opener = switcher(p,'Work'), toggle = p.locator('#sidebar-toggle');
   await opener.waitFor(); assert.equal(await opener.getAttribute('id'), 'timeline-switcher');
   assert.equal(await opener.getAttribute('title'), 'Choose timeline: Work');
-  await sameControls(true); assert.ok(await select(p).isHidden());
+  assert.ok(await manager.isHidden()); assert.ok(await select(p).isHidden());
   await toggle.press('Tab'); await focused(opener);
   await p.keyboard.press('Enter');
-  const dialog = menu(p), add = dialog.locator('#timeline-new'), remove = dialog.locator('#timeline-remove');
-  await dialog.waitFor(); assert.ok(await dialog.evaluate(el => el.matches('dialog#timeline-menu:modal')));
+  await dialog.waitFor(); await sameManager();
+  assert.equal(await dialog.getByRole('combobox',{name:'Timeline',exact:true}).count(),1);
   await focused(select(p)); assert.deepEqual(await selected(p),[A,'Work']);
   assert.equal(await toggle.getAttribute('aria-expanded'),'false'); assert.ok(await p.locator('#sidebar-shade').isHidden());
   await p.keyboard.press('Tab'); await focused(add); await p.keyboard.press('Enter');
-  const picker = p.locator('#timeline-picker'); await picker.waitFor();
-  const bounds = await picker.boundingBox(); assert.ok(bounds.x >= 0 && bounds.x+bounds.width <= 320);
-  await p.locator('#timeline-name').fill('Never create this'); await p.keyboard.press('Escape');
-  await picker.waitFor({state:'hidden'}); await focused(add); assert.equal(await p.locator('#timeline-name').inputValue(),'');
+  await focused(name); assert.equal(await p.locator('dialog:modal').count(),1);
+  const bounds = await dialog.boundingBox(); assert.ok(bounds.x >= 0 && bounds.x+bounds.width <= 320);
+  await name.fill('Never create this'); await p.keyboard.press('Escape');
+  await name.waitFor({state:'hidden'}); await focused(add); assert.equal(await name.inputValue(),'');
+  await p.keyboard.press('Tab'); await focused(rename); await p.keyboard.press('Enter');
+  await focused(name); assert.equal(await name.inputValue(),'Work');
+  await name.fill('Not committed');
+  for (const width of [1280,320]) {
+    await p.setViewportSize({width,height:680}); await p.locator(`#sidebar-toggle[aria-expanded="${width === 1280}"]`).waitFor();
+    await sameManager(); await focused(name); assert.equal(await name.inputValue(),'Not committed');
+  }
+  await p.keyboard.press('Escape'); await focused(rename);
   await p.keyboard.press('Tab'); await focused(remove); await p.keyboard.press('Space');
   await waitText(p,'#timeline-confirm-summary','“Work” — 82 messages');
   await fillProof(p); assert.ok(await p.locator('#timeline-confirm').isEnabled());
@@ -143,8 +172,9 @@ test('compact rail moves the same controls into a modal; cancelling returns keyb
   await p.keyboard.press('Enter'); await focused(select(p));
   await p.setViewportSize({width:1280,height:680});
   await p.locator('#sidebar-toggle[aria-expanded="true"]').waitFor();
-  await sameControls(false); assert.ok(await dialog.isHidden()); assert.ok(await opener.isHidden());
-  await focused(select(p)); assert.deepEqual(await selected(p),[A,'Work']);
+  await sameManager(); await focused(add); assert.equal(await dialog.getByRole('combobox').count(),0);
+  await p.keyboard.press('Escape'); await dialog.waitFor({state:'hidden'}); await focused(manager);
+  assert.ok(await opener.isHidden()); assert.ok(await select(p).isVisible()); assert.deepEqual(await selected(p),[A,'Work']);
   assert.equal(new URL(p.url()).search,'?timeline='+A);
   assert.deepEqual(f.calls.filter(c => c.method !== 'GET').map(c => c.p), [api+'access/join']);
 });
@@ -156,8 +186,9 @@ for (const width of [1280,320]) test(`${width}px: cancel restores the native sel
   const compact = width === 320;
   if (compact) {
     await p.bringToFront(); await switcher(p,'Default').press('Enter'); await focused(select(p));
-    const minus = menu(p).getByRole('button',{name:'Remove timeline'});
-    assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+    for (const id of ['timeline-rename','timeline-remove']) {
+      const action = menu(p).locator('#'+id); assert.ok(await action.isVisible()); assert.ok(await action.isDisabled());
+    }
   }
   const prompts = [];
   p.on('dialog', d => { prompts.push(d.type()); return prompts.length === 1 ? d.dismiss() : d.accept(); });
@@ -180,24 +211,27 @@ for (const width of [1280,320]) test(`${width}px: cancel restores the native sel
   assert.ok(!f.calls.some(c=>c.p.endsWith('/messages/file') || c.p.endsWith('/messages/text')));
 });
 
-test('Add timeline is a separate dialog: cancel writes nothing, create errors stay in the dialog, retry opens the new room', async t => {
+test('inline Add: cancel writes nothing, create errors stay in the manager, retry opens the new room', async t => {
   const f = await fixture(t), p = f.page; await waitText(p,'#messages','Only Default');
-  const chooser = p.locator('#sidebar #timeline-chooser'), plus = chooser.getByRole('button',{name:/add timeline/i});
-  assert.equal(await chooser.getByRole('combobox',{name:/timeline/i}).getAttribute('id'),'timeline-select');
-  assert.equal(await plus.getAttribute('id'),'timeline-new');
-  const minus = chooser.getByRole('button',{name:/remove timeline/i});
-  assert.equal(await minus.getAttribute('id'),'timeline-remove'); assert.ok(await minus.isDisabled());
-  assert.equal((await plus.innerText()).trim(),'+'); assert.match((await minus.innerText()).trim(),/^[−-]$/);
-  const picker = p.getByRole('dialog',{name:'Add timeline',exact:true});
-  const name = picker.locator('#timeline-name'), add = picker.locator('#timeline-add');
+  const chooser = p.locator('#sidebar #timeline-chooser'), dialog = menu(p);
+  assert.equal(await chooser.getByRole('combobox',{name:'Timeline',exact:true}).getAttribute('id'),'timeline-select');
+  assert.deepEqual(await chooser.locator('button:not(select button)').evaluateAll(els => els.map(el => el.id)),['timeline-manage']);
+  assert.equal(await p.locator('#timeline-picker').count(),0);
+  await manage(p).click(); assert.equal(await dialog.getByRole('combobox').count(),0);
+  const start = dialog.locator('#timeline-new'), name = dialog.locator('#timeline-name'), add = dialog.locator('#timeline-add');
+  for (const [id,label] of [['timeline-new','Add timeline'],['timeline-rename','Rename timeline'],['timeline-remove','Remove timeline']]) {
+    const action = dialog.getByRole('button',{name:label,exact:true});
+    assert.equal(await action.getAttribute('id'),id); assert.equal(await action.innerText(),label);
+    assert.equal(await action.isDisabled(),id !== 'timeline-new');
+  }
   const creates = () => f.calls.filter(c => c.p === catalog && c.method === 'POST').map(c => c.body);
-  await plus.click(); assert.equal(await picker.getAttribute('id'),'timeline-picker');
-  await name.fill('Not shared'); await picker.locator('#timeline-picker-close').click();
-  await picker.waitFor({state:'hidden'}); assert.deepEqual(creates(),[]); assert.deepEqual(await selected(p),['default','Default']);
-  await plus.click(); assert.equal(await name.inputValue(),'');
+  await start.click(); await focused(name); assert.equal(await add.innerText(),'Add and open');
+  await name.fill('Not shared'); await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await name.waitFor({state:'hidden'}); await focused(start); assert.deepEqual(creates(),[]); assert.deepEqual(await selected(p),['default','Default']);
+  await start.click(); assert.equal(await name.inputValue(),'');
   await name.fill('   '); assert.ok(await add.isDisabled());
   f.intercept = c => c.p === catalog && c.method === 'POST' ? {status:409,json:{error:{message:'Name already in use'}}} : null;
-  await name.fill('Work'); await add.click(); await waitText(p,'#timeline-picker-status','Name already in use');
+  await name.fill('Work'); await add.click(); await dialog.getByRole('status').filter({hasText:'Name already in use'}).waitFor();
   assert.deepEqual(await selected(p),['default','Default']); assert.equal(new URL(p.url()).search,'');
   assert.doesNotMatch(await p.locator('#timeline-switch-status').textContent(),/Name already in use/);
   f.intercept = null; await name.fill('Created'); await name.press('Enter');
@@ -205,16 +239,109 @@ test('Add timeline is a separate dialog: cancel writes nothing, create errors st
   assert.deepEqual(await selected(p),[created,'Created']); assert.deepEqual(creates(),[{name:'Work'},{name:'Created'}]);
 });
 
-test('a failed catalog refresh reports inline; a later refresh updates the list without switching rooms', async t => {
+async function assertRoomLabels(p, name) {
+  assert.deepEqual(await selected(p),[A,name]);
+  assert.equal(await select(p).getAttribute('title'),name);
+  assert.equal(await p.locator('#timeline-switcher').getAttribute('aria-label'),`Choose timeline: ${name}`);
+  for (const sel of ['#composer-timeline',...['search','favorites','export'].map(id=>`#${id}-page .devices-head > p`)]) {
+    assert.equal(await p.locator(sel).textContent(),`Timeline: ${name}`,sel);
+  }
+}
+
+const patches = f => f.calls.filter(c=>c.method === 'PATCH').map(({p,body})=>[p,body]);
+
+// Deliver the real fixture response but hold its already-parsed body. Aborting
+// fetch alone cannot prevent this callback from returning after a rename/lock.
+async function holdNextJSON(p, pathname) {
+  await p.addScriptTag({content:`{
+    const json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      if (new URL(this.url).pathname !== ${JSON.stringify(pathname)}) return json.call(this);
+      Response.prototype.json = json;
+      const data = await json.call(this);
+      document.body.dataset.heldBody = 'true';
+      await new Promise(resolve => window.addEventListener('release-json',resolve,{once:true}));
+      delete document.body.dataset.heldBody;
+      return data;
+    };
+  }`});
+  const waiting = p.locator('body[data-held-body]');
+  return {
+    started: () => waiting.waitFor({state:'attached'}),
+    async release() { await p.evaluate(() => dispatchEvent(new Event('release-json'))); await waiting.waitFor({state:'detached'}); },
+  };
+}
+
+test('rename updates the current room in place only after its ACK, preserving unpublished text, edit and file', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page;
+  const row = p.locator(`#messages article[data-message-id="${msg}"]`); await row.waitFor();
+  await p.locator('#text').fill('Keep this draft');
+  await p.locator('#file').setInputFiles({name:'unsent.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
+  await clickMessageAction(row,'Edit'); await row.locator('.edit-text').fill('Not published');
+  const prompts = []; p.on('dialog', d => { prompts.push(d.type()); return d.dismiss(); });
+  const staleCatalog = await holdNextJSON(p,catalog);
+  await select(p).focus(); await staleCatalog.started();
+  await manage(p).click(); await menu(p).locator('#timeline-rename').click();
+  const name = menu(p).locator('#timeline-name'), submit = menu(p).locator('#timeline-add');
+  assert.equal(await name.inputValue(),'Work'); assert.ok(await submit.isDisabled());
+  assert.equal(await submit.innerText(),'Save name'); await name.fill('  Port calls  ');
+  const ack = deferred(), started = p.waitForRequest(r=>r.method() === 'PATCH');
+  f.intercept = c => c.method === 'PATCH' ? ack.promise : null;
+  await submit.click(); await started; assert.ok(await submit.isDisabled()); await assertRoomLabels(p,'Work');
+  assert.deepEqual(patches(f),[[catalog+'/'+A,{name:'Port calls',expected_name:'Work'}]]);
+  f.rooms.set(A,'Port calls'); ack.resolve({json:{id:A,name:'Port calls'}});
+  await waitText(p,'#timeline-current','Current timeline: Port calls');
+  await staleCatalog.release(); await assertRoomLabels(p,'Port calls');
+  assert.equal(new URL(p.url()).search,'?timeline='+A); assert.deepEqual(prompts,[]);
+  assert.equal(await p.locator('#text').inputValue(),'Keep this draft');
+  assert.equal(await p.locator('#attachment-queue .file-name').textContent(),'unsent.txt');
+  assert.equal(await row.locator('.edit-text').inputValue(),'Not published');
+  assert.deepEqual(f.calls.filter(c=>c.method !== 'GET').map(c=>[c.method,c.p]),[['POST',api+'access/join'],['PATCH',catalog+'/'+A]]);
+});
+
+test('rename failures and a concurrent change never publish the requested label or overwrite the peer', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
+  await p.locator('#text').fill('Unsent on failure'); await manage(p).click(); await menu(p).locator('#timeline-rename').click();
+  const name = menu(p).locator('#timeline-name'), submit = menu(p).locator('#timeline-add'), status = menu(p).getByRole('status');
+  await name.fill('Coast');
+  for (const [reply,reason] of [
+    [{status:503,json:{error:{message:'Rename unavailable'}}}, 'Rename unavailable'],
+    [{json:{id:B,name:'Coast'}}, 'Invalid timeline response'],
+    [{json:{id:A,name:'Wrong name'}}, 'Invalid timeline response'],
+  ]) {
+    f.intercept = c => c.method === 'PATCH' ? reply : null;
+    const answered = p.waitForResponse(r=>r.request().method() === 'PATCH');
+    await submit.click(); await answered; await status.filter({hasText:reason}).waitFor();
+    await assertRoomLabels(p,'Work'); assert.equal(await name.inputValue(),'Coast');
+  }
+  // Change the catalog after the editor captured its baseline. A second submit
+  // must not silently rebase the precondition to the peer's current name.
+  f.intercept = null; f.rooms.set(A,'Peer name'); await submit.click();
+  await status.filter({hasText:'Peer name'}).waitFor(); await assertRoomLabels(p,'Peer name');
+  assert.equal(await name.inputValue(),'Coast'); assert.ok(await submit.isDisabled());
+  await name.press('Enter'); assert.equal(f.rooms.get(A),'Peer name');
+  assert.equal(await p.locator('#text').inputValue(),'Unsent on failure'); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.deepEqual(patches(f),Array(4).fill([catalog+'/'+A,{name:'Coast',expected_name:'Work'}]));
+  await menu(p).getByRole('button',{name:'Cancel',exact:true}).click(); await menu(p).locator('#timeline-rename').click();
+  assert.equal(await name.inputValue(),'Peer name'); await name.fill('Reviewed'); await submit.click();
+  await waitText(p,'#timeline-current','Current timeline: Reviewed'); await assertRoomLabels(p,'Reviewed');
+  assert.deepEqual(patches(f).at(-1),[catalog+'/'+A,{name:'Reviewed',expected_name:'Peer name'}]);
+});
+
+test('a failed catalog refresh reports inline; a later refresh updates labels without switching rooms', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   f.intercept = c => c.p === catalog && c.method === 'GET' ? {status:503,json:{error:{message:'Catalog unavailable'}}} : null;
   const status = p.locator('#timeline-switch-status'), travel = select(p).locator(`option[value="${B}"]`);
   await select(p).focus(); await status.filter({hasText:'Catalog unavailable'}).waitFor();
-  assert.ok(await p.locator('#timeline-picker').isHidden()); assert.deepEqual(await selected(p),[A,'Work']);
+  assert.ok(await menu(p).isHidden()); assert.deepEqual(await selected(p),[A,'Work']);
   assert.equal(await travel.evaluate(el => el.label),'Travel'); assert.ok(await p.locator('#composer').isVisible());
-  f.intercept = null; f.rooms.delete(B);
-  await p.locator('#timeline-new').focus(); await select(p).focus(); await travel.waitFor({state:'detached'});
-  assert.equal(await status.textContent(),''); assert.deepEqual(await selected(p),[A,'Work']); await waitText(p,'#messages','Only Work');
+  await p.locator('#text').fill('Keep on external rename'); f.intercept = null; f.rooms.delete(B); f.rooms.set(A,'Pier 4');
+  await select(p).focus(); await travel.waitFor({state:'detached'});
+  assert.equal(await status.textContent(),''); await assertRoomLabels(p,'Pier 4'); await waitText(p,'#messages','Only Work');
+  await manage(p).click(); await waitText(p,'#timeline-current','Pier 4'); await menu(p).locator('#timeline-rename').click();
+  assert.equal(await menu(p).locator('#timeline-name').inputValue(),'Pier 4');
+  assert.equal(await p.locator('#text').inputValue(),'Keep on external rename'); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.deepEqual(patches(f),[]);
 });
 
 test('clear reviews full server count, exact case and spacing, no Enter submission; cancel/late detail and conflict cannot authorize a write', async t => {
@@ -318,17 +445,18 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
   ]);
 });
 
-test('the inline minus reviews the active room with fresh detail on every attempt and stays visible but disabled on Default', async t => {
+test('Remove reviews fresh detail on every attempt and stays visible but disabled in the Default manager', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
-  const minus = p.locator('#sidebar #timeline-chooser #timeline-remove'); await minus.click();
+  await manage(p).click(); const remove = menu(p).locator('#timeline-remove'); await remove.click();
   await waitText(p,'#timeline-confirm-summary','82 messages'); await fillProof(p); await p.locator('#timeline-cancel').click();
   assert.deepEqual(mutations(f),[]); assert.deepEqual(await selected(p),[A,'Work']);
   const revision = 'd'.repeat(32);
   f.intercept = c => c.method === 'GET' && c.p === catalog+'/'+A ? {json:{id:A,name:'Work',revision,message_count:83}} : null;
-  await minus.click(); await waitText(p,'#timeline-confirm-summary','83 messages'); await waitText(p,'#timeline-confirm-summary','permanently removes');
+  await focused(remove); await remove.click(); await waitText(p,'#timeline-confirm-summary','83 messages'); await waitText(p,'#timeline-confirm-summary','permanently removes');
   assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p); await p.locator('#timeline-confirm').click();
   await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:phrase,revision}]]);
-  assert.deepEqual(await selected(p),['default','Default']); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+  assert.deepEqual(await selected(p),['default','Default']); await manage(p).click();
+  assert.ok(await remove.isVisible()); assert.ok(await remove.isDisabled());
 });
 
 test('peer removal during upload freezes the queue, recovers drafts and requires deliberate navigation (no replay)', async t => {
@@ -339,7 +467,7 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   await p.locator('#send').click(); await waitText(p,'#status','Sending 1 of 2');
   await choose(p,B); await waitText(p,'#timeline-switch-status','finish');
   assert.deepEqual(await selected(p),[A,'Work']); assert.equal(new URL(p.url()).search,'?timeline='+A);
-  assert.ok(await p.locator('#timeline-picker').isHidden()); assert.ok(!f.calls.some(c=>c.p === scope(B)+'messages'));
+  assert.ok(await menu(p).isHidden()); assert.ok(!f.calls.some(c=>c.p === scope(B)+'messages'));
   f.rooms.delete(A); await poll(p); await waitText(p,'#timeline-problem-status','no longer available');
   held.resolve({status:201,json:{}}); assert.equal(await p.locator('#timeline-drafts textarea').inputValue(),'recover this');
   assert.deepEqual(await p.locator('#timeline-drafts a').allTextContents(),['Save queued file: one','Save queued file: two']);
@@ -349,11 +477,22 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   assert.equal(f.calls.filter(c=>c.p.endsWith('messages/file')).length,1); assert.ok(!f.calls.some(c=>c.p === api+'messages'));
 });
 
+test('a late rename ACK after local lock cannot restore the manager or publish labels', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
+  await manage(p).click(); await menu(p).locator('#timeline-rename').click();
+  const ack = await holdNextJSON(p,catalog+'/'+A);
+  await menu(p).locator('#timeline-name').fill('Late'); await menu(p).locator('#timeline-add').click(); await ack.started();
+  assert.equal(f.rooms.get(A),'Late'); // The server accepted the write before this client locked.
+  await lock(p); await p.locator('#local-gate').waitFor(); await ack.release();
+  assert.equal(await menu(p).getAttribute('open'),null); assert.equal(await p.locator('#timeline-name').inputValue(),'');
+  assert.equal(await p.locator('#timeline-picker-status').textContent(),''); assert.equal(await p.locator('#composer-timeline').textContent(),'');
+  assert.equal(await select(p).locator('option').count(),0); assert.equal(await p.locator('#app-shell').isVisible(),false);
+  assert.deepEqual(patches(f),[[catalog+'/'+A,{name:'Late',expected_name:'Work'}]]);
+});
+
 test('locking closes the confirmation, erases the phrase and does not submit', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work'); await p.locator('#clear-history').click();
-  await fillProof(p); await p.evaluate(() => {
-    const key = 'ferry.local-lock.v1'; localStorage.setItem(key,'bad-record'); dispatchEvent(new StorageEvent('storage',{storageArea:localStorage,key}));
-  });
+  await fillProof(p); await lock(p);
   await p.locator('#local-gate').waitFor(); assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); assert.equal(await p.locator('#timeline-confirm-dialog').getAttribute('open'),null);
   assert.deepEqual(mutations(f),[]);
 });
@@ -363,7 +502,11 @@ test('a removed deep link makes no content request; opening Default requires an 
   await waitText(p,'#timeline-problem-status','no longer available'); assert.ok(await p.locator('#composer').isHidden());
   await poll(p); assert.ok(!f.calls.some(c=>c.p.includes('/messages')));
   assert.equal(await select(p).inputValue(),'');
-  const minus = p.locator('#timeline-remove'); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+  await manage(p).click();
+  for (const id of ['timeline-rename','timeline-remove']) {
+    const action = menu(p).locator('#'+id); assert.ok(await action.isVisible()); assert.ok(await action.isDisabled());
+  }
+  await menu(p).locator('#timeline-menu-close').click();
   await choose(p,'default'); await waitText(p,'#messages','Only Default'); assert.deepEqual(await selected(p),['default','Default']);
 });
 
