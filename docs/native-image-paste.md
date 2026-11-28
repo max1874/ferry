@@ -2,6 +2,8 @@
 
 > English | [简体中文](native-image-paste.zh-Hans.md)
 
+> **In this fork:** Pasting an image queues it; it does not send it. Android accepts pasted images up to 16 MiB; the iOS port sets a 64 MiB paste limit (source review only). For larger images, attach the file instead, up to 512 MiB per file. The single attachment slot and test results below describe the upstream version.
+
 ## Problem
 
 - **Observed (Max, 2026-10-11, FerryDrop build 4)**: a screenshot copied on the iPhone could not be pasted into the FerryDrop message field. Image paste existed only in the Web app (2026-09-01, `web-attachment-picker.md`), whose scope excluded the native apps; that was the boundary of one task, not a product decision.

@@ -2,6 +2,8 @@
 
 > English | [简体中文](android-mvp.zh-Hans.md)
 
+> **Upstream MVP record, not build instructions.** The SDK 35 setup and device results below are for the original APK. To use this fork, build from this checkout with JDK 17, SDK 37 and Build Tools 37.0.0 as described in the [fork guide](fork-guide.md). Android still runs on API 26+; it uses the Default timeline.
+
 ## S0 — Confirmed scope
 
 - **REQUESTED (Max, 2026-08-30)**: build the Android App that had not been developed yet; the build may use only the Android environment already on the test server, with no tools installed on the current Mac.

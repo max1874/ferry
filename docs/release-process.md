@@ -2,7 +2,7 @@
 
 > English | [简体中文](release-process.zh-Hans.md)
 
-This document owns Ferry's release identity, how a CI candidate becomes a published version, and the acceptance record for 1.0.0. Account secrets never belong here.
+This is the release process and acceptance record for **upstream `max1874/ferry`**. The images, APKs and versioned release notes below are upstream artifacts. The inherited release workflow refuses to publish from this fork. To install or update `Xalalau/ferry`, follow the [fork guide](fork-guide.md); its Compose file builds the checkout rather than pulling a release image. Account secrets never belong here.
 
 ## Release identity
 

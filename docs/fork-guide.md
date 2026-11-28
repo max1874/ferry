@@ -1,6 +1,6 @@
 # Ferry fork guide
 
-[简体中文](fork-guide.zh-Hans.md) · [Quick start](../README.md)
+[简体中文](fork-guide.zh-Hans.md) · [Quick start](../README.md) · [What’s new in pictures](whats-new.md)
 
 ## Update and back up
 
@@ -30,7 +30,7 @@ docker compose logs --tail=50 ferry
 - Loopback (`127.0.0.1`) is local to each device. For a phone, set `FERRY_HOST_IP` in `.env` to the server’s private IP, then recreate the service. If the LAN URL won’t open, check Wi-Fi isolation, firewall and `FERRY_PORT` (default `42817`).
 - If the container has several networks, set `FERRY_LISTEN_HOST=0.0.0.0` **inside** it; keep host publication private. For a private TLS proxy, set `FERRY_TRUSTED_ORIGIN`, preserve `Host` and allow **512 MiB plus multipart overhead**. [Network options](docker-deployment.md#listen-address-options).
 
-Under **Settings → Authentication**, the two password controls work independently:
+In the Web app under **Settings → Authentication**, the two password controls work independently:
 
 - **Local app lock** controls opening Ferry on this installation. Its single field is empty when no password is set. Once set, the same field shows the fixed `********` placeholder with **Remove** beside it. To change the password, enter the replacement, then enter the current password in that same field. Removing the lock also requires the current password. Cancel keeps the existing lock. It does not encrypt files or exports; on the Web, clearing site data for that origin removes it.
 - **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**. They can edit, star or recall shared items, not copies already saved elsewhere.
@@ -41,11 +41,13 @@ Under **Settings → Authentication**, the two password controls work independen
 
 The same six destinations are available either way: **Timeline**, **Search**, **Favorites**, **Export**, **Devices** and **Settings**. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
 
-In either layout, a gap separates **Settings** from the server status below it. For the server notice, hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
+In either layout, a gap separates **Settings** from the server status below it. For the [server notice](images/fork/server-notice.png), hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
 
 ## Work in a shared timeline (Web)
 
-With the sidebar expanded, use the native dropdown below your avatar directly. Only the compact sidebar has a **Choose timeline** icon just below **Expand sidebar**. It opens a dialog with the same dropdown and two stacked buttons; the chat header contains neither the switcher nor the controls. In either layout, selecting a name starts the switch without a separate Open step.
+With the sidebar expanded, choose a timeline directly from the dropdown below your avatar. Only the compact sidebar has a **Choose timeline** icon just below **Expand sidebar**. It opens a dialog with the same dropdown and two stacked buttons; the chat header contains neither the switcher nor the controls. In either layout, selecting a name starts the switch without a separate Open step.
+
+In browsers that support customizable selects (`base-select`), the [open list follows Ferry’s theme](images/fork/timeline-picker.png) and scrolls when needed. If a long name ends in an ellipsis when closed, open the list to read the full name across multiple lines. Other browsers use the system picker. Both keep the browser’s keyboard controls, including selection by typing the start of a name.
 
 To create a timeline, use the upper **+** beside the dropdown, enter a distinct name in the dialog and choose **Add and open**. Names must be 1–64 UTF-8 bytes after trimming; names differing only by case are not distinct. A server can hold 64 timelines including Default.
 
@@ -54,12 +56,17 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 - **What changes:** messages, attachment downloads, Search, Favorites and Export belong to the open timeline. To use the native apps, an older client or `ferry-export`, put the items in **Default**. Those clients do not select named timelines. On an older server, use the single default history.
 - **What stays the same:** all timelines share the joined devices and join password. The QR code joins the server, not a private timeline. Another joined device can open or clear the same timeline in the Web app without a separate invitation. Your Web profile, opening lock and display preferences apply to this installation across timelines, not to everyone using the server.
 - **Clear or remove:** in the timeline, **Clear history** beside **Select messages** empties it but keeps its name. To remove the current named timeline too, use the lower **−** beside its name. This opens the removal confirmation; it doesn’t delete anything yet. On Default, **−** stays visible but disabled. Both actions recall text and files, including older items not yet on screen, and remove their stars. Ferry cannot take back bytes already copied or downloaded, exports or backups. A download already underway may finish or fail; old download links are not a way to recover a cleared file.
-- **Confirm the target:** read the name and total message count, type `Delete all` exactly (including capitalization and the single space), then confirm. Cancel or press Esc to leave the history alone. If the timeline changed, close the dialog and review it again, even if the count looks the same. If another device removed the timeline while you were writing, use the unavailable-timeline screen to copy any unsent text or save queued files before leaving. Choose where to go next; Ferry does not resend your work to Default.
+- **Confirm the target:** read the name and total message count, type the English phrase `Delete all` exactly, even if your browser translates the page, then activate the confirmation button. Pressing Enter in the text field does not confirm. Cancel or press Esc to leave the history alone. If the timeline changed, close the dialog and review it again, even if the count looks the same. If another device removed the timeline while you were writing, use the unavailable-timeline screen to copy any unsent text or save queued files before leaving. Choose where to go next; Ferry does not resend your work to Default.
 - **If cleanup fails:** an error after confirmation does not mean your history is still there. The server may already have recorded the recalls or removed the timeline entry. If it reports `timeline_cleanup_incomplete`, check the server logs and resolve the storage error before restarting to resume cleanup. Don’t start an older server as a workaround.
 
 ## Chat and export
 
-Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. Above **65,536 UTF-8 bytes**, paste asks before queuing a `.txt`; choose direct queuing or disable the offer in Settings. Paste never sends. Search matches text and attachment **names**, not file contents. On Web choose Enter or Ctrl/⌘+Enter to send.
+Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. Search matches text and attachment **names**, not file contents.
+
+In the Web app, [Settings → Writing and sending](images/fork/paste-options.png) controls two separate choices:
+
+- **Pasted text over 64 KiB:** when the paste exceeds 65,536 UTF-8 bytes, Ferry asks before queuing it as a `.txt` file by default. Choose direct queuing to skip the question, or turn off **Offer .txt for long pasted text** to paste as text. Pasting never sends.
+- **Physical keyboard:** by default, Enter sends from the composer and Shift+Enter adds a line. Choose **Ctrl/⌘+Enter sends** to use Enter for a new line and Ctrl+Enter (⌘+Enter on a Mac) to send.
 
 ### Act on a file group (Web)
 

@@ -4,7 +4,7 @@
 
 > The admission flow in this document was superseded on 2026-08-30 by `docs/password-access.md`; the current App uses direct connection with an optional shared password.
 
-Status: `implemented — verified`
+Upstream MVP status: `implemented — verified`. The simulator results below apply to that version. This fork’s iOS port has been source-reviewed only, not built or tested; upstream TestFlight and App Store binaries do not contain the port. See the [fork guide](fork-guide.md) for build instructions.
 Confirmation: Max replied `go` to the iOS scope card on 2026-08-30, then explicitly required iOS 26 as the minimum with Liquid Glass by default.
 
 ## S0 — Confirmed scope

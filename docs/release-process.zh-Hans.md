@@ -2,7 +2,7 @@
 
 > [English](release-process.md) | 简体中文
 
-本文负责 Ferry 的发布身份、CI 候选如何成为正式版本，以及 1.0.0 的验收记录。账号密钥永远不写在这里。
+本文是**上游 `max1874/ferry`** 的发布流程和验收记录。下文的镜像、APK 和各版本发布说明均来自上游。继承的发布工作流不允许从本 fork 发布。安装或更新 `Xalalau/ferry` 请按 [fork 指南](fork-guide.zh-Hans.md)操作；本 fork 的 Compose 文件会从当前源码构建，而不是拉取发布镜像。账号密钥永远不写在这里。
 
 ## 发布身份
 

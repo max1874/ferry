@@ -2,6 +2,8 @@
 
 > [English](native-image-paste.md) | 简体中文
 
+> **本 fork 的行为**：粘贴图片只会将它加入待发送队列，不会自动发送。Android 可粘贴最大 16 MiB 的图片；iOS 移植版源码设定的粘贴上限为 64 MiB（仅做过源码审查）。更大的图片请从文件选择器添加，每个文件最大 512 MiB。下文的单附件位和测试结果均指上游版本。
+
 ## 问题
 
 - **Observed（Max，2026-10-11，FerryDrop build 4）**：在 iPhone 上复制的截图粘贴不进 FerryDrop 的消息框。图片粘贴此前只有 Web 端做了（2026-09-01，`web-attachment-picker.md`），那次任务的范围排除了原生应用；这是一次任务的边界，不是产品决定。

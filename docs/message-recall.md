@@ -2,6 +2,8 @@
 
 > English | [简体中文](message-recall.zh-Hans.md)
 
+> **This record covers upstream single-message recall.** In the fork, open a message’s menu to recall it, or use **Select messages** to recall several. **Clear history** on Web applies to the whole selected timeline, including messages not loaded on screen. An error cleaning up files after a clear does not mean the messages survived. See the [fork guide](fork-guide.md) before clearing a timeline.
+
 ## Contract and acceptance — 2026-11-01
 
 Max requested recall of sent content. Decided by Max: any connected device in the trusted space can recall any text, image or file without a time limit, including messages from other devices and legacy messages. Device names and original sender identities do not restrict recall; no new account or ownership system is introduced.

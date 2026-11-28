@@ -4,6 +4,10 @@
 
 A chat for your own devices: send text, links and files from your phone and pick them up on your computer. Your server keeps the history on your **trusted LAN**. A browser is enough; Ferry never watches your clipboard.
 
+[![Ferry Web sharing example files between a desktop and a phone browser](docs/images/fork/showcase.en.png)](docs/demo.en.gif)
+
+[Watch the Web demo](docs/demo.en.gif) · [Browse the feature gallery](docs/whats-new.md)
+
 ## Run with Docker
 
 New install (Git + Docker Compose v2):
@@ -20,18 +24,19 @@ Open **<http://127.0.0.1:42817>**. The [Compose file](compose.yaml) builds the s
 
 ## What this fork adds
 
-[![Expanded Web sidebar with Harbor trip selected and Local at the bottom; the chat shows three files and a reply](docs/images/fork/overview.png)](docs/images/fork/overview.png)
+Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. LAN chat, QR joining, sending original files, viewing a single photo, recalling one message, and backing up the server were already there. The screenshots below show the **Web** (browser) app using example content. Native controls differ; the iOS port was source-reviewed only.
 
-Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. LAN chat, QR joining, sending original files, viewing a single photo, recalling one message, and backing up the server were already there. Here’s what you can do in the fork that you couldn’t do in the original. **Web** means the browser app. The screenshots use example content.
+[Full-size chat screenshot](docs/images/fork/overview.png) · [What’s new in pictures: ten feature groups](docs/whats-new.md)
 
 ### Use the Web sidebar
 
 - To collapse the sidebar, use the toggle to the right of your profile name. When the sidebar is compact, the toggle replaces your avatar; use it to expand again. On desktop, Ferry remembers your choice in this browser. At 640 px wide or less, expanding the sidebar opens a temporary overlay without changing your desktop preference.
-- **Settings** stays with the navigation, with a gap before the server status below it. Hover over **Local**, focus it with the keyboard, or tap it to see the notice: “Your data stays on this Ferry server.” In compact mode, use the server icon instead. The notice is hidden otherwise.
+- **Settings** stays with the navigation, with a gap before the server status below it. Hover over **Local**, focus it with the keyboard, or tap it to see the [server notice](docs/images/fork/server-notice.png): “Your data stays on this Ferry server.” In compact mode, use the server icon instead. The notice is hidden otherwise.
 
 ### Choose a shared timeline (Web)
 
 - In the expanded sidebar, use the dropdown below your avatar. The compact sidebar instead has a **Choose timeline** icon just below the toggle. It opens a dialog with the same dropdown and buttons. These controls stay out of the chat header. Selecting a name switches this tab only.
+- On browsers that support a customizable select, the [open timeline list](docs/images/fork/timeline-picker.png) follows Ferry’s theme. A long name may end in an ellipsis when closed, but wraps in the open list. Other browsers use their usual system picker.
 - Two small buttons are stacked beside the name. The upper **+** lets you name and open a new timeline. The lower **−** asks you to confirm removal of the selected timeline. On **Default**, **−** stays visible but is disabled.
 - **Timeline**, **Search**, **Favorites** and **Export** use the timeline you opened. **Devices** and the shared join password apply to the whole server. Your profile and display preferences stay the same across timelines on this installation.
 - Timelines are not private rooms: anyone joined to this server can open any of them in the Web app. Use **Default** to share with older clients and the native apps; the CLI exporter reads only Default too.
@@ -41,15 +46,15 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 - Send a file up to **512 MiB** instead of 64 MiB.
 - [Pick several photos, videos or documents](docs/images/fork/queue.png) at once, or drag files into the chat.
 - Review the queue and remove individual files before pressing **Send**.
-- If a transfer fails, retry the files that remain without resending those already confirmed.
-- In the native apps, cancel preparation or stop after the current file. The iOS port also adds multi-select from Photos and lets you cancel a file download.
+- If a transfer fails, [retry the remaining files](docs/images/fork/retry-queue.png) without resending those already confirmed.
+- On Android, cancel preparation or stop after the current file. The iOS source includes those controls, multi-select from Photos and a cancel button for file downloads.
 
 ### Write and edit
 
-- [Paste a long text as a `.txt` file](docs/images/fork/paste-options.png) instead of cutting it short. Above 64 KiB of text, choose whether Ferry asks first, queues it directly, or leaves paste alone. Pasting never sends.
-- **Web:** choose whether Enter sends a message or starts a new line. If Enter starts a line, Ctrl/⌘+Enter sends.
-- [Correct a message after sending it](docs/images/fork/edit.png), even from another joined device. It stays in its original place, with the original sender and time.
-- See who last edited a message. If two devices edit at once, an older draft won’t silently replace the newer text.
+- Above the 64 KiB text-message limit, Ferry can ask before queuing the pasted text as a `.txt` file, queue it directly, or leave it as text. Pasting never sends.
+- **Web:** open [Settings → Writing and sending](docs/images/fork/paste-options.png). Under **Physical keyboard**, Enter sends and Shift+Enter adds a line by default. Choose Ctrl/⌘+Enter to send if you want Enter to add a line instead.
+- [Correct a text message after sending it](docs/images/fork/edit.png), even from another joined device. It stays in its original place, with the original sender and time.
+- See who last edited a message. If two devices edit at once, [compare your draft with the newer text](docs/images/fork/edit-conflict.png) before saving.
 
 ### Organize messages and files
 
@@ -67,14 +72,14 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 ### Find things again
 
 - [Search the selected timeline’s entire history](docs/images/fork/search.png) for text, a link or a filename, not just the messages already on screen. Ferry doesn’t search inside attachments.
-- Filter by text, links, images or other files. You can browse one type without entering a search term.
+- Filter by text, links, images or other files. You can [browse one type without entering a search term](docs/images/fork/search-by-type.png).
 - Jump from a search result directly to the original message, however old it is.
 - [Star messages and files](docs/images/fork/favorites.png) to find them in that timeline’s Favorites on another device. Unstarring keeps the message; on Web, Ferry asks first.
 - See photos, link previews and file groups directly in Search and Favorites. If only two files from a group match, only those two appear or take part in a group action.
 
 ### Browse photos
 
-- Choose whether chat images open automatically or only when tapped. Images over **8 MiB** stay available as downloads.
+- Choose whether images preview in the chat automatically or only when tapped. Images over **8 MiB** are download-only.
 - **Web:** [browse the photos in the current chat, search or favorites view](docs/images/fork/image-gallery.png) with the side arrows or keyboard. The arrows wrap from the last photo to the first.
 - **Web:** pick a photo from the bottom thumbnail strip. The current photo stays centered, even at either end.
 - **Web:** save the photo you’re currently viewing with its original filename and quality, or save one attachment straight from its message menu.
@@ -90,9 +95,9 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 ### Export and download
 
 - Export a readable `conversation.txt` with dates, senders, current text, last editors, stars and links to the original attachments in `files/`.
-- [Update an existing export folder](docs/images/fork/export.png). Even after reopening Ferry, it skips verified copies, keeps unrelated files and preserves earlier `conversa.txt` exports. This works in browsers with writable folder access and in the native clients’ folder workflows.
+- [Update an existing export folder](docs/images/fork/export.png). Even after reopening Ferry, it skips verified copies, keeps unrelated files and preserves earlier `conversa.txt` exports. Use a browser with writable folder access or the Android folder picker. The iOS source also includes a folder exporter.
 - **Web:** download just the conversation text, without attachments.
-- **Web:** find one original file in the download list by name and type. Hover or focus it to see details and a preview for supported images.
+- **Web:** choose an original by filename in the download list; the icon shows the file type. Hover or focus it to see details and a preview for supported images.
 - **Web:** [download the entire conversation as one ZIP](docs/images/fork/export-browser.png), even without a folder picker. It includes the transcript and all remaining attachments.
 - **Web:** download just one group as a ZIP: up to 200 original files shown in that view, without the transcript or other files.
 - Neither ZIP is compressed or left on the server, even temporarily. These are readable copies, not backups for restoring Ferry.
@@ -110,8 +115,8 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 ### Protect access
 
 - Set a [local opening password](docs/images/fork/passwords.png) so someone opening Ferry on this installation can’t immediately read the chat. It is separate from the shared password for joining the server; neither encrypts files.
-- On mobile, sensitive screens can be hidden from the recent-apps view when the local lock is enabled.
-- Manage the shared join password from native Settings as well as Web. An empty field no longer removes protection by accident: removing the shared password asks for confirmation; changing or removing the local one requires the current password.
+- In the Android app, enabling the local lock hides the chat from the recent-apps preview.
+- Manage the shared join password in Android or Web Settings. An empty field no longer removes protection by accident: removing the shared password asks for confirmation; changing or removing the local one requires the current password.
 
 ### Run the fork or connect another tool
 

@@ -2,6 +2,8 @@
 
 > [English](web-download-links.md) | 简体中文
 
+> **本 fork 的单文件链接**：下文的五分钟是开始下载的时限，不是完成下载的时限。在文件所属的时间线中申请链接，然后原样打开返回的 URL。只有申请链接的设备才能用自己的 Bearer token 查询 `GET /api/v1/downloads/{ticket}/status`。`sent` 表示服务器已写出完整响应，不代表浏览器已保存文件。ZIP 导出使用另一种票据，详见 [API](../api/openapi.yaml)。
+
 ## 问题
 
 - **Observed（Max，2026-10-11）**：在一台安卓手机上，用某个 App 的内置浏览器打开 Ferry Web，文件列表能显示，但点文件只弹出系统提示「没有应用可执行此操作。」，什么也没存下来。
@@ -10,7 +12,7 @@
 
 ## 机制
 
-**Recommended**，还不是 Max 的决定。
+这是上游当时的提案，已随 1.0.2 发布。
 
 1. Web 带着 Bearer token 请求 `POST /api/v1/files/{message_id}/link`。
 2. Server 返回同源路径 `/api/v1/downloads/{ticket}`：32 字节随机数，内存里只存它的 SHA-256，连同消息 ID、签发设备和五分钟后的过期时间。

@@ -2,6 +2,8 @@
 
 > English | [简体中文](web-attachment-picker.zh-Hans.md)
 
+> **Upstream picker record.** The single-file restriction below was specific to that version. In this fork’s Web app, picking multiple photos or files, or dropping files into chat, adds them to a queue. Remove unwanted files before pressing **Send**.
+
 ## Scope card
 
 - **REQUESTED — Max, 2026-08-30**: the Web `+` must not go straight to a file chooser; phone users need a clear, direct way to pick media from their photo library.

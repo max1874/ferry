@@ -2,6 +2,8 @@
 
 > [English](android-mvp.md) | 简体中文
 
+> **本文是上游 MVP 记录，不是构建指南。** 下文的 SDK 35 环境和真机结果对应最初的 APK。要使用本 fork，请按 [fork 指南](fork-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从本仓库源码构建。Android 客户端仍支持 API 26 及以上版本，只使用 Default（默认）时间线。
+
 ## S0 — Confirmed scope
 
 - **REQUESTED（Max，2026-08-30）**：完成尚未开发的 Android App；构建环境只能使用测试服务器已有 Android 环境，不在当前 Mac 安装工具。

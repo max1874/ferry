@@ -2,6 +2,8 @@
 
 > English | [简体中文](architecture.zh-Hans.md)
 
+> **Historical design:** this describes the first upstream milestone, before device admission or named timelines. Its 64 MiB file limit is not the fork’s current 512 MiB limit. See the [fork guide](fork-guide.md) for current behavior and the [OpenAPI contract](../api/openapi.yaml) for integrations.
+
 ## In three sentences
 
 This milestone touches only Ferry's Server, persistence protocol and embedded Web app, so that a user can start one program and send text and files. The Server writes message metadata to SQLite and file content into a blob directory whose names the Server chooses, then offers the same HTTP contract to every future client. If the boundaries are designed wrongly, the most direct consequences are unauthorised file reads, clients interpreting messages inconsistently, or history lost after a restart.

@@ -2,6 +2,8 @@
 
 > English | [简体中文](password-access.zh-Hans.md)
 
+> **In this fork:** Manage the shared join password in **Settings → Authentication** on Web or in the native apps. It gates new devices across all timelines; changing it does not sign out joined devices. The separate local opening password locks only this installation. Neither password encrypts files. See the [fork guide](fork-guide.md) for changing or removing either password.
+
 ## Scope card
 
 - **REQUESTED — Max, 2026-08-30**: “全设备免配对；支持一个密码功能；部署 Server 的人决定访问这个地址要不要密码。” (“no pairing for any device; support a password feature; whoever deploys the Server decides whether this address needs a password.”) Follow-up: password configuration must live in Web settings, not environment variables.

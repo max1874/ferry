@@ -2,6 +2,8 @@
 
 > English | [简体中文](web-download-links.zh-Hans.md)
 
+> **Single-file links in this fork:** The five-minute window below is for starting a download. Request the link in the file’s timeline, then open the URL exactly as returned. Only the issuing device can check `GET /api/v1/downloads/{ticket}/status` with its Bearer token. `sent` means the server wrote the complete response, not that the browser saved it. ZIP exports use separate tickets; see the [API](../api/openapi.yaml).
+
 ## Problem
 
 - **Observed (Max, 2026-10-11)**: on an Android phone, Ferry's Web app opened inside an app's built-in browser listed the files, but tapping one only showed the system message "没有应用可执行此操作。" ("No app can perform this action."); nothing was saved.
@@ -10,7 +12,7 @@
 
 ## Mechanism
 
-**Recommended**, not yet a decision by Max.
+Originally proposed upstream; shipped in 1.0.2.
 
 1. The Web app asks `POST /api/v1/files/{message_id}/link` with its Bearer token.
 2. The Server returns a same-origin path `/api/v1/downloads/{ticket}`: 32 random bytes, kept in memory as a SHA-256 hash together with the message ID, the issuing device and an expiry five minutes ahead.

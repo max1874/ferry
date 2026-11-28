@@ -4,7 +4,7 @@
 
 > 本文中的准入流程已在 2026-08-30 被 `docs/password-access.md` 取代；当前 App 使用直接连接与可选共享密码。
 
-状态：`implemented — verified`
+上游 MVP 状态：`implemented — verified`。下文的模拟器结果只适用于当时的版本。本 fork 的 iOS 移植版仅做过源码审查，尚未构建或测试；上游 TestFlight 和 App Store 安装包不包含此移植版。构建方法见 [fork 指南](fork-guide.zh-Hans.md)。
 确认依据：Max 在 2026-08-30 对 iOS 范围卡回复 `go`，随后明确要求最低 iOS 26，并默认使用 Liquid Glass。
 
 ## S0 — Confirmed scope
