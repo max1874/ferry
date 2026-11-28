@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"path"
+	"strings"
 	"sync"
 	"time"
 )
@@ -232,7 +235,9 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	fullGET := r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
+	playback := r.URL.Query().Get("play") == "1"
+	// Even a player that requests the whole file isn't a download attempt.
+	fullGET := !playback && r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
 	link, ok := s.links.start(hash, s.now(), fullGET)
 	if !ok {
 		s.downloadLinkNotFound(w)
@@ -248,7 +253,7 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 	if !s.admitDownloadLink(w, r.Context(), hash, link) {
 		return
 	}
-	if !s.serveFile(w, r, link.messageID) || !fullGET {
+	if !s.serveFile(w, r, link.messageID, playback) || !fullGET {
 		return
 	}
 	// In particular a small body (or the headers of an empty file) can still
@@ -267,6 +272,58 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("check download completion for file %s: %v", link.messageID, err)
 		sent = false
 	}
+}
+
+// Only generic binary uploads use the filename fallback; a suffix must not
+// override an explicit non-audio type. Never reflect upload MIME parameters.
+func playbackAudioType(file *FileInfo) string {
+	mediaType, _, err := mime.ParseMediaType(file.MediaType)
+	if err != nil {
+		return ""
+	}
+	switch mediaType {
+	case "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav", "audio/ogg", "audio/flac", "audio/webm":
+		return mediaType
+	case "audio/m4a", "audio/x-m4a":
+		return "audio/mp4"
+	case "audio/mp3", "audio/x-mp3":
+		return "audio/mpeg"
+	case "audio/x-aac":
+		return "audio/aac"
+	case "audio/wave", "audio/x-wav", "audio/vnd.wave":
+		return "audio/wav"
+	case "audio/opus":
+		return "audio/ogg"
+	case "audio/x-flac":
+		return "audio/flac"
+	case "application/octet-stream":
+		switch strings.ToLower(path.Ext(file.Name)) {
+		case ".m4a":
+			return "audio/mp4"
+		case ".mp3":
+			return "audio/mpeg"
+		case ".aac":
+			return "audio/aac"
+		case ".wav":
+			return "audio/wav"
+		case ".ogg", ".oga", ".opus":
+			return "audio/ogg"
+		case ".flac":
+			return "audio/flac"
+		case ".weba":
+			return "audio/webm"
+		}
+	}
+	return ""
+}
+
+// ServeContent removes Cache-Control on range errors. No response to a
+// short-lived capability URL, including a 416, should be stored.
+type playbackWriter struct{ http.ResponseWriter }
+
+func (w playbackWriter) WriteHeader(code int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func (s *server) downloadLinkNotFound(w http.ResponseWriter) {

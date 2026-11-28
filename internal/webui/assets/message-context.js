@@ -3,7 +3,7 @@
 function messageContext(timeline, canOpen, groupMenu) {
   let popup = null, owner, anchorOffset, hold, heldPointer;
   function surface(target) {
-    if (target.closest('.message-actions, .message-editor, .reply-keyboard, .recall-choice, .batch-choice')) return null;
+    if (target.closest('.message-actions, .message-editor, .reply-keyboard, .audio-player, .recall-choice, .batch-choice')) return null;
     const article = target.closest('article.message');
     // Result tiles have their own navigation/controls, not chat context menus.
     if (article) return article.matches('.message-result') ? null : article;

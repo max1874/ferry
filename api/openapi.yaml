@@ -946,6 +946,15 @@ paths:
         "403": { description: Integration tokens cannot check ticket status. }
         "404": { description: Status unavailable to this device. }
   /api/v1/downloads/{ticket}:
+    parameters:
+      - name: play
+        in: query
+        schema: { type: string, enum: ['1'] }
+        description: Request seekable audio bytes. Keeps the same grant checks, expiry and attachment disposition; never counts as a completed download.
+      - name: Range
+        in: header
+        schema: { type: string }
+        description: Optional HTTP byte range for playback with play=1.
     get:
       security: []
       description: Original file bytes for a link issued by either the default or the scoped file-link POST. The grant selects one source file and timeline. A malformed, unknown or expired ticket, or one whose issuing device was revoked, gets the same 404.
@@ -959,14 +968,20 @@ paths:
           description: Original file bytes, sent as an attachment
           content:
             "*/*": {}
+        "206": { description: Requested audio byte range when play=1. }
         "404": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error", description: Unsupported audio attachment for playback. }
+        "416": { description: Unsatisfiable playback range. }
     head:
       security: []
       description: Probe the same grant and file without starting a full transfer or changing its status.
       parameters: [{ $ref: '#/components/parameters/Ticket' }]
       responses:
         "200": { description: Current file headers only. }
+        "206": { description: Headers for the requested audio range. }
         "404": { description: Invalid or expired grant, revoked issuer, removed timeline or unavailable file. }
+        "415": { description: Unsupported audio attachment for playback. }
+        "416": { description: Unsatisfiable playback range. }
   /api/v1/timelines/{timeline_id}/interactions:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
     post:
