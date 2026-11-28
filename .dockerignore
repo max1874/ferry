@@ -6,6 +6,7 @@
 !docker-entrypoint.sh
 !cmd/ferry/*.go
 !internal/ferry/*.go
+!internal/limits/*.go
 !internal/webui/*.go
 **/*_test.go
 !internal/webui/assets/*.html
