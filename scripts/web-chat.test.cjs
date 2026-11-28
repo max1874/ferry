@@ -79,6 +79,56 @@ test('desktop sidebar reclaims space, remembers collapse and can explicitly rest
   assert.deepEqual(errors, []);
 });
 
+test('native dropdown menus share the timeline theme in Search and Settings', async t => {
+  const {page, errors} = await startFixture(t);
+  await page.bringToFront();
+  const customizable = await page.evaluate(() => CSS.supports('appearance: base-select') && CSS.supports('selector(::picker(select))'));
+  const search = page.getByRole('combobox', {name:'Message type'});
+  const surfaces = [];
+  for (const theme of ['dark', 'light']) {
+    let reference;
+    await page.emulateMedia({colorScheme:theme});
+    await page.locator(`html[data-theme=${theme}]`).waitFor();
+    for (const [view, controls] of [['timeline', '#sidebar select'], ['search', '#search-page select'], ['settings', '#settings-page select']]) {
+      await page.locator(`#${view}-button`).click();
+      for (const control of await page.locator(controls).all()) {
+        if (await control.isDisabled() || !customizable) continue;
+        const name = await control.getAttribute('id');
+        assert.equal(await control.evaluate(s => getComputedStyle(s).appearance), 'base-select', name);
+        const before = await control.inputValue();
+        await control.click();
+        await control.and(page.locator(':open')).waitFor();
+        const style = await control.evaluate(s => {
+          const picker = getComputedStyle(s, '::picker(select)'), chosen = s.selectedOptions[0];
+          return [picker.backgroundColor, picker.borderRadius, getComputedStyle(chosen).backgroundColor, getComputedStyle(chosen, '::checkmark').order];
+        });
+        if (view === 'timeline') { reference = style; surfaces.push(style[0]); }
+        assert.deepEqual(style, reference, name);
+        assert.equal(style[3], '1', 'Selected option has a trailing checkmark');
+        if (view === 'search') assert.ok(await control.evaluate(s => [...s.options].every(o => {
+          const text = document.createRange(); text.selectNodeContents(o);
+          return text.getClientRects().length === 1;
+        })), 'Even with All selected, each message type fits on one line');
+        await page.keyboard.press('Escape');
+        assert.equal(await control.evaluate(s => s.matches(':open')), false);
+        assert.equal(await control.inputValue(), before);
+      }
+    }
+  }
+  if (customizable) assert.notEqual(surfaces[0], surfaces[1], 'The picker changes with the theme');
+  assert.ok(await page.getByRole('combobox', {name:'Language — TO-DO'}).isDisabled());
+  await page.setViewportSize({width:320,height:600});
+  await page.locator('#search-button').click();
+  await search.focus();
+  if (customizable) await search.press('Enter');
+  await page.keyboard.press('i');
+  if (customizable) await page.keyboard.press('Enter');
+  assert.equal(await search.inputValue(), 'image');
+  await page.locator('#search-submit').click();
+  await page.getByRole('heading', {name:'Results: Images', exact:true}).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 async function visibleServerNotice(page) {
   const note = page.getByRole('tooltip');
   await note.waitFor();

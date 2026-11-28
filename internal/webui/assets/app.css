@@ -26,6 +26,32 @@ button { color: inherit; }
 button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
+/* Theme native dropdowns together; list boxes and browsers without a stylable picker keep system rendering. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select:where(:not([multiple])):where(:not([size]), [size="1"]) {
+    appearance: base-select;
+    align-items: center;
+    &::picker(select) {
+      appearance: base-select;
+      box-sizing: border-box; inline-size: anchor-size(width); max-block-size: min(19rem, 50dvh);
+      margin-block: 4px; padding: 4px; overflow: auto; overscroll-behavior: contain;
+      color: var(--contrast); background: var(--raised); border: 1px solid var(--focus-border);
+      border-radius: 11px; box-shadow: 0 6px 20px rgb(0 0 0 / .16);
+    }
+    &::picker-icon { content: ''; flex: none; width: 6px; height: 6px; margin-inline: auto 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+    &:open::picker-icon { transform: rotate(225deg); }
+    selectedcontent { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    option { min-height: 36px; padding: 6px 9px; gap: 8px; border-radius: 7px; font: inherit; font-weight: 400; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+    option:checked { background: var(--hover); font-weight: 600; }
+    option:enabled:is(:hover, :focus-visible) { color: var(--contrast); background: var(--hover); }
+    option:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+    option::checkmark { order: 1; margin-inline-start: auto; }
+  }
+  /* Short values such as “All” must leave room for longer choices and the checkmark. */
+  .access-settings select { min-inline-size: min(10rem, 100%); }
+  .access-settings select::picker(select) { inline-size: max-content; min-inline-size: anchor-size(width); max-inline-size: calc(100vw - 24px); }
+}
+
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
@@ -61,25 +87,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .sidebar-bottom .sidebar-nav { margin-top: 8px; }
 #timeline-chooser { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; column-gap: 5px; margin: 8px 8px 0; }
 #timeline-select { min-width: 0; width: 100%; padding: 0 8px; border: 1px solid var(--border); border-radius: 9px; color: inherit; background-color: var(--raised); font: inherit; font-size: 14px; font-weight: 550; text-overflow: ellipsis; cursor: pointer; }
-/* Keep native selection, type-ahead and the platform picker as the fallback. */
-@supports (appearance: base-select) and selector(::picker(select)) {
-  #timeline-select, #timeline-select::picker(select) { appearance: base-select; }
-  #timeline-select { align-items: center; }
-  #timeline-select selectedcontent { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  #timeline-select::picker-icon { content: ''; flex: none; width: 6px; height: 6px; margin-inline: auto 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-  #timeline-select:open::picker-icon { transform: rotate(225deg); }
-  #timeline-select::picker(select) {
-    box-sizing: border-box; inline-size: anchor-size(width); max-block-size: min(19rem, 50dvh);
-    margin-block: 4px; padding: 4px; overflow: auto; overscroll-behavior: contain;
-    color: var(--contrast); background: var(--raised); border: 1px solid var(--focus-border);
-    border-radius: 11px; box-shadow: 0 6px 20px rgb(0 0 0 / .16);
-  }
-  #timeline-select option { min-height: 36px; padding: 6px 9px; gap: 8px; border-radius: 7px; font: inherit; font-weight: 400; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-  #timeline-select option:checked { background: var(--hover); font-weight: 600; }
-  #timeline-select option:enabled:is(:hover, :focus-visible) { color: var(--contrast); background: var(--hover); }
-  #timeline-select option:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
-  #timeline-select option::checkmark { order: 1; margin-inline-start: auto; }
-}
 .timeline-stepper { display: grid; gap: 2px; }
 .timeline-stepper button { display: grid; place-items: center; width: 27px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; color: inherit; background: var(--raised); font-size: 16px; line-height: 1; cursor: pointer; }
 .timeline-stepper button:hover:enabled { background: var(--soft); }
@@ -359,7 +366,6 @@ textarea:disabled { color: var(--faint); }
 :is(.access-card, .access-settings) :is(input, select):focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 /* Keep empty live regions available to assistive technology without adding a blank grid row. */
 .access-settings output:empty { position: absolute; }
-#search-kind { justify-self: start; min-height: 40px; padding: 0 12px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; }
 #search-heading { margin: 24px 0 8px; overflow-wrap: anywhere; font-size: 18px; }
 #search-status, #favorites-status, .match-context { color: var(--muted); font-size: 13px; }
 #search-actions { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -429,7 +435,8 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .settings-buttons, .settings-checks { display: flex; flex-wrap: wrap; gap: .75rem; }
 .settings-checks label { display: flex; align-items: center; gap: .5em; min-height: 32px; }
 .settings-checks input { flex: none; margin: 0; width: 1.2rem; min-height: 0; height: 1.2rem; accent-color: var(--contrast); }
-.access-settings select { max-width: 100%; justify-self: start; min-height: 40px; padding: 0 10px; color: inherit; font: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; }
+.access-settings select { max-width: 100%; justify-self: start; min-height: 40px; padding: 0 10px; color: inherit; font: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.access-settings select:disabled { opacity: .55; cursor: default; }
 .access-settings input[type=file] { height: auto; padding: 10px; border-radius: 10px; }
 .access-settings { min-width: 0; }
 .preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
