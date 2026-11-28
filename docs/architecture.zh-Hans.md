@@ -50,12 +50,12 @@ flowchart LR
 
 ## 决策
 
-- **Decided（Max，2026-08-29）**：用户确认 scope card 中的候选 A。
+- 原始范围记录将方案 A 的选择归于 Max；`a58b323` 实现了它。上面的候选比较是当时里程碑的取舍依据。
 - **Decided**：本纵切只有一个默认空间，消息由用户主动发送。
 - **Decided**：未实现鉴权前只允许监听 localhost 或 loopback IP；`-listen` 可以改端口或选择其他 loopback 地址，但不能开放到局域网。
 - **Recommended**：下一纵切先设计配对与鉴权，再开放 LAN 默认体验和移动客户端。
 
-## 数据与 I/O 保证
+## 第一纵切的数据与 I/O 保证
 
 | 规则 | 机制 | 反例与检查 |
 | --- | --- | --- |
@@ -68,11 +68,11 @@ flowchart LR
 | Server 重启后历史保留 | SQLite 与 blob 都位于显式 data directory | 关闭后用同一 data dir 启动，消息和下载仍可读 |
 | 未鉴权服务只能位于 loopback，且不接受网页跨站写入或 DNS rebinding Host | 启动配置拒绝非 loopback 监听；所有 Host 限定为 localhost/loopback；带 Origin 的写请求必须同源 | `-listen 0.0.0.0:8080` 启动失败；`Host: evil.example` 返回 421；跨站 POST 返回 403 |
 
-崩溃发生在 blob 完成写入、关闭与 SQLite insert 之间时可能留下不可访问的孤儿 blob；第一纵切不承诺崩溃原子性。后续可增加启动清扫，但不扩大本次范围。
+崩溃发生在 blob 完成写入、关闭与 SQLite insert 之间时可能留下不可访问的孤儿 blob；第一纵切不承诺崩溃原子性。当前启动时会处理有记录的撤回与 AI 产物，不会扫描清除所有孤儿 blob。直接启动时数据根目录默认为 `./ferry-data`；Compose 把 `ferry-data` 卷挂载到 `/data`。两种布局都在根目录下保存 `ferry.db` 和 `blobs/<id>.blob`。导出的文本记录与附件不是数据库备份。
 
 ## API 合约
 
-机器可读版本在 `api/openapi.yaml`，所有客户端以它为边界。
+以下是 `a58b323:api/openapi.yaml`（0.1.0）中无需鉴权的路由与字段，**不是当前的发送示例**：
 
 - `GET /api/v1/messages?after=<sequence>&limit=<1...200>`
 - `POST /api/v1/messages/text`，JSON：`sender_name`、`text`
@@ -82,7 +82,9 @@ flowchart LR
 
 消息是以 `kind` 判别的联合：`text` 只带 `text`，`file` 只带 `file` 对象。时间为 UTC RFC 3339、最多纳秒精度；跨端只把它当时间戳，不从字符串精度推导身份或顺序。
 
-## 第一位消费者：真实用户旅程
+现在已加入的设备使用 Bearer 令牌，发送者由服务器确定，不接受发送请求自行填写 `sender_name`。普通 `read` / `read_write` 集成令牌在各自权限内代表签发设备，不成为新设备；AI 连接器另有专用授权。Web 可选择命名时间线，当前 Android 和 iOS 通过未指定时间线的接口读取 Default 历史快照，再轮询更新。兼容 v1.0.5 的 Default 消息流仍会在分页前跳过大于 64 MiB 的文件，而当前历史分页与完整导出都不会按该上限过滤原文件。局域网监听需要 `-lan`；私网反向代理提供的 TLS 不属于 Go 监听器。
+
+## 第一位消费者：原始验收旅程
 
 前置期望：Server 使用临时 data directory，浏览器打开 Server 根页面，时间线为空。
 

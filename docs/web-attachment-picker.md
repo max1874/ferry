@@ -2,7 +2,7 @@
 
 > English | [简体中文](web-attachment-picker.zh-Hans.md)
 
-> **Historical picker design:** v1.0.5 offered **Photos** and **Files** and staged one attachment at a time. The checks below are for that single-attachment design. In the current Web source, picking multiple photos or files, or dropping files into chat, adds them to a queue. Remove unwanted items before pressing **Send**; each file becomes a separate message.
+> **Historical picker design:** v1.0.5 offered **Photos** and **Files** and staged one attachment at a time. The checks, CSP details and deployment results below refer to the single-attachment implementations of 2026-08-30 and 2026-09-01, not to current HEAD. In the current Web source, picking multiple photos or files, or dropping files into chat, adds them to a queue. In ordinary chat, a first drop is refused if there is a text draft; use **+** instead to keep the draft. Remove unwanted files before pressing **Send**. Each file becomes a separate message; pasting an image queues the first pasted image. The Photos `accept` hint does not guarantee a particular system picker.
 
 ## Scope card
 
@@ -50,7 +50,7 @@ Conclusion: **ship candidate after independent review and deployment proof**. Pa
 9. Scale/edge — zero selection remains normal text mode; a single selection is enforced by inputs without `multiple`; upload size and server isolation were not changed. Evidence: browser selected one photo with the other input at count zero.
 10. Contract-level attacks — N/A: no network, persistence, authorization or cross-client contract changed.
 11. Predicate producers — all producers of menu hidden/expanded and both file counts are enumerated by the item 1 grep; initial HTML state is hidden/false and every runtime menu transition uses `setAttachmentMenuOpen`.
-12. Reversed findings — removing ARIA `menu/menuitem` retained normal button accessibility; moving close outside the credential-clear branch covers every `showAccess` caller listed by `rg -n 'showAccess\\(' internal/webui/assets/app.js`.
+12. Reversed findings — removing ARIA `menu/menuitem` retained normal button accessibility; moving close outside the credential-clear branch covers every `showAccess` caller listed by `rg -n 'showAccess\(' internal/webui/assets/app.js`.
 13. Pass limit — author review does not self-certify; independent focused review and the test server current-deployment replay remain explicit checklist gates.
 
 ## Independent focused review
@@ -62,7 +62,7 @@ Conclusion: **ship candidate after independent review and deployment proof**. Pa
 ## Deployment
 
 - Source commit `30372f0` was pushed to `origin/main`.
-- The test server rebuilt and runs image `sha256:b83c6c…` at `http://192.168.1.20:42817`; Compose recreated the container/network without removing the named data volume, and the live timeline retained its historical text and file messages.
+- The test server rebuilt and ran image `sha256:b83c6c…` at `http://192.168.1.20:42817`; Compose recreated the container/network without removing the named data volume, and the live timeline retained its historical text and file messages.
 - Direct LAN checks returned `{"status":"ok"}` and served HTML containing the Photos button and `accept="image/*,video/*"` contract.
 - Live 390×844 browser replay observed two inline SVG icons, Photos-only then Files-only routing `{photo:1,file:1}`, focus restored to `attach` after both choices, and no cross-trigger. Recording: `<browser-harness recordings>/ferry-web-attachment-picker-test-server` (6 frames, repository-external).
 - Known verification boundary: mobile Chromium emulation proves Ferry's responsive UI, DOM contract and routing; the actual iOS system photo-library sheet still requires the user's physical-iPhone tap test.
@@ -145,7 +145,7 @@ Status: shipped and visually exercised on the deployed test-server instance.
 8. Regression scan — text-only composer returned to exactly 60 px and its existing pill radius after both remove and send.
 9. Scale/edge — 390 px viewport kept the 318 px panel inside x=64…382 with horizontal overflow 0.
 10. Contract-level attacks — N/A: no boundary contract changed.
-11. Predicate producers — `rg -n 'has-attachment|updateComposer\\('` found the sole class producer and every recomputation caller.
+11. Predicate producers — `rg -n 'has-attachment|updateComposer\(' internal/webui/assets` found the sole class producer and every recomputation caller.
 12. Reversed findings — preview size remained valid; the missed question was the parent silhouette, now checked independently from child bounds.
 13. Pass limit — author full pass only; no subagent per Max's standing decision. Final test-server replay supplies user-surface closure.
 

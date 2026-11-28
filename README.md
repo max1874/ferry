@@ -14,13 +14,13 @@ Ferry is a chat for your own devices on a **trusted private network**. Send a li
 
 [![Ferry on desktop (left) playing a video and on mobile web (right) showing shared photos. The same views appear in light mode above and dark mode below.](docs/images/features/showcase.en.png)](docs/images/features/showcase.en.png)
 
-[Watch the Web demo](docs/demo.en.gif) · [Try the upstream interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
+[Watch the Web demo](docs/demo.en.gif) · [Try the interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
 
 ## Features
 
 - **Connect your devices.** Open Ferry’s address in a browser or scan its QR code on the same Wi-Fi. Set an optional shared password for new joins, see which devices have joined, and revoke a device when you no longer use it. The [native apps](#native-apps) are optional.
 - **Pass text and links between screens.** Paste a note, URL or command into chat, press Send, then copy it on another device. The conversation stays on the server so you can pick it up later. Edit sent text, recall one or several messages, or queue a long paste as a `.txt` attachment.
-- **Share original files.** Pick or drop photos, videos and documents into the send queue. Review them before sending and retry the remaining items if a transfer stops. Files sent together can appear as one group; each keeps its name and quality and can be downloaded separately. Record a voice note, or use the camera in the native apps; the recording stays in the queue until you send. On Web, play supported audio and video inline or save the original. MKV files are download-only.
+- **Share original files.** Pick or drop photos, videos and documents into the send queue. Review them before sending and retry the remaining items if a transfer stops. Files sent together can appear as one group; each keeps its name and quality and can be downloaded separately. Record a voice note, or use the camera in a native app built from current source. Stop recording or confirm a capture to queue it; nothing is posted until you send. The Web microphone needs HTTPS or localhost; on a plain HTTP LAN address, choose an audio file instead. On Web, play supported audio and video inline or save the original. MKV files are download-only.
 - **Browse photos and links.** Preview a photo inline or open the Web gallery to browse and save originals. Link cards can show a site’s title and thumbnail. A YouTube link opens the original page; selecting its thumbnail can play the video in chat. Choose **Address only** if you don’t want external preview requests.
 - **Find and organize your history.** Use the funnel above the Web chat to browse **Media, Files, Links, Music, Voice or GIFs** across the whole timeline. **All messages** restores your place and draft; the ↓ above the composer returns to the latest message. To find a particular phrase or filename, use **Search**; to keep an item handy across devices, give it a star. Keep separate [timelines](docs/user-guide.md#work-in-a-shared-timeline-web) for different projects on Web. They share the same joined devices; they are not private rooms. Native apps use **Default**.
 - **Make the chat yours.** Set a nickname and photo for this installation, choose a theme, and adjust text size and spacing. On Web, collapse the sidebar or choose whether Enter sends or starts a new line. The ring around the server icon shows how full the **server’s attachment disk** is; focus or tap it for the numbers. An optional local password locks the chat screen on that device; it doesn’t encrypt files or replace the server’s join password.
@@ -36,7 +36,7 @@ Choose **one** of the Docker installations below. Both run the Server and Web ap
 
 ### Install the published Docker image
 
-For normal use, download the Docker Compose bundle from the [latest stable release](https://github.com/max1874/ferry/releases/latest), **not** GitHub’s source archive. No Git, Go or local build is needed. The following commands are for [v1.0.5](docs/releases/1.0.5.md); when a newer release appears, use its bundle and matching image together.
+Download the Docker Compose bundle from Ferry’s [latest stable release](https://github.com/max1874/ferry/releases/latest), **not** GitHub’s source archive. No Git, Go or local build is needed. The following commands are for [v1.0.5](docs/releases/1.0.5.md); when a newer release appears, use its bundle and matching image together.
 
 ```sh
 curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.5/ferry-1.0.5-docker-compose.tar.gz
@@ -51,12 +51,9 @@ Keep the extracted layout: `compose.yaml`, `.env.example` and `scripts/ferry-dat
 
 ### Build the image from source
 
-To run the features shown above, clone this fork, not the upstream release bundle. Check out the revision you want to run. For a new installation:
+To run an unreleased feature, build the revision that contains it. Copy the clone URL from this repository’s **Code** menu and clone it with Git. For a pull request, check out its head revision first. From the root of a fresh checkout:
 
 ```sh
-git clone https://github.com/Xalalau/ferry.git
-cd ferry
-# For a pull request, check out its revision here before building.
 cp .env.example .env
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 docker compose logs --tail=50 ferry
@@ -78,7 +75,7 @@ If you prefer assisted installation, give this prompt to an agent that can run c
 
 ## Upgrade and back up
 
-Back up **before** changing the image or letting a newer server open the live data. From the existing deployment directory, with its current `.env`, overrides, Compose project name and volume, stop writes and choose a **new**, private backup filename:
+Back up **before** changing the image or letting a newer server open the live data. From the existing deployment directory, with its current `.env`, overrides, Compose project name and volume, stop writes and choose a **new**, private backup filename. If you normally pass `-f` overrides, export the equivalent `COMPOSE_FILE` first so the backup helper uses the same configuration:
 
 ```sh
 docker compose stop ferry
@@ -100,7 +97,7 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 
 ## Native apps
 
-The Web app needs no installation on the phone. Optional clients are **FerryDrop** for [iOS 26+ on the App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820) and the [signed Android APK](https://github.com/max1874/ferry/releases/latest) for Android 8+. To build your own [Android App](android/) or [iOS app](ios/Ferry/Ferry.xcodeproj), follow the [native build instructions](docs/user-guide.md#other-ways-to-run). The unreleased iOS changes were reviewed in source only, not built or tested.
+The Web app needs no installation on the phone. The [FerryDrop App Store release](https://apps.apple.com/us/app/ferrydrop/id6810960820) for iOS 26+ and the [signed Android APK](https://github.com/max1874/ferry/releases/latest) for Android 8+ are published clients. Features added after those releases require a newer build. To try them, see the [native build instructions](docs/user-guide.md#other-ways-to-run) for the [Android App](android/) or [iOS app](ios/Ferry/Ferry.xcodeproj). The unreleased iOS changes were reviewed in source only, not built or tested.
 
 ## Development
 

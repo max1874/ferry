@@ -2,11 +2,11 @@
 
 > [English](four-digit-pairing.md) | 简体中文
 
-> Superseded on 2026-08-30：已被 `docs/password-access.md` 取代。当前产品不再使用配对码。
+> 2026-08-30 起已由[可选共享密码接入](password-access.zh-Hans.md)取代。本文是 Ferry `200f890` 至 `99b278c` 的设计与评审记录，不是当前客户端的操作指引或验收证据。记录的是 Web 生成了配对码、iPhone 已安装并启动应用，并非手机上已成功领取并拒绝重复使用。移除配对功能时，这项人工验证仍未完成；如今已没有可试的 PIN。
 
 ## 范围与决策
 
-- 状态：`implemented`；iPhone 的手动领取等待用户确认。
+- 状态：`implemented`；当时 iPhone 的手动领取尚待用户确认。
 - 需求（2026-08-30）：配对码应该是四位数字，因为现在的 code 太复杂，不好输入。
 - 完成标准：Server、Web、OpenAPI 和 iOS 接受并展示恰好四位 ASCII 数字，包括前导零；code 仍然是十分钟有效、一次性使用。
 - 不做：限流、针对敌意局域网的防护、设备 token 改动、持久化或 API 路由改动。
@@ -82,6 +82,7 @@
 - 公网的 `FERRY_HOST_IP` 可以通过 Docker 端口发布绕过进程的监听检查。容器现在把发布主机传进 Ferry 的 Go 配置校验器；一个 `203.0.113.10` 的容器探针以 `published-host must be a loopback or private/link-local IP address` 失败关闭。
 - iOS 之前会删掉无效字符并截断过长的粘贴值，可能把 `12a34` 变成另一个凭据 `1234`。它现在拒绝整个编辑并保留原来的字段值；一个签名的 Swift 测试覆盖了字母、上标数字、全角数字和五位数字。
 - OpenAPI 的领取请求只在描述文字里说了四位数字。请求和响应现在都使用严格的机器可读 `^[0-9]{4}$`；Server 也拒绝空白，避免各校验器之间 Unicode 空白表不一致。
-- iOS 允许编辑不完整的 PIN，但也允许提交它。Pair 按钮和 `AppModel.pair()` 现在各自独立地要求恰好四位 ASCII 数字；一个 model 测试证明 `123` 不会发出任何客户端领取调用。
 
-对代码 commit `99b278c` 的最终零上下文验证返回 PASS，在 Go race/vet、签名的 20 项模拟器测试、Docker 敌意主机探针、语法检查和完整合约评审之后，没有 P0/P1/P2。唯一未完成的证明是用户用真实 iPhone 领取。
+后续更正（`99b278c`）：iOS 允许编辑不完整的 PIN，但也允许提交它。Pair 按钮和 `AppModel.pair()` 现在各自独立地要求恰好四位 ASCII 数字；一个 model 测试证明 `123` 不会发出任何客户端领取调用。
+
+对代码 commit `99b278c` 的最终零上下文验证返回 PASS，在 Go race/vet、签名的 20 项模拟器测试、Docker 敌意主机探针、语法检查和完整合约评审之后，没有 P0/P1/P2。那次评审并未证明已在真实 iPhone 上成功领取。

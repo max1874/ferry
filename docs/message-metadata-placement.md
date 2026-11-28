@@ -2,6 +2,8 @@
 
 > English | [简体中文](message-metadata-placement.zh-Hans.md)
 
+> **2026-09-01, `1a2aaab`:** The six-pixel measurements and deployment below are from that revision. Current Web rows still put the header before the body, but show the sender name on the source icon (tooltip and accessible text), not as a permanent name label. A file group shows the source and time once in its summary rather than above every tile.
+
 ## Scope and decision
 
 - Requested (Max, 2026-09-01): “**Mac Web**11:16 AM 这种显示在气泡底下感觉有点不舒服” (“having something like **Mac Web**11:16 AM shown under the bubble feels a bit off”).
@@ -20,11 +22,11 @@
 
 Local journey: final working tree at base `9def952`; `Mac Web` current/right had metadata bottom 93.20 and body top 99.20, while `Other Mac` peer/left had 182.89/188.89. At 390 px the same gaps were 6 px, right bubble ended x=378, left began x=68, and overflow was 0. Recording: `ferry-message-meta-above-local` (5 frames).
 
-Deployed closure: source `1a2aaab`; the test server image `sha256:93826046150c0b8593f2ef6e0206ba7243e6d4d56061898ea9ad62182fec66d0` is running with retained `ferry_ferry-data:/data`, and `/healthz` returned 200. Live desktop and 390×844 Chromium both rendered the user's exact `Mac Web · 11:16 AM` row 6 px above its bubble with overflow 0. Recording: `ferry-message-meta-above-test-server` (4 frames).
+Deployed closure: source `1a2aaab`; the test server image `sha256:93826046150c0b8593f2ef6e0206ba7243e6d4d56061898ea9ad62182fec66d0` was running with retained `ferry_ferry-data:/data`, and `/healthz` returned 200. Live desktop and 390×844 Chromium both rendered the user's exact `Mac Web · 11:16 AM` row 6 px above its bubble with overflow 0. Recording: `ferry-message-meta-above-test-server` (4 frames).
 
 ## Author adversarial review
 
-1. Coupled state — DOM order and one margin are the only producers; `rg message-head|article.append` enumerates them.
+1. Coupled state — DOM order and one margin are the only producers; `rg 'message-head|article\.append' internal/webui/assets` enumerates them.
 2. Failure paths — no request, async, or error path changed; N/A to this presentation-only correction.
 3. Unchanged consumers — complete renderer block, affected CSS, and Web static test reread; file and text share the same wrapper.
 4. Contract surfaces — no API/schema/storage change; DOM reading order intentionally changes with visual order.

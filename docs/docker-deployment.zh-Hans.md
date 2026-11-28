@@ -4,8 +4,8 @@
 
 新安装请看 [README](../README.zh-Hans.md)。已有部署请[先停止写入、备份整个数据卷，再更新](user-guide.zh-Hans.md#更新与备份)。保留原来的 Compose 项目名、自定义网络配置和 `ferry-data:/data` 挂载。
 
-- **稳定版：** [v1.0.5 部署包](releases/1.0.5.zh-Hans.md)默认运行 `ghcr.io/max1874/ferry:1.0.5`。在解压后的目录运行 `docker compose up -d`，不需要构建源码。
-- **当前源码（含未发布改动）：** 请检出 [Xalalau/ferry](https://github.com/Xalalau/ferry) 的 `main` 分支，在该目录运行 `docker compose up -d --build` 构建本分支的服务端和 Web 应用；上游发布的部署包不包含这些改动。用 `git rev-parse HEAD` 核对提交号，再用 `docker compose config` 确认 `ferry` 服务的 `build.context` 指向该源码目录。不能只凭镜像名判断用了哪份源码。
+- **已发布版本：** [v1.0.5 部署包](releases/1.0.5.zh-Hans.md)默认运行 `ghcr.io/max1874/ferry:1.0.5`。在解压后的目录运行 `docker compose up -d`，不需要构建源码。
+- **当前源码（含未发布改动）：** 请检出你打算运行的提交。在源码根目录运行 `docker compose up -d --build`，用该版本的源码构建服务端和内嵌 Web 应用，而不是使用发布镜像。用 `git rev-parse HEAD` 核对提交号，再用 `docker compose config` 确认 `ferry` 服务的 `build.context` 指向该源码目录。不能只凭镜像名判断用了哪份源码。
 
 源码构建可能需要下载 Go/Alpine 基础镜像和 Go 模块，无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；即使 `.env` 中残留了 `FERRY_IMAGE`，源码部署也不会改用发布镜像。
 
@@ -28,8 +28,8 @@
 | `0.0.0.0` 或 `::` | 容器的所有网卡 | 通过发布的端口，以及所有已接入网络里的容器 | 容器接入多个网络，比如代理所在的网络 |
 
 - 使用默认值时，如果容器没有 IP 或有多个 IP，启动会失败，报错会提示可以设置 `FERRY_LISTEN_HOST`。
-- 在 bridge 容器里，`0.0.0.0` 不会扩大宿主机外部的访问范围：Docker 仍然只发布到 `FERRY_HOST_IP`，而 Ferry 会校验它必须是 loopback 或私有地址。
-- 使用 `network_mode: host` 时，`ports:` 不生效，`0.0.0.0` 就是宿主机的所有网卡，能否访问完全取决于宿主机防火墙。另外注意，Docker 自己发布的端口会绕过 ufw 这类宿主机防火墙，所以 Compose 始终指定宿主机 IP。
+- 使用自带的 bridge 配置时，`0.0.0.0` 扩大的是容器内部的监听范围，不会新增宿主机端口映射。基础 Compose 配置只指定一个宿主机地址，Ferry 要求它是回环、私有或链路本地地址。接入相同网络的其他容器也可能访问该监听端口。
+- 使用 `network_mode: host` 时，`ports:` 不生效，`0.0.0.0` 就是宿主机的所有网卡，启用前请核对宿主机路由及防火墙规则。使用 bridge 网络时，不要只靠宿主机防火墙来限制 Docker 发布的端口；每个映射都应显式指定宿主机 IP。
 - Ferry 监听所有网卡时，都会在日志里给出警告。
 
 ### 放在反向代理后面
@@ -82,7 +82,7 @@ ferry.example.com {
 
 ## 决策
 
-- **Decided（Max，2026-09-13，issue #1）**：现在支持运维者自己运行的 TLS 反向代理，通过 `FERRY_TRUSTED_ORIGIN` / `-trusted-origin` 配置。监听规则不变：代理连到发布端口或容器地址，因此不需要绑定通配地址。Ferry 在 `Host` 和 `Origin` 里只放行配置的那个 origin，并忽略 `X-Forwarded-*`。
+- **Decided（Max，2026-09-13，issue #1）**：现在支持运维者自己运行的 TLS 反向代理，通过 `FERRY_TRUSTED_ORIGIN` / `-trusted-origin` 配置。监听规则不变：代理连到发布端口或容器地址，因此不需要绑定通配地址。对于经代理转发的浏览器写请求，配置的 origin 是 `Host` 和 `Origin` 的额外匹配条件，不会禁用正常的局域网或回环直连。Ferry 忽略 `X-Forwarded-*`。
 - **Decided（Max，2026-09-14）**：监听地址由部署者选择。`FERRY_LISTEN_HOST` 默认仍是容器唯一的 IP，也可以设成具体的私有 IP，或 `0.0.0.0` / `::`。不用 Docker 时，`-lan` 现在接受 `0.0.0.0` 和 `[::]`；不带 `-lan` 时 Ferry 仍然只监听 loopback。这条决定取代下文 2026-08-30 对 `0.0.0.0` 的否决。
 - **Decided（Max，2026-09-14）**：部署改用已发布的 `ghcr.io/max1874/ferry:<version>` 镜像，支持 `linux/amd64` 和 `linux/arm64`；当时用 `compose.build.yaml` 从源码构建。如今发布包仍可用 `FERRY_IMAGE` 选择版本，当前源码则无需覆盖配置即可在本地构建。详见[发布流程](release-process.zh-Hans.md)。
 - **Observed**：镜像的构建阶段在构建机自己的平台上交叉编译（`CGO_ENABLED=0`），所以 `arm64` 镜像不会在模拟环境里编译 Go。
@@ -94,11 +94,11 @@ ferry.example.com {
 
 ## 历史：2026-08-30 的测试服务器交付
 
-> 准入方式在 2026-08-30 已改变：当前的 Ferry 直接加入，并可选使用在 Web 设置里配置的密码。下文关于配对码的旅程记录是历史部署证据；当前的接入合约以 `docs/password-access.md` 为准。Docker 环境变量只配置网络发布，从不配置产品密码。
+> 准入方式在 2026-08-30 已改变：当前的 Ferry 直接加入，并可选使用在 Web 设置里配置的密码。下文关于配对码的旅程记录是历史部署证据；当前的接入合约以 `docs/password-access.md` 为准。部署变量不设置产品密码。在当前源码中，`FERRY_AI_OPERATOR_DEVICE_IDS` 还可限制 AI 操作权限。
 
 ### 交付记录
 
-- 状态：在测试服务器上以当前的免密码/可选密码准入模式 `deployed`；跨设备的家庭局域网复验记录在 `docs/release-readiness.md`，不再挂在已退役的配对流程下。
+- 历史状态：2026 年 8 月的记录将测试服务器标为 `deployed`（已部署）；这不是当前可用性检查。免密码或可选密码准入下的跨设备复验见[发布就绪记录](release-readiness.zh-Hans.md)。
 - 对象：最初的容器部署；下面的配对码检查清单只作为原始容器边界的历史证据保留。
 - 需求（2026-08-30）：在测试服务器上用 Docker 运行 Ferry Server 和 Web，使用高位端口而不是 8080。
 - 完成标准：Web 和 iPhone 通过 `http://192.168.1.20:42817` 互发真实消息，容器重启后数据仍在。

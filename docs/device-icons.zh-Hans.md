@@ -2,6 +2,8 @@
 
 > [English](device-icons.md) | 简体中文
 
+`cf9f3af` 在加入协议中增加设备类型，并用 SVG 取代 Web 上的姓名首字母。下文的测量针对这次改动，早于 Android 客户端和当前消息布局。图标表示加入时上报的类别（或从旧名称推断的类别），不代表已核实硬件型号。
+
 ## S0 — 范围卡
 
 - **REQUESTED — Max，2026-08-30**：“icon 也按之前的讨论补上”；此前明确示例是 iPhone 显示 iPhone、Mac 显示 Mac。
@@ -21,7 +23,7 @@
 
 ### 问题与证据
 
-- **Observed**：Web `renderMessage` 和 iOS `MessageRow` 都取发送者名字首字母作为头像；`Device` / `Message` / SQLite 当前没有设备类型。
+- **Observed**：在 `cf9f3af` 之前，Web `renderMessage` 和 iOS `MessageRow` 取发送者名字首字母作为头像；当时的 `Device`、`Message` 和 SQLite 表结构没有设备类型。
 - **Observed**：join JSON 由 `decodeStrictObject` 要求字段集合完全相等；直接增加客户端 JSON 字段会被旧 Server 拒绝。
 - **Observed**：Tabler Icons 官方仓库允许 inline SVG，并以 MIT 许可发布。
 - **Inferred**：仅凭名字无法可靠覆盖用户自定义名，但足以兼容已有 `iPhone 17 Pro`、`Mac Web` 等历史记录。
@@ -40,15 +42,17 @@
 - 已有的可空行通过同一套名字推断投影出来；API 响应总是给出一个已知值。
 - Web SVG 是 vendored 的一小组 Tabler path，用可信的 SVG DOM API 构建；许可证文字随内嵌资源一起分发。
 
-一句话说明：Ferry 只知道一个粗略的 UI 类别，比如 iPhone 或 Mac，而不是唯一的硬件身份。它把这个类别存到设备和每条新消息上，旧数据则从已有的名字推断。如果这里做错了，错的只是显示的图标；鉴权和消息归属不受影响。
+**当前客户端：** Web 用浏览器平台、用户代理及触点信息估计加入类别。Android 无论机型一律报 `android`，另一个可编辑的设备**名称**才以厂商和型号作为初始值。iOS 的界面类型为 pad 时报 `ipad`，否则报 `iphone`。若**接口返回的**类别缺失或未知，Web 图标回退到浏览器，iOS 消息标头显示问号，Android 则拒绝解码该行。这不同于旧数据库行的 NULL 类别：后者由**服务端**推断出合法值后再返回。
+
+一句话说明：图标只表示一个粗略的 UI 类别，比如 iPhone 或 Mac，而不是唯一的硬件身份。它把这个类别存到设备和每条新消息上，旧数据则从已有的名字推断。如果这里做错了，错的只是显示的图标；鉴权和消息归属不受影响。
 
 ### 规则与反例
 
 | 规则 | 机制 | 必须失败/回退的反例 |
 | --- | --- | --- |
 | 只有已知类型能进存储 | 严格的 header 解析 + DB CHECK | `X-Ferry-Device-Kind: car` → 400，不创建设备 |
-| 新客户端能用旧 Server | 可选 HTTP header，JSON 不变 | 旧的严格两字段 join 仍然成功 |
-| 旧客户端能用新 Server | 缺少 header → 名字推断 | `{device_name:"iPhone",password:""}` → iphone |
+| 新类别头可用于旧加入接口 | 可选 HTTP header，JSON 不变 | 旧的严格两字段 join 仍然成功 |
+| 旧客户端不带类别头也可加入 | 缺少 header → 名字推断 | `{device_name:"iPhone",password:""}` → iphone |
 | 历史在迁移后保留 | 可空列 + 读取时推断 | 迁移前的 `Mac Web` 行 → mac |
 | 未知名字结果确定 | 唯一的 Server 回退 | `Kitchen Display` → browser |
 
@@ -92,7 +96,7 @@
 4. **部分失败**：非法 header 在创建设备之前被拒绝；测试断言设备数量不变。
 5. **兼容性**：对真实的旧 Server commit 执行了带新 header 的 join；JSON 正文保持旧的严格两字段形状。
 6. **展示回退**：未知或缺失的 API kind 使用 browser 图标；已知的历史名字由 Server 推断，而不是在 UI 里重复一套启发式。
-7. **供应链/许可证**：只从官方 Tabler SVG vendor 了六个 path 定义，并在 Web 资源里内嵌了完整的上游 MIT 声明。
+7. **供应链/许可证**：只从官方 Tabler SVG vendor 了六个 path 定义，并在 Web 资源里内嵌了 Tabler 完整的 MIT 声明。
 
 ## S4 — 对抗式自审，第 1 轮
 
@@ -102,7 +106,7 @@
 
 1. **耦合状态** — diff 没有新增定时器/计数器/缓存；持久化 producer 是 `devices.kind` 和 `messages.sender_kind`，Web 新增了不可变的 `localDeviceKind` 和图标 path。`rg CreateDevice/CreateText/CreateFile/scanDevice/scanMessage` 找到了所有读写方；race 测试通过。
 2. **失败路径** — 缺失/空值走推断，损坏的非空值失败关闭，非法 header 在创建 token/设备之前就返回。`TestLegacyDatabaseMigratesDeviceKindsAndInfersHistory` 和 `TestJoinDeviceKindHeaderIsOptionalStrictAndCopiedToMessages` 通过。
-3. **未改动的消费者** — 完整的调用方 grep 找到了 Go store/server/tests 和 Swift 解码。Swift 的 `Device`/`MessagePayload` 不含新 key，`JSONDecoder` 忽略未知 key；真实旧 commit 以 201 接受了不变的 join JSON 加 header。
+3. **未改动的消费者** — 完整的调用方 grep 找到了 Go store/server/tests 和 Swift 解码。在 `cf9f3af` 中，Swift 的 `Device`/`MessagePayload` 不含新 key，`JSONDecoder` 忽略未知 key；真实旧 commit 以 201 接受了不变的 join JSON 加 header。
 4. **合约面** — 列出了 OpenAPI 0.4、两个带检查的可空 SQLite 列、可选 header 和 MIT 资源。`ruby YAML.safe_load` 解析了 schema；上面的 2×2 合约矩阵有声明和实现两方面的见证。
 5. **原始行为** — 390×844 的本地浏览器在原来头像的位置显示了不同的手机/桌面 path、空的头像文字，以及三行带图标的设备；截图记录在 `/private/tmp` 下。
 6. **旅程新鲜度** — 那次旅程之后没有改动生产代码；只改了这份证据文档。最终的测试服务器重放仍是 S7 门禁。
@@ -123,7 +127,7 @@
 3. **未改动的消费者** — HTTP 调用仍然传入经过鉴权、从 DB 扫描出来的 Device；直接的匿名 Store helper 仍从发送者名字推断。改完查询后完整的 `go test ./...` 通过。
 4. **合约面** — 修复没有改变合约形状；只是收紧了 Store 的执行，使之符合已记录的归属不变式。OpenAPI 和 SQLite 枚举不变。
 5. **原始复现** — 完全相同的「同 ID/同名/不同合法 kind」的文字和文件调用现在返回 `ErrUnauthorized`；测试也证明正确推断的旧数据路径仍会写入一条 iPhone 消息。
-6. **旅程新鲜度** — 当前生产工作树重启后在 390×844 下重放：两条消息，不同的 iPhone/Mac path，头像文字为空；打开 Devices 有三个图标，图标文字为空。录制：`<browser-harness recordings>/ferry-device-icons-final-local`。
+6. **旅程新鲜度** — 当时接受评审的 `cf9f3af` 工作树重启后在 390×844 下重放：两条消息，不同的 iPhone/Mac path，头像文字为空；打开 Devices 有三个图标，图标文字为空。录制：`<browser-harness recordings>/ferry-device-icons-final-local`。
 7. **机制区分** — 正向的显式/推断路径和负向的伪造 kind 路径执行的是同一个原子 SQL 分支；去掉 kind 断言会让两个伪造断言因为多出消息/blob 而失败。
 8. **回归扫描** — 候选回归是拒绝旧的 NULL 设备。测试把一个真实设备的 kind 显式置为 NULL，重新鉴权得到推断的 iPhone，成功创建恰好一条消息，然后拒绝伪造的 Mac kind。
 9. **规模/边界** — 修复只增加常数次比较；NULL 和非 NULL 两个极端都有覆盖。断言了空 blob 的清理。单一的自托管租户不变。
@@ -146,11 +150,11 @@
 ## S7 — 测试服务器部署旅程
 
 - 源码 commit `cf9f3af` 已推送到 `origin/main`，同步了评审过的运行时文件，并原地重建了既有的 Docker Compose 服务。
-- 容器 `ferry` 在 `192.168.1.20:42817` 上运行，镜像 `sha256:c67deffa1aad731f5783ddab0962e918cd31857e335c5ab14f7deb454d23f06f`；启动完成，没有迁移错误。
-- 线上 `/healthz` 返回 200 和 `{"status":"ok"}`；内嵌的 Tabler 许可证接口返回了上游标题、URL、MIT 声明和版权信息。
+- 部署记录 `a45dd44` 记载，当时容器 `ferry` 在 `192.168.1.20:42817` 上运行，镜像 `sha256:c67deffa1aad731f5783ddab0962e918cd31857e335c5ab14f7deb454d23f06f`；启动完成，没有迁移错误。
+- 线上 `/healthz` 返回 200 和 `{"status":"ok"}`；内嵌的 Tabler 许可证接口返回了 Tabler 的标题、URL、MIT 声明和版权信息。
 - 迁移后原有的五条消息历史仍在。线上鉴权 API 读取按顺序返回发送者类型：`mac, iphone, mac, android, android`，包括原有的文件消息。
-- 390×844 的真实部署 Web 渲染出五个文字为空的 SVG 头像，桌面、手机和 Android 的 path 各不相同。Devices 面板渲染出七个文字为空的 SVG 图标，包括原有的 Mac、iPhone、Android，以及名字未知而回退为 browser 的设备。
+- 390×844 的真实部署 Web 渲染出五个文字为空的 SVG 头像，桌面、手机和 Android 的 path 各不相同。当时的 Devices 模态面板渲染出七个文字为空的 SVG 图标，包括原有的 Mac、iPhone、Android，以及名字未知而回退为 browser 的设备。
 - 证据截图：`/private/tmp/ferry-device-icons-test-server-cf9f3af-timeline.png`、`/private/tmp/ferry-device-icons-test-server-cf9f3af-devices.png`。
 - 录制：`<browser-harness recordings>/ferry-device-icons-test-server-cf9f3af`。
 
-最终结论：**SHIP**。五项冻结检查全部通过；修复旁路并重新评审后 P0/P1/P2 = 0。
+原始评审对 `cf9f3af` 的结论是 **SHIP**。以上镜像 ID、截图、模拟器结果和评审计数出自当时的部署与评审记录，不是硬件清单，也不是对当前服务器的重新观测。

@@ -2,7 +2,7 @@
 
 > [English](android-mvp.md) | 简体中文
 
-> **早期 MVP 记录。** 下文的 SDK 35 构建环境和真机结果对应最初的 Android MVP，而非 [Ferry v1.0.5](releases/1.0.5.zh-Hans.md) 附带的签名 FerryDrop 1.0.1 (3) APK。要试用尚未发布的 Android 改动，请按[用户指南](user-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从源码构建。当前应用的最低系统版本为 Android 8，只使用 Default（默认）时间线。
+> **早期 MVP 记录。** 下文的 SDK 35 构建环境和真机结果对应最初的 Android MVP，而非 [Ferry v1.0.5](releases/1.0.5.zh-Hans.md) 附带的签名 FerryDrop 1.0.1 (3) APK。要试用尚未发布的 Android 改动，请按[用户指南](user-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从源码构建。当前源码的版本字段仍为 FerryDrop 1.0.1 (3)，最低 API 26，编译 API 37，目标 API 35；版本字段相同不意味着 APK 相同。应用只使用 Default（默认）时间线，先读取最近 50 条消息，再轮询更新。旧服务器若不提供这类快照，就不支持当前客户端的历史读取流程。
 
 ## S0 — Confirmed scope
 
@@ -13,7 +13,7 @@
 - **DESIGN_NECESSARY**：照片使用系统 Photo Picker、普通文件使用 Storage Access Framework、下载使用 Create Document；否则需要宽泛存储权限或不能完成文件共享。
 - **REPO_REQUIRED**：Jetpack Compose、Android 原生/AndroidX 优先、同一 OpenAPI 0.4 合约、有限测试、完整错误状态、攻击式自审和独立完整代码复核。
 - **Decided（Max 对 scope card 的修订）**：本机不安装 JDK/SDK/Gradle；复用测试服务器上一个早期项目构建目录中的 JDK 17、SDK/Build Tools 35、Gradle 8.9 基线。
-- **Decided（Max 对其余 scope card 未反对并修订单一项）**：最低 Android 8（API 26），compile/target API 35；当前不开 Play Store 发布。
+- **MVP 配置**：最低 Android 8（API 26），编译和目标 API 均为 35。Play Store 分发不在这次范围内；不能把未对范围卡提出异议当作发布政策。
 - **Non-goals**：自动监听剪贴板、后台传输、mDNS/二维码发现、设备管理/密码设置、TLS/public Internet、推送通知、离线消息数据库、Play Store 发布。
 - **Depth**：full；新增原生客户端和跨进程用户旅程，但不修改 Server、OpenAPI 或 SQLite。
 - **Budget**：最多 20 个 production Kotlin/XML/Gradle files、production 净新增 1,600 行；一个 Android application module、一个 Keystore credential mechanism、零新增 Server/API/DB mechanism。
@@ -28,17 +28,17 @@ Status: `device_launch_candidate`; subject: commit `888547f`; pending gate: real
 ### Evidence and candidates
 
 - **Observed**：现有 iOS client 已证明“一个会话状态所有者 + 窄手写 HTTP client + 安全 token store + generation/cancel”的形状；Android 应复用契约与生命周期原则，不复制 Swift 代码结构。
-- **Observed**：测试服务器只有 API/Build Tools 35、JDK 17、AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 缓存，没有 emulator 或连接设备。
+- **Observed**：MVP 构建记录中的测试服务器有 API/Build Tools 35、JDK 17 和 AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 缓存，当时没有模拟器，也没有连接设备。
 - **Observed**：Ferry API 使用 JSON、multipart 和 Bearer；Android 平台的 `HttpURLConnection`、`org.json` 与 ContentResolver 足以实现，不需要 Retrofit/OkHttp/JSON generator。
 - **Observed**：Android 官方 Photo Picker 在不可用设备上回退到 `ACTION_OPEN_DOCUMENT`；Storage Access Framework 可在不申请宽泛存储权限时打开/创建文件。
 
 1. **Selected — Compose + narrow platform client**：Compose UI、StateFlow state owner、`HttpURLConnection`/`org.json`、Android Keystore、system pickers。依赖面最小，契约和取消语义由 Ferry 自己控制。
 2. **Rejected — Compose + Retrofit/OkHttp/serialization**：代码更短，但为六个 endpoint 引入三套长期第三方 surface 和额外 generated/reflection contract。
-3. **Rejected — WebView wrapper**：最快显示现有 Web，但不能交付原生安全存储、Photo Picker、Create Document 与 Android 生命周期。
+3. **Rejected — WebView wrapper**：最快显示现有 Web，但仅展示 Web 页面不能实现所需的原生安全存储、选择器和生命周期衔接。
 
 ### Plain brief
 
-Android App 是现有 Ferry Server 的另一位原生客户端，不拥有消息或账户数据。一个状态所有者协调安全凭据、轮询和用户操作，系统选择器只授予用户明确选中的文件访问权。如果这里出错，最直接的结果是内容发到旧 Server、撤销后仍显示已连接，或文件访问越界/失败却看似成功。
+Android 应用连接现有的 Ferry Server。共享历史以服务端为准；本地持有的凭据、待发文件和用户保存的副本与之分开。一个状态所有者协调安全凭据、轮询和用户操作，系统选择器只授予用户明确选中的文件访问权。如果这里出错，最直接的结果是内容发到旧 Server、撤销后仍显示已连接，或文件访问越界/失败却看似成功。
 
 ```mermaid
 flowchart LR
@@ -69,9 +69,11 @@ Counterexample: Server A 的轮询或慢上传在用户切到 Server B 后完成
 | origin 是单一 HTTP(S) origin | URI normalize/reject userinfo/path/query/fragment | `http://user@192.168.1.20/x?q=1` 失败 |
 | Android 类型显式报告 | join header `X-Ferry-Device-Kind: android`，JSON 保持不变 | old Server 仍接受两字段 JSON |
 | unknown/mismatched message fail closed | finite decoder validates kind/payload pair | `kind:link` 或 text+file 同时存在失败 |
-| 文件最多 64 MiB | metadata preflight + streaming byte counter | reported size 0 but actual 64 MiB+1 仍失败 |
+| 此 MVP 和 v1.0.5 的单文件上限为 64 MiB | metadata preflight + streaming byte counter | reported size 0 but actual 64 MiB+1 仍失败 |
 | 用户文件访问无需宽泛权限 | Photo Picker/OpenDocument/CreateDocument URI grants | manifest 不含 storage/media permission |
 | cleartext 只来自用户输入的 Server | UI 明示 HTTP LAN warning；client never invents remote origin | 没有 endpoint 时任何 request 失败关闭 |
+
+当前源码从所选 URI 或暂存文件流式发送普通附件，每个最多 **512 MiB**。粘贴的图片则先在内存中保存快照，最多 **16 MiB**，且队列必须为空。现在清单还为录音声明麦克风权限，仍不申请宽泛的存储权限。设置已包含本机锁及共享加入密码；Web 设备列表和令牌管理器并不是 Android 页面。
 
 ## S2 — Frozen ship checklist
 
@@ -91,7 +93,7 @@ Frozen journey: launch → enter `http://192.168.1.20:42817`, Android device nam
 | two judges | OpenAPI/Go 与 Kotlin 对 ID、kind、token、file URL 逐字段比对；发现 token 只做字符长度检查不够，改为 32-byte canonical base64url round-trip 并加 noncanonical fixture |
 | extremes | 0、64 MiB、64 MiB+1、JSON six-byte escapes；page limit=2 + 2 MiB bound，并在满页且 cursor 前进时立即 drain |
 | spellings | origin case/default port/trailing slash、canonical/noncanonical token；endpoint 与 token tests 固化单一形式 |
-| defaults | missing/unknown kind、text+file、unknown file size；decoder/stream counter 均 fail closed |
+| defaults | kind 缺失或未知、同时含 text 和 file 都会解码失败；允许上传大小未知的文件，按实际读取字节数执行上限 |
 | side doors | forged `download_url`、metadata size 欺骗、HTTP redirect；relative exact URL、actual byte counter、`instanceFollowRedirects=false` |
 | policy gate | no broad storage permission 由 APK `aapt dump permissions` 检查；64 MiB、credential、generation 由 JVM tests 检查 |
 | self certification | fake HTTP 只证明客户端 mechanism，不宣称真机完成；真实 App journey 仍明确 `BLOCKED (external)` |
@@ -105,7 +107,7 @@ Confirmed counterexamples include automatic redirects, JSON wire expansion, loca
 3. **Unchanged callers** — `rg FerryService|ServerEndpoint|ConnectionPhase` enumerates App、Activity、tests；Android is a new module, no replaced implementation。
 4. **Contract surfaces** — OpenAPI/Go is unchanged；Android request header/JSON, finite decoder, canonical token and exact download path are contract-tested。
 5. **Original reproduction** — wire expansion 以 server 64 KiB×6 上界反推有限 page；default redirect、cursor skip、selection inversion 与 blocking cancel 都有 discriminating assertion。
-6. **Current-HEAD journey** — build/test/lint evidence is current；physical Android journey is unavailable and remains a hard external blocker。
+6. **MVP 旅程** — `888547f` 有构建、测试及 lint 记录，当时无法在真机上验证局域网旅程。
 7. **Mechanism discrimination** — request fake records Android header/body/auth and redirect setting in the same call；download kill probe proves mismatch deletes output。
 8. **Regression scan** — 2 MiB/2-message escaped page remains bounded and drains without fixed delay；canonical token matches Go `RawURLEncoding` exactly；no broad permissions or backup。
 9. **Scale/edge** — empty/error/full pages, maximal JSON escaping, no-progress full page, size mismatch, 64 MiB stream gate, whitespace origin/name and duplicate messages are bounded or tested；single self-host has no tenant boundary。
@@ -114,7 +116,7 @@ Confirmed counterexamples include automatic redirects, JSON wire expansion, loca
 12. **Reversed findings** — N/A; no reviewer finding has been reversed。
 13. **Pass limit** — author pass did not certify itself；fresh full-code repair verification found P0/P1/P2 = 0, while real-device proof remains external。
 
-## S5–S6 — Independent verification and machine evidence
+## S5–S6 — `888547f` 当时记录的评审和机器结果
 
 - Fresh full-code verifier complete: P0 0、P1 0、P2 0 after four repair rounds. It read the complete Android module, OpenAPI and Go contract; no finding was accepted by assertion alone.
 - The test server used only its pre-existing JDK 17、SDK/Build Tools 35 and Gradle cache. Final offline command `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --no-daemon --rerun-tasks` completed all 51 tasks.
@@ -126,4 +128,5 @@ Confirmed counterexamples include automatic redirects, JSON wire expansion, loca
 ## S7 — Physical-device gate
 
 - **Observed（Max，2026-08-31）**：APK 已安装到真实 Android 手机，App 可以正常打开。由此，真机安装与启动门槛通过。
-- 用户当前不在部署 Ferry Server 的家庭局域网内，尚不能执行 connect/timeline/text/photo/file/save/revoke 旅程。因此剩余 LAN 旅程仍为 `BLOCKED (external)`，当前状态是已通过真机启动的测试候选版本，不是最终 SHIP。
+- `b50c406` 只记录安装和启动。手机当时不在服务器所在的局域网，**该构建**的连接、时间线、文字、照片、文件、保存及撤销设备旅程未验收。
+- 后来的 [v1.0.4 记录](releases/1.0.4.zh-Hans.md)报告了 1.0.0 (2) 在 Android 真机上的发送、原字节下载和跨设备消息撤回。v1.0.5 的 1.0.1 (3) 覆盖安装后启动成功，但手机当时连不上服务器，未看到实际消息。两项记录都不能代替当前 Ferry 源码的真机验收，也不是 Web、iOS、Android 三端完整旅程的验收。

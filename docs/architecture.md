@@ -50,12 +50,12 @@ flowchart LR
 
 ## Decisions
 
-- **Decided (Max, 2026-08-29)**: the user confirmed candidate A in the scope card.
+- The original scope record attributes candidate A to Max; `a58b323` implements it. The candidate comparison is the rationale for that milestone.
 - **Decided**: this slice has a single default space, and messages are sent deliberately by the user.
 - **Decided**: until authentication exists, the Server may listen only on localhost or a loopback IP; `-listen` may change the port or choose another loopback address, but cannot open to the LAN.
 - **Recommended**: the next slice designs pairing and authentication first, before opening a LAN default experience and mobile clients.
 
-## Data and I/O guarantees
+## Data and I/O guarantees of the first slice
 
 | Rule | Mechanism | Counterexample and check |
 | --- | --- | --- |
@@ -68,11 +68,11 @@ flowchart LR
 | History survives a Server restart | SQLite and blobs both live in an explicit data directory | Restart with the same data dir: messages and downloads are still readable |
 | An unauthenticated service stays on loopback and accepts neither cross-site writes nor DNS-rebinding Hosts | Startup configuration rejects non-loopback listeners; every Host is limited to localhost/loopback; write requests carrying an Origin must be same-origin | `-listen 0.0.0.0:8080` fails to start; `Host: evil.example` returns 421; a cross-site POST returns 403 |
 
-A crash between the blob finishing its write and close and the SQLite insert can leave an unreachable orphan blob; the first slice does not promise crash atomicity. A startup sweep can be added later without widening this scope.
+A crash between the blob finishing its write and close and the SQLite insert can leave an unreachable orphan blob; the first slice does not promise crash atomicity. Current startup cleanup handles recorded recalls and AI artifacts; it is not a general orphan-blob sweep. For a direct launch the data root defaults to `./ferry-data`; Compose mounts the `ferry-data` volume at `/data`. Both layouts keep `ferry.db` and `blobs/<id>.blob` under that root. An exported transcript and its attachments are not a backup of the database.
 
 ## API contract
 
-The machine-readable version is `api/openapi.yaml`, and every client treats it as the boundary.
+These are the unauthenticated routes and fields in `a58b323:api/openapi.yaml` (0.1.0), **not** current send examples:
 
 - `GET /api/v1/messages?after=<sequence>&limit=<1...200>`
 - `POST /api/v1/messages/text`, JSON: `sender_name`, `text`
@@ -82,7 +82,9 @@ The machine-readable version is `api/openapi.yaml`, and every client treats it a
 
 A message is a union discriminated by `kind`: `text` carries only `text`, `file` carries only a `file` object. Times are UTC RFC 3339 with up to nanosecond precision; clients treat them only as timestamps and never derive identity or order from the precision of the string.
 
-## First consumer: the real user journey
+Today a joined device supplies a Bearer token; the server derives the sender rather than accepting `sender_name` on a send. Ordinary `read` / `read_write` integration tokens act within their scopes as the issuing device, not as new devices. AI connector credentials are a separate grant. Web can select named timelines; current Android and iOS use unscoped Default history snapshots and then poll. The Default feed for v1.0.5 clients skips files over 64 MiB before pagination; neither current history pages nor full export exclude originals on that basis. LAN listening requires `-lan`; TLS at a private reverse proxy is separate from the Go listener.
+
+## First consumer: original acceptance journey
 
 Precondition: the Server uses a temporary data directory, the browser opens the Server's root page, and the timeline is empty.
 

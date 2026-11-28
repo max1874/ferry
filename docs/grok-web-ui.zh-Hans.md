@@ -2,7 +2,7 @@
 
 > [English](grok-web-ui.md) | 简体中文
 
-> 本文记录早期 Web 布局实验及当时的部署测量。下文排除的搜索、主题切换和消息编辑等功能，只是不在当时的实验范围内，并非当前 Web 应用不支持。当前侧边栏、设置和时间线操作见[用户指南](user-guide.zh-Hans.md)。
+> 本文是 2026-08-31 的交付记录。下文的「当前 HEAD」、浏览器测量和部署结果均指每一步当时核查的版本，不是对当前 Ferry 源码的实测，也不提供现行服务地址。下文排除的搜索、主题切换和消息编辑等功能，只是不在当时的实验范围内，并非当前 Web 应用不支持。当前侧边栏、设置和时间线操作见[用户指南](user-guide.zh-Hans.md)。
 
 ## S0 — 范围卡
 
@@ -21,7 +21,7 @@
 
 ## S1 — 设计决策
 
-**Observed**：Grok 当前的公开 Web 页面使用无边框的全视口画布、左上角只有图标的品牌、右上角轻量的操作、居中的大号品牌、约 760 px 宽的胶囊形 composer、接近纯黑的深色模式，以及贴底的手机端 composer。Ferry 当前使用带边框的顶栏、卡片式的接入面板、窄的 ChatGPT 式消息流，以及始终贴底的 composer。
+**Observed**：Grok 当时的公开 Web 页面使用无边框的全视口画布、左上角只有图标的品牌、右上角轻量的操作、居中的大号品牌、约 760 px 宽的胶囊形 composer、接近纯黑的深色模式，以及贴底的手机端 composer。改版前 Ferry 使用带边框的顶栏、卡片式的接入面板、窄的 ChatGPT 式消息流，以及始终贴底的 composer。
 
 候选方案：
 
@@ -50,7 +50,7 @@
 
 ## 已被取代的匿名参照交付
 
-第一次交付、它的兼容性修复和 composer 焦点修复保留在 commit `3b59eee` 和 `24bc4a9` 里；登录后的 Grok 证据推翻了页面结构之后，它们的详细证据在这里做了压缩。长期的回归仍由 `TestCSSKeepsCompatibilityFallbacks` 和 `TestComposerFocusStaysOnRoundedContainer` 保证。
+最初的首页改版和兼容性回退在 `f414632`，composer 焦点修复在 `24bc4a9`，后续参考匿名聊天页的改版在 `3b59eee`；登录后的 Grok 证据推翻了页面结构之后，它们的详细证据在这里做了压缩。长期的回归仍由 `TestCSSKeepsCompatibilityFallbacks` 和 `TestComposerFocusStaysOnRoundedContainer` 保证。
 
 ## 实际聊天页重做 — S0 范围卡
 
@@ -109,7 +109,7 @@
 
 ### 实际聊天页重做 — S4 作者自审
 
-1. 耦合状态 — 没有改动状态/定时器/缓存；`rg renderMessage|welcome.hidden|composerShell.hidden` 列出了既有 producer，只改变了渲染出的 DOM 顺序/class。
+1. 耦合状态 — 没有改动状态/定时器/缓存；`rg 'renderMessage|welcome\.hidden|composerShell\.hidden' internal/webui/assets/app.js` 列出了既有 producer，只改变了渲染出的 DOM 顺序/class。
 2. 失败路径 — 没有改动 I/O 分支；真实 Server 停止/恢复保留了可见的 Offline/错误，并回到 Local。
 3. 未改动的消费者 — 完整读了 `app.js`；`loadMessages` 是 `renderMessage` 唯一的调用方，所有 JS 使用的 HTML ID 都还在；JS 解析和 Go 测试通过。
 4. 合约面 — `git diff -- api internal/ferry ios android cmd` 为空；没有 API/schema/DB/env/客户端合约改动。
@@ -127,7 +127,7 @@
 
 - **S5 作者全新一轮**（非独立）：重读了最终完整的 `index.html`、`app.css`、`app.js`、`web_test.go`、旧实现和本设计。S4 发现的两个需求路径上的回归已修复并固化；修复后的完整文件和真实旅程没有剩余的作者已知 P0/P1。仓库门禁通过：`go test ./...`、`go vet ./...`、JS 解析、`scripts/check-repo.sh` 和 `git diff --check`。
 - **S6 不适用** — 没有改动 API/协议/schema/鉴权/数据完整性合约。
-- 部署前状态：`local_candidate`；基线 `24bc4a9`；评审来源 `author fresh pass`；语义失效 0；计划/当前生产范围 `3 files / -1 net line / 0 persistent mechanisms`。
+- 部署前状态：`local_candidate`；基线 `24bc4a9`；评审来源 `author fresh pass`；语义失效 0；候选版本估计为 3 个生产文件、净减 1 行、无新增持久机制。
 
 ### 实际聊天页重做 — S7 部署收口
 
@@ -135,7 +135,7 @@
 - 部署后的桌面浏览器加载了保留下来的 5 条历史消息：全部是右对齐的 `.message-body`，0 个 `.avatar`，5 行设备 SVG 来源信息；原有的 Android 文件渲染在 `{right:1087.5,w:491.63}` 的气泡里，composer 为 `{w:760,bottom:959}`，连接状态 `Local`，溢出 0。
 - 部署后的 Devices 显示保留下来的 8 台设备、`Current device: Mac browser` 和 `No password is required.`。手机 390×844 明/暗模式下文件气泡为 `{x:66.13,w:307.88,right:374}`，composer `{x:8,w:374,bottom:815}`，溢出 0。录制：`ferry-actual-chat-test-server`（10 帧）。
 - 检查清单收口：S2 第 1–4 项有最终对象的浏览器证据加长期资源测试；第 5 项有完整门禁、作者全新一轮来源、push 和线上部署。不适用合约类 S6 门禁。旅程脚本：已删除，记录见上。
-- 最终状态：`shipped`；确切的生产对象 `3b59eee`；评审轮次 1 次作者全新一轮；语义失效 0；计划/当前生产范围 `3 files / -1 net line / 0 persistent mechanisms`。
+- 最终状态：`shipped`；确切的生产对象 `3b59eee`；评审轮次 1 次作者全新一轮；语义失效 0；实际生产差异为 3 个文件，增加和删除各 56 行，无新增持久机制。
 
 ## 登录后参照的修正
 

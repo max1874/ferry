@@ -2,13 +2,13 @@
 
 > English | [简体中文](CONTRIBUTING.zh-Hans.md)
 
-Build from [Xalalau/ferry `main`](https://github.com/Xalalau/ferry/tree/main) to test this fork. The published Server, embedded Web app and signed Android APK are [upstream releases](https://github.com/max1874/ferry/releases); iOS is distributed separately. For this fork, see the [README](README.md) for platform status and verification limits. Use the [v1.0.5 release notes](docs/releases/1.0.5.md) when describing what shipped in that version. Treat contributions as publicly visible. For vulnerabilities, follow the [security policy](SECURITY.md) for the affected repository.
+Build and test the source revision you are changing. The [README](README.md) describes current features and platform verification limits. The Server, embedded Web app and signed Android APK are distributed through [Ferry releases](https://github.com/max1874/ferry/releases); iOS is distributed separately. Use the [v1.0.5 release notes](docs/releases/1.0.5.md) when describing what shipped in that version. Treat contributions as publicly visible. For vulnerabilities, follow the [security policy](SECURITY.md) for the affected repository.
 
 ## Before changing code
 
 1. Read `AGENTS.md` and `docs/product-core.md`.
 2. Keep the change tied to Ferry's core LAN clipboard/file journey.
-3. Do not add TLS, Internet exposure, automatic clipboard capture, background transfer, accounts or store-release behavior without an explicit product decision.
+3. Do not add TLS termination to Ferry, public-Internet deployment, automatic clipboard capture, background transfer, accounts or store-release behavior without an explicit product decision. A deployer-run TLS proxy on a private network with an explicit `-trusted-origin` is already supported.
 4. Never commit device tokens, passwords, signing files, local Server data or build artifacts.
 
 ## Development expectations
@@ -23,6 +23,7 @@ Build from [Xalalau/ferry `main`](https://github.com/Xalalau/ferry/tree/main) to
 
 Run the gates relevant to your change; see the [CI workflow](.github/workflows/ci.yml). At minimum run `scripts/check-repo.sh`, `git diff --check`, and the tests/build for every touched component. Physical-device claims require physical-device evidence and must remain explicitly unverified when that evidence is unavailable.
 
+- **Android build prerequisites:** The [app build configuration](android/app/build.gradle.kts) requests Android SDK Platform 37 and Build Tools 37.0.0. `targetSdk` is 35 and the minimum device API is 26; neither is the compile SDK. The current CI setup step explicitly installs only Platform 35 and Build Tools 35.0.0, so that step alone does not provision the full build environment.
 - **Independent text connector:** Set `FERRY_BIN` to the local Ferry executable and run `node --test scripts/local-ai/protocol-client.test.mjs` (Node 22+, Python 3). It runs the Python quickstart from the docs, verifies the two translations use identical code and exercises a text-only activation without Pi or a model.
 - **AI connector round trip (pi-ferry example):** For the [Ferry connector protocol](docs/ai-connector-protocol.md), this fixture exercises one implementation. Export `FERRY_BIN` (just-built server) and `FERRY_AGENT_CLI` (pi-ferry’s `ferry/connect.mjs`) as absolute paths, then run `node --test scripts/local-ai/real-connector.test.mjs`. It uses a disposable Pi session and a loopback model stub, not a personal session or real provider. Set `FERRY_BROWSER_DRIVER` to an installed Playwright-compatible module to include two browser profiles; `FERRY_CHROMIUM` optionally selects the browser executable.
 - **Web regressions:** Set `FERRY_BIN` to the built server and use the Chromium driver as above. `scripts/web-local-ai.test.cjs` covers the Agent UI; `scripts/web-storage.test.cjs` covers the storage indicator. Run the relevant fixture with `node --test`. For history and category filtering, use `scripts/web-paging.test.cjs` and `scripts/web-timeline-filter.test.cjs`. Run `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"` with a pre-AI binary supporting named timelines and integration tokens to rehearse migration and rollback on disposable data.

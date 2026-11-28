@@ -4,12 +4,12 @@
 
 > **v1.0.5:** set the optional shared join password under **Devices → Access password** on Web. The design and verification below record the introduction of that admission rule.
 >
-> **Current source:** Web and native clients group password controls under **Settings → Authentication**. The shared password gates new devices across all timelines; changing it does not sign out joined devices. The separate local opening password locks only this installation. Neither password encrypts files. See the [user guide](user-guide.md) for changing or removing either password.
+> **Current source:** Web and native clients group password controls under **Settings → Authentication**. The shared password gates new devices across all timelines; changing it does not sign out joined devices. The separate local opening password locks only this installation. The shared password is sent to your Ferry Server when setting it or joining; it is not HTTP Basic authentication or a password sent with each content request. A successful join returns a device bearer for subsequent requests. A stolen bearer still works until revoked. The local password is checked on this installation, never by the server. Neither password encrypts traffic, messages or files. See the [user guide](user-guide.md) for changing or removing either password.
 
 ## Scope card
 
 - **REQUESTED — Max, 2026-08-30**: “全设备免配对；支持一个密码功能；部署 Server 的人决定访问这个地址要不要密码。” (“no pairing for any device; support a password feature; whoever deploys the Server decides whether this address needs a password.”) Follow-up: password configuration must live in Web settings, not environment variables.
-- **Done**: a new Web browser and iPhone can join Ferry without a pairing code; with no configured password they enter directly, and with a configured password they enter after one shared-password prompt.
+- **Acceptance target at the time**: a new Web browser and iPhone can join Ferry without a pairing code; with no configured password they enter directly, and with a configured password they enter after one shared-password prompt.
 - **Non-goals**: user accounts/roles, per-device passwords, Internet exposure, TLS, password recovery, forced logout of already issued device tokens, or Android implementation in this phase.
 - **REPO_REQUIRED**: keep device tokens for remembered sessions/revocation, strict request decoding, private-listener boundary, no password logging/persistence, full Go/iOS tests, real Web/iPhone journey, adversarial and zero-context review.
 - **Depth**: contract — replaces the public device-admission API and authentication journey across Server, Web, iOS, OpenAPI, and Docker.
@@ -23,7 +23,7 @@
 - **Rejected**: Web-only exemption; users would still need to understand why one device is privileged.
 - **Rejected**: retain pairing and make codes refresh automatically; it improves expiry but preserves the confusing issuer model.
 - **Decided — Max**: every device uses the same join flow; Server password is optional and chosen at deployment.
-- **Selected mechanism**: `POST /api/v1/access/join` accepts `device_name` and optional `password`, verifies the configured password in constant time, creates a normal revocable device token, and returns it once. Web settings update one global salted password verifier in SQLite; an absent verifier means passwordless join.
+- **Selected mechanism**: `POST /api/v1/access/join` accepts `device_name` and optional `password`, derives a verifier from the supplied password and compares the derived bytes in constant time, creates a normal revocable device token, and returns it once. Web settings update one global salted password verifier in SQLite; an absent verifier means passwordless join.
 - **Decided — Max**: password is configured through authenticated Web settings, not deployment environment variables.
 - **Decided — Max's trusted-LAN boundary**: every currently admitted device may change this global setting, matching the existing peer permission to list/revoke other devices. Ferry does not defend against a hostile device racing to become the first LAN client; adding an administrator bootstrap would reintroduce the account/pairing complexity Max rejected. Enabling or changing the password gates future joins; it does not revoke current tokens.
 
@@ -46,13 +46,15 @@ Plain brief: Ferry no longer asks users to understand pairing codes. The deploye
 
 1. No-password Server: real new Web session joins automatically and reaches the timeline; signed iPhone joins without a pairing code.
 2. Password Server: empty/wrong password returns a stable rejection and no device; exact password returns one token and reaches the timeline on Web and iPhone.
-3. Raw password is compared in constant time and never returned/logged/stored; SQLite contains only a random salt and slow derived verifier. Request decoding rejects unknown/duplicate/malformed fields.
-4. Existing valid device tokens continue to work and remain revocable; revoked tokens cannot re-enter without satisfying current admission configuration.
+3. Compare derived verifiers in constant time; never return, log or persist the raw password; SQLite contains only a random salt and slow derived verifier. Request decoding rejects unknown/duplicate/malformed fields.
+4. Existing valid device tokens continue to work and remain revocable; a revoked token remains invalid. To join again, the device must satisfy the current admission rule and receive a new token.
 5. Authenticated Web settings can enable/change/disable the password and survive restart; enabling it does not revoke existing tokens.
 6. Pairing-code UI/API/current docs are removed or explicitly historical; OpenAPI, Web, iOS, and Server share one admission contract; Docker has no password environment setting.
 7. Go race/vet, signed iOS tests/build, Docker hostile-host probe, browser journeys, `git diff --check`, seven attacks, author review, and fresh verifier pass.
 
-## Records
+## Historical records (2026-08-30)
+
+The checklist above is the original target. The records and author review below refer to Ferry `54570ef` and its deployment record `78d565c`; “HEAD” means that historical candidate. They report a Chromium journey, a signed Simulator suite and installation on a locked iPhone, **not a completed join on the physical iPhone**, Android coverage at that stage, or a check of current Ferry source.
 
 - Server/Web/iOS/OpenAPI implemented with no password environment setting. SQLite stores a singleton 16-byte salt, 32-byte PBKDF2-SHA256 verifier, and iteration count; device and message rows are unchanged.
 - `go test -race -count=1 ./...`, `go vet ./...`, Web JavaScript syntax, and `git diff --check` pass.
@@ -77,7 +79,7 @@ Verdict after four passes: **ship candidate; no unresolved author-known P0/P1/P2
 6. **Journey replay** — the final current-HEAD journey was rerun after error-code classification changed; task space 7 returned the expected race/offline bodies and was closed successfully.
 7. **Mechanism discrimination** — same-run setting activation produced `invalid_password`, exposed the hidden field, and showed `Password required`; force-failing `fetch` instead showed `simulated network loss`/`Offline` with the field hidden, excluding the fallback.
 8. **Regression scan** — candidate regression was existing data/session loss; schema uses `CREATE TABLE IF NOT EXISTS`, existing tables are untouched, store reopen retains history in prior migration tests, and old-token survival is covered by HTTP plus real browser.
-9. **Scale/edge** — empty, 256±1 bytes, invalid UTF-8, Unicode, leading/trailing spaces, duplicate/escaped keys, and 512 KiB request cap are closed by auth/HTTP tests; PBKDF work is bounded by the 256-byte password limit.
+9. **Scale/edge** — empty, 256±1 bytes, invalid UTF-8, Unicode, leading/trailing spaces, duplicate/escaped keys, and 512 KiB request cap are closed by auth/HTTP tests; the input is limited to 256 bytes and the stored iteration count sets the PBKDF cost.
 10. **Seven attacks** — dual judges (OpenAPI/strict Go), extremes, equivalent spellings, default passwordless mode, side routes, authenticated settings gate, and non-author browser evidence were each exercised; no alternate product password environment producer exists in Docker files.
 11. **Predicate producers** — every `password_required`, 401 mapping, setting write, token persistence write, and phase transition was grepped; public join 401 remains a Server rejection while Bearer 401 becomes revoked-device state on iOS/Web.
 12. **Reversed findings** — removing pairing re-asked its recovery, revocation, stale-request, and multi-tab questions: the explicit trusted-LAN boundary accepts first-client control rather than inventing an owner bootstrap, settings writes recheck requester existence transactionally, tokens remain independently revocable, and only successful join writes shared Web storage.

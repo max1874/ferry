@@ -4,8 +4,8 @@
 
 For a new installation, start with the [README](../README.md). For an existing installation, [stop writes and back up the whole volume before updating](user-guide.md#update-and-back-up). Keep the same Compose project name, network overrides and `ferry-data:/data` mount.
 
-- **Stable release:** The [v1.0.5 bundle](releases/1.0.5.md) runs `ghcr.io/max1874/ferry:1.0.5` by default. Run `docker compose up -d` from the unpacked bundle. No source build is needed.
-- **Current source (unreleased changes):** Check out `main` from [Xalalau/ferry](https://github.com/Xalalau/ferry). From that checkout, `docker compose up -d --build` builds the fork’s server and Web app; the upstream release bundle does not contain these changes. Use `git rev-parse HEAD` to check the commit and `docker compose config` to check that the `ferry` service’s `build.context` is that directory. The image name does not establish what was built.
+- **Published release:** The [v1.0.5 bundle](releases/1.0.5.md) runs `ghcr.io/max1874/ferry:1.0.5` by default. Run `docker compose up -d` from the unpacked bundle. No source build is needed.
+- **Current source (unreleased changes):** Check out the revision you intend to run. From its root, `docker compose up -d --build` builds the Server and embedded Web app from those sources instead of using a published release image. Use `git rev-parse HEAD` to check the commit and `docker compose config` to check that the `ferry` service’s `build.context` is that directory. The image name does not establish what was built.
 
 The storage indicator reports capacity on the filesystem backing the attachment directory (`/data/blobs` with this mount), including space used by other data on that filesystem. It is not a measure of the volume’s Ferry files or a per-timeline quota.
 
@@ -28,8 +28,8 @@ The source build may fetch Go/Alpine base images and Go modules. It needs neithe
 | `0.0.0.0` or `::` | every container interface | through the published port, plus containers on every attached network | the container joins several networks, such as a proxy network |
 
 - With the default, startup fails if the container has zero or several IP addresses; the error names `FERRY_LISTEN_HOST` as the way out.
-- In a bridge container, `0.0.0.0` does not widen access from outside the host: Docker still publishes only on `FERRY_HOST_IP`, which Ferry validates as loopback or private.
-- With `network_mode: host`, `ports:` is ignored and `0.0.0.0` means every host interface. Reachability then depends entirely on the host firewall. Note that Docker's own published ports bypass host firewalls such as ufw, which is why Compose always names a host IP.
+- In the supplied bridge configuration, `0.0.0.0` widens the listener inside the container. It does not add host port mappings: the base Compose file names one host IP, which Ferry requires to be loopback, private or link-local. Other containers on the attached networks may also reach the listener.
+- With `network_mode: host`, `ports:` is ignored and `0.0.0.0` means every host interface. Check host routing and firewall rules before using host networking. With bridge networking, do not rely on a host firewall alone to restrict a Docker-published port; keep each host IP mapping explicit.
 - Ferry logs a warning whenever it listens on every interface.
 
 ### Behind a reverse proxy
@@ -82,7 +82,7 @@ If you select files with `-f` or `COMPOSE_FILE`, include `compose.override.yaml`
 
 ## Decisions
 
-- **Decided (Max, 2026-09-13, issue #1)**: an operator-run TLS reverse proxy is now supported through `FERRY_TRUSTED_ORIGIN` / `-trusted-origin`. The listener rule is unchanged: the proxy reaches the published port or the container address, so no wildcard bind is needed. Ferry admits only the configured origin in `Host` and `Origin` and ignores `X-Forwarded-*`.
+- **Decided (Max, 2026-09-13, issue #1)**: an operator-run TLS reverse proxy is now supported through `FERRY_TRUSTED_ORIGIN` / `-trusted-origin`. The listener rule is unchanged: the proxy reaches the published port or the container address, so no wildcard bind is needed. For proxied browser writes, the configured origin is an additional match for `Host` and `Origin`; it does not disable normal direct LAN/loopback access. Ferry ignores `X-Forwarded-*`.
 - **Decided (Max, 2026-09-14)**: the listen address is the deployer's choice. `FERRY_LISTEN_HOST` defaults to the container's single IP, as before, and may be set to a specific private IP or to `0.0.0.0` / `::`. Outside Docker, `-lan` now accepts `0.0.0.0` and `[::]`; without `-lan` Ferry still listens on loopback only. This supersedes the 2026-08-30 rejection of `0.0.0.0` below.
 - **Decided (Max, 2026-09-14)**: deployment switched to the published `ghcr.io/max1874/ferry:<version>` image for `linux/amd64` and `linux/arm64`, with `compose.build.yaml` then used for source builds. `FERRY_IMAGE` still selects the version in a release bundle; the current checkout builds locally without an override. See the [release process](release-process.md).
 - **Observed**: the image's build stage cross-compiles on the builder's platform (`CGO_ENABLED=0`), so the `arm64` image does not compile Go under emulation.
@@ -94,14 +94,14 @@ If you select files with `-f` or `COMPOSE_FILE`, include `compose.override.yaml`
 
 ## History: the 2026-08-30 test-server delivery
 
-> Admission was changed on 2026-08-30: current Ferry joins directly and optionally uses the password configured in Web settings. Pairing-code journey notes below are historical deployment evidence; `docs/password-access.md` governs the live access contract. Docker environment values configure only network publication, never the product password.
+> Admission was changed on 2026-08-30: current Ferry joins directly and optionally uses the password configured in Web settings. Pairing-code journey notes below are historical deployment evidence; `docs/password-access.md` governs the live access contract. The deployment variables do not set the product password. In the current source, `FERRY_AI_OPERATOR_DEVICE_IDS` can also restrict AI operation.
 
 ### Delivery record
 
-- Status: `deployed` on the test server under the current passwordless/optional-password admission model; cross-device home-LAN revalidation is tracked in `docs/release-readiness.md` rather than under the retired pairing flow.
+- Historical status: the test server was reported as `deployed` in August 2026. This is not a current health check. Cross-device revalidation under passwordless/optional-password admission is tracked in [release readiness](release-readiness.md).
 - Subject: the original container deployment; the pairing-code checklist below is retained only as historical evidence for the original container boundary.
 - Requested (2026-08-30): run Ferry Server and Web on the test server in Docker on a high port rather than 8080.
-- Done: Web and iPhone use `http://192.168.1.20:42817`, exchange real messages, and retain data across a container restart.
+- Acceptance target at the time: Web and iPhone use `http://192.168.1.20:42817`, exchange real messages, and retain data across a container restart.
 - Non-goals at the time: TLS, a domain, reverse proxying, public-Internet exposure, and migration of the temporary laptop test data.
 - Depth: contract, because the deployment must preserve Ferry's authenticated LAN-listener boundary.
 - Budget: Dockerfile, Compose, `.dockerignore`, deployment documentation, and directly necessary tests; no API or database changes.

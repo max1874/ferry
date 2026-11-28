@@ -2,11 +2,11 @@
 
 [简体中文](whats-new.zh-Hans.md) · [README](../README.md) · [Setup and backup](user-guide.md)
 
-These ten examples show what’s in the [Xalalau/ferry source](https://github.com/Xalalau/ferry) beyond the [upstream v1.0.5 release](releases/1.0.5.md). Select an image to see it at full size. The screenshots use fictional messages and files in the English Web app; the Docker and API illustrations are reference guides, not installation screenshots.
+These ten examples show what’s in the current Ferry source beyond the published [v1.0.5 release](releases/1.0.5.md). Select an image to see it at full size. The screenshots use fictional messages and files in the English Web app; the Docker and API illustrations are reference guides, not installation screenshots.
 
 ## 1. Send files
 
-The limit is **512 MiB per file**, up from 64 MiB. Pick or drop multiple items, remove any you do not want, then press **Send**. In the example below the first file reached the other browser before a simulated interruption. Retrying sent only the files still in the queue.
+Ordinary file sends allow **512 MiB per file**, up from 64 MiB in v1.0.5. Pick or drop multiple files, remove any you do not want, then press **Send**. If there’s already a text draft and no files queued, use **+** instead of dropping the first file. In the example below the first file reached the other browser before a simulated interruption. Retrying sent only the files still in the queue.
 
 [![Interrupted send with the remaining files still queued](images/features/retry-queue.png)](images/features/retry-queue.png)
 
@@ -68,7 +68,7 @@ Download one original, just `conversation.txt`, or the entire timeline as one ZI
 
 [![Full ZIP and separate downloads in the Web export view](images/features/export-browser.png)](images/features/export-browser.png)
 
-In **Individual downloads**, page through 25 attachments at a time; `conversation.txt` is separate. Each file’s type and size are visible. Move the pointer over a supported image to preview it; keyboard focus alone does not load the preview. Choose a file to download the original.
+In **Individual downloads**, page through 25 attachments at a time; `conversation.txt` is separate. Each row shows a type label based on the filename and the stored size. Move the pointer over a PNG or JPEG up to 8 MiB to request the original for a thumbnail (matching extension and header, up to 4096 pixels per side). Keyboard focus alone does not fetch it. Choose a file to download the original.
 
 [Incremental folder export](images/features/export.png) · [Two CLI runs against the same folder](images/features/cli-incremental-export.png). The CLI example shows which files were verified and reused; the CLI reads **Default** only.
 
@@ -92,7 +92,7 @@ The **local app lock** controls opening Ferry in this browser. The **shared acce
 
 ## 10. Build from source and connect other tools
 
-Clone `https://github.com/Xalalau/ferry.git` for this fork. Its `docker compose up -d --build` builds the server and embedded Web app as `xalalau/ferry:local`. The upstream v1.0.5 Compose bundle runs `ghcr.io/max1874/ferry:1.0.5` instead. [Back up the stopped data volume](user-guide.md#update-and-back-up) before switching versions.
+Use the clone URL from this repository’s **Code** menu and check out the revision you want to run. Follow [Build the image from source](../README.md#build-the-image-from-source): `docker compose up -d --build` builds the server and embedded Web app together. The published v1.0.5 Compose bundle defaults to `ghcr.io/max1874/ferry:1.0.5` instead. [Back up the stopped data volume](user-guide.md#update-and-back-up) before switching versions.
 
 [![From the source checkout to a local Docker image and persistent volume](images/features/checkout-compose.png)](images/features/checkout-compose.png)
 
@@ -102,6 +102,6 @@ Clone `https://github.com/Xalalau/ferry.git` for this fork. Its `docker compose 
 
 [![A media turn and a connector’s returned file in the managed Agent timeline on Web](images/features/agent-media.png)](images/features/agent-media.png)
 
-In this packaged Web app, one **Send** submits the selected originals and optional caption as one turn. A local demonstration connector returned the result file; it is not output from a real model.
+In the managed timeline with a media-capable connector online, one **Send** submits the selected originals and optional caption as one turn. A local demonstration connector returned the result file; it is not output from a real model.
 
 **Managing history:** [switch timelines in the sidebar](images/features/timeline-picker.png). In unfiltered chat, [review the timeline name and full count](images/features/clear-history.png) and type `Delete all` to clear its history. To remove an ordinary named timeline itself, choose **Remove timeline** in the manager and type `Delete timeline` instead. Default and the managed AI timeline can be cleared, but not removed or renamed.

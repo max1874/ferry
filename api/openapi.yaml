@@ -9,10 +9,12 @@ info:
     older clients, the native apps and ferry-export use only that timeline.
 
     Use the explicitly listed /api/v1/timelines/{timeline_id}/… content paths
-    for the chosen timeline. With timeline_id=default they are equivalent to
-    the unprefixed paths. They use the same bodies, results, message IDs and cursor
-    formats as their unprefixed counterparts. The interaction routes have no
-    unprefixed counterpart and require the managed timeline. Keep cursors per timeline. A missing
+    for the chosen timeline. With timeline_id=default they address the same
+    history as the unprefixed content paths, with the same IDs and cursor formats.
+    There is one response difference: a scoped messages GET always returns full
+    rows; an unscoped device GET can return the v1.0.5 projection described below.
+    The interaction routes have no unprefixed counterpart and require the managed
+    timeline. Keep cursors per timeline. A missing
     timeline returns 404 timeline_not_found, not Default content. Other suffixes
     are not aliases for global routes. No header or current-session setting selects
     the timeline. A message ID from another timeline cannot be used to read,
@@ -56,13 +58,19 @@ info:
     The browser submits interactions to Ferry, not to a model endpoint. A trusted
     external connector polls Ferry; it decides how and where to process claimed
     input. Owners choose the connector and backend. Standalone pi-ferry is an optional
-    implementation: its loopback origins, tool-free sessions and lack of cloud fallback
-    are not properties enforced by Ferry. The local-ai path and X-Ferry-Local-AI header
+    implementation. Ferry does not enforce a connector’s choice of model origin,
+    tools or fallback policy. The /api/v1/settings/local-ai path and X-Ferry-Local-AI header
     are wire identifiers, not assertions about where inference runs.
     AI interaction and connector JSON bodies (including the result field of a
     multipart publication) are strict objects (512 KiB maximum); input, final text and button strings must not contain an
     integration-token-shaped secret.
 
+    All routes are subject to the Host check (421 invalid_host); browser writes
+    are also subject to the Origin check (403 cross_origin_denied). The Go router
+    accepts HEAD on GET routes with the same access checks and no response body.
+    A server-side failure before streaming can return 500 internal_error.
+    JSON bodies for join, access settings and text sends/edits are limited to
+    512 KiB on the wire, independently of the decoded field limits.
     On protected routes, missing or invalid credentials return 401. A valid
     integration bearer on a route outside its permissions returns 403. Only the
     owning device bearer authorizes token management. If a local password is set,
@@ -115,7 +123,7 @@ paths:
               required: [device_name, password]
               properties:
                 device_name: { type: string, minLength: 1, description: At most 64 UTF-8 bytes after trimming; control characters are rejected. }
-                password: { type: string, description: 'Empty when password access is disabled; otherwise the exact shared password, at most 256 UTF-8 bytes.' }
+                password: { type: string, description: 'Send an empty string if password access is disabled. A valid nonempty password is ignored in that mode; otherwise it must match exactly. At most 256 UTF-8 bytes.' }
               additionalProperties: false
       responses:
         "201":
@@ -169,7 +177,7 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "503": { description: Storage information is unavailable on this volume or platform. }
+        "503": { $ref: '#/components/responses/Error', description: 'storage_unavailable — no valid capacity reading for this volume or platform.' }
   /api/v1/settings/access:
     get:
       responses:
@@ -333,7 +341,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error", description: cannot_revoke_device — cannot revoke the current or last device. }
   /api/v1/timelines:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
@@ -358,6 +366,7 @@ paths:
                     maxItems: 64
                     items: { $ref: '#/components/schemas/TimelineEntry' }
         "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
     post:
       summary: Create an empty named timeline
       requestBody:
@@ -409,6 +418,7 @@ paths:
                   revision: { $ref: '#/components/schemas/TimelineRevision' }
                   message_count: { type: integer, format: int64, minimum: 0 }
         "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
     patch:
       summary: Rename an ordinary named timeline as a joined device
@@ -475,7 +485,7 @@ paths:
   /api/v1/search:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
-      description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Subsequent pages reflect the current history, not a snapshot.
+      description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Only the four listed parameters are accepted, each at most once. Subsequent pages reflect the current history, not a snapshot.
       parameters:
         - name: q
           in: query
@@ -517,12 +527,14 @@ paths:
               schema: { $ref: "#/components/schemas/ResultPage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
   /api/v1/export:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: |
-        A directory export manifest, not a ZIP. Start at after=0 and concatenate
+        A directory export manifest, not a ZIP. Supply only the listed parameters,
+        each once with a nonempty value if present. Start at after=0 and concatenate
         the decoded entry strings verbatim in page order. Download files with
         the usual Bearer header and save them at their exact relative paths.
         File bytes are not pinned: a concurrent recall can make a download fail.
@@ -550,6 +562,7 @@ paths:
               schema: { $ref: "#/components/schemas/ExportPage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
         "409":
           $ref: "#/components/responses/Error"
@@ -647,10 +660,14 @@ paths:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: |
         On the unscoped /api/v1/messages route, device requests without history,
-        live_only, after_edit or after_favorite get the upstream v1.0.5 Default feed.
-        It returns the original message fields and omits files over 64 MiB before
-        pagination. Use /api/v1/timelines/default/messages for full Default rows.
-        Scoped routes, integration tokens and extended queries retain fork metadata
+        live_only, after_edit or after_favorite get the Ferry v1.0.5 Default feed.
+        Each legacy row contains only id, sequence, kind, sender_name, sender_kind,
+        is_current_device, created_at and either text or file (name, media_type, size,
+        download_url). Files over 64 MiB are omitted before LIMIT. An empty page echoes
+        the supplied creation cursor; it can still carry recalls, even for omitted files.
+        Use /api/v1/timelines/default/messages for full Default rows.
+        Scoped routes, content tokens and the history, live_only, after_edit or
+        after_favorite options retain current message metadata
         and the full file-size range. Retractions keep their independent cursor.
         Omit history for the existing ascending forward feed. With history, use only
         history, limit and (on older pages) before, each once. Results and all four
@@ -677,7 +694,7 @@ paths:
           schema: { type: string, const: '1' }
         - name: after_retraction
           in: query
-          description: Independent retraction cursor. Each requested stream is paged separately using limit.
+          description: Independent retraction cursor (zero if omitted). Every forward page includes the retraction stream. The limit applies to each stream separately; an empty stream keeps its supplied cursor.
           schema: { type: integer, minimum: 0, default: 0 }
         - name: after_favorite
           in: query
@@ -702,6 +719,7 @@ paths:
                   - $ref: '#/components/schemas/HistoryPage'
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
   /api/v1/messages/{message_id}:
     delete:
@@ -757,7 +775,7 @@ paths:
               required: [url]
               additionalProperties: false
               properties:
-                url: { type: string, description: 'Exact original HTTP(S) token from the stored text, not a normalized href.' }
+                url: { type: string, description: 'Exact original HTTP(S) token (up to 4096 UTF-8 bytes) from the stored text, not a normalized href. JSON body limit 32 KiB.' }
       responses:
         "200":
           description: Uncached display data. For a recognized video, image is null; title and description are independently available (empty string if absent). Never render text as HTML.
@@ -804,6 +822,7 @@ paths:
               type: object
               required: [favorite]
               additionalProperties: false
+              description: Strict JSON object, at most 1024 bytes.
               properties:
                 favorite: { type: boolean }
       responses:
@@ -904,7 +923,7 @@ paths:
                 file:
                   type: string
                   contentMediaType: application/octet-stream
-                  description: Exactly one file part whose byte count must satisfy FileSizeBytes. Multipart framing does not count toward the file size.
+                  description: Exactly one part named file with a filename (stored basename at most 255 UTF-8 bytes). FileSizeBytes bounds the file itself; the entire request including framing may be at most FileSizeBytes.maximum plus 1 MiB.
               additionalProperties: false
       responses:
         "201":
@@ -927,11 +946,12 @@ paths:
           schema: { type: string, pattern: "^[0-9a-f]{32}$" }
       responses:
         "200":
-          description: Original file bytes
+          description: Original bytes with the stored media type and attachment disposition. This authenticated path does not implement playback or byte ranges.
           content:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /api/v1/files/{message_id}/link:
     post:
       description: Issues a URL that downloads this one file without the Bearer header, for browsers that can save a file only by navigating to it. The URL works for five minutes, may be requested more than once in that time, and stops working once the issuing device is revoked or the Server restarts.
@@ -956,8 +976,9 @@ paths:
         All responses are no-store. Playback requests (even full GETs), HEAD and
         Range probes do not change state. While any full download GET is active
         the state is streaming, including retries.
-        Once all finish, sent means the server wrote the complete file at least
-        once, not that the browser saved it. Failed means none succeeded; the
+        Once all finish, sent means at least one complete full GET was written,
+        flushed and confirmed against a still-live source and issuer. It does not
+        mean that the browser saved it. Failed means none succeeded; the
         byte URL can still be retried within its original five minutes.
         Use this unprefixed path for all timelines; the ticket identifies the
         source timeline. The status normally expires with the byte URL. A GET already in progress
@@ -1009,7 +1030,7 @@ paths:
       - name: Range
         in: header
         schema: { type: string }
-        description: Optional HTTP byte range for playback with play=1.
+        description: Optional HTTP byte range for playback with play=1. A non-playback GET ignores Range and returns the whole file, but does not count that request toward transfer status.
     get:
       security: []
       description: Original file bytes for a link issued by either the default or the scoped file-link POST. The grant selects one source file and timeline. A malformed, unknown or expired ticket, or one whose issuing device was revoked, gets the same 404.
@@ -1059,10 +1080,13 @@ paths:
         authorize a batch ID, infer siblings, or dispatch an incomplete selection or just its caption.
 
         A session boundary (/new, /disconnect, /sessions with a number or ID, or any registered /pick ticket)
-        requires no queued or claimed work. While the boundary itself is queued or claimed, only an explicit
-        read-only /queue inspection may be admitted; it never cancels turns or the boundary. A claimed command
-        still serializes execution. Listing sessions, paging, and registered read-only /view tickets are not boundaries. Claiming a boundary invalidates
-        earlier live buttons, including model follow-ups, whether or not the worker completes the switch.
+        requires no queued or claimed work. While a boundary is queued or claimed, only the exact /queue
+        command (typed or resolved from a registered command button) may be newly admitted. A literal prompt,
+        matching label, item/page callback, /queue clear or /view ticket does not qualify. Refusal does not
+        consume the menu. Session listings, paging and /view navigation are not themselves boundaries.
+        A busy worker may claim an inspection while the boundary waits; an idle worker claims the boundary
+        first. A claimed boundary serializes execution until settled. Claiming it invalidates earlier menus
+        but does not cancel already admitted inspections. Clearing waiting turns does not cancel a boundary.
         If a claimed boundary's outcome becomes unknown (e.g. its source is recalled), Ferry retires the
         activation. Reconcile receipts before starting a fresh worker; do not repeat the switch.
       requestBody:
@@ -1077,7 +1101,7 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/Error' }
-        "409": { $ref: '#/components/responses/Error', description: 'ai_session_busy — the boundary or other work must settle first; ai_offline — no live connector; ai_media_unavailable — the live connector did not negotiate media; ai_stale — e.g. an expired button, changed source or inaccessible file. No new source message or partial turn on refusal. History and existing receipts remain readable.' }
+        "409": { $ref: '#/components/responses/Error', description: 'ai_disabled — the binding is disabled; ai_session_busy — the boundary or other work must settle first; ai_offline — no live connector; ai_media_unavailable — the live connector did not negotiate media; ai_stale — e.g. the binding revision changed, the request ID conflicts, a button expired, a source changed or a file is unavailable. No new source message or partial turn on refusal.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
         "429": { $ref: '#/components/responses/Error', description: 'ai_capacity — at most 16 waiting turns (including /continue) and 8 waiting controls.' }
@@ -1088,6 +1112,7 @@ paths:
     get:
       security: [{ deviceBearer: [ai_operator] }]
       summary: Reconcile this device’s own interaction by ID without dispatching it again
+      description: Requires current operator permission but not an online connector or enabled binding. Clearing the managed history removes its receipts; a missing receipt is not proof the job never ran.
       responses:
         "200": { $ref: '#/components/responses/AIReceipt' }
         "401": { $ref: '#/components/responses/Error' }
@@ -1101,7 +1126,7 @@ paths:
         - name: X-Ferry-AI-Views
           in: header
           schema: { type: string, const: '1' }
-          description: Offer read-only menu tickets and pending-change diagnostics on this V2 claim. Use /view only when the response confirms view_tickets=true. Older servers ignore the header.
+          description: 'Optional V2 offer for this poll only. Send exactly one header with value 1; there is no JSON equivalent. A valid offer returns view_tickets=true; omission leaves it out, including on later polls of the same activation. A malformed header or an offer on V1 returns 400. Older servers can ignore the header.'
         - name: X-Ferry-AI-Media
           in: header
           schema: { type: string, const: '1' }
@@ -1237,8 +1262,10 @@ paths:
         failure. For negotiated media v1, multipart sends the result field FIRST, followed by 1–16 file
         parts all named file in display order. Use raw bytes (no Content-Transfer-Encoding), a safe
         basename (at most 255 UTF-8 bytes) and a concrete, non-wildcard content type per part. Limits:
-        50 MiB per file and 64 MiB combined, exclusive of framing. Only a turn (prompt, action or
-        /continue) may publish files, never a control or boundary. Validate the grant and lease before
+        50 MiB per file and 64 MiB combined, exclusive of framing. The entire request may be
+        at most 64 MiB plus 512 KiB for metadata and 1 MiB for framing. Only a leased prompt may publish
+        files, with or without input attachments. An action or any command (including /continue)
+        has no artifact grant: use JSON for its result. Validate the grant and lease before
         file intake and again with the generation and sources at commit. Publish all or none with agent
         attribution. Only the representative output may carry the optional menu. No error field in
         multipart metadata, even false. A lost ACK is not permission to replay a stream or rerun a turn.
@@ -1324,6 +1351,7 @@ paths:
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
         "429": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/Error', description: 'A rejected queue-grant replacement can surface as internal_error; the menu edit rolls back.' }
   # Share the legacy content operations without duplicating their bodies or
   # operation parameters. The referenced items deliberately have no path-level
   # parameters field; these scoped variants add it for timeline_id.
@@ -1441,6 +1469,11 @@ components:
       minLength: 32
       maxLength: 32
       pattern: '^[0-9a-f]{32}$'
+    AINonblankText:
+      type: string
+      description: Must contain a character other than Unicode White_Space and fit in 65536 UTF-8 bytes. JSON Schema string lengths count characters, not bytes.
+      pattern: '[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+      not: { pattern: 'ferry_int_[A-Za-z0-9_-]{43}' }
     AIGeneration:
       $ref: '#/components/schemas/AIID'
       description: Opaque binding revision, not a timeline history revision, edit sequence or polling cursor.
@@ -1458,6 +1491,9 @@ components:
         size: { type: integer, minimum: 0, maximum: 52428800, description: Original bytes; at most 67108864 bytes summed over this turn. }
     LocalAISettings:
       type: object
+      allOf:
+        - if: { properties: { enabled: { const: false } } }
+          then: { properties: { online: { const: false }, commands: { maxItems: 0 } } }
       if: { required: [media_version] }
       then: { properties: { enabled: { const: true }, online: { const: true } } }
       required: [enabled, timeline_id, timeline_name, revision, can_operate, online, commands]
@@ -1510,8 +1546,8 @@ components:
         callback_data: { $ref: '#/components/schemas/AIID' }
       allOf:
         - if: { required: [file_ids] }
-          then: { properties: { kind: { const: prompt }, text: { anyOf: [{ const: '' }, { pattern: '\S' }] } } }
-          else: { properties: { text: { pattern: '\S' } } }
+          then: { properties: { kind: { const: prompt }, text: { anyOf: [{ const: '' }, { $ref: '#/components/schemas/AINonblankText' }] } } }
+          else: { properties: { text: { $ref: '#/components/schemas/AINonblankText' } } }
         - if: { properties: { kind: { const: command } } }
           then: { properties: { text: { $ref: '#/components/schemas/AICommandText' } } }
       if: { properties: { kind: { const: action } } }
@@ -1545,7 +1581,7 @@ components:
         total: { type: integer, minimum: 0, maximum: 16, description: 'Count across all pages, including skipped waiting turns. A stale snapshot is not an authoritative count.' }
         items: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/AIQueueItem' } }
         selected: { $ref: '#/components/schemas/AIID', description: 'Source message ID on a detail view; omitted on a list. A live detail contains only the matching row.' }
-        session_change_pending: { const: true, description: 'Optional negotiated queue diagnostic. A boundary is pending, not counted as a waiting turn.' }
+        session_change_pending: { const: true, description: 'On a views-confirmed snapshot only: a session boundary is pending at claim time. It is not a waiting turn. Omitted when no boundary is pending or views were not offered on this poll.' }
         stale: { const: true, description: 'The grant, item or page is no longer current; no rows or grants. Open /queue again. Omitted on a live view.' }
       allOf:
         - if: { required: [stale] }
@@ -1562,6 +1598,8 @@ components:
           then: { required: [media_version] }
         - if: { required: [queue_snapshot] }
           then: { properties: { job: { type: object, properties: { kind: { const: command }, text: { const: /queue } } } } }
+        - if: { required: [queue_snapshot], properties: { queue_snapshot: { required: [session_change_pending] } } }
+          then: { required: [view_tickets] }
         - if: { required: [queue_ready_count] }
           then: { properties: { job: { type: object, properties: { kind: { const: command }, text: { const: /next } } } } }
       properties:
@@ -1624,22 +1662,24 @@ components:
           oneOf: [{ required: [prompt] }, { required: [command] }]
           additionalProperties: false
           properties:
-            text: { type: string, minLength: 1, description: Button label of at most 128 UTF-8 bytes without control characters. }
-            prompt: { type: string, minLength: 1, description: Non-blank follow-up of at most 4096 UTF-8 bytes. }
+            text: { $ref: '#/components/schemas/AINonblankText', pattern: '^[^\u0000-\u001F\u007F-\u009F]*$', description: Nonblank button label of at most 128 UTF-8 bytes without control characters. }
+            prompt: { $ref: '#/components/schemas/AINonblankText', description: Nonblank follow-up of at most 4096 UTF-8 bytes. }
             command:
-              description: A native command, worker-issued ticket, or snapshot-granted queue control. /pick and /view are button-only. Verify exact verb, scope, expiry and operation on use; /view is for negotiated read-only navigation only.
+              description: 'A native command, worker-issued ticket or snapshot-granted queue control. /pick and /view are button-only. Emit /view only after view_tickets=true. Ferry schedules /view as a control, not a session boundary; the worker must verify the exact verb, scope, expiry and read-only operation. Ferry does not check the backend operation or store a views grant with the menu.'
               oneOf:
                 - { $ref: '#/components/schemas/AICommandText' }
                 - { $ref: '#/components/schemas/AIQueueButtonCommand' }
                 - { type: string, pattern: '^/(pick|view) [0-9a-f]{32}$', minLength: 38, maxLength: 38 }
     AIResult:
       $ref: '#/components/schemas/AIResultFields'
-      properties: { text: { pattern: '\S' } }
+      properties: { text: { $ref: '#/components/schemas/AINonblankText' } }
     AIArtifactResult:
       $ref: '#/components/schemas/AIResultFields'
       not: { required: [error] }
-      properties: { text: { anyOf: [{ const: '' }, { pattern: '\S' }] } }
-      description: Successful leased turn only. Do not include the error field. The text field is required but may be empty with real file parts.
+      properties:
+        text: { anyOf: [{ const: '' }, { $ref: '#/components/schemas/AINonblankText' }] }
+        inline_keyboard: { items: { items: { required: [prompt] } } }
+      description: Successful leased prompt only. Do not include the error field or command buttons. The text field is required but may be empty with real file parts.
     AIResultFields:
       type: object
       required: [client_id, generation, id, lease, text]
@@ -1741,6 +1781,11 @@ components:
         sequence: { type: integer, format: int64, minimum: 0, description: Zero only in an acknowledgement for an item that was never starred. }
     ForwardPage:
       type: object
+      dependentRequired:
+        edited_messages: [next_edit_cursor]
+        next_edit_cursor: [edited_messages]
+        favorite_changes: [next_favorite_cursor]
+        next_favorite_cursor: [favorite_changes]
       required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
       additionalProperties: false
       properties:
@@ -1782,7 +1827,8 @@ components:
         next_edit_cursor: { type: integer, format: int64, minimum: 0 }
         next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
     ResultPage:
-      description: Search results. Older servers may omit favorite_changes.
+      description: Search results include page-local star states and omit reply menus, as does history=favorites. Older servers may omit favorite_changes.
+      required: [favorite_changes]
       allOf:
         - $ref: '#/components/schemas/BackwardPageFields'
       unevaluatedProperties: false
@@ -1803,7 +1849,7 @@ components:
       type: object
       required: [archive_id, revision, items, next_cursor, has_more]
       properties:
-        archive_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Persistent identity of this timeline's export archive. Default retains the pre-upgrade archive ID. }
+        archive_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Persistent identity of this timeline's export archive. Default retains its previous export archive ID if one exists; otherwise it receives a new ID. }
         revision: { type: string, pattern: '^[A-Za-z0-9_-]+$', description: Opaque URL-safe token for this archive's visible chat state. }
         items:
           type: array
@@ -1837,7 +1883,7 @@ components:
       additionalProperties: false
     TextMessage:
       type: object
-      required: [id, sequence, kind, sender_name, sender_kind, created_at, text]
+      required: [id, sequence, kind, sender_name, sender_kind, is_current_device, created_at, text]
       dependentRequired: { reply_markup: [agent] }
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
@@ -1890,7 +1936,7 @@ components:
       additionalProperties: false
     FileMessage:
       type: object
-      required: [id, sequence, kind, sender_name, sender_kind, created_at, file]
+      required: [id, sequence, kind, sender_name, sender_kind, is_current_device, created_at, file]
       dependentRequired: { reply_markup: [agent], edit_sequence: [agent], edited_by: [agent] }
       properties:
         id: { type: string, pattern: "^[0-9a-f]{32}$" }

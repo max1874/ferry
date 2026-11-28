@@ -2,6 +2,8 @@
 
 > [English](message-metadata-placement.md) | 简体中文
 
+> **2026-09-01，`1a2aaab`：**下文的 6 像素实测与部署结果属于当时版本。当前 Web 消息仍先放元信息、后放正文，但发送者名称通过来源图标的悬停提示和无障碍文本提供，不再常驻显示。文件组在分组标题中显示一次来源与时间，不在每个文件上方重复。
+
 ## 范围与决策
 
 - 需求（Max，2026-09-01）：“**Mac Web**11:16 AM 这种显示在气泡底下感觉有点不舒服”。
@@ -20,11 +22,11 @@
 
 本地旅程：最终工作树，基线 `9def952`；当前设备/靠右的 `Mac Web` 元信息底边 93.20、正文顶边 99.20，其他设备/靠左的 `Other Mac` 为 182.89/188.89。在 390 px 下间距同样是 6 px，右侧气泡结束于 x=378，左侧开始于 x=68，溢出为 0。录制：`ferry-message-meta-above-local`（5 帧）。
 
-部署收口：源码 `1a2aaab`；测试服务器镜像 `sha256:93826046150c0b8593f2ef6e0206ba7243e6d4d56061898ea9ad62182fec66d0` 以保留的 `ferry_ferry-data:/data` 运行，`/healthz` 返回 200。线上桌面和 390×844 Chromium 都把用户那一行 `Mac Web · 11:16 AM` 显示在气泡上方 6 px，溢出为 0。录制：`ferry-message-meta-above-test-server`（4 帧）。
+部署收口：源码 `1a2aaab`；测试服务器镜像 `sha256:93826046150c0b8593f2ef6e0206ba7243e6d4d56061898ea9ad62182fec66d0` 当时以保留的 `ferry_ferry-data:/data` 运行，`/healthz` 返回 200。线上桌面和 390×844 Chromium 都把用户那一行 `Mac Web · 11:16 AM` 显示在气泡上方 6 px，溢出为 0。录制：`ferry-message-meta-above-test-server`（4 帧）。
 
 ## 作者对抗式评审
 
-1. 耦合状态 — DOM 顺序和一个间距是唯一的 producer；`rg message-head|article.append` 列出了它们。
+1. 耦合状态 — DOM 顺序和一个间距是唯一的 producer；`rg 'message-head|article\.append' internal/webui/assets` 列出了它们。
 2. 失败路径 — 没有改动请求、异步或错误路径；这是纯展示层修正，不适用。
 3. 未改动的消费者 — 重读了完整的渲染代码块、受影响的 CSS 和 Web 静态测试；文件和文字共用同一个包裹结构。
 4. 合约面 — 没有 API/schema/存储改动；DOM 阅读顺序有意随视觉顺序一起改变。

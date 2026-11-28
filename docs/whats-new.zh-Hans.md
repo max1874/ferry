@@ -2,11 +2,11 @@
 
 [English](whats-new.md) · [README](../README.zh-Hans.md) · [安装与备份](user-guide.zh-Hans.md)
 
-下面用十组图介绍 [Xalalau/ferry 当前源码](https://github.com/Xalalau/ferry)中有别于[上游 v1.0.5 发行版](releases/1.0.5.zh-Hans.md)的功能。点图可看原图。截图来自英文 Web 版，消息和文件都是示例；Docker 和 API 部分是参考图，不是安装截图。
+下面用十组图介绍 Ferry 当前源码相较于[已发布的 v1.0.5 版本](releases/1.0.5.zh-Hans.md)新增的功能。点图可看原图。截图来自英文 Web 版，消息和文件都是示例；Docker 和 API 部分是参考图，不是安装截图。
 
 ## 1. 发送文件
 
-单个文件的上限从 64 MiB 提高到了 **512 MiB**。可一次选择或拖入多项，移除不需要的文件，最后再点 **Send**。下图模拟了传输中断：第一个文件已经到达另一个浏览器。重试时，只发送队列中剩下的文件。
+普通文件发送的单文件上限从 v1.0.5 的 64 MiB 提高到了 **512 MiB**。可一次选择或拖入多个文件，移除不需要的文件，最后再点 **Send**。若已有文字草稿且文件队列为空，用 **+** 添加第一个文件，不要直接拖入。下图模拟了传输中断：第一个文件已经到达另一个浏览器。重试时，只发送队列中剩下的文件。
 
 [![传输中断后，尚未送达的文件留在待发队列中](images/features/retry-queue.png)](images/features/retry-queue.png)
 
@@ -68,7 +68,7 @@
 
 [![Web 导出页面中的整包 ZIP 和单独下载选项](images/features/export-browser.png)](images/features/export-browser.png)
 
-**Individual downloads**（单项下载）每页列出 25 个附件，`conversation.txt` 单独列出。每个文件的类型和大小直接可见。把指针移到支持预览的图片上即可预览；仅用键盘聚焦不会加载预览。选择文件即可下载原件。
+**Individual downloads**（单项下载）每页列出 25 个附件，`conversation.txt` 单独列出。每项按文件名显示类型标签，并显示记录的大小。把指针移到不超过 8 MiB 的 PNG 或 JPEG 上，会读取原件以生成缩略图（扩展名须与文件头一致，每边不超过 4096 像素）。仅用键盘聚焦不会读取。选择文件即可下载原件。
 
 [文件夹增量导出](images/features/export.png) · [对同一文件夹运行两次命令行导出](images/features/cli-incremental-export.png)。CLI 示例列出了核验后复用的文件；命令行只读取 **Default** 时间线。
 
@@ -92,7 +92,7 @@
 
 ## 10. 从源码构建并连接其他工具
 
-本派生仓库的克隆地址为 `https://github.com/Xalalau/ferry.git`。在源码目录中运行 `docker compose up -d --build` 会把服务端和内嵌 Web 应用一起构建为 `xalalau/ferry:local`。上游 v1.0.5 的 Compose 部署包运行的是 `ghcr.io/max1874/ferry:1.0.5`。切换版本前请[先停服并备份整个数据卷](user-guide.zh-Hans.md#更新与备份)。
+从本仓库的 **Code** 菜单复制克隆地址，用 Git 克隆后检出要运行的提交。按照[从源码构建镜像](../README.zh-Hans.md#从源码构建镜像)的步骤运行 `docker compose up -d --build`，即可一起构建服务端和内嵌 Web 应用。已发布的 v1.0.5 Compose 部署包默认使用 `ghcr.io/max1874/ferry:1.0.5`。切换版本前请[先停服并备份整个数据卷](user-guide.zh-Hans.md#更新与备份)。
 
 [![从检出的源码到本机 Docker 镜像和持久化卷](images/features/checkout-compose.png)](images/features/checkout-compose.png)
 
@@ -102,6 +102,6 @@
 
 [![Web 托管 Agent 时间线中的媒体轮次及连接器返回的文件](images/features/agent-media.png)](images/features/agent-media.png)
 
-上图来自实际打包的 Web 应用：一次 **Send** 将所选原件和可选说明作为一个轮次提交。结果文件由本地演示连接器返回，不是真实模型的输出。
+在托管时间线中，当支持媒体的连接器在线时，一次 **Send** 将所选原件和可选说明作为一个轮次提交。结果文件由本地演示连接器返回，不是真实模型的输出。
 
 **管理历史：**在侧栏[切换时间线](images/features/timeline-picker.png)。在未筛选的聊天中，[核对时间线名称和消息总数](images/features/clear-history.png)并输入 `Delete all` 才会清空该时间线的记录。若要移除普通命名时间线本身，请在管理窗口选 **Remove timeline** 并输入 `Delete timeline`。Default 和托管的 AI 时间线可以清空，但不能移除或重命名。

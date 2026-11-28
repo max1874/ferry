@@ -2,11 +2,11 @@
 
 > English | [简体中文](four-digit-pairing.zh-Hans.md)
 
-> Superseded on 2026-08-30 by `docs/password-access.md`. The live product no longer uses pairing codes.
+> Superseded on 2026-08-30 by [optional shared-password admission](password-access.md). This is the design and review record for `200f890` through `99b278c`, not instructions or acceptance evidence for a current client. The record reports Web code generation and an iPhone installation/launch, not a successful four-digit claim and replay on the phone. That manual check was still open when pairing was removed; there is no PIN to try today.
 
 ## Scope and decision
 
-- Status: `implemented`; manual iPhone claim is awaiting user confirmation.
+- Status: `implemented`; manual iPhone claim was awaiting user confirmation at the time.
 - Requested (2026-08-30): pairing codes should be four digits because the existing code is too complex to enter.
 - Done: Server, Web, OpenAPI, and iOS accept and present exactly four ASCII digits, including leading zeroes; codes remain ten-minute and single-use.
 - Non-goals: rate limiting, hostile-LAN protection, device-token changes, persistence, or API route changes.
@@ -82,6 +82,7 @@ The first zero-context review of candidate `200f890` returned FAIL with two P1 a
 - Public `FERRY_HOST_IP` could bypass the process listener check through Docker port publication. The container now passes the published host into Ferry's Go config validator; a `203.0.113.10` container probe exits closed with `published-host must be a loopback or private/link-local IP address`.
 - iOS previously deleted invalid characters and truncated long pasted values, which could turn `12a34` into another credential, `1234`. It now rejects the whole proposed edit and retains the prior field value; a signed Swift test covers letters, superscript digits, full-width digits, and five digits.
 - The OpenAPI claim request described four digits only in prose. Request and response now both use strict machine-readable `^[0-9]{4}$`; Server rejects whitespace too, avoiding incompatible Unicode whitespace tables across validators.
-- iOS allowed editing an incomplete PIN but also allowed submitting it. The Pair button and `AppModel.pair()` now independently require exactly four ASCII digits; a model test proves `123` makes zero client claim calls.
 
-Final zero-context verification of code commit `99b278c` returned PASS with no P0/P1/P2 after Go race/vet, signed 20-test Simulator execution, Docker hostile-host probing, syntax checks, and complete contract review. The only open proof is the user's physical iPhone claim.
+A subsequent correction (`99b278c`): iOS allowed editing an incomplete PIN but also allowed submitting it. The Pair button and `AppModel.pair()` now independently require exactly four ASCII digits; a model test proves `123` makes zero client claim calls.
+
+Final zero-context verification of code commit `99b278c` returned PASS with no P0/P1/P2 after Go race/vet, signed 20-test Simulator execution, Docker hostile-host probing, syntax checks, and complete contract review. That review did not establish a physical iPhone claim.

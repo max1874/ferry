@@ -2,6 +2,8 @@
 
 > English | [简体中文](device-icons.zh-Hans.md)
 
+`cf9f3af` added device kinds to the join contract and replaced Web initials with SVGs. The measurements below describe that change, before the Android client or the current message layout existed. A device icon represents the kind reported at join (or inferred from an old name), not verified hardware.
+
 ## S0 — Scope card
 
 - **REQUESTED — Max, 2026-08-30**: “icon 也按之前的讨论补上” (“add the icons as discussed earlier”); the earlier explicit example was an iPhone showing an iPhone and a Mac showing a Mac.
@@ -21,7 +23,7 @@
 
 ### Problems and evidence
 
-- **Observed**: Web `renderMessage` and iOS `MessageRow` both use the sender name's first letter as the avatar; `Device` / `Message` / SQLite currently have no device kind.
+- **Observed**: Before `cf9f3af`, Web `renderMessage` and iOS `MessageRow` used the sender's initial; `Device`, `Message` and the SQLite schema had no device kind.
 - **Observed**: join JSON is decoded by `decodeStrictObject`, which requires the exact field set; adding a client JSON field directly would be rejected by old Servers.
 - **Observed**: the official Tabler Icons repository allows inline SVG and is published under the MIT license.
 - **Inferred**: the name alone cannot reliably cover user-chosen names, but it is enough to stay compatible with existing records such as `iPhone 17 Pro` and `Mac Web`.
@@ -40,15 +42,17 @@
 - Existing nullable rows are projected through the same name inference; API responses always emit a known value.
 - Web SVGs are a small vendored Tabler path subset built with trusted SVG DOM APIs; license text ships inside embedded assets.
 
-Plain brief: Ferry learns only a broad UI category such as iPhone or Mac, not a unique hardware identity. It stores that category with the device and each new message, while old rows are inferred from their existing names. If this is wrong, the visible icon is wrong; authentication and message ownership remain unchanged.
+**Current clients:** Web estimates the join kind from browser platform, user agent and touch information. Android sends `android` regardless of model (the separate, editable device **name** initially uses manufacturer and model). iOS reports `ipad` for the pad interface idiom, `iphone` otherwise. For a missing or unknown *wire* kind, the Web icon renderer falls back to browser, iOS message metadata uses a question mark, and the Android decoder rejects the row. That differs from an old database row with NULL kind: the **server** infers a known value before sending it.
+
+Plain brief: the icon identifies only a broad UI category such as iPhone or Mac, not a unique hardware identity. It stores that category with the device and each new message, while old rows are inferred from their existing names. If this is wrong, the visible icon is wrong; authentication and message ownership remain unchanged.
 
 ### Rules and counterexamples
 
 | Rule | Mechanism | Counterexample that must fail/fallback |
 | --- | --- | --- |
 | Only known kinds enter storage | strict header parser + DB CHECK | `X-Ferry-Device-Kind: car` → 400, no device |
-| New client works with old Server | optional HTTP header, unchanged JSON | old strict two-field join still succeeds |
-| Old client works with new Server | missing header → name inference | `{device_name:"iPhone",password:""}` → iphone |
+| New kind header works with the old join route | optional HTTP header, unchanged JSON | old strict two-field join still succeeds |
+| Old join without a kind works with the new route | missing header → name inference | `{device_name:"iPhone",password:""}` → iphone |
 | History survives migration | nullable columns + read-time inference | pre-migration `Mac Web` row → mac |
 | Unknown names are deterministic | one server fallback | `Kitchen Display` → browser |
 
@@ -92,7 +96,7 @@ Production budget: 8/9 files, one idempotent SQLite migration, no new dependency
 4. **Partial failure**: invalid headers are rejected before device creation; tests assert the device count remains unchanged.
 5. **Compatibility**: executed a new-header join against the actual old Server commit; JSON body remained the old strict two-field shape.
 6. **Presentation fallback**: unknown or absent API kinds use the browser icon; historical known names are inferred by the Server rather than duplicated UI heuristics.
-7. **Supply-chain/license**: vendored only six path definitions from official Tabler SVGs and embedded the complete upstream MIT notice in the Web assets.
+7. **Supply-chain/license**: vendored only six path definitions from official Tabler SVGs and embedded Tabler's complete MIT notice in the Web assets.
 
 ## S4 — Adversarial self-review, round 1
 
@@ -102,7 +106,7 @@ Known compatibility boundary: API 0.4 adds required response properties, so an e
 
 1. **Coupled state** — The diff adds no timer/counter/cache; persistent producers are `devices.kind` and `messages.sender_kind`, while Web adds immutable `localDeviceKind` and icon paths. `rg CreateDevice/CreateText/CreateFile/scanDevice/scanMessage` found every reader/writer; race suite passed.
 2. **Failure paths** — Missing/null values infer, corrupt non-null values fail closed, and invalid headers return before token/device creation. `TestLegacyDatabaseMigratesDeviceKindsAndInfersHistory` and `TestJoinDeviceKindHeaderIsOptionalStrictAndCopiedToMessages` passed.
-3. **Unchanged consumers** — Full caller grep found Go store/server/tests and Swift decoding. Swift `Device`/`MessagePayload` omit the new keys and `JSONDecoder` ignores unknown keys; real old commit accepted the unchanged join JSON plus header with 201.
+3. **Unchanged consumers** — Full caller grep found Go store/server/tests and Swift decoding. At `cf9f3af`, Swift `Device`/`MessagePayload` omitted the new keys and `JSONDecoder` ignores unknown keys; real old commit accepted the unchanged join JSON plus header with 201.
 4. **Contract surfaces** — OpenAPI 0.4, two nullable checked SQLite columns, optional header, and MIT asset were enumerated. `ruby YAML.safe_load` parsed the schema; the 2×2 contract matrix above has declaration and implementation witnesses.
 5. **Original behavior** — Local browser at 390×844 showed distinct phone/desktop paths in the original avatar locations, empty avatar text, and three icon-bearing device rows; screenshots recorded under `/private/tmp`.
 6. **Journey freshness** — No production code changed after that journey; only this evidence document changed. Final test-server replay remains an S7 gate.
@@ -123,7 +127,7 @@ Conclusion: `ship candidate`; the round-1 P2 is closed with a same-statement own
 3. **Unchanged consumers** — HTTP calls still pass the authenticated DB-scanned Device; direct anonymous Store helpers still infer from sender name. Full `go test ./...` passed after the query change.
 4. **Contract surfaces** — No contract shape changed in the repair; only Store enforcement tightened to match the already documented owner invariant. OpenAPI and SQLite enum remain unchanged.
 5. **Original reproduction** — The exact same-ID/same-name/different-legal-kind text and file calls now return `ErrUnauthorized`; the test also proves the correct inferred legacy path still writes one iPhone message.
-6. **Journey freshness** — Current production working tree was restarted and replayed at 390×844: two messages, distinct iPhone/Mac paths, empty avatar text; Devices opened with three icons and empty icon text. Recording: `<browser-harness recordings>/ferry-device-icons-final-local`.
+6. **Journey freshness** — The reviewed `cf9f3af` tree was restarted and replayed at 390×844: two messages, distinct iPhone/Mac paths, empty avatar text; Devices opened with three icons and empty icon text. Recording: `<browser-harness recordings>/ferry-device-icons-final-local`.
 7. **Mechanism discrimination** — The positive explicit/inferred paths and negative forged-kind paths execute the same atomic SQL branch; removing the kind predicate would make the two forged assertions fail by creating extra messages/blobs.
 8. **Regression scan** — Candidate regression was rejecting legacy NULL devices. The test explicitly NULLs a real device kind, re-authenticates to inferred iPhone, and successfully creates exactly one message before rejecting a forged Mac kind.
 9. **Scale/edge** — The repair adds constant comparisons only; NULL and non-NULL extremes are both covered. Empty blob cleanup is asserted. Single self-host tenant remains unchanged.
@@ -146,11 +150,11 @@ Fresh zero-context verifier verdict: code-level **SHIP**, P0/P1/P2 = 0; overall 
 ## S7 — The test server deployment journey
 
 - Pushed source commit `cf9f3af` to `origin/main`, synchronized the reviewed runtime files, and rebuilt the existing Docker Compose service in place.
-- Container `ferry` is up on `192.168.1.20:42817` with image `sha256:c67deffa1aad731f5783ddab0962e918cd31857e335c5ab14f7deb454d23f06f`; startup completed without migration error.
-- Live `/healthz` returned 200 with `{"status":"ok"}`; the embedded Tabler license endpoint returned the upstream title, URL, MIT notice, and copyright.
+- The deployment record `a45dd44` reported container `ferry` running on `192.168.1.20:42817` with image `sha256:c67deffa1aad731f5783ddab0962e918cd31857e335c5ab14f7deb454d23f06f`; startup completed without migration error.
+- Live `/healthz` returned 200 with `{"status":"ok"}`; the embedded Tabler license endpoint returned Tabler’s title, URL, MIT notice, and copyright.
 - Existing five-message history remained present after migration. A live authenticated API read returned sender kinds in order: `mac, iphone, mac, android, android`, including the existing file message.
-- Real deployed Web at 390×844 rendered five SVG avatars with empty text and distinct desktop, phone, and Android paths. The Devices panel rendered seven SVG icons with empty text, including existing Mac, iPhone, Android, and unknown-name browser fallback devices.
+- Real deployed Web at 390×844 rendered five SVG avatars with empty text and distinct desktop, phone, and Android paths. The then-modal Devices panel rendered seven SVG icons with empty text, including existing Mac, iPhone, Android, and unknown-name browser fallback devices.
 - Evidence screenshots: `/private/tmp/ferry-device-icons-test-server-cf9f3af-timeline.png`, `/private/tmp/ferry-device-icons-test-server-cf9f3af-devices.png`.
 - Recording: `<browser-harness recordings>/ferry-device-icons-test-server-cf9f3af`.
 
-Final verdict: **SHIP**. All five frozen checklist items passed; P0/P1/P2 = 0 after the repaired side-door re-review.
+The original verdict was **SHIP** for `cf9f3af`. The image IDs, screenshots, simulator results and reviewer counts above are the deployment and review record for that revision, not a hardware inventory or a new observation of that server.

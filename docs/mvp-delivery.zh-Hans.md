@@ -2,7 +2,7 @@
 
 > [English](mvp-delivery.md) | 简体中文
 
-> 本文是仅监听回环地址的服务端与 Web 原型的验收记录，当时尚无设备准入机制。其中的 64 MiB 边界测试不是对当前 512 MiB 附件上限的验证。当前部署与接入方式见 [Docker 部署](docker-deployment.zh-Hans.md)。
+> 本文是 2026 年 8 月 29 日仅监听回环地址的服务端与 Web 原型（`a58b323`）的验收记录，当时尚无设备准入机制。文中的二进制哈希、录屏和测试结论均为当时所记；源码树中不含受测二进制和录屏。其中的 64 MiB 边界测试不是对当前 512 MiB 附件上限的验证。当前部署与接入方式见 [Docker 部署](docker-deployment.zh-Hans.md)。
 
 ## S0 — Confirmed scope
 
@@ -39,19 +39,19 @@ Checklist 已冻结。没有 REQUESTED 或 DESIGN_NECESSARY 来源的新功能�
 
 ## S3 — Build and attack record
 
-最终受测二进制为 `/private/tmp/ferry-final-acceptance/ferry`，SHA-256 `709f1dbeff55419a63a9d49fc76d599bed22bacb65808936fbcdb86f7c0256d8`。它由当前 8 个 production files 构建；此后只新增测试与本交付记录，没有修改 production source。
+记录中的原型受测二进制为 `/private/tmp/ferry-final-acceptance/ferry`，SHA-256 `709f1dbeff55419a63a9d49fc76d599bed22bacb65808936fbcdb86f7c0256d8`。验收时它由本纵切的 8 个生产文件构建；到收口为止，此后只新增了测试和本记录。
 
 七类攻击记录：
 
-1. **双裁判**：用 HTTP contract tests 同时检查 OpenAPI 声明与 handler 的 text/file/error shape；用完整代码核对发现并修正架构中不存在的 blob rename 描述。
-2. **极值**：`TestTextBoundariesAndPreservation` 覆盖 64 KiB ±1/空白/原文保留；`TestFileSizeBoundaries` 与浏览器稀疏文件探针覆盖 0、64 MiB、64 MiB+1。
+1. **双裁判**：HTTP 合约测试断言 handler 的 text/file/error 结构；OpenAPI 声明单独检查，并非由这些测试加载；用完整代码核对发现并修正架构中不存在的 blob rename 描述。
+2. **极值**：`TestTextBoundariesAndPreservation` 覆盖 64 KiB、64 KiB + 1、空白和原文保留；`TestFileSizeBoundaries` 与浏览器稀疏文件探针覆盖 0、64 MiB、64 MiB+1。
 3. **等价拼写**：JSON 测试拒绝重复 key（含 escape 等价拼写）、非法 UTF-8 与 lone surrogate；listener 测试覆盖 `localhost`/`LOCALHOST`、IPv4/IPv6 loopback 与伪 hostname。
 4. **默认后门**：默认值是 `127.0.0.1:8080`，但显式 `-listen 0.0.0.0:18089` 同样在启动前失败，退出码 1，错误为 `listen host must be localhost or a loopback IP address`。
 5. **旁路**：`parseConfig`、直接 `run(config)`、实际 `net.Listener` 地址三层都拒绝非 loopback；`TestRunRejectsNonLoopbackListenerWithoutCreatingData` 证明直接调用旁路也不会创建持久化文件。
 6. **策略有门**：loopback、Host、Origin、输入大小、路径与 DB 判别均有对应失败测试；把 `0.0.0.0` 送入 CLI 与 `run` 会实际变红，不只依赖文档。
 7. **不能自证**：作者以真实进程/浏览器关闭旅程；独立 verifier 先找到 3 个问题，修复后再针对原复现复核，结果记录在 S6。
 
-当前 production 的真实浏览器旅程（录制目录 `<browser-harness recordings>/ferry-current-head`，19 frames）：
+当时记录的原型二进制浏览器旅程（录制目录 `<browser-harness recordings>/ferry-current-head`，19 frames）：
 
 - 空时间线启动后发送 `hello ferry current head`，DOM 得到 1 条相同正文，连接 `Local`，无错误。
 - 上传 `README-upload.md` 后时间线为 2 条，文件卡 URL 为 `/api/v1/files/<message-id>`；点击卡片下载后 `cmp` 与上传原件一致。
@@ -65,13 +65,13 @@ Checklist 已冻结。没有 REQUESTED 或 DESIGN_NECESSARY 来源的新功能�
 
 1. **Coupled state**：枚举 `cursor/loading/activityStatus/connectionError/sendError/rendered` 的全部 producer；真实交错验证“超限 send error 不被 polling 清除”和“纯 connection error 在恢复后清除”，证据为 S3 DOM 三元组。
 2. **Failure paths**：listener 在 store 打开前验证且有 `defer Close`；send/poll 的 success/catch 分别写自己的错误源；证据为 `TestRunRejectsNonLoopbackListenerWithoutCreatingData`、race suite 与断线旅程。
-3. **Unchanged callers**：`rg 'run\(|parseConfig|ListenAndServe|server.Serve'` 仅找到 `main`、config tests 与新 direct-run test；没有未迁移的 `ListenAndServe` caller。
-4. **Contract surfaces**：endpoint、OpenAPI、DB schema 和消息 shape 未因修复改变；`node --check`、OpenAPI YAML parse 与全套 HTTP contract tests 通过。
-5. **Original reproduction**：`ferry -listen 0.0.0.0:18089 ...` 退出 1；浏览器 Offline→restart 后从 `Failed to fetch/error=true` 变为 privacy text/error=false。
+3. **Unchanged callers**：`rg 'run\(|parseConfig|ListenAndServe|server\.Serve' cmd/ferry` 找到了命令入口以及 config/direct-run 测试；没有未迁移的 `ListenAndServe` caller。
+4. **Contract surfaces**：endpoint、OpenAPI、DB schema 和消息 shape 未因修复改变；`node --check internal/webui/assets/app.js`、OpenAPI YAML parse 与全套 HTTP contract tests 通过。
+5. **Original reproduction**：`ferry -listen 0.0.0.0:18089` 退出 1；浏览器 Offline→restart 后从 `Failed to fetch/error=true` 变为 privacy text/error=false。
 6. **Current journey**：在最终 production source 构建的 SHA-256 `709f…256d8` 上重放并读取 DOM 内容，录制 19 frames；下载另以 `cmp` 验证字节。
 7. **Mechanism discrimination**：停服使 Local/正常提示消失并出现 Offline/错误，重启使其恢复；超限文件没有新增消息，证明不是 UI fallback 假成功。
 8. **Regression scan**：候选回归是合法 IPv6/大小写 localhost 被误拒；focused config test 的 `[::1]`、`LOCALHOST` 均通过，非 loopback 与伪 hostname 均拒绝。
-9. **Scale/edge**：0-byte、64 MiB、64 MiB+1、64 KiB ±1、空时间线、重复请求与损坏 DB metadata 均有测试；tenant isolation 为 N/A — 本纵切明确只有一个个人空间。
+9. **Scale/edge**：0-byte、64 MiB、64 MiB+1、64 KiB 和 64 KiB + 1 的文字、空时间线、重复请求与损坏 DB metadata 均有测试；tenant isolation 为 N/A — 本纵切明确只有一个个人空间。
 10. **Contract attacks**：七类攻击逐项落在 S3，并由 focused listener tests、HTTP tests、CLI kill probe 与浏览器 kill probe 给出实际结果。
 11. **Predicate producers**：`rg 'activityStatus|connectionError|sendError|setStatus|renderStatus|validateLoopbackAddress|IsLoopback'` 显示 UI 状态只由 load/send 两路径生产，监听判定由 config、run 与实际 socket 三处生产。
 12. **Reversed findings**：Host 可伪造的问题没有靠更严 Host 掩盖，而是在真正 listener 边界关闭；恢复问题保留 send-error 持久语义，只清除已恢复的 connection-error；rename 文案按真实 O_EXCL 写入机制修正。
@@ -98,15 +98,15 @@ Checklist 已冻结。没有 REQUESTED 或 DESIGN_NECESSARY 来源的新功能�
 | --- | --- |
 | MVP-01 | `go test -count=1 ./...`、`go vet ./...`、`test -z "$(gofmt -l cmd internal)"` 通过 |
 | MVP-02 | HTTP contract tests 全绿；`api/openapi.yaml` 由 Ruby YAML parser 成功读取 |
-| MVP-03 | text 64 KiB ±1、空白、Unicode/JSON 反例 tests 全绿 |
+| MVP-03 | 文字 64 KiB 和 64 KiB + 1、空白、Unicode/JSON 反例 tests 全绿 |
 | MVP-04 | traversal、0/64 MiB/64 MiB+1 tests 与真实浏览器 kill probe 通过 |
 | MVP-05 | store reopen test 与两次真实同目录 Server restart 通过 |
 | MVP-06 | CLI kill probe、config/direct-run tests、真实 listener 验证通过 |
-| MVP-07 | 作者 19-frame 当前二进制旅程 + 独立 verifier 15-frame closure 旅程通过 |
+| MVP-07 | 作者 19-frame 原型旅程 + 独立 verifier 15-frame closure 旅程通过 |
 | MVP-08 | S3 七类攻击、S4 1–13 均有具体命令/test/运行中证据 |
 | MVP-09 | 作者完整代码审查无未关闭 P0/P1；fresh closure verdict PASS，无新 P0/P1/P2 |
 | MVP-10 | 本纵切 8 个 production code files、1,386 LOC；`git diff --check` 通过；没有 commit/push/publish |
 
-最终复跑还包括 `go test -race -count=1 ./...`、`go mod verify`、`node --check`、Linux amd64 `CGO_ENABLED=0 go build`。重建二进制与浏览器受测二进制 SHA-256 完全相同。`AppIcon.appiconset/`、`Ferry.icns` 是 Max 主动加入仓库的品牌资产；它们不计入本纵切的 production code file/LOC 预算。（同期的 `Ferry_source_1024.png` 是旧字母 logo，已于 2026-09-11 随品牌换成纸船 mark 后删除。）
+最终复跑还包括 `go test -race -count=1 ./...`、`go mod verify`、JS 语法检查，以及用 `CGO_ENABLED=0` 为 Linux amd64 构建 `./cmd/ferry`。据作者记录，重建的二进制与浏览器旅程的受测二进制 SHA-256 一致。`AppIcon.appiconset/`、`Ferry.icns` 是 Max 主动加入仓库的品牌资产；它们不计入本纵切的 production code file/LOC 预算。（同期的 `Ferry_source_1024.png` 是旧字母 logo，已于 2026-09-11 随品牌换成纸船 mark 后删除。）
 
 **Closure：MVP-01…10 全部关闭；第一纵切可以在已确认的 local-only 边界交付。**

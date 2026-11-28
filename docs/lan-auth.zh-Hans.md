@@ -2,7 +2,7 @@
 
 > [English](lan-auth.md) | 简体中文
 
-> 2026-08-30 起由 `docs/password-access.md` 取代。下文的配对码和 `-pair` 恢复参数不再属于当前产品或 API。
+> 这是 Ferry `6423e1e` 的历史记录：使用了两个隔离的浏览器上下文，并非两台真机。下文的清单、评审结论和运行观察只属于当时的版本，不能证明当前源码的行为。最初的 16 字符配对码曾短暂改成[四位数字](four-digit-pairing.zh-Hans.md)；2026-08-30 起，[可选共享密码接入](password-access.zh-Hans.md)取代了配对和 `-pair`。当时拒绝通配监听地址的限制也已变更：当前 CLI 加 `-lan` 时允许 `0.0.0.0` 或 `[::]`。
 
 状态：`exact_head_approved`  
 确认依据：Max 在 2026-08-29 阅读 scope card 后回复 `go`。
@@ -56,8 +56,8 @@ flowchart LR
 #### A. 独立设备 token + bootstrap/短期配对码
 
 - token 256-bit 随机、base64url；SQLite 只存 SHA-256 hash。
-- 首台设备用 Server console 的 bootstrap code；以后由已配对设备生成 4 位 ASCII 数字、10 分钟、单次 code。
-- Web 用 origin-scoped browser storage + Bearer，未来 native 复用 Bearer；每次请求实时查 devices 表。
+- 首台设备用 Server console 的 bootstrap code；以后由已配对设备生成 16 个 base32 字符、10 分钟有效、单次使用的配对码。
+- Web 用 origin-scoped browser storage + Bearer，未来 native 复用 Bearer；每个受保护的设备请求实时查 devices 表。
 - **Recommended / Decided（Max，scope `go`）**：满足独立身份、重启持久化和立即撤销，且不引入外部服务。
 
 #### B. 所有设备共享一个密码
@@ -88,7 +88,7 @@ flowchart LR
 | --- | --- | --- |
 | 受保护 API 必须有有效设备 | Bearer auth middleware 实时 hash lookup | 无 Authorization 的 `GET /api/v1/messages` → 401 |
 | cookie 不能成为跨端口旁路 | Server 仅接受 Bearer，claim 不设 cookie | 只有 `ferry_device` cookie 的请求 → 401；claim 无 Set-Cookie |
-| token 原文不落盘 | 生成后只向 claim response 返回；DB 存 hash | 在 SQLite 搜索 raw token 无结果 |
+| Server 不持久化设备 token 原文（浏览器会记住它） | 生成后只向 claim response 返回；DB 存 hash | 在 SQLite 搜索 raw token 无结果 |
 | code 单次、限时 | mutex 原子 consume + expiry | 同码第二次 claim / 过期 claim → 401 |
 | 撤销不能被预签发 code 绕过 | code 记录 issuer；DELETE 后同步作废 issuer 未消费 codes | B 生成 code，A 撤销 B，该 code 再 claim → 401 |
 | sender 不能伪造 | request 不再接受 `sender_name`；取 auth Device.Name | body 带 `sender_name=Admin` → 400 |
@@ -110,7 +110,7 @@ flowchart LR
 
 | ID | Provenance | Finite property | Machine/runtime check |
 | --- | --- | --- | --- |
-| AUTH-01 | DESIGN_NECESSARY | additive devices schema；raw token 不落盘 | store tests + SQLite query |
+| AUTH-01 | DESIGN_NECESSARY | additive devices schema；Server 数据库不存 token 原文 | store tests + SQLite query |
 | AUTH-02 | DESIGN_NECESSARY | code single-use/expiry/concurrent claim | deterministic manager tests + race |
 | AUTH-03 | DESIGN_NECESSARY | 受保护 API 401；header 不降级；Origin 仍拒绝 | HTTP contract tests |
 | AUTH-04 | DESIGN_NECESSARY | sender 只来自 authenticated device | body/multipart spoof tests |
@@ -139,7 +139,7 @@ flowchart LR
 
 ### Final-HEAD runtime transcript
 
-> 本节是 16-character code 时代的历史验收记录，其中 code 原文只证明当时运行结果；当前 4 位数字契约与新证据见 `docs/four-digit-pairing.md`。
+> 本节是 16-character code 时代的历史验收记录，其中 code 原文只证明当时运行结果；后来的[四位数字配对](four-digit-pairing.zh-Hans.md)同样已停用。
 
 - Binary：`/private/tmp/ferry-auth-v8.BOHukN/ferry`；SHA-256 `e9995a86d93cb8663104ebc9cdda1deb1b0170fe4d5b245f4ba174341c66f7f5`。录制：`<browser-harness recordings>/ferry-lan-auth-v8`，134 frames。
 - Storage 被新文档脚本强制抛 `SecurityError` 时仍显示 Pair required；提交 bootstrap 只显示 storage error，随后 A 用同码成功配对，证明失败没有消耗 code。

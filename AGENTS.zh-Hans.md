@@ -7,13 +7,13 @@
 ## 当前阶段
 
 - Ferry 是自托管局域网剪贴板与文件共享项目，包含 Go Server、内嵌 Web、iOS 26 App 与 Android 8+ App；产品边界以 `docs/product-core.md` 为准。
-- 当前四个组件均已有 MVP。上游 Android 发布版已有真机证据；各版本的验证范围见[发布记录](docs/release-process.zh-Hans.md)。这些结果不能证明从本分支构建的版本已经过真机验证。跨 Web/iOS/Android 的完整局域网旅程没有做过真机端到端验收；**Decided（Max，2026-09-11）**：不把它作为公开仓库的前置条件。不要把单测或模拟器结果说成这条旅程的验收证据。
+- 当前四个组件均已有 MVP。已发布的 Android 版本有真机证据；各版本的验证范围见[发布记录](docs/release-process.zh-Hans.md)。这些结果仅适用于记录中所列的构建和操作流程。跨 Web/iOS/Android 的完整局域网旅程没有做过真机端到端验收；**Decided（Max，2026-09-11）**：不把它作为公开仓库的前置条件。不要把单测或模拟器结果说成这条旅程的验收证据。
 - 当前不做 TLS、公网部署、自动剪贴板或后台传输；新增这些方向前必须由用户明确决定。
 - **Decided（Max，2026-09-13，issue #1）**：支持部署者在私有网络里用自己的 TLS 反向代理（如 Caddy）挂 Ferry，Server 通过显式的 `-trusted-origin` 只放行这一个 origin。Ferry 自身仍不做 TLS、不读 `X-Forwarded-*`，公网暴露仍不支持。
-- **Decided（Max，2026-09-14）**：监听地址交给部署者选择，以选项提供而不是强制限制。带 `-lan` 时，Ferry 接受 `0.0.0.0` / `[::]`；Docker 里对应 `FERRY_LISTEN_HOST`，默认值仍是容器唯一的 IP。不带 `-lan` 时，Ferry 仍然只监听 loopback，主机名和公网地址仍被拒绝。
-- **Decided（Max，2026-09-11）**：iOS 走 TestFlight 分发。App Store Connect 记录已建，商店名 `FerryDrop`（`Ferry` 在 en-US 等 locale 已被其他开发者账号占用），Bundle ID `com.max1874.ferrydrop`，`1.0.0 (1)` 已在内部测试。
+- **Decided（Max，2026-09-14）**：监听地址交给部署者选择，以选项提供而不是强制限制。带 `-lan` 时，Ferry 接受 `0.0.0.0` / `[::]`；Docker 里对应 `FERRY_LISTEN_HOST`，默认值仍是容器唯一的 IP。不带 `-lan` 时，Ferry 仍然只监听 loopback，监听地址只接受 `localhost` 或数字形式的回环地址。
+- **Decided（Max，2026-09-11）**：iOS 版 FerryDrop 最初通过 TestFlight 内测分发。当时已建 App Store Connect 记录，商店名 `FerryDrop`（`Ferry` 在 en-US 等 locale 已被其他开发者账号占用），Bundle ID `com.max1874.ferrydrop`，当时 `1.0.0 (1)` 正在内测。[美国区 App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820) 现已列出 FerryDrop 1.0.1。
 - **Decided（Max，2026-10-08）**：iOS 桌面名（`CFBundleDisplayName`）是 `FerryDrop`，与商店名、Bundle ID 是同一个词。此前是 `Ferry`，桌面图标和商店页的名字对不上。App 内标题和 Android 应用名也是 `FerryDrop`。**Observed（2026-10-08）**：项目、Server、Web 应用和仓库仍叫 Ferry。
-- **Decided（Max，2026-09-15）**，取代 2026-09-11 的「不上架 App Store」：iOS 将在除中国大陆以外的所有 App Store 地区上架。中国大陆区需要 ICP 备案号；Ferry 没有备案，选择不上大陆区，而不是去办理备案。目前还没有提交任何审核。每次提交仍需用户明确授权；App 审核需要能让审核员连上 Ferry Server 使用 App，而 Ferry 不支持暴露到公网。**Decided（Max，2026-09-15）**：第一次提交给审核员提供演示视频，并在审核备注里说明如何运行 Ferry Server；不提供公网演示服务器，也不在 App 里加演示模式。**Decided（Max，2026-10-19）**，在任何提交发生之前取代了上面的方案：第一次提交就使用只供审核的演示服务器，即 Caddy TLS 后面的 Ferry Server `https://ferry.doudou.website`，设共享密码，通过登录信息和审核备注提供给审核员；审核结束后删除。这是「不支持暴露到公网」的唯一例外：它不承载用户数据，也不改变 Ferry 支持的部署方式。服务器、流量上限和操作手册在私有知识库里。分发所需的 Team ID、ExportOptions 与流水线都在账号侧的私有知识库，不进本仓库。
+- **Decided（Max，2026-09-15）**，取代 2026-09-11 的「不上架 App Store」：iOS 将在除中国大陆以外的所有 App Store 地区上架。中国大陆区需要 ICP 备案号；Ferry 没有备案，选择不上大陆区，而不是去办理备案。当时尚未提交审核。每次提交仍需用户明确授权；App 审核需要能让审核员连上 Ferry Server 使用 App，而 Ferry 不支持暴露到公网。**Decided（Max，2026-09-15）**：第一次提交给审核员提供演示视频，并在审核备注里说明如何运行 Ferry Server；不提供公网演示服务器，也不在 App 里加演示模式。**Decided（Max，2026-10-19）**，在任何提交发生之前取代了上面的方案：首次提交的方案改为使用只供审核的演示服务器，即 Caddy TLS 后面的 Ferry Server `https://ferry.doudou.website`，设共享密码，通过登录信息和审核备注提供给审核员；按计划应在审核结束后删除。本记录不能证明该服务器的现状。这是「不支持暴露到公网」的唯一例外：它不承载用户数据，也不改变 Ferry 支持的部署方式。服务器、流量上限和操作手册在私有知识库里。分发所需的 Team ID、ExportOptions 与流水线都在账号侧的私有知识库，不进本仓库。
 - 局域网 TLS 与跨设备剪贴板同步在 2026-09-08 实现过一次，2026-09-09 整体撤回。重新提案前必须先读 `docs/clipboard-sync.md`，那里有撤回理由和已经跑过的实测；不要重跑同样的测量再得出同样的结论。Ferry 只在用户点复制控件时写剪贴板，只在用户自己在消息框里执行「粘贴」时读剪贴板（`docs/native-image-paste.zh-Hans.md`）。
 
 ## 产品核心先于功能
@@ -72,6 +72,8 @@
 - 交付前至少执行与风险相称的 build/test、`git diff --check`，并对非平凡改动做一轮对抗式自审。
 
 ## 文档纪律
+
+- 按版本说明 Ferry：区分当前源码与某一正式版实际发布的功能。源码构建和贡献说明应适用于读者当前检出的仓库。不要把尚未发布的功能或测试结果归到已发布的镜像或原生应用上。
 
 - `AGENTS.md` 写长期约束；`docs/product-core.md` 写产品边界；复杂设计文档写问题、证据、候选方案、决策、反例和验收。
 - 文档只记录从代码中读不出的取舍、外部契约和踩坑。不要复制文件清单、视图职责或 API 列表；这些会过期，应以当前代码为准。

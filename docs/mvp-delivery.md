@@ -2,7 +2,7 @@
 
 > English | [简体中文](mvp-delivery.zh-Hans.md)
 
-> This is the acceptance record for the loopback-only Server and Web prototype, before device admission. Its 64 MiB boundary checks are not tests of the current 512 MiB attachment limit. For current deployment and access, see [Docker deployment](docker-deployment.md).
+> This is the August 29, 2026 acceptance record for the loopback-only Server and Web prototype (`a58b323`), before device admission. The binary hash, recordings and test verdicts below were reported at the time; the binary and recordings are not in the source tree. Its 64 MiB boundary checks are not tests of the current 512 MiB attachment limit. For current deployment and access, see [Docker deployment](docker-deployment.md).
 
 ## S0 — Confirmed scope
 
@@ -39,19 +39,19 @@ The checklist is frozen. No new feature without a REQUESTED or DESIGN_NECESSARY 
 
 ## S3 — Build and attack record
 
-The final binary under test is `/private/tmp/ferry-final-acceptance/ferry`, SHA-256 `709f1dbeff55419a63a9d49fc76d599bed22bacb65808936fbcdb86f7c0256d8`. It is built from the current 8 production files; after that only tests and this delivery record were added, with no change to production source.
+The recorded prototype binary was `/private/tmp/ferry-final-acceptance/ferry`, SHA-256 `709f1dbeff55419a63a9d49fc76d599bed22bacb65808936fbcdb86f7c0256d8`. At acceptance it was built from the slice’s eight production files; only tests and this record were added before closure.
 
 Record of the seven attacks:
 
-1. **Two judges**: HTTP contract tests check both the OpenAPI declaration and the handler's text/file/error shape; checking against the complete code found and corrected a blob rename described in the architecture that does not exist.
-2. **Extremes**: `TestTextBoundariesAndPreservation` covers 64 KiB ±1/whitespace/original preservation; `TestFileSizeBoundaries` and a browser sparse-file probe cover 0, 64 MiB and 64 MiB+1.
+1. **Two judges**: the HTTP tests assert the handler’s text/file/error shape; the OpenAPI declaration was checked separately, not loaded by those tests; checking against the complete code found and corrected a blob rename described in the architecture that does not exist.
+2. **Extremes**: `TestTextBoundariesAndPreservation` covers 64 KiB, 64 KiB + 1, whitespace and original preservation; `TestFileSizeBoundaries` and a browser sparse-file probe cover 0, 64 MiB and 64 MiB+1.
 3. **Equivalent spellings**: JSON tests reject duplicate keys (including escape-equivalent spellings), invalid UTF-8 and lone surrogates; listener tests cover `localhost`/`LOCALHOST`, IPv4/IPv6 loopback and fake hostnames.
 4. **Defaults as backdoors**: the default is `127.0.0.1:8080`, but an explicit `-listen 0.0.0.0:18089` also fails before starting, exit code 1, error `listen host must be localhost or a loopback IP address`.
 5. **Side doors**: `parseConfig`, a direct `run(config)` and the actual `net.Listener` address all reject non-loopback at three layers; `TestRunRejectsNonLoopbackListenerWithoutCreatingData` proves the direct-call bypass creates no persistent files either.
 6. **Policy needs a gate**: loopback, Host, Origin, input size, path and DB discrimination all have corresponding failing tests; sending `0.0.0.0` into the CLI and `run` really turns red, not relying on documentation alone.
 7. **No self-certification**: the author closed the journey with a real process/browser; the independent verifier first found 3 problems, then rechecked the original reproductions after the fixes, with results recorded in S6.
 
-Real browser journey on current production (recording directory `<browser-harness recordings>/ferry-current-head`, 19 frames):
+Browser journey reported for the prototype binary (recording directory `<browser-harness recordings>/ferry-current-head`, 19 frames):
 
 - After starting with an empty timeline, sending `hello ferry current head` gave 1 DOM entry with the same body, connection `Local`, no error.
 - After uploading `README-upload.md` the timeline had 2 entries and the file card URL was `/api/v1/files/<message-id>`; clicking the card to download matched the uploaded original under `cmp`.
@@ -65,13 +65,13 @@ Conclusion: **the author side can ship to the frozen local MVP boundary; this co
 
 1. **Coupled state**: all producers of `cursor/loading/activityStatus/connectionError/sendError/rendered` were enumerated; real interleavings verified that "an oversize send error is not cleared by polling" and "a pure connection error clears after recovery", evidenced by the S3 DOM triple.
 2. **Failure paths**: the listener is validated before the store opens and has `defer Close`; send/poll success/catch each write their own error source; evidence is `TestRunRejectsNonLoopbackListenerWithoutCreatingData`, the race suite and the disconnection journey.
-3. **Unchanged callers**: `rg 'run\(|parseConfig|ListenAndServe|server.Serve'` finds only `main`, config tests and the new direct-run test; no unmigrated `ListenAndServe` caller.
-4. **Contract surfaces**: endpoints, OpenAPI, DB schema and message shape did not change because of the fixes; `node --check`, OpenAPI YAML parsing and the full HTTP contract test suite pass.
-5. **Original reproduction**: `ferry -listen 0.0.0.0:18089 ...` exits 1; browser Offline→restart changes from `Failed to fetch/error=true` to the privacy text/error=false.
+3. **Unchanged callers**: `rg 'run\(|parseConfig|ListenAndServe|server\.Serve' cmd/ferry` located the command entry point and its config/direct-run tests; no unmigrated `ListenAndServe` caller.
+4. **Contract surfaces**: endpoints, OpenAPI, DB schema and message shape did not change because of the fixes; `node --check internal/webui/assets/app.js`, OpenAPI YAML parsing and the full HTTP contract test suite pass.
+5. **Original reproduction**: `ferry -listen 0.0.0.0:18089` exits 1; browser Offline→restart changes from `Failed to fetch/error=true` to the privacy text/error=false.
 6. **Current journey**: replayed on SHA-256 `709f…256d8` built from the final production source and read the DOM content, 19 frames recorded; the download was separately verified byte for byte with `cmp`.
 7. **Mechanism discrimination**: stopping the service made Local/the normal notice disappear and Offline/an error appear, and restarting restored it; an oversize file added no message, proving it is not a UI-fallback false success.
 8. **Regression scan**: the candidate regression was valid IPv6/uppercase localhost being wrongly rejected; the focused config test's `[::1]` and `LOCALHOST` both pass, while non-loopback and fake hostnames are rejected.
-9. **Scale/edge**: 0-byte, 64 MiB, 64 MiB+1, 64 KiB ±1, empty timeline, repeated requests and corrupted DB metadata all have tests; tenant isolation is N/A — this slice explicitly has only one personal space.
+9. **Scale/edge**: 0-byte, 64 MiB, 64 MiB+1, 64 KiB text and 64 KiB + 1, empty timeline, repeated requests and corrupted DB metadata all have tests; tenant isolation is N/A — this slice explicitly has only one personal space.
 10. **Contract attacks**: the seven attacks are each recorded in S3, with actual results from focused listener tests, HTTP tests, the CLI kill probe and the browser kill probe.
 11. **Predicate producers**: `rg 'activityStatus|connectionError|sendError|setStatus|renderStatus|validateLoopbackAddress|IsLoopback'` shows UI state is produced only by the load/send paths, and the listening decision is produced in three places: config, run and the actual socket.
 12. **Reversed findings**: the forgeable-Host problem was not masked with a stricter Host but closed at the real listener boundary; the recovery problem keeps persistent send-error semantics and clears only the recovered connection error; the rename wording was corrected to the real O_EXCL write mechanism.
@@ -98,15 +98,15 @@ After the fixes the same verifier ran read-only closure QA, with a final verdict
 | --- | --- |
 | MVP-01 | `go test -count=1 ./...`, `go vet ./...`, `test -z "$(gofmt -l cmd internal)"` pass |
 | MVP-02 | HTTP contract tests all green; `api/openapi.yaml` read successfully by the Ruby YAML parser |
-| MVP-03 | text 64 KiB ±1, whitespace, Unicode/JSON counterexample tests all green |
+| MVP-03 | text at 64 KiB and 64 KiB + 1, whitespace, Unicode/JSON counterexample tests all green |
 | MVP-04 | traversal, 0/64 MiB/64 MiB+1 tests and the real browser kill probe pass |
 | MVP-05 | store reopen test and two real same-directory Server restarts pass |
 | MVP-06 | CLI kill probe, config/direct-run tests and real listener verification pass |
-| MVP-07 | the author's 19-frame current-binary journey + the independent verifier's 15-frame closure journey pass |
+| MVP-07 | the author's 19-frame prototype journey + the independent verifier's 15-frame closure journey pass |
 | MVP-08 | S3's seven attacks and S4's 1–13 all have concrete command/test/runtime evidence |
 | MVP-09 | the author's full-code review has no open P0/P1; fresh closure verdict PASS, no new P0/P1/P2 |
 | MVP-10 | this slice has 8 production code files, 1,386 LOC; `git diff --check` passes; no commit/push/publish |
 
-The final rerun also included `go test -race -count=1 ./...`, `go mod verify`, `node --check` and a Linux amd64 `CGO_ENABLED=0 go build`. The rebuilt binary and the browser-tested binary have exactly the same SHA-256. `AppIcon.appiconset/` and `Ferry.icns` are brand assets Max added to the repository himself; they do not count toward this slice's production code file/LOC budget. (The `Ferry_source_1024.png` from the same period was the old letter logo, deleted on 2026-09-11 after the brand moved to the paper-boat mark.)
+The final rerun also included `go test -race -count=1 ./...`, `go mod verify`, the JS syntax check and a Linux amd64 build of `./cmd/ferry` with `CGO_ENABLED=0`. The author reported that the rebuilt binary matched the browser-tested binary by SHA-256. `AppIcon.appiconset/` and `Ferry.icns` are brand assets Max added to the repository himself; they do not count toward this slice's production code file/LOC budget. (The `Ferry_source_1024.png` from the same period was the old letter logo, deleted on 2026-09-11 after the brand moved to the paper-boat mark.)
 
 **Closure: MVP-01…10 all closed; the first vertical slice can be delivered within the confirmed local-only boundary.**

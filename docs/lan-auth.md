@@ -2,7 +2,7 @@
 
 > English | [简体中文](lan-auth.zh-Hans.md)
 
-> Superseded from 2026-08-30 by `docs/password-access.md`. The pairing codes and the `-pair` recovery flag below are no longer part of the current product or API.
+> Historical Ferry record for `6423e1e`: two isolated browser contexts, not two physical devices. All checklists, review verdicts and runtime observations below refer to that slice, not to the current source. The original 16-character codes briefly became [four digits](four-digit-pairing.md); [optional shared-password admission](password-access.md) replaced pairing and `-pair` on 2026-08-30. The wildcard-listener rejection below was also superseded: the current CLI permits `0.0.0.0` or `[::]` with `-lan`.
 
 Status: `exact_head_approved`  
 Confirmation: Max replied `go` on 2026-08-29 after reading the scope card.
@@ -56,8 +56,8 @@ flowchart LR
 #### A. Per-device token + bootstrap/short-lived pairing code
 
 - The token is 256-bit random, base64url; SQLite stores only the SHA-256 hash.
-- The first device uses the Server console's bootstrap code; afterwards paired devices generate 4-digit ASCII, 10-minute, single-use codes.
-- The Web app uses origin-scoped browser storage + Bearer and future native clients reuse Bearer; every request looks up the devices table live.
+- The first device uses the Server console's bootstrap code; afterwards paired devices generate 16-character base32, 10-minute, single-use codes.
+- The Web app uses origin-scoped browser storage + Bearer and future native clients reuse Bearer; each protected device request looks up the devices table live.
 - **Recommended / Decided (Max, scope `go`)**: satisfies independent identity, persistence across restart and immediate revocation, without an external service.
 
 #### B. One password shared by all devices
@@ -88,7 +88,7 @@ Original race: A and B submit the same pairing code at the same time. Under the 
 | --- | --- | --- |
 | Protected APIs require a valid device | Bearer auth middleware with a live hash lookup | `GET /api/v1/messages` without Authorization → 401 |
 | Cookies cannot become a cross-port side door | the Server accepts only Bearer, and claim sets no cookie | a request with only a `ferry_device` cookie → 401; claim has no Set-Cookie |
-| The raw token never touches disk | returned only in the claim response after generation; DB stores the hash | searching SQLite for the raw token finds nothing |
+| The Server does not persist the raw device token (the browser remembers it) | returned only in the claim response after generation; DB stores the hash | searching SQLite for the raw token finds nothing |
 | Codes are single-use and time-limited | mutex atomic consume + expiry | a second claim of the same code / an expired claim → 401 |
 | Revocation cannot be bypassed by a pre-issued code | codes record their issuer; DELETE invalidates the issuer's unconsumed codes in the same step | B generates a code, A revokes B, claiming that code → 401 |
 | The sender cannot be forged | requests no longer accept `sender_name`; the auth Device.Name is used | a body with `sender_name=Admin` → 400 |
@@ -110,7 +110,7 @@ Original race: A and B submit the same pairing code at the same time. Under the 
 
 | ID | Provenance | Finite property | Machine/runtime check |
 | --- | --- | --- | --- |
-| AUTH-01 | DESIGN_NECESSARY | additive devices schema; raw token never touches disk | store tests + SQLite query |
+| AUTH-01 | DESIGN_NECESSARY | additive devices schema; no raw token in the Server database | store tests + SQLite query |
 | AUTH-02 | DESIGN_NECESSARY | code single-use/expiry/concurrent claim | deterministic manager tests + race |
 | AUTH-03 | DESIGN_NECESSARY | protected APIs 401; headers do not downgrade; Origin still rejected | HTTP contract tests |
 | AUTH-04 | DESIGN_NECESSARY | sender comes only from the authenticated device | body/multipart spoof tests |
@@ -131,7 +131,7 @@ Build epoch 8. Epochs 1–3 fixed the listener, pre-issued code, cookie, downloa
 
 1. **Dual judges**: OpenAPI and Go both judge pairing claim; lowercase codes + surrounding Unicode whitespace are normalized by the implementation, with the OpenAPI description updated to match; duplicate/escaped keys are rejected by `TestHTTPAuthRejectsDuplicateCredentialsAndMalformedPairingJSON`.
 2. **Extremes**: `TestPairingCodeExpiresAndRejectsEquivalentLookingInput` covers the exact expiry boundary; `TestCreateDeviceValidatesNameBoundaries` covers 64±1 UTF-8 bytes, empty values and control characters; `TestDeviceTokenRequiresCanonical256Bits` covers missing bytes, padding and non-tokens.
-3. **Equivalent spellings**: lowercase pairing codes, `bearer  <token>`, `device_name`/`device_name` duplicate keys and multiple `Origin` headers each have an HTTP test; the results are explicit normalization or failing closed respectively.
+3. **Equivalent spellings**: lowercase pairing codes, `bearer  <token>`, `device_name`/`device\u005fname` duplicate keys and multiple `Origin` headers each have an HTTP test; the results are explicit normalization or failing closed respectively.
 4. **Defaults as backdoors**: `TestConfigRequiresExplicitLANModeAndPrivateAddress` proves `-lan=false` cannot listen on private addresses and even `-lan=true` rejects IPv4/IPv6 wildcards; `TestPairingCodeIssuancePolicy` proves `-pair=false` prints no credential when devices already exist.
 5. **Side doors**: `TestEveryProtectedAPIRouteRejectsUnpairedRequests` walks the actual `/api/v1/` route group and unknown routes; the HTTP journey confirms legacy cookies cannot authenticate, claim sets no cookie, pre-issued codes die with their issuer, and the old `sender_name` cannot forge either.
 6. **Policy needs a gate**: real v8 binary kill probes: `-lan -listen 0.0.0.0:18097` and `-lan -listen 8.8.8.8:18097` both exit 1 with `loopback, or a private/link-local IP address`; the specific `10.0.0.13:18097` starts successfully, with no listener fallback.
@@ -139,7 +139,7 @@ Build epoch 8. Epochs 1–3 fixed the listener, pre-issued code, cookie, downloa
 
 ### Final-HEAD runtime transcript
 
-> This section is the historical acceptance record from the 16-character code era; the raw codes in it only prove what ran at the time. The current 4-digit contract and new evidence are in `docs/four-digit-pairing.md`.
+> This section is the historical acceptance record from the 16-character code era; the raw codes in it only prove what ran at the time. The later, also retired, four-digit format is recorded in [Four-digit pairing](four-digit-pairing.md).
 
 - Binary: `/private/tmp/ferry-auth-v8.BOHukN/ferry`; SHA-256 `e9995a86d93cb8663104ebc9cdda1deb1b0170fe4d5b245f4ba174341c66f7f5`. Recording: `<browser-harness recordings>/ferry-lan-auth-v8`, 134 frames.
 - With Storage forced to throw `SecurityError` by a new-document script, the page still showed Pair required; submitting bootstrap showed only the storage error, then A paired successfully with the same code, proving the failure did not consume the code.

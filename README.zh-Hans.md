@@ -14,13 +14,13 @@ Ferry 是自己设备之间的聊天工具，运行在**可信私网**中。从�
 
 [![左侧的桌面网页版正在播放视频，右侧的手机网页版显示共享照片。上下两排是相同的画面，上排为浅色模式，下排为深色模式。](docs/images/features/showcase.zh-Hans.png)](docs/images/features/showcase.zh-Hans.png)
 
-[观看 Web 演示](docs/demo.zh.gif) · [试用上游项目的交互演示](https://max1874.com/ferry/) · [浏览功能图解](docs/whats-new.zh-Hans.md)
+[观看 Web 演示](docs/demo.zh.gif) · [试用交互演示](https://max1874.com/ferry/) · [浏览功能图解](docs/whats-new.zh-Hans.md)
 
 ## 功能
 
 - **连接自己的设备。** 在浏览器打开服务器地址，或用同一 Wi-Fi 下的手机扫码。可设置共享密码以限制新设备加入，查看已加入的设备，撤销不再使用的设备的访问权。[原生应用](#原生-app)按需安装。
 - **在屏幕之间传递文字和链接。** 把笔记、网址或命令粘贴到聊天里，点发送，再到另一台设备复制。记录保存在服务器上，稍后仍能接着用。已发送的文字可以修改，消息可以逐条或批量撤回；超长的粘贴内容也可以作为 `.txt` 附件加入待发队列。
-- **发送原文件。** 选择照片、视频和文档，或将它们拖入待发队列。发送前可以核对，中断后只需重试剩余项目。同一次发送的文件可以成组显示，每个文件仍保留原名和原画质，可单独下载。也可以录制语音，或在原生应用中打开相机拍照、录像；只有点发送才会发布。Web 版可内嵌播放支持的音视频，也能保存原文件；MKV 文件只提供下载。
+- **发送原文件。** 选择照片、视频和文档，或将它们拖入待发队列。发送前可以核对，中断后只需重试剩余项目。同一次发送的文件可以成组显示，每个文件仍保留原名和原画质，可单独下载。也可以录制语音，或在从当前源码构建的原生应用中拍照、录像。停止录音或确认拍摄后，文件才加入待发队列；点发送才会发布。Web 麦克风需要 HTTPS 或 localhost；通过普通 HTTP 局域网地址使用时，请改选音频文件。Web 版可内嵌播放支持的音视频，也能保存原文件；MKV 文件只提供下载。
 - **浏览照片和链接。** 直接在聊天中预览照片，或打开 Web 图库浏览并保存原图。链接卡片可显示网站标题和缩略图。点 YouTube 链接可以打开原页面，点缩略图则可在聊天里播放。不希望预览向外部网站发起请求时，请选 **Address only**。
 - **查找和整理记录。** Web 聊天顶部的漏斗可在整条时间线中筛选媒体、文件、链接、音乐、语音或 GIF。选择 **All messages** 可回到原阅读位置，保留草稿；输入区上方的 ↓ 可返回最新消息。要找某句话或文件名，请用 **Search**；要方便在其他设备上找到某条消息，可以为它加星。在 Web 版中，不同项目可以使用不同的[时间线](docs/user-guide.zh-Hans.md#使用共享时间线web)。所有时间线共用同一批已加入的设备，不是私密房间。原生应用使用 **Default**。
 - **调整聊天界面。** 为本机设置昵称和头像，选择主题，调整字号与间距。Web 版可以收起侧栏，也可以选择用 Enter 发送还是换行。服务器图标外圈表示**服务器附件所在磁盘**的占用率；聚焦或轻点即可查看具体容量。可选的本机解锁密码只锁定这台设备上的聊天界面，不加密文件，也不代替服务器的加入密码。
@@ -36,7 +36,7 @@ Ferry 是自己设备之间的聊天工具，运行在**可信私网**中。从�
 
 ### 安装正式发布的 Docker 镜像
 
-日常使用请从[最新稳定版发布页](https://github.com/max1874/ferry/releases/latest)下载 Docker Compose 部署包，**不是** GitHub 自动生成的源码压缩包。不需要 Git、Go 或本地构建。以下命令适用于 [v1.0.5](docs/releases/1.0.5.zh-Hans.md)；如有更新版本，请使用该版本的部署包和配套镜像。
+请从 Ferry 的[最新稳定版发布页](https://github.com/max1874/ferry/releases/latest)下载 Docker Compose 部署包，**不是** GitHub 自动生成的源码压缩包。不需要 Git、Go 或本地构建。以下命令适用于 [v1.0.5](docs/releases/1.0.5.zh-Hans.md)；如有更新版本，请使用该版本的部署包和配套镜像。
 
 ```sh
 curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.5/ferry-1.0.5-docker-compose.tar.gz
@@ -51,12 +51,9 @@ docker compose logs --tail=50 ferry
 
 ### 从源码构建镜像
 
-要运行上面展示的功能，请克隆本分支仓库并检出你想运行的提交，不要使用上游版本的部署包。全新安装示例：
+要试用尚未发布的功能，请构建包含该功能的提交。从本仓库的 **Code** 菜单复制克隆地址，用 Git 克隆仓库。如需测试某个拉取请求，请先检出该请求的最新提交。在新检出的源码根目录中运行：
 
 ```sh
-git clone https://github.com/Xalalau/ferry.git
-cd ferry
-# For a pull request, check out its revision here before building.
 cp .env.example .env
 docker compose -f compose.yaml -f compose.build.yaml up -d --build
 docker compose logs --tail=50 ferry
@@ -78,7 +75,7 @@ docker compose logs --tail=50 ferry
 
 ## 升级与备份
 
-更换镜像或让新版服务端打开现有数据**之前**先备份。从原部署目录操作，使用原来的 `.env`、覆盖配置、Compose 项目名和数据卷。先停止写入，选一个**未使用过**的备份文件名，并妥善保管：
+更换镜像或让新版服务端打开现有数据**之前**先备份。从原部署目录操作，使用原来的 `.env`、覆盖配置、Compose 项目名和数据卷。先停止写入，选一个**未使用过**的备份文件名，并妥善保管。如果平时用 `-f` 指定覆盖文件，请先导出等效的 `COMPOSE_FILE`，让备份脚本也使用相同配置：
 
 ```sh
 docker compose stop ferry
@@ -100,7 +97,7 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 
 ## 原生 App
 
-手机通过浏览器就能使用 Ferry。也可安装原生客户端 **FerryDrop**：[iOS 26+ 的 App Store 版本](https://apps.apple.com/us/app/ferrydrop/id6810960820)，或适用于 Android 8+ 的[签名 APK](https://github.com/max1874/ferry/releases/latest)。自行构建 [Android 应用](android/) 或 [iOS 应用](ios/Ferry/Ferry.xcodeproj)时，请参阅[原生构建说明](docs/user-guide.zh-Hans.md#其他运行方式)。尚未发布的 iOS 改动仅经源码审阅，未经编译或测试。
+手机通过浏览器就能使用 Ferry。适用于 iOS 26+ 的 [FerryDrop App Store 版本](https://apps.apple.com/us/app/ferrydrop/id6810960820) 和适用于 Android 8+ 的[签名 APK](https://github.com/max1874/ferry/releases/latest) 均为已发布的客户端。要试用在相应版本发布后才加入的功能，需要更新的构建。自行构建 [Android 应用](android/) 或 [iOS 应用](ios/Ferry/Ferry.xcodeproj)时，请参阅[原生构建说明](docs/user-guide.zh-Hans.md#其他运行方式)。尚未发布的 iOS 改动仅经源码审阅，未经编译或测试。
 
 ## 开发
 

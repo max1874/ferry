@@ -2,12 +2,12 @@
 
 > English | [简体中文](grok-web-ui.zh-Hans.md)
 
-> These are early Web layout experiments and their deployment measurements. The exclusions below (including search, theme switching and message editing) applied to those experiments, not to today’s Web app. For the current sidebar, Settings and timeline controls, see the [user guide](user-guide.md).
+> This is the 2026-08-31 delivery record. “Current HEAD”, browser measurements and deployment results below refer to the revision under review at each step, not to current Ferry source or a live server address. The exclusions below (including search, theme switching and message editing) applied to those experiments, not to today’s Web app. For the current sidebar, Settings and timeline controls, see the [user guide](user-guide.md).
 
 ## S0 — Scope card
 
 - **REQUESTED (Max)**: `ui 有点丑，开一个浏览器 1:1 复制 grok 的 ui` (“the UI is a bit ugly; open a browser and copy Grok's UI 1:1”).
-- **Done**: locally running Ferry Web adopts, on desktop and mobile browsers, the spatial structure, sizing rhythm, corner radii, light/dark palette and bottom-pinned input experience of Grok's current home page, while keeping Ferry's messages, files, devices and password features.
+- **Completion criterion**: locally running Ferry Web adopts, on desktop and mobile browsers, the spatial structure, sizing rhythm, corner radii, light/dark palette and bottom-pinned input experience of Grok's current home page, while keeping Ferry's messages, files, devices and password features.
 - **Non-goals**: no iOS/Android changes; no Server/API/auth semantics changes; no copying of Grok's trademark, name, copy or proprietary graphics; no new dependency, theme account system or new persistent state.
 - **INFERRED (excluded)**: manual theme switching, sidebar, search, Imagine, model picker, sign-in/sign-up.
 - **REPO_REQUIRED**: keep the Ferry icon and device icons; separate Photos/Files entries; observable error states; real desktop/mobile browser journeys; relevant Go/Web checks, diff check, adversarial self-review and complete-file review.
@@ -21,7 +21,7 @@ Scope confirmed by Max's `go` on 2026-08-31.
 
 ## S1 — Design decision
 
-**Observed**: Grok's current public Web page uses a borderless full-viewport canvas, icon-only top-left brand, lightweight top-right actions, a large centered brand, a roughly 760 px pill composer, near-black dark mode, and a bottom-pinned mobile composer. Ferry currently uses a bordered top bar, a card-like access panel, a narrow ChatGPT-style feed, and a permanently bottom-pinned composer.
+**Observed**: At the time, Grok's public Web page used a borderless full-viewport canvas, icon-only top-left brand, lightweight top-right actions, a large centered brand, a roughly 760 px pill composer, near-black dark mode, and a bottom-pinned mobile composer. Before the redesign Ferry used a bordered top bar, a card-like access panel, a narrow ChatGPT-style feed, and a permanently bottom-pinned composer.
 
 Candidates:
 
@@ -50,12 +50,12 @@ Frozen journeys:
 
 ## Superseded anonymous-reference delivery
 
-The first delivery, its compatibility repair and the composer-focus repair remain in commits `3b59eee` and `24bc4a9`; their detailed evidence was compacted here after authenticated Grok evidence invalidated the page structure. The durable regressions remain enforced by `TestCSSKeepsCompatibilityFallbacks` and `TestComposerFocusStaysOnRoundedContainer`.
+The initial homepage redesign and compatibility fallbacks landed in `f414632`, the composer-focus repair in `24bc4a9`, and the later anonymous chat-page redesign in `3b59eee`; their detailed evidence was compacted here after authenticated Grok evidence invalidated the page structure. The durable regressions remain enforced by `TestCSSKeepsCompatibilityFallbacks` and `TestComposerFocusStaysOnRoundedContainer`.
 
 ## Actual-chat redesign — S0 scope card
 
 - **REQUESTED (Max)**: `你觉和 grok 不像呢` (“don't you think it doesn't look like Grok?”), followed by `go` to continue.
-- **Done**: the populated page of the Ferry deployed on the test server presents, at first glance, the information hierarchy of Grok's actual chat page: right-side sent bubbles, an avatar-free content stream, subdued metadata, a narrow body column and a bottom-pinned composer; text, file, device and password features remain usable.
+- **Completion criterion**: the populated page of the Ferry deployed on the test server presents, at first glance, the information hierarchy of Grok's actual chat page: right-side sent bubbles, an avatar-free content stream, subdued metadata, a narrow body column and a bottom-pinned composer; text, file, device and password features remain usable.
 - **Non-goals**: no copying of Grok's trademark, copy or proprietary assets; no fake AI replies, model picker, search, conversation list or account features; no changes to Server/API, auth, iOS, Android or persisted data.
 - **INFERRED (excluded)**: a full left conversation sidebar, hidden features of signed-in Grok, theme switching and message editing.
 - **REPO_REQUIRED**: keep Ferry/device icons, Photos and Files entries, and observable errors; real desktop/mobile browser journeys; relevant tests, diff check, complete-file review and adversarial self-review.
@@ -109,7 +109,7 @@ Builder seven-pattern record:
 
 ### Actual-chat redesign — S4 author self-review
 
-1. Coupled state — no state/timer/cache changed; `rg renderMessage|welcome.hidden|composerShell.hidden` enumerated the existing producers, and only rendered DOM order/classes changed.
+1. Coupled state — no state/timer/cache changed; `rg 'renderMessage|welcome\.hidden|composerShell\.hidden' internal/webui/assets/app.js` enumerated the existing producers, and only rendered DOM order/classes changed.
 2. Failure paths — no I/O branch changed; real Server kill/recovery preserved visible Offline/error and returned to Local.
 3. Unchanged consumers — complete `app.js` read; `loadMessages` is the only `renderMessage` caller, and every JS-owned HTML ID remains; JS parse and Go tests passed.
 4. Contract surfaces — `git diff -- api internal/ferry ios android cmd` was empty; no API/schema/DB/env/client contract changed.
@@ -127,7 +127,7 @@ Builder seven-pattern record:
 
 - **S5 author fresh pass** (not independent): complete final `index.html`, `app.css`, `app.js`, `web_test.go`, old implementation and this design were reread. Two requested-path regressions found in S4 were fixed and fossilized; the repaired full files and real journeys have no remaining author-known P0/P1. Repository gates passed: `go test ./...`, `go vet ./...`, JS parse, `scripts/check-repo.sh`, and `git diff --check`.
 - **S6 N/A** — no API/protocol/schema/auth/data-integrity contract changed.
-- Status before deployment: `local_candidate`; base `24bc4a9`; review provenance `author fresh pass`; semantic invalidations 0; planned/current production scope `3 files / -1 net line / 0 persistent mechanisms`.
+- Status before deployment: `local_candidate`; base `24bc4a9`; review provenance `author fresh pass`; semantic invalidations 0; candidate estimate: 3 production files, −1 net line, no new persistent mechanism.
 
 ### Actual-chat redesign — S7 deployed closure
 
@@ -135,7 +135,7 @@ Builder seven-pattern record:
 - Deployed desktop browser loaded 5 retained historical messages: all had right-aligned `.message-body`, 0 `.avatar`, and 5 device SVG provenance rows; the existing Android file rendered in a `{right:1087.5,w:491.63}` bubble, composer was `{w:760,bottom:959}`, connection `Local`, overflow 0.
 - Deployed Devices showed 8 retained devices, `Current device: Mac browser`, and `No password is required.` Mobile 390×844 light/dark rendered the file bubble at `{x:66.13,w:307.88,right:374}`, composer `{x:8,w:374,bottom:815}`, overflow 0. Recording: `ferry-actual-chat-test-server` (10 frames).
 - Checklist closure: S2 items 1–4 have final-subject browser evidence plus permanent asset tests; item 5 has full gates, author fresh-pass provenance, push and live deployment. No contract-class S6 gate applies. Journey script: deleted, transcript above.
-- Final status: `shipped`; exact production subject `3b59eee`; review rounds 1 author fresh pass; semantic invalidations 0; planned/current production scope `3 files / -1 net line / 0 persistent mechanisms`.
+- Final status: `shipped`; exact production subject `3b59eee`; review rounds 1 author fresh pass; semantic invalidations 0; landed production diff: 3 files, 56 lines added and 56 removed, no new persistent mechanism.
 
 ## Authenticated-reference correction
 

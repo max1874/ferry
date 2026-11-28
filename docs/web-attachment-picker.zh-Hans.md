@@ -2,7 +2,7 @@
 
 > [English](web-attachment-picker.md) | 简体中文
 
-> **早期选择器设计：**v1.0.5 提供 **Photos**（照片）和 **Files**（文件）两个入口，一次只准备一个附件。下文的验证针对当时的单附件设计。当前 Web 源码支持多选照片或文件，也可将文件拖入聊天。文件先进入待发送队列，可在点 **Send**（发送）前移除不想发送的项目；发送后每个文件各为一条消息。
+> **早期选择器设计：**v1.0.5 提供 **Photos**（照片）和 **Files**（文件）两个入口，一次只准备一个附件。下文的验证、CSP 细节和部署结果均针对 2026-08-30 和 2026-09-01 的单附件实现，不是对当前 HEAD 的验证。当前 Web 源码支持多选照片或文件，也可将文件拖入聊天。在普通聊天中，如果已有文字草稿且文件队列为空，直接拖入会被拒绝；改用 **+** 即可保留草稿。文件先进入队列，点 **Send**（发送）前可移除，发送后每个文件各为一条消息。粘贴图片只把第一张加入队列。Photos 的 `accept` 是给系统的提示，不保证打开特定的选择界面。
 
 ## 范围卡
 
@@ -50,7 +50,7 @@
 9. 规模/边界 — 未选择时仍是普通文字模式；input 不带 `multiple`，保证只选一个；上传大小和 Server 隔离没有改动。证据：浏览器选了一张照片，另一个 input 计数为零。
 10. 合约级攻击 — 不适用：没有改动网络、持久化、授权或跨客户端合约。
 11. 断言 producer — 菜单 hidden/expanded 和两个文件计数的所有 producer 都由第 1 项的 grep 列出；初始 HTML 状态是 hidden/false，运行时每次菜单切换都走 `setAttachmentMenuOpen`。
-12. 被推翻的发现 — 去掉 ARIA `menu/menuitem` 后保留了普通按钮的无障碍语义；把关闭动作挪到清除凭据的分支之外，覆盖了 `rg -n 'showAccess\\(' internal/webui/assets/app.js` 列出的每个 `showAccess` 调用方。
+12. 被推翻的发现 — 去掉 ARIA `menu/menuitem` 后保留了普通按钮的无障碍语义；把关闭动作挪到清除凭据的分支之外，覆盖了 `rg -n 'showAccess\(' internal/webui/assets/app.js` 列出的每个 `showAccess` 调用方。
 13. 轮次上限 — 作者评审不自我认证；独立聚焦评审和测试服务器当前部署的重放仍是显式的检查清单门禁。
 
 ## 独立聚焦评审
@@ -62,7 +62,7 @@
 ## 部署
 
 - 源码 commit `30372f0` 已推送到 `origin/main`。
-- 测试服务器重建并在 `http://192.168.1.20:42817` 运行镜像 `sha256:b83c6c…`；Compose 重建了容器/网络，没有删除命名数据卷，线上时间线保留了历史的文字和文件消息。
+- 测试服务器当时重建并在 `http://192.168.1.20:42817` 运行镜像 `sha256:b83c6c…`；Compose 重建了容器/网络，没有删除命名数据卷，线上时间线保留了历史的文字和文件消息。
 - 直接的局域网检查返回 `{"status":"ok"}`，返回的 HTML 包含 Photos 按钮和 `accept="image/*,video/*"` 合约。
 - 线上 390×844 浏览器重放观察到两个内联 SVG 图标，先 Photos-only 再 Files-only 的路由 `{photo:1,file:1}`，两次选择后焦点都回到 `attach`，没有交叉触发。录制：`<browser-harness recordings>/ferry-web-attachment-picker-test-server`（6 帧，仓库外）。
 - 已知验证边界：移动 Chromium 模拟证明了 Ferry 的响应式 UI、DOM 合约和路由；真实的 iOS 系统相册面板仍需要用户在实体 iPhone 上点按测试。
@@ -145,7 +145,7 @@
 8. 回归扫描 — 移除和发送之后，纯文字 composer 都回到恰好 60 px 和原有的胶囊圆角。
 9. 规模/边界 — 390 px viewport 下 318 px 面板保持在 x=64…382 之内，横向溢出为 0。
 10. 合约级攻击 — 不适用：没有改动边界合约。
-11. 断言 producer — `rg -n 'has-attachment|updateComposer\\('` 找到了唯一的 class producer 和每个重新计算的调用方。
+11. 断言 producer — `rg -n 'has-attachment|updateComposer\(' internal/webui/assets` 找到了唯一的 class producer 和每个重新计算的调用方。
 12. 被推翻的发现 — 预览尺寸仍然成立；漏掉的问题是父容器的轮廓，现在它独立于子元素边界单独检查。
 13. 轮次上限 — 只有作者完整一轮；按 Max 的长期决定不用 subagent。最终的测试服务器重放提供用户界面收口。
 
