@@ -341,11 +341,17 @@ test('auto-cleanup: preview, destructive confirmation, PUT bound to the value re
 test('the managed Agent timeline hides the composer timer but keeps Auto-cleanup', async t => {
   const {page, errors} = await startFixture(t, null, null, {enrollOperator: true, contextOptions: {reducedMotion: 'reduce'}});
   assert.ok(await timer(page).isVisible());
+  // An empty ordinary timeline explains sending and offers to connect a device; Agent explains the connector instead.
+  const guide = () => page.evaluate(() => [document.querySelector('#welcome-text').textContent, document.querySelector('#welcome-connect').hidden]);
+  assert.deepEqual(await guide(), ['Paste text or a link, or choose or drop files here. Then press Send.', false]);
   await page.locator('#settings-button').click();
   await page.getByLabel('AI compatibility', {exact: true}).check();
   await page.locator('#ai-open').click();
   await page.waitForURL(/\?timeline=[0-9a-f]{32}$/); await page.locator('#composer').waitFor();
   await page.locator('#conversation.interactive-chat').waitFor();
+  await page.locator('#welcome-guide').waitFor();
+  assert.deepEqual(await guide(), ['Write to your AI connector, or type / for its commands. Then press Send.', true]);
+  assert.ok(await page.locator('#welcome-connect').isHidden());
   assert.ok(await page.locator('#expiry-picker').isHidden());
   assert.equal(await page.locator('#expiry-button').count(), 1);
   assert.equal(await timer(page).count(), 0);

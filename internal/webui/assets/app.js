@@ -77,6 +77,7 @@ const integrations = createIntegrations({
 });
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
+const welcomeText = document.querySelector("#welcome-text"), ordinaryWelcome = welcomeText.textContent;
 const serverAddressInput = document.querySelector("#server-address");
 const copyAddressButton = document.querySelector("#copy-address");
 const connectStatus = document.querySelector("#connect-status");
@@ -294,6 +295,9 @@ const localAI = createLocalAI({
     if (timelines.openManaged(id, status, current)) selectView('timeline');
   },
   changed() {
+    // The Agent timeline is a conversation with the connector, not a place to pass things between devices.
+    welcomeText.textContent = localAI.managed ? 'Write to your AI connector, or type / for its commands. Then press Send.' : ordinaryWelcome;
+    welcomeConnectButton.hidden = !!localAI.managed;
     serverNotice.textContent = localAI.managed ? 'Shared on Ferry. The AI connector receives submitted turns and may forward them to a connected service.' :
       localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
     if (allowPreviews !== localAI.ordinary) {
