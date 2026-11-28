@@ -615,6 +615,49 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun menusTheDrawerAndInAppDialogsKeepARowPlayingUntilItsSurfaceSelectionRecallOrSessionChanges() = runTest {
+        val row = imageMessage().copy(file = FerryFile("song.mp3", "audio/mpeg", 8, "/api/v1/files/m1"))
+        var retract: Continuation<Unit>? = null
+        val peer = FakeService().apply {
+            playbackResult = { "stream" }; storageResult = { ServerStorage(1, 4) }
+            timelinesResult = { listOf(TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")) }
+            detailResult = { TimelineDetail(it, "Default", "c".repeat(32), 1, false) }
+            retractResult = { suspendCoroutine<Unit> { retract = it } }
+        }
+        val model = connectedTimeline(peer, row)
+        val surface = PreviewSurface.Timeline
+        fun rowActive() = model.state.value.playbackRowActive(row.id, surface)
+        var started = 0; var released = 0
+        fun play() = async { runCatching { model.playAttachment(row, surface, { true }) {
+            started++; try { kotlinx.coroutines.awaitCancellation() } finally { released++ }
+        } } }
+        val music = play(); runCurrent(); assertTrue(rowActive()); assertEquals(1, started)
+        // What opening a menu, the drawer or an in-app dialog does to the model: the header pauses its
+        // storage reads while another window has focus, the drawer reloads timelines, Clear history
+        // opens a review. None of it ends the music.
+        model.setStorageHeaderVisible(true); runCurrent(); model.setStorageHeaderVisible(false)
+        model.loadTimelines(); model.openClearHistory(); runCurrent()
+        assertTrue(model.state.value.clear?.detail != null && rowActive() && music.isActive)
+        model.closeClearHistory(); model.setStorageHeaderVisible(true); advanceTimeBy(60_000); runCurrent()
+        assertTrue(rowActive() && music.isActive); assertEquals(0, released); assertEquals(2, peer.storageCalls)
+        music.cancel(); runCurrent(); assertEquals(1, released) // the row left composition
+        // Leaving the surface, selecting, recalling or ending the session revokes the row and its player.
+        suspend fun revokes(change: () -> Unit, restore: (() -> Unit)?) {
+            val playing = play(); runCurrent(); assertTrue(rowActive() && playing.isActive)
+            change(); runCurrent(); assertTrue(!rowActive()); assertTrue(playing.await().isFailure)
+            if (restore != null) { restore(); runCurrent(); assertTrue(rowActive()) }
+        }
+        revokes(model::openFavorites, model::closeFavorites)
+        revokes(model::openSearch, model::closeSearch)
+        revokes({ model.startRecallSelection() }, { model.cancelBulkRecall() })
+        revokes({ model.recall(row) }, { retract!!.resumeWith(Result.failure(IllegalStateException("offline"))) })
+        revokes(model::disconnect, null)
+        assertEquals(6, started); assertEquals(started, released)
+        // Lifecycle, not window focus, is the foreground signal.
+        val lifecycle = androidx.lifecycle.Lifecycle.State.entries
+        assertEquals(listOf(androidx.lifecycle.Lifecycle.State.RESUMED), lifecycle.filter(::playbackForeground))
+    }
+
     @Test fun aNonImageAttachmentIsNeverFetchedForDisplay() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
         val document = imageMessage().copy(file = FerryFile("notes.txt", "text/plain", 4, "/api/v1/files/m1"))

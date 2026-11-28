@@ -22,8 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutBoundsHolder
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -36,10 +36,33 @@ import kotlinx.coroutines.channels.Channel
 import java.io.FileDescriptor
 import java.io.IOException
 
+/** The row's own half of the playback gate, from UI state alone: it is on the active surface, not
+ * in bulk selection and not being recalled. [FerryViewModel.playAttachment] cancels a player once the
+ * same conditions (or the session) fail. Menus, popups, the drawer and in-app dialogs that leave the
+ * row on its surface are deliberately not inputs. */
+internal fun FerryUiState.playbackRowActive(id: String, surface: PreviewSurface): Boolean =
+    bulkRecall == null && id !in recalling && activePreviewSurface == surface
+
+/** Foreground is the resumed activity, never window focus. Compose DropdownMenus and Dialogs take
+ * focus from the activity window, as do the notification shade and other system overlays, so focus
+ * cannot tell "the user opened a menu" from "something covers Ferry". A permission prompt, picker,
+ * another app or the lock screen pauses the activity; calls, alarms and other media take audio
+ * focus, which ends [RowPlayer]. */
+internal fun playbackForeground(lifecycle: Lifecycle.State): Boolean = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+
+/** Whether this row intersects [viewport] (the window while there is none). Geometry only, unlike
+ * [VisibleCard]: a playing row must survive window-focus changes. The node stays attached when the
+ * viewport changes, so the value is recomputed in place instead of resetting to "off screen". */
+@Composable
+private fun OnScreen(viewport: LayoutBoundsHolder?, content: @Composable (Boolean) -> Unit) {
+    var onScreen by remember { mutableStateOf(false) }
+    Column(Modifier.onVisibilityChanged(minFractionVisible = 0f, viewportBounds = viewport) { onScreen = it }) { content(onScreen) }
+}
+
 @Composable
 internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, model: FerryViewModel, surface: PreviewSurface,
                             enabled: Boolean, viewport: LayoutBoundsHolder?) {
-    VisibleCard(viewport) { visible ->
+    OnScreen(viewport) { visible ->
         val label = if (kind == PlaybackKind.Audio) "Play audio" else "Play video"
         if (!visible || !enabled) {
             // Don't consume the parent row's selection gesture.
@@ -47,7 +70,6 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
         } else key(message, surface) {
             val scope = rememberCoroutineScope()
             val lifecycle = LocalLifecycleOwner.current.lifecycle
-            val window = LocalWindowInfo.current
             val context = LocalContext.current.applicationContext
             var player by remember { mutableStateOf<RowPlayer?>(null) }
             var request by remember { mutableStateOf<Job?>(null) }
@@ -56,12 +78,12 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
             val active = player
             if (active == null) {
                 TextButton(onClick = {
-                    if (player == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    if (player == null && playbackForeground(lifecycle.currentState)) {
                         val session = RowPlayer()
                         player = session; failed = false
                         request = scope.launch {
                             try {
-                                model.playAttachment(message, surface, { window.isWindowFocused && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }) {
+                                model.playAttachment(message, surface, { playbackForeground(lifecycle.currentState) }) {
                                     session.play(context, it, message.file.size, kind)
                                 }
                             } catch (error: CancellationException) { throw error }
@@ -138,7 +160,8 @@ private sealed interface Command {
 }
 
 /** One foreground decoder per explicit activation. Use inline native Compose controls instead
- * of MediaController's separate focusable popup: the timeline must stop when its window is covered. */
+ * of MediaController's separate focusable popup. The row stops when its activity pauses (see
+ * [playbackForeground]), not when another window takes focus. */
 private class RowPlayer {
     val surface = CompletableDeferred<Surface>()
     private val commands = Channel<Command>(Channel.UNLIMITED)

@@ -139,7 +139,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         val kind = remember(message.file) { message.file.playbackKind }
                         Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) }, save = { save(id, message.file) })
                         if (kind != null) InlinePlayback(message, kind, model, surface,
-                            interactive && !recalling && !confirm && menu == null && state.activePreviewSurface == surface, thumbnailViewport)
+                            state.playbackRowActive(id, surface), thumbnailViewport)
                     }
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
