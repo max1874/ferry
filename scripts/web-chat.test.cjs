@@ -89,7 +89,7 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
     let reference;
     await page.emulateMedia({colorScheme:theme});
     await page.locator(`html[data-theme=${theme}]`).waitFor();
-    for (const [view, controls] of [['timeline', '#sidebar select'], ['search', '#search-page select'], ['settings', '#settings-page select']]) {
+    for (const [view, controls] of [['timeline', '#sidebar select'], ['search', '#search-page select'], ['settings', '#settings-page select:visible']]) {
       await page.locator(`#${view}-button`).click();
       for (const control of await page.locator(controls).all()) {
         if (await control.isDisabled() || !customizable) continue;
@@ -160,6 +160,46 @@ test('dropdowns prefer below, even when there is more room above or the inline e
       await page.keyboard.press('Escape');
     }
   }
+});
+
+test('a joined browser manages an integration with optional fresh local proof; its script never needs the local password', async t => {
+  const {page, errors} = await startFixture(t);
+  await page.bringToFront();
+  const el = id => page.locator(`#integration-${id}`);
+  const open = () => page.locator('#manage-integrations').click();
+  const localProof = 'fixture browser lock only';
+  const mutations = []; let leaked = false;
+  page.on('request', r => {
+    if ((r.postData() || '').includes(localProof) || r.url().includes('ferry_int_')) leaked = true;
+    if (r.url().includes('/settings/integrations') && r.method() !== 'GET') mutations.push(r.method());
+  });
+  const apiStatus = async bearer => (await page.request.get(new URL('/api/v1/export', page.url()).href,
+    {headers: bearer ? {Authorization: `Bearer ${bearer}`} : {}})).status();
+  await page.locator('#settings-button').click(); await open();
+  await el('status').filter({hasText:'No integration tokens yet.'}).waitFor();
+  assert.equal(await apiStatus(null), 401);
+  await el('new').click(); await el('name').fill('Archive reader');
+  assert.ok(await el('password').isHidden()); assert.equal(await el('scope').inputValue(), 'read');
+  await el('apply').click(); await el('secret').waitFor(); const first = await el('secret').inputValue();
+  assert.ok(first.startsWith('ferry_int_')); assert.equal(await apiStatus(first), 200);
+  await el('done').click(); assert.ok(!await el('secret').inputValue()); await el('close').click();
+  await page.locator('#lock-new').fill(localProof); await page.locator('#lock-save').click();
+  await page.locator('#lock-state').filter({hasText:'Local password set.'}).waitFor();
+  await open(); const row = el('list').getByRole('listitem').filter({hasText:'Archive reader'});
+  await row.waitFor(); assert.ok(!(await row.innerText()).includes(first));
+  if (process.env.FERRY_SCREENSHOTS) await el('dialog').screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, 'integration-list.png')});
+  await row.getByRole('button', {name:/Regenerate/}).click(); await el('password').waitFor();
+  await el('password').fill('incorrect'); await el('apply').click();
+  await el('status').filter({hasText:'Could not verify'}).waitFor();
+  assert.deepEqual(mutations, ['POST']); assert.equal(await apiStatus(first), 200);
+  await el('password').fill(localProof); await el('apply').click(); await el('secret').waitFor();
+  const second = await el('secret').inputValue(); assert.ok(first !== second);
+  assert.equal(await apiStatus(first), 401); assert.equal(await apiStatus(second), 200);
+  await el('close').click(); await open(); await row.waitFor();
+  await row.getByRole('button', {name:/Revoke/}).click(); assert.ok(!await el('password').inputValue());
+  await el('password').fill(localProof); await el('apply').click(); await el('status').filter({hasText:'Token revoked'}).waitFor();
+  assert.equal(await apiStatus(second), 401); assert.deepEqual(mutations, ['POST', 'POST', 'DELETE']);
+  assert.ok(!leaked); assert.deepEqual(errors, []);
 });
 
 async function visibleServerNotice(page) {
@@ -782,8 +822,12 @@ test('narrow panel layout keeps Settings, Devices and the attachment choices wit
       JSON.stringify({parent, box}));
   }
   for (const panel of await page.locator('#settings-page .access-settings').all()) {
-    for (const select of await panel.locator('select').all()) await contains(panel, select);
+    for (const select of await panel.locator('select:not(dialog select)').all()) await contains(panel, select);
   }
+  await page.locator('#manage-integrations').click(); await page.locator('#integration-new').click();
+  await contains(page.locator('#integration-dialog'), page.locator('#integration-scope'));
+  await contains(page.locator('body'), page.locator('#integration-dialog'));
+  await page.locator('#integration-close').click();
   const name = 'Notebook'.repeat(7);
   const joined = await fetch(new URL('/api/v1/access/join', page.url()), {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({device_name: name, password: ''})});

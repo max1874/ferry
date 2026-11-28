@@ -74,13 +74,13 @@ func TestTimelineRecallRacingRemovalReportsMissingTimeline(t *testing.T) {
 	decodeResponse(t, created, &message)
 	detail := catalogGet(t, h, claim.Token, room.ID)
 	s := &server{store: store, logger: log.New(io.Discard, "", 0)}
-	router := http.NewServeMux()
-	router.Handle("DELETE /api/v1/timelines/{timeline_id}/messages/{message_id}", s.requireDevice(s.inTimeline(func(w http.ResponseWriter, r *http.Request) {
+	router := newProtectedAPI()
+	router.HandleFunc("DELETE /api/v1/timelines/{timeline_id}/messages/{message_id}", s.inTimeline(func(w http.ResponseWriter, r *http.Request) {
 		removed := authenticatedRequest(t, h, "DELETE", base, catalogPhrase(detail.Revision), claim.Token)
 		assertStatus(t, removed, http.StatusOK)
 		s.retractMessage(w, r)
-	})))
-	w := authenticatedRequest(t, router, "DELETE", base+"/messages/"+message.ID, "", claim.Token)
+	}))
+	w := authenticatedRequest(t, s.requireBearer(router), "DELETE", base+"/messages/"+message.ID, "", claim.Token)
 	assertStatus(t, w, http.StatusNotFound)
 	if code := errorCode(t, w); code != "timeline_not_found" {
 		t.Fatalf("recall error = %q", code)

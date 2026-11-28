@@ -46,6 +46,19 @@ In the Web app under **Settings → Authentication**, the two password controls 
 - **Local app lock** controls opening Ferry on this installation. Its single field is empty when no password is set. Once set, the same field shows the fixed `********` placeholder with **Remove** beside it. To change the password, enter the replacement, then enter the current password in that same field. Removing the lock also requires the current password. Cancel keeps the existing lock. It does not encrypt files or exports; on the Web, clearing site data for that origin removes it.
 - **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**. They can edit, star or recall shared items, not copies already saved elsewhere.
 
+## Connect an integration (Web, current source)
+
+On a joined device, open **Settings → Integrations → Manage tokens**. There is no default token. Choose **New token**, name it for the tool that will use it, and select a scope. Generate a separate token for each tool so you can replace or revoke it independently. Only the creating device can manage it. Text and files a tool sends, and edits it makes, are attributed to that device, not the token name.
+
+| Scope | What the tool can do in Default and named timelines |
+| --- | --- |
+| Read only (`read`, default) | List timelines and view their details, read and search messages, read the export manifest and download original files directly. |
+| Read and write (`read_write`) | All of `read`, plus send text or files, edit text, add or remove shared favorites, and recall individual messages. |
+
+Copy the token when you create or regenerate it. Later the list shows its name, scope and last four characters, never the full token. If a local app lock is configured, the Web app asks for the local password again before showing the new secret. No local password is required otherwise. Store the secret in your tool’s secret store and send it in the `Authorization: Bearer <integration-token>` header, never in a URL.
+
+If you lose the secret, **regenerate** it and update the tool: the old value stops working immediately for new requests. Revoke the token when you stop using the tool. Tokens survive an ordinary server restart; revoking the owning device invalidates all its integration tokens. Neither scope can manage devices, settings, tokens or timelines, access the device session, issue download tickets, check ticket status or request link previews. See the [API contract](../api/openapi.yaml) for the permitted routes.
+
 ## Navigate the Web app
 
 **Collapse sidebar** sits to the right of your profile name. In the compact sidebar, **Expand sidebar** takes the avatar’s place. To open your profile from there, expand first and select your avatar, or choose **Settings → Local profile** without expanding.
@@ -111,7 +124,7 @@ go build -o ferry-export ./cmd/ferry-export
 ./ferry-export -server http://192.168.1.20:42817 -dest ./MyExports
 ```
 
-It joins as **Ferry Export** and stores its token in your user config directory. If needed, supply the join password via `FERRY_ACCESS_PASSWORD`, not a command-line argument.
+By default it joins as **Ferry Export** and stores its token in your user config directory. If needed, supply the join password via `FERRY_ACCESS_PASSWORD`, not a command-line argument. To export **Default** without joining as a new device, supply a `read` integration token through `FERRY_DEVICE_TOKEN` instead.
 
 ## Other ways to run
 

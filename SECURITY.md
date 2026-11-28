@@ -8,7 +8,7 @@ Security fixes target the latest commit on `main` and the latest [GitHub Release
 
 ## Reporting a vulnerability
 
-Use [GitHub’s private vulnerability reporting](https://github.com/max1874/ferry/security/advisories/new) when available. If private reporting is unavailable, [open an issue](https://github.com/max1874/ferry/issues) asking the maintainer for a private contact channel. Do not include exploit details, device tokens, passwords, message contents or uploaded files in the public issue.
+Use [GitHub’s private vulnerability reporting](https://github.com/max1874/ferry/security/advisories/new) when available. If private reporting is unavailable, [open an issue](https://github.com/max1874/ferry/issues) asking the maintainer for a private contact channel. Do not include exploit details, device or integration tokens, passwords, message contents or uploaded files in the public issue.
 
 Include the affected release or source commit, component, deployment shape, reproduction conditions and impact. Please allow the maintainer time to reproduce and prepare a coordinated fix before public disclosure.
 
@@ -31,6 +31,10 @@ Do not expose Ferry directly to the Internet. Use a host firewall, a specific pr
 ## Additional considerations for the current source (after v1.0.5)
 
 v1.0.5 has one shared history. Named timelines in the current source organize history; they do not isolate users. Every joined device can access or clear any timeline and remove any named timeline. A local opening password gates the interface on one installation; it does not change these permissions or encrypt files.
+
+Integration tokens delegate access across timelines, not to a single timeline. Use `read` unless the tool needs to change content: `read_write` can edit text and recall individual messages, including other devices’ messages. Neither scope grants device or settings access. The owning device’s authenticated bearer is sufficient to manage its tokens. If a local app lock is configured, Web prompts for fresh proof before displaying a newly issued secret; neither the local password nor proof is sent to or enforced by the server. This prompt does not protect against theft of a device bearer.
+
+An integration secret starts with `ferry_int_` followed by 43 URL-safe characters. The server stores its hash and last four characters, not the full value. Keep the bearer out of URLs, logs and issue reports. If it leaks, regenerate or revoke it on the owning device; the old value stops authorizing new requests immediately. If the device bearer leaks, revoke the device to invalidate all its integration tokens. Restarting the server does not revoke them.
 
 In card mode, a joined device can automatically ask the server to preview a visible public HTTP(S) link from an existing message. Fetches are bounded, check the destination before connecting, follow no redirects, forward no Ferry credentials and accept website images only from the same origin. For a recognized YouTube video, the server constructs fixed YouTube URLs from the validated ID for the title (oEmbed) and optional description (public watch-page metadata). It does not render the page, follow provider-supplied embed HTML or use a provider-supplied thumbnail URL. Blocking outbound web access on the server prevents these lookups without disabling chat; it does **not** block browser-side requests.
 

@@ -69,13 +69,18 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 }
 
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
-	api := http.NewServeMux()
+	api := newProtectedAPI()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	s.registerTimelineRoutes(api)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
+	api.HandleFunc("GET /api/v1/settings/integrations", s.listIntegrations)
+	api.HandleFunc("POST /api/v1/settings/integrations", s.createIntegration)
+	api.HandleFunc("POST /api/v1/settings/integrations/{integration_id}/regenerate", s.regenerateIntegration)
+	api.HandleFunc("DELETE /api/v1/settings/integrations/{integration_id}", s.revokeIntegration)
+	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -83,8 +88,7 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
-	mux.Handle("GET /api/v1/downloads/{ticket}/status", noStore(s.requireDevice(http.HandlerFunc(s.downloadStatus))))
-	mux.Handle("/api/v1/", noStore(s.requireDevice(api)))
+	mux.Handle("/api/v1/", noStore(s.requireBearer(api)))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
 }
@@ -226,19 +230,28 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 
 type deviceContextKey struct{}
 
-func (s *server) requireDevice(next http.Handler) http.Handler {
+func (s *server) requireBearer(api *protectedAPI) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := requestDeviceToken(r)
+		token, ok := requestBearerToken(r)
 		if !ok {
 			s.unauthorized(w)
 			return
 		}
-		hash, ok := hashDeviceToken(token)
-		if !ok {
+		var device Device
+		var err error
+		if hash, valid := hashDeviceToken(token); valid {
+			device, err = s.store.AuthenticateDevice(r.Context(), hash)
+		} else if strings.HasPrefix(token, integrationTokenPrefix) {
+			var scope string
+			device, scope, err = s.store.authenticateIntegration(r.Context(), token)
+			if err == nil && !api.allowsIntegration(r, scope) {
+				writeError(w, http.StatusForbidden, "insufficient_scope", "this integration token cannot perform that action")
+				return
+			}
+		} else {
 			s.unauthorized(w)
 			return
 		}
-		device, err := s.store.AuthenticateDevice(r.Context(), hash)
 		if errors.Is(err, ErrNotFound) {
 			s.unauthorized(w)
 			return
@@ -248,11 +261,11 @@ func (s *server) requireDevice(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), deviceContextKey{}, device)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		api.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func requestDeviceToken(r *http.Request) (string, bool) {
+func requestBearerToken(r *http.Request) (string, bool) {
 	authorizationValues := r.Header.Values("Authorization")
 	if len(authorizationValues) != 1 {
 		return "", false

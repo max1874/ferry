@@ -60,6 +60,11 @@ const exportManager = FerryExport.manager({
 const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
 const sharedAccess = createSharedAccessSettings();
+const integrations = createIntegrations({
+  session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
+    deviceToken && deviceToken === readStoredToken() && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+});
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
 const serverAddressInput = document.querySelector("#server-address");
@@ -437,6 +442,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 function selectView(view) {
   if (!localGate.open) return;
   if (view !== activeView) imageGallery?.close();
+  if (activeView === 'settings') integrations.close();
   if (activeView === 'settings' && view !== 'settings') {
     browserSettings.suspend();
     localGate.clearPasswords();
@@ -1731,6 +1737,7 @@ document.querySelector('#profile-button').addEventListener('click', () => {
   // Re-entering Settings would clear password drafts and re-read shared policy.
   if (settingsPage.hidden) selectView('settings');
   if (settingsPage.hidden) return; // Checking the local lock can close the shell.
+  integrations.close();
   document.querySelector('#profile-title').focus();
   document.querySelector('#local-profile').scrollIntoView({block: 'nearest'});
 });

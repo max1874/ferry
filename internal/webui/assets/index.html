@@ -22,6 +22,7 @@
     <script src="/photo-crop.js" defer></script>
     <script src="/settings.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/integrations.js" defer></script>
     <script src="/group-actions.js" defer></script>
     <script src="/file-batches.js" defer></script>
     <script src="/message-context.js" defer></script>
@@ -451,6 +452,56 @@
             <output id="access-settings-status" role="status"></output>
             <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
           </form>
+        </section>
+        <section class="access-settings" aria-labelledby="integrations-title">
+          <div class="panel-copy">
+            <h2 id="integrations-title">Integrations</h2>
+            <p>Give each script or app its own token. Only this device can manage the tokens it creates.</p>
+          </div>
+          <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage tokens</button>
+          <output id="integrations-notice" role="status"></output>
+          <dialog class="timeline-dialog" id="integration-dialog" aria-labelledby="integration-heading">
+            <header>
+              <h2 id="integration-heading" tabindex="-1">Integration tokens</h2>
+              <button class="secondary" id="integration-close" type="button" autofocus>Close</button>
+            </header>
+            <div id="integration-scopes" class="panel-copy">
+              <p><strong>Read only</strong> can read and search messages across all shared timelines and read files and export manifests directly.</p>
+              <p><strong>Read and write</strong> can also post text and files, edit text, add or remove shared favorites, and recall individual messages.</p>
+              <p>Neither scope can manage devices, settings or timelines, or issue download tickets.</p>
+            </div>
+            <div id="integration-catalog" hidden>
+              <ul id="integration-list" aria-label="Named tokens"></ul>
+              <div class="settings-buttons">
+                <button class="secondary" id="integration-new" type="button">New token</button>
+                <button class="secondary" id="integration-refresh" type="button">Refresh list</button>
+              </div>
+            </div>
+            <form id="integration-form" autocomplete="off" aria-labelledby="integration-heading" hidden>
+              <div id="integration-fields" class="panel-copy">
+                <label>Token name<input id="integration-name" maxlength="64" placeholder="e.g. Reading list" required></label>
+                <label>Access scope<select id="integration-scope" aria-describedby="integration-scopes"><option value="read">Read only</option><option value="read_write">Read and write</option></select></label>
+              </div>
+              <p id="integration-review"></p>
+              <div id="integration-proof" class="panel-copy" hidden>
+                <label>Current local app password<input id="integration-password" type="password" autocomplete="off" maxlength="256" aria-describedby="integration-proof-hint" disabled></label>
+                <p id="integration-proof-hint">Checked only in this browser. Not sent to Ferry.</p>
+              </div>
+              <div class="settings-buttons">
+                <button class="secondary" id="integration-cancel" type="button">Cancel</button>
+                <button class="secondary" id="integration-apply" type="submit" aria-describedby="integration-review">Generate token</button>
+              </div>
+            </form>
+            <div id="integration-reveal" hidden>
+              <label>New token<input id="integration-secret" readonly autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="integration-reveal-hint"></label>
+              <p id="integration-reveal-hint">Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.</p>
+              <div class="settings-buttons">
+                <button class="secondary" id="integration-copy" type="button">Copy token</button>
+                <button class="secondary" id="integration-done" type="button">Done</button>
+              </div>
+            </div>
+            <output id="integration-status" role="status"></output>
+          </dialog>
         </section>
         <section class="access-settings" aria-labelledby="appearance-title">
           <h2 id="appearance-title">Appearance</h2>

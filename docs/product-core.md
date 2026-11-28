@@ -68,6 +68,15 @@ Acceptance criteria:
 - **Clear history** must recall every live message in that timeline, including unloaded items, and remove its stored attachments and stars without touching another timeline. Keep the timeline for reuse. Removing a named timeline must also remove its entry; Default cannot be removed. After a clear, clients must receive recalls from their existing cursors, without resetting the feed. Neither action can retrieve copies, downloads or backups.
 - Before either destructive action, identify the timeline and message count and require the exact, untranslated phrase `Delete all`. Cancellation or locking must discard the confirmation. Reject a stale revision and require a fresh review; do not report failed cleanup as success.
 
+## Integration tokens (Web and Server, current source)
+
+A tool can work with shared text and files without receiving a joined device’s credentials. Sends and edits are attributed to the issuing device; a token does not add a device. Acceptance criteria:
+
+- **Settings → Integrations** starts with no default token. A joined device can create, list, regenerate and revoke its own named tokens, not another device’s. The secret is shown only on creation or regeneration, after a fresh local password check if the Web app lock is set. The server authorizes management with the device bearer, not the local password.
+- On Default and named timelines, `read` (the default) and `read_write` can list timelines, read timeline details, read and search messages, fetch the export manifest and download files directly. Only `read_write` can also send text or files, edit text, change shared favorites or recall individual messages.
+- Neither scope grants device, session or security settings access, token management, timeline creation, clearing or removal, download-ticket issuance or status, or link previews. Existing clients keep their device tokens; join (with an optional shared password), health checks and already-issued ticket URLs are unchanged.
+- Tokens survive ordinary restarts. Regenerating or revoking a token immediately invalidates the old secret for new requests. Revoking the owning device invalidates all of its tokens.
+
 ## First-run journey
 
 - **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. For v1.0.5, the release’s Compose bundle pulls its matching published image; neither Git nor Go is required.
