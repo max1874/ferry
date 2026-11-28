@@ -6,7 +6,27 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
   const normalHint = input.placeholder;
   let pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
   const menus = new Map(); // Only mounted chat rows that actually offered actions.
-  const known = (c, text) => c.cap?.commands.some(entry => entry.command === text);
+  // /pick belongs only to an opaque reply button, never to the composer.
+  const catalogue = c => c.cap?.commands.filter(e => e.command !== '/pick') || [];
+  function isCommandDraft(c, text) {
+    if (!text.startsWith('/')) return false;
+    const entries = catalogue(c), space = text.indexOf(' ');
+    const stem = space < 0 ? text : text.slice(0, space);
+    if (!entries.some(e => e.command === stem)) return false;
+    if (space < 0) return true;
+    // Match only the public single-line wire forms. Never trim/rewrite a draft
+    // or resolve an ID, model, setting or button locally; the server decides.
+    const arg = text.slice(space + 1);
+    switch (stem) {
+    case '/sessions': return /^(?:active|archived|(?:page )?[1-9][0-9]{0,2}|[a-zA-Z0-9-]{8,80})$/.test(arg);
+    case '/name': return arg.length <= 80 && /^[^\p{White_Space}\p{Cc}]+(?: +[^\p{White_Space}\p{Cc}]+)*$/u.test(arg) && new Blob([arg]).size <= 80;
+    case '/model': return /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(arg);
+    case '/thinking': return /^(?:off|minimal|low|medium|high|xhigh|max)$/.test(arg);
+    // Only the expanded catalogue has /next. Legacy /queue takes no argument.
+    case '/queue': return arg === 'clear' && entries.some(e => e.command === '/next');
+    default: return false; // /settings and other bare commands use server menus.
+    }
+  }
   const canSend = c => c.active && !c.blocked && !c.files && c.cap?.can_operate && c.cap.online && !document.hidden && !pending;
   function closeMenu(focus = false) {
     const restore = focus || menu.contains(document.activeElement);
@@ -22,12 +42,12 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     const value = input.value;
     // Completion is not a second composer. Never discard a sentence, a multiline
     // draft, or queued files to make room for a command.
-    return canSend(c) && (!value || /^\/[a-z0-9_]*$/.test(value)) ? c.cap.commands.filter(e => e.command.startsWith(value)) : [];
+    return canSend(c) && (!value || /^\/[a-z0-9_]*$/.test(value)) ? catalogue(c).filter(e => e.command.startsWith(value)) : [];
   }
   function openMenu(focus = false) {
     const c = context(), entries = matches(c);
     if (!entries.length || composing) return closeMenu();
-    const key = JSON.stringify([c.cap.revision, input.value, entries]);
+    const draft = input.value, key = JSON.stringify([c.cap.revision, draft, entries]);
     if (key !== lastMenu) {
       lastMenu = key; menu.replaceChildren();
       for (const {command, description} of entries) {
@@ -35,7 +55,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
         detail.textContent = description; b.append(detail); li.append(b); menu.append(li);
         b.onclick = () => {
           const now = context();
-          if (!b.isConnected || menu.hidden || lastMenu !== key || c.cap.revision !== now.cap?.revision ||
+          if (!b.isConnected || menu.hidden || lastMenu !== key || input.value !== draft || c.cap.revision !== now.cap?.revision ||
               !matches(now).some(e => e.command === command)) return;
           closeMenu(); prefill(command); input.focus({preventScroll:true});
         };
@@ -106,7 +126,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     menus.set(m.id, entry); updateGroup(row, c);
   }
   function sync() {
-    const c = context(), ready = canSend(c), literal = input.value.startsWith('/') && !known(c, input.value);
+    const c = context(), ready = canSend(c), literal = input.value.startsWith('/') && !isCommandDraft(c, input.value);
     bar.hidden = c.ordinary || !c.active;
     input.placeholder = c.cap ? c.hint : normalHint;
     const label = !c.files && c.cap && literal ? 'Send as text' : 'Send';
@@ -117,7 +137,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     if ($('state').textContent !== text) $('state').textContent = text;
     if ($('feedback').textContent !== feedback) $('feedback').textContent = feedback;
     check.hidden = fresh.hidden = !pending?.unknown; check.disabled = fresh.disabled = !!pending?.busy;
-    opener.hidden = !c.cap?.commands.length || !c.cap.can_operate;
+    opener.hidden = !c.cap?.can_operate || !catalogue(c).length;
     opener.disabled = !matches(c).length;
     if (!menu.hidden) { if (opener.disabled) closeMenu(); else openMenu(); }
     const next = JSON.stringify([c.active, !!c.cap, c.cap?.can_operate, c.cap?.revision, !!ready, !!input.value]);
@@ -138,7 +158,8 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
           // Only a server-owned rejection is definite. A proxy error, timeout,
           // malformed ACK or missing receipt is not proof that no turn ran.
           if (post && error.code && response.status >= 400 && response.status < 500 && response.status !== 408) {
-            if (response.status === 429 || error.code === 'ai_offline') p.releaseChoice?.();
+            // A busy session rejected admission without consuming the choice.
+            if (response.status === 429 || error.code === 'ai_offline' || error.code === 'ai_session_busy') p.releaseChoice?.();
             pending = null; feedback = `Not submitted: ${error.message}`; recheck(); return;
           }
           throw error;
@@ -192,7 +213,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
       const c = context(), text = input.value;
       if (!text.trim() || !canSend(c) || composing) return;
       if (new Blob([text]).size > 65536) { feedback = 'Text exceeds 64 KiB. Shorten the message.'; changed(); return; }
-      return submit({kind:known(c,text) ? 'command' : 'prompt', text}, text);
+      return submit({kind:isCommandDraft(c,text) ? 'command' : 'prompt', text}, text);
     },
     get busy() { return !!pending?.busy; }, get unresolved() { return !!pending?.unknown; },
   };

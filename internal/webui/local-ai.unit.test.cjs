@@ -85,6 +85,8 @@ const post = f=>f.requests.filter(r=>r.method==='POST');
 function message(fields={}) {return {id:'m',sequence:1,kind:'text',sender_name:'Pi',text:'https://youtu.be/dQw4w9WgXcQ',agent:true,
   reply_markup:{inline_keyboard:[[{text:'Details',callback_data:'opaque-1'},{text:'Shorter',callback_data:'opaque-2'}]]},...fields};}
 
+require('./local-ai-command-cases.cjs')({fixture, post, root, message, deferred, turn});
+
 test('ID, not name: ordinary named and Default sends stay literal, including older servers',async()=>{
   for(const opts of [{room:B},{room:'default'},{capability:false}]) {
     const f=fixture(opts);await f.open(); await f.type('/status'); await f.send();
