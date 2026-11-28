@@ -8,9 +8,10 @@ import SwiftUI
 // player belongs to the message, not to the row that started it: rows of a lazy list can scroll away
 // and be released, and the user can move to Settings, Devices or a sheet, while the play bar carries
 // the controls. AppModel ends it with the session, timeline, recall, background, camera or recording.
-// A composer preview is its own owner kind: it still ends with its row and never shows the bar.
+// A composer preview is its own owner kind: it still ends with its row and never shows the bar. So
+// does every player while the play bar is turned off in Settings: then `row` names the row that owns it.
 @MainActor @Observable final class AttachmentPlayback {
-    struct Owner: Equatable { let messageID: String; var local = false }
+    struct Owner: Equatable { let messageID: String; var local = false; var row: UUID? = nil }
     enum Phase { case idle, opening, playing(AVPlayer), failed }
     private(set) var owner: Owner?
     private(set) var phase = Phase.idle
@@ -29,7 +30,7 @@ import SwiftUI
 
     /// Opening, playing or paused, for a sent attachment. Finished playback hides it until played again.
     var showsBar: Bool {
-        guard let owner, !owner.local, !ended else { return false }
+        guard let owner, !owner.local, owner.row == nil, !ended else { return false }
         switch phase {
         case .opening, .playing: return true
         case .idle, .failed: return false
@@ -145,9 +146,13 @@ struct AttachmentPlayer: View {
     let active: Bool
     let ticket: @MainActor () async throws -> URL
     var localPreview = false
+    var prefs = LocalPreferences()
     @State private var visible = false
+    @State private var row = UUID()
 
-    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, local: localPreview) }
+    /// Without the bar (a preview, or the bar turned off), playback belongs to this row and ends with it.
+    private var rowBound: Bool { localPreview || !prefs.playBar }
+    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, local: localPreview, row: rowBound ? row : nil) }
     private var eligible: Bool { active && visible }
 
     var body: some View {
@@ -167,8 +172,8 @@ struct AttachmentPlayer: View {
             }
         }
         .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
-        .onChange(of: eligible) { if localPreview && !eligible { playback.stop(ifOwnedBy: source) } }
-        .onDisappear { visible = false; if localPreview { playback.stop(ifOwnedBy: source) } }
+        .onChange(of: eligible) { if rowBound && !eligible { playback.stop(ifOwnedBy: source) } }
+        .onDisappear { visible = false; if rowBound { playback.stop(ifOwnedBy: source) } }
     }
 
     private func playButton(retry: Bool) -> some View {
@@ -236,11 +241,19 @@ struct PlaybackBar: View {
 }
 
 extension View {
-    /// The play bar above this view's own top bar. Sheets over the app apply it again, since they cover it.
-    func playbackBar(_ playback: AttachmentPlayback) -> some View {
+    /// The play bar above this view's own top bar, unless turned off in Settings. Sheets over the app apply it
+    /// again, since they cover it.
+    func playbackBar(_ playback: AttachmentPlayback) -> some View { modifier(PlaybackBarSlot(playback: playback)) }
+}
+
+private struct PlaybackBarSlot: ViewModifier {
+    let playback: AttachmentPlayback
+    var prefs = LocalPreferences()
+
+    func body(content: Content) -> some View {
         VStack(spacing: 0) {
-            if playback.showsBar { PlaybackBar(playback: playback) }
-            self
+            if prefs.playBar && playback.showsBar { PlaybackBar(playback: playback) }
+            content
         }
     }
 }

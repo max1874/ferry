@@ -54,6 +54,9 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Group files from the same send", isOn: prefs.$groupFiles)
+                Toggle("Show a play bar while audio or video plays", isOn: prefs.$playBar)
+                Text("Playback continues above every screen while you scroll or move around. Off: scrolling its message away or leaving the screen stops it.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Picker("Inline images", selection: prefs.$autoImages) { Text("Preview automatically").tag(true); Text("Tap to preview").tag(false) }
                 Picker("Supported links", selection: prefs.$linkCards) { Text("Automatic previews").tag(true); Text("Address only").tag(false) }
                 Toggle("Show YouTube video previews", isOn: prefs.$autoYouTubeThumbnails)

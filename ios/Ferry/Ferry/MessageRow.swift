@@ -45,6 +45,7 @@ struct MessageRow: View {
     @State private var imageVisible = false
 
     private var isImage: Bool { message.file?.canPreview == true }
+    private var presentingSheet: Bool { editing != nil || saving.document != nil }
 
     private var mine: Bool { message.isCurrentDevice }
 
@@ -134,6 +135,8 @@ struct MessageRow: View {
         .onChange(of: prefs.autoImages) { revealImage = false }
         .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
         .preference(key: MessageCoverKey.self, value: editing != nil || saving.document != nil || confirmingRecall)
+        // Without the play bar, an edit sheet or save picker replaces the list: end the one shared player.
+        .onChange(of: presentingSheet) { _, sheet in if sheet && !prefs.playBar { playback.stop() } }
         .layoutValue(key: BatchImageTile.self, value: tile)
     }
 

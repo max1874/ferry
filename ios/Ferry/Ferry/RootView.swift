@@ -32,6 +32,10 @@ struct RootView: View {
         }
         .background { SwitcherShield(enabled: model.localLock.enabled) }
         .preferredColorScheme(prefs.theme.scheme)
+        // Turned off in Settings, where no row shows it: end the playback only the bar was carrying.
+        .onChange(of: prefs.playBar) { _, on in
+            if !on, let owner = model.playback.owner, !owner.local, owner.row == nil { model.playback.stop() }
+        }
     }
 }
 

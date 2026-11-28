@@ -111,8 +111,10 @@ extension FerryTests {
 
         let playback = AttachmentPlayback()
         defer { playback.stop() }
-        // A composer preview never shows the bar.
+        // A composer preview never shows the bar, nor does a row's player while the bar is turned off.
         playback.open(.init(messageID: "draft", local: true), title: "Draft.m4a") { url }
+        XCTAssertFalse(playback.showsBar)
+        playback.open(.init(messageID: "one", row: UUID()), title: "Harbor tone.wav") { url }
         XCTAssertFalse(playback.showsBar)
         playback.open(.init(messageID: "one"), title: "Harbor tone.wav") { url }
         XCTAssertTrue(playback.showsBar); XCTAssertEqual(playback.title, "Harbor tone.wav") // while opening
