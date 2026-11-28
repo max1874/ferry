@@ -2,7 +2,7 @@
 
 > English | [简体中文](architecture.zh-Hans.md)
 
-> **Historical design:** this describes the first upstream milestone, before device admission or named timelines. Its 64 MiB file limit is not the fork’s current 512 MiB limit. See the [fork guide](fork-guide.md) for current behavior and the [OpenAPI contract](../api/openapi.yaml) for integrations.
+> **Historical design:** this is Ferry’s first Server and Web milestone, before device admission. By [v1.0.5](releases/1.0.5.md), devices joined one shared timeline and the file limit was still 64 MiB. The current source adds named timelines and raises the limit to 512 MiB per file. See the [user guide](user-guide.md) for current behavior and the [OpenAPI contract](../api/openapi.yaml) for integrations.
 
 ## In three sentences
 
@@ -22,7 +22,7 @@ flowchart LR
 
 ## Problem and evidence
 
-1. **Observed**: the repository currently holds only collaboration notes, with no application, protocol or deployment structure.
+1. **Observed**: at the start of this milestone the repository held only collaboration notes, with no application, protocol or deployment structure.
 2. **Decided (Max, 2026-08-29)**: the final product has iOS, Android, a self-hosted Web app and a self-hosted Server.
 3. **Decided (Max, 2026-08-29)**: the first vertical slice proves text, files, the timeline, downloads and persistence across restart through a real Server plus Web app.
 4. **Inferred**: four runtimes need one explicit, language-neutral protocol; if each invents its own model first, the second client becomes an incompatible rewrite.

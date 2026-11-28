@@ -2,7 +2,12 @@
 
 > [English](docker-deployment.md) | 简体中文
 
-新安装请看 [README](../README.zh-Hans.md)；已有部署请[先备份再更新](fork-guide.zh-Hans.md#更新与备份)。在本仓库运行 `docker compose up -d --build` 会从源码构建 `xalalau/ferry:local`，而不是拉取已发布的 Ferry 镜像。构建时可能需要下载 Go/Alpine 基础镜像和 Go 模块。无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；残留的 `FERRY_IMAGE` 不会选中或覆盖上游镜像标签。保留自定义网络配置和原来的 Compose 项目名，才能继续使用原有的 `ferry-data:/data` 卷。
+新安装请看 [README](../README.zh-Hans.md)。已有部署请[先停止写入、备份整个数据卷，再更新](user-guide.zh-Hans.md#更新与备份)。保留原来的 Compose 项目名、自定义网络配置和 `ferry-data:/data` 挂载。
+
+- **稳定版：** [v1.0.5 部署包](releases/1.0.5.zh-Hans.md)默认运行 `ghcr.io/max1874/ferry:1.0.5`。在解压后的目录运行 `docker compose up -d`，不需要构建源码。
+- **当前源码（含未发布改动）：** 在 [max1874/ferry](https://github.com/max1874/ferry) 的源码目录运行 `docker compose up -d --build`，Compose 会用该目录里的文件构建服务端和 Web 应用。PR 合并前请检出 PR 对应的提交，而不是 `main`。用 `git rev-parse HEAD` 核对提交号，再用 `docker compose config` 确认 `ferry` 服务的 `build.context` 指向该源码目录。不能只凭镜像名判断用了哪份源码。
+
+源码构建可能需要下载 Go/Alpine 基础镜像和 Go 模块，无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；即使 `.env` 中残留了 `FERRY_IMAGE`，源码部署也不会改用发布镜像。
 
 ## 监听地址选项
 
@@ -19,14 +24,41 @@
 
 ### 放在反向代理后面
 
-| 代理跑在哪里 | Ferry 设置 | 代理目标 |
-| --- | --- | --- |
-| 宿主机上，或使用 `network_mode: host` 的容器 | `FERRY_TRUSTED_ORIGIN` | `127.0.0.1:42817`（发布在 loopback 上的端口） |
-| 自己的 bridge 容器里 | `FERRY_TRUSTED_ORIGIN`、`FERRY_LISTEN_HOST=0.0.0.0`，以及一个在 `default` 之外加入代理外部网络的 Compose override | `ferry:42817` |
-| 从源码运行 Ferry | `-listen 127.0.0.1:42817 -trusted-origin …` | `127.0.0.1:42817` |
+请使用已有的、仅能从私网访问的 TLS 代理。将 `ferry.example.com` 换成你的私网域名，在 `.env` 中设置 `FERRY_TRUSTED_ORIGIN=https://ferry.example.com`，与浏览器地址的 origin 完全一致，并保留 `FERRY_HOST_IP=127.0.0.1`。代理须保留原始 `Host`（Caddy 转发到 HTTP 后端时的默认行为）。Ferry 不读取 `X-Forwarded-*`；从 Caddy 到 Ferry 这一跳是明文 HTTP。使用当前源码版上传文件时，代理的请求体上限须能容纳 512 MiB 加上 multipart 封装。
 
-- **Observed（2026-09-14）**：宿主机代理这一行已在一台 Linux 主机上实测：Caddy v2.11.3 使用 host 网络，Ferry 从 `382f194` 构建。不设可信 origin 时，经代理访问页面返回 421；设置后，Chrome 两个会话分别加入，互发文字、一张图片和一个 12 MB 视频，其他域名的 `Host` / `Origin` 被拒绝。
-- bridge 容器这一行还没有端到端实测过。
+**Caddy 在宿主机上或使用 host 网络：** 将请求转发到 Ferry 发布在回环地址的端口。如果 Ferry 不用 Docker，直接启动时加上 `-listen 127.0.0.1:42817 -trusted-origin https://ferry.example.com`，Caddyfile 相同：
+
+```Caddyfile
+ferry.example.com {
+    reverse_proxy 127.0.0.1:42817
+}
+```
+
+**Caddy 在 bridge 容器里：** 此时容器里的回环地址指向 Caddy 自己。保留相同的 origin 和宿主机发布地址，通过 `.env` 设置 `FERRY_LISTEN_HOST=0.0.0.0`，让 Ferry 在容器内监听所有网卡。在 `compose.yaml` 旁新增如下 `compose.override.yaml`，将 `caddy_default` 换成 Caddy 已加入的网络名（用 `docker network ls` 查看）：
+
+```yaml
+services:
+  ferry:
+    networks: [default, proxy]
+networks:
+  default: {}
+  proxy:
+    external: true
+    name: caddy_default
+```
+
+```Caddyfile
+ferry.example.com {
+    reverse_proxy ferry:42817
+}
+```
+
+如果用 `-f` 或 `COMPOSE_FILE` 指定文件，需要把 `compose.override.yaml` 列在最后，否则不会自动加载。请用相同的文件组合运行 `docker compose config` 核对配置，再用 `docker compose up -d` 重新创建 Ferry 服务。
+
+#### 代理的历史验证记录
+
+- **Observed（2026-09-14）**：宿主机代理配置已在一台 Linux 主机上实测：Caddy v2.11.3 使用 host 网络，Ferry 从 `382f194` 构建。不设可信 origin 时，经代理访问页面返回 421；设置后，Chrome 两个会话分别加入，互发文字、一张图片和一个 12 MB 视频，其他域名的 `Host` / `Origin` 被拒绝。
+- bridge 容器代理配置尚未做过端到端实测。
 
 ## 约束性检查
 
@@ -34,7 +66,7 @@
 - 镜像构建必须编译和 Docker 之外相同的 `./cmd/ferry` 入口。
 - 如果未设置 `FERRY_LISTEN_HOST` 且容器地址为空或有歧义，或者 `FERRY_HOST_IP` 不是 loopback/私有/链路本地地址，启动必须失败；Ferry 本身仍是监听地址和发布主机两者数值/私有地址的最终裁决者。
 - Compose 默认发布到 loopback；部署通过未跟踪的 `.env` 文件选择局域网地址。
-- CI 用 `deploy/upstream-release/` 下仅使用镜像的独立配置测试两个架构的候选镜像，覆盖重启，以及保留数据卷从源码部署切换到镜像（`scripts/image-smoke.sh`）。只有上游 CI 会把这些发布模板打包为 `compose.yaml` 和 `.env.example`；继承的发布工作流拒绝在 fork 中发布。
+- CI 必须用 `deploy/upstream-release/` 下仅运行镜像的配置检查两个架构的候选镜像，覆盖重启，以及保留数据卷从源码部署切换到镜像（`scripts/image-smoke.sh`）。只有 `max1874/ferry` 的 CI 会把这些发布模板打包为 `compose.yaml` 和 `.env.example`；发布也仅限于该仓库。
 - `scripts/check-compose.sh` 检查解析后的源码、兼容和发布配置。`scripts/ferry-data.sh self-test` 在临时项目中通过 `compose.yaml` 构建当前源码；它绝不能去测一个拉取来的镜像。
 - `git diff --check` 和一次完整文件的安全评审是发布门槛。
 
@@ -42,7 +74,7 @@
 
 - **Decided（Max，2026-09-13，issue #1）**：现在支持运维者自己运行的 TLS 反向代理，通过 `FERRY_TRUSTED_ORIGIN` / `-trusted-origin` 配置。监听规则不变：代理连到发布端口或容器地址，因此不需要绑定通配地址。Ferry 在 `Host` 和 `Origin` 里只放行配置的那个 origin，并忽略 `X-Forwarded-*`。
 - **Decided（Max，2026-09-14）**：监听地址由部署者选择。`FERRY_LISTEN_HOST` 默认仍是容器唯一的 IP，也可以设成具体的私有 IP，或 `0.0.0.0` / `::`。不用 Docker 时，`-lan` 现在接受 `0.0.0.0` 和 `[::]`；不带 `-lan` 时 Ferry 仍然只监听 loopback。这条决定取代下文 2026-08-30 对 `0.0.0.0` 的否决。
-- **上游发布历史（Max，2026-09-14）**：上游改为使用已发布的 `ghcr.io/max1874/ferry:<version>` 镜像，支持 `linux/amd64` 和 `linux/arm64`。上游发布包中仍可用 `FERRY_IMAGE` 选择版本。[上游发布流程](release-process.zh-Hans.md) 不是此 fork 的分发渠道。
+- **Decided（Max，2026-09-14）**：部署改用已发布的 `ghcr.io/max1874/ferry:<version>` 镜像，支持 `linux/amd64` 和 `linux/arm64`；当时用 `compose.build.yaml` 从源码构建。如今发布包仍可用 `FERRY_IMAGE` 选择版本，当前源码则无需覆盖配置即可在本地构建。详见[发布流程](release-process.zh-Hans.md)。
 - **Observed**：镜像的构建阶段在构建机自己的平台上交叉编译（`CGO_ENABLED=0`），所以 `arm64` 镜像不会在模拟环境里编译 Go。
 - **Observed**：Ferry 的 Go 进程同时内嵌 Web UI 和 API，并把 SQLite 和 blob 持久化在 `-data-dir` 下。
 - **Observed（2026-08-30；2026-09-14 已被取代）**：Ferry 当时即使在 LAN 模式下也拒绝通配监听，普通的 bridge 容器因此不能绑定 `0.0.0.0`。

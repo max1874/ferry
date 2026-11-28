@@ -2,7 +2,7 @@
 
 > English | [简体中文](native-image-paste.zh-Hans.md)
 
-> **In this fork:** Pasting an image queues it; it does not send it. Android accepts pasted images up to 16 MiB; the iOS port sets a 64 MiB paste limit (source review only). For larger images, attach the file instead, up to 512 MiB per file. The single attachment slot and test results below describe the upstream version.
+> **Version boundary:** v1.0.5 already supported deliberate image paste into a single attachment slot. The tests below are the original implementation record. In the current source, Paste adds an image to the outgoing queue; only Send publishes it. Android limits pasted images to 16 MiB; the iOS source sets a 64 MiB paste limit (source review only). For larger images, attach the file instead, up to 512 MiB per file.
 
 ## Problem
 
@@ -20,7 +20,7 @@
 
 - iOS: the message field is a `UITextView` (`MessageInput.swift`). `paste(_:)` takes the first image off the pasteboard; PNG, JPEG, GIF and WebP keep their bytes, anything else (HEIC, TIFF) is re-encoded as PNG when it has alpha and JPEG otherwise. The bytes live in the selection (`SelectedFile.Contents.pasted`) because no file owns them. The pasteboard is read only inside the user's own Paste command, so iOS shows no paste prompt and Ferry still never reads the clipboard on its own.
 - Android: the field is the `TextFieldState` `OutlinedTextField` with `contentReceiver`. The first content URI of an image clip goes to `FerryViewModel.pasteContent`, which reads its bytes at once (`ContentStore.snapshot`): the system revokes the app's read grant on a clipboard URI as soon as anything else is copied, so the bytes cannot wait for Send. Text that arrives together with an image is dropped, as on the Web. The field owns its text and reports edits to the model; the model writes back only to empty it after a send or a session reset.
-- Both platforms reuse the existing single attachment slot, size limit (64 MB), remove control and file upload.
+- Both platforms reuse the original single attachment slot, size limit (64 MiB), remove control and file upload.
 
 ## Pitfalls met during verification
 
@@ -32,4 +32,4 @@
 - iOS Simulator, iOS 26.5, local Server: with only `public.png` on the pasteboard, Paste produced the `image.png 438 KB` attachment; Send stored `file|image.png|image/png|438423` (the seed's exact size) and the timeline previewed it, as did the Web app. Build 4 under the same steps produced nothing. Six pasted lines grew the field to five lines and then scrolled.
 - Android emulator (API 37): Paste on an image clip produced `Screenshot_20261011.png 428.1 KB`; the clipboard was then replaced with text, and Send still stored `image/png`, 438423 bytes, previewed in the timeline. Pasting text and sending it stored the text and emptied the field.
 - After the review fixes (2026-10-12) both apps were rebuilt and the image paste → send path repeated: iOS stored message 2 and Android message 3, each `image/png`, 438423 bytes. On iOS the field reports itself disabled while an attachment is selected and becomes editable again after Remove or Send.
-- Not verified here: whether iOS Safari offers Paste in the Web app's `<textarea>` when the pasteboard holds only an image. Max will check it on a phone.
+- Not verified here: whether iOS Safari offers Paste in the Web app's `<textarea>` when the pasteboard holds only an image. The simulator results above do not answer that question.

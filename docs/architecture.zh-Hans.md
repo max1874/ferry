@@ -2,7 +2,7 @@
 
 > [English](architecture.md) | 简体中文
 
-> **历史设计：**本文记录的是上游首个里程碑，当时还没有设备接入管理和命名时间线。文中的单文件上限为 64 MiB，本分支现已提高到 512 MiB。当前行为请看[分支指南](fork-guide.zh-Hans.md)，工具集成请参考 [OpenAPI 规范](../api/openapi.yaml)。
+> **历史设计：**本文记录 Ferry 的首个 Server 和 Web 里程碑，当时尚无设备准入机制。到了 [v1.0.5](releases/1.0.5.zh-Hans.md)，设备加入的是同一条共享时间线，单文件上限仍为 64 MiB。当前源码新增命名时间线，并将单文件上限提高到 512 MiB。当前行为见[用户指南](user-guide.zh-Hans.md)，工具集成请参考 [OpenAPI 规范](../api/openapi.yaml)。
 
 ## 三句话说明
 
@@ -22,7 +22,7 @@ flowchart LR
 
 ## 问题与证据
 
-1. **Observed**：仓库当前只有协作说明，没有任何应用、协议或部署结构。
+1. **Observed**：这一里程碑开始时，仓库只有协作说明，没有任何应用、协议或部署结构。
 2. **Decided（Max，2026-08-29）**：最终产品有 iOS、Android、自托管 Web 和自托管 Server。
 3. **Decided（Max，2026-08-29）**：第一纵切通过真实 Server + Web 证明文本、文件、时间线、下载和重启持久化。
 4. **Inferred**：四个运行时需要一个明确、语言无关的协议；若先各自发明模型，第二个客户端会成为不兼容的重写。

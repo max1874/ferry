@@ -2,18 +2,18 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Effective date for this source version: 2026-11-27
+Source policy revision: 2026-11-27 (unreleased)
 
-This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (listed as FerryDrop) and the Ferry Android App.
+This document describes the Ferry Server, its Web app, and the FerryDrop iOS and Android apps built from the current source. For the tagged release, see the [v1.0.5 privacy policy](https://github.com/max1874/ferry/blob/v1.0.5/PRIVACY.md) (effective 2026-10-16). The link previews, local profiles, named timelines and conversation exports described below are unreleased changes, not features of v1.0.5.
 
 ## The short version
 
-The Ferry project does not run a server, operate an account system or collect any data. Messages and files go to the Ferry Server that you, or someone you trust, run on your own network. Link cards are on by default. Displaying a link can contact its public website or YouTube to build a preview. On Web, playing a YouTube thumbnail makes a separate connection from your browser to YouTube’s embedded player. To keep link previews off the network, choose **Settings → Timeline content → Supported links → Address only**.
+You send messages and files to the Ferry Server that you, or someone you trust, run on your own network. No project-operated service receives a copy, and there is no Ferry account to create. Link cards are on by default in the current source. Displaying a link can contact its public website or YouTube to build a preview. On Web, playing a YouTube thumbnail makes a separate connection from your browser to YouTube’s embedded player. To keep link previews off the network, choose **Address only** for links under **Settings → Timeline content** on each device.
 
 ## What the apps store on your device
 
-- **The Server address** you enter, so the app can reconnect. Android also keeps the device name you enter. iOS does not store a device name: the join screen fills in the name of your iPhone as set in iOS Settings, you can edit it there, and it is sent to your Server when the device joins.
-- **A device token** issued by your Ferry Server when the device joins. iOS keeps it in the Keychain; Android encrypts it with a key held in the Android Keystore. Android excludes app data from system backups.
+- **The Server address** you enter, so the app can reconnect. Android also keeps the device name you enter. On iOS the join screen starts with the device name supplied by iOS. You can edit it before joining. The app sends the join name to your Server but does not save it locally.
+- **A device token** issued by your Ferry Server when the device joins. iOS keeps it in the Keychain; Android encrypts it with a key held in the Android Keystore. Android excludes app data from system backups. The Web app stores its token in browser storage for that Ferry origin.
 - Files you choose to save leave Ferry and go wherever you save them: on iOS, a location you pick in Files; on Android, a location such as Downloads.
 
 The apps do not read your clipboard in the background or include analytics, advertising or crash-reporting SDKs. With link cards enabled, displaying an eligible ordinary link in the active timeline, Favorites or Search asks your Ferry Server to request the public page and, if available, a small same-origin image. The publisher sees the server’s outgoing IP and the page path and query, which may contain private information. The server does not send URL fragments, your browser cookies, Ferry credentials or surrounding chat text to the publisher. Nothing contacts an external preview aggregator or executes the page. No useful metadata means no card, not an invitation to sign in.
@@ -52,4 +52,4 @@ Ferry is a general-purpose tool and is not directed at children.
 
 ## Changes and contact
 
-Changes are published in this file in [the fork](https://github.com/Xalalau/ferry) with an updated effective date. For sensitive reports see [Security](SECURITY.md); do not post private data publicly.
+Changes to this policy are published in this file in the Ferry repository with an updated effective date. For general questions, use [GitHub issues](https://github.com/max1874/ferry/issues). For sensitive reports, follow the [security policy](SECURITY.md); do not post private data publicly.

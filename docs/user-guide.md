@@ -1,10 +1,12 @@
-# Ferry fork guide
+# Ferry user guide
 
-[简体中文](fork-guide.zh-Hans.md) · [Quick start](../README.md) · [What’s new in pictures](whats-new.md)
+[简体中文](user-guide.zh-Hans.md) · [Quick start](../README.md) · [What’s new in pictures](whats-new.md)
+
+For the latest stable release, follow the [v1.0.5 install and upgrade instructions](releases/1.0.5.md). Its Compose bundle runs the pinned `ghcr.io/max1874/ferry:1.0.5` image. This guide also covers unreleased changes in the current source, including named timelines, file queues and conversation export.
 
 ## Update and back up
 
-Before upgrading, record the current commit (`git rev-parse HEAD`) or release image. Keep the same `.env`, Compose project name, overrides and `ferry-data` volume. **Stop writes and back up the entire volume before the new server first opens it.** A conversation export or ZIP does not include the database or device credentials and cannot restore the server. Run the following **in the existing fork checkout**, with a fresh, private backup filename:
+Before upgrading, record the current commit (`git rev-parse HEAD`) or release image. Keep the same `.env`, Compose project name, overrides and `ferry-data` volume. **Stop writes and back up the entire volume before the new server first opens it.** A conversation export or ZIP does not include the database or device credentials and cannot restore the server. Run the following **in the existing deployment directory** (checkout or unpacked bundle), with a fresh, private backup filename:
 
 ```sh
 docker compose stop ferry
@@ -13,17 +15,26 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 
 Continue only after the backup succeeds. On first startup the timeline-aware server migrates the existing database in place. The old history and attachments become **Default**; it keeps the archive ID and revision, so existing folder-export receipts still match. Named timelines get their own export identities, not separate databases or device logins. One data-directory backup covers them all.
 
+**Switching from the release bundle to source?** After the backup succeeds, run `docker compose down` in the bundle directory (**never `-v`**). In the source checkout, set `COMPOSE_PROJECT_NAME` to the original project name and carry over the volume and LAN settings, not the bundle’s image override. Upgrade the server before the apps.
+
+**Choose the source revision before building.** The official repository is [max1874/ferry](https://github.com/max1874/ferry). Use `git pull --ff-only` if updating a branch that already contains the changes you want. Before merge, reviewers must check out the PR revision, not `main`. In that checkout, compare `HEAD` with the intended commit and check that the `ferry` service’s build context points to this directory and `/data` uses the expected volume:
+
 ```sh
-git remote -v                     # origin: https://github.com/Xalalau/ferry
-git pull --ff-only
+git remote -v
+git rev-parse HEAD
+docker compose config
+```
+
+Once the revision, build context and volume match, build and start the service:
+
+```sh
 docker compose up -d --build
 docker compose logs --tail=50 ferry
 ```
 
-- **Coming from an upstream release bundle?** Back up in the old directory first. Stop and remove its container with `docker compose down` (**never `-v`**). Clone the fork, set `COMPOSE_PROJECT_NAME` to the original project name and reuse its volume and LAN settings. Don’t copy an upstream image override. Upgrade the server before the apps; for rollback, restore the matching backup, not just an older binary.
 - **Rolling back? Never run an older server against a migrated database.** Stop the upgraded service with `docker compose stop ferry` **before** restoring, so the helper won't restart it on the restored data. Run `scripts/ferry-data.sh restore ../ferry-before-upgrade.tar.gz ../safety-before-restore.tar.gz` against the same volume. It validates the pre-upgrade backup, saves the current volume to a new safety backup and replaces the volume. Only after a successful restore, start the matching pre-upgrade checkout/image. The restored service will not contain changes made since the backup.
 - **Not using Compose?** Stop Ferry and back up the entire `-data-dir` (database, any SQLite sidecar files, and blobs together). To roll back, stop the upgraded server, set its directory aside and restore the stopped-server backup before starting the matching older binary. Don’t copy a live `.db` or merge two data directories.
-- **Missing features?** The remote should be `Xalalau/ferry` and `docker compose config --images` should print `xalalau/ferry:local`. Rebuild from this checkout. `docker compose pull` does not update the fork source. If the previous history seems missing after a move, open **Default** first. If it’s empty too, check the Compose project and volume name before writing anything.
+- **Missing features?** An image name alone does not identify the source. Check the revision and build context above, then rebuild from that checkout. `docker compose pull` does not update source. If the previous history seems missing after a move, open **Default** first. If it’s empty too, check the Compose project and volume name before writing anything.
 
 ## Network and access
 
@@ -41,13 +52,13 @@ In the Web app under **Settings → Authentication**, the two password controls 
 
 The same six destinations are available either way: **Timeline**, **Search**, **Favorites**, **Export**, **Devices** and **Settings**. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
 
-In either layout, a gap separates **Settings** from the server status below it. For the [server notice](images/fork/server-notice.png), hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
+In either layout, a gap separates **Settings** from the server status below it. For the [server notice](images/features/server-notice.png), hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
 
 ## Work in a shared timeline (Web)
 
 With the sidebar expanded, choose a timeline directly from the dropdown below your avatar. Only the compact sidebar has a **Choose timeline** icon just below **Expand sidebar**. It opens a dialog with the same dropdown and two stacked buttons; the chat header contains neither the switcher nor the controls. In either layout, selecting a name starts the switch without a separate Open step.
 
-In browsers that support customizable selects (`base-select`), the [open list follows Ferry’s theme](images/fork/timeline-picker.png) and scrolls when needed. If a long name ends in an ellipsis when closed, open the list to read the full name across multiple lines. Other browsers use the system picker. Both keep the browser’s keyboard controls, including selection by typing the start of a name.
+In browsers that support customizable selects (`base-select`), the [open list follows Ferry’s theme](images/features/timeline-picker.png) and scrolls when needed. If a long name ends in an ellipsis when closed, open the list to read the full name across multiple lines. Other browsers use the system picker. Both keep the browser’s keyboard controls, including selection by typing the start of a name.
 
 To create a timeline, use the upper **+** beside the dropdown, enter a distinct name in the dialog and choose **Add and open**. Names must be 1–64 UTF-8 bytes after trimming; names differing only by case are not distinct. A server can hold 64 timelines including Default.
 
@@ -63,7 +74,7 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 
 Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. Search matches text and attachment **names**, not file contents.
 
-In the Web app, [Settings → Writing and sending](images/fork/paste-options.png) controls two separate choices:
+In the Web app, [Settings → Writing and sending](images/features/paste-options.png) controls two separate choices:
 
 - **Pasted text over 64 KiB:** when the paste exceeds 65,536 UTF-8 bytes, Ferry asks before queuing it as a `.txt` file by default. Choose direct queuing to skip the question, or turn off **Offer .txt for long pasted text** to paste as text. Pasting never sends.
 - **Physical keyboard:** by default, Enter sends from the composer and Shift+Enter adds a line. Choose **Ctrl/⌘+Enter sends** to use Enter for a new line and Ctrl+Enter (⌘+Enter on a Mac) to send.
@@ -85,7 +96,7 @@ To change your Web avatar, open **Settings → Local profile → Choose photo**.
 
 ### Follow a video link or play it here (Web)
 
-With cards and YouTube previews on, visible supported links can fetch a published title and optional description via Ferry, and a thumbnail directly from YouTube. A title opens the original video; only activating a thumbnail loads the privacy-enhanced player in the card. Scrolling the player out of view, leaving the view, locking Ferry or switching previews off removes it. Returning does not restart playback. When available, the description sits below the media and is limited to two lines. No playable thumbnail? Use the original address. A video can open on YouTube but still refuse to play inside Ferry on your LAN. Publisher rules, origin/referrer checks, browser settings and network access all affect playback. Tests used a controlled player, not live YouTube. **Address only** suppresses all previews. See [Privacy](../PRIVACY.md) for who sees your IP and when the player can see the Ferry origin.
+With cards and YouTube previews on, visible supported links can fetch a published title and optional description via Ferry, and a thumbnail directly from YouTube. A title opens the original video; only activating a thumbnail loads the privacy-enhanced player in the card. Scrolling the player out of view, leaving the view, locking Ferry or switching previews off removes it. Returning does not restart playback. When available, the description sits below the media and is limited to two lines. No playable thumbnail? Use the original address. A video can open on YouTube but still refuse to play inside Ferry on your LAN. Publisher rules, origin/referrer checks, browser settings and network access all affect playback. **Address only** suppresses all previews. See [Privacy](../PRIVACY.md) for who sees your IP and when the player can see the Ferry origin.
 
 ### Export the full conversation
 
@@ -108,6 +119,6 @@ It joins as **Ferry Export** and stores its token in your user config directory.
 | --- | --- |
 | Server without Docker | With Go 1.26.3+, `go run ./cmd/ferry -listen 127.0.0.1:42817`; for LAN, add `-lan` and use your private IP. Data defaults to `./ferry-data`; stop before copying it. The Compose backup script is for Docker volumes only. |
 | Android 8+ | JDK 17, SDK 37, Build Tools 37.0.0: `cd android && ./gradlew :app:assembleDebug`. Output: `app/build/outputs/apk/debug/app-debug.apk`. A differently signed APK cannot replace an existing installation in place. |
-| iOS 26+ | Open [Ferry.xcodeproj](../ios/Ferry/Ferry.xcodeproj) in Xcode; choose the `Ferry` scheme and your team for a device. Source review only; upstream App Store/TestFlight builds are not builds of this port. |
+| iOS 26+ | Open [Ferry.xcodeproj](../ios/Ferry/Ferry.xcodeproj) in Xcode; choose the `Ferry` scheme and your team for a device. These iOS changes have source review only; don’t use App Store or TestFlight builds as evidence for this checkout. |
 
 [Product behavior](product-core.md) · [API](../api/openapi.yaml) · [Tabler Icons](../internal/webui/assets/tabler-icons-LICENSE.txt) · [QR Code generator](../internal/webui/assets/qrcodegen-LICENSE.txt)

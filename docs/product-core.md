@@ -4,7 +4,7 @@
 
 ## Positioning
 
-- **Decided (Max, 2026-08-29)**: Ferry is a cross-device LAN clipboard and file-sharing project that will ultimately be public and open source, and is self-hosted by its users.
+- **Decided (Max, 2026-08-29)**: Ferry is a public, open-source LAN clipboard and file-sharing project that users host for their own devices.
 - **Decided (Max, 2026-08-29)**: the product consists of an iOS App, an Android App, a Web app and a Server; the Web app and Server are self-hosted by the user.
 - **Decided (Max, 2026-08-29)**: the main interaction is a chat timeline that follows ChatGPT's information hierarchy.
 - **Decided (Max, 2026-08-30)**: the iOS App supports iOS 26 at minimum and uses Liquid Glass by default, without maintaining a visual fallback for older systems.
@@ -15,17 +15,28 @@
 ## Target users and core problem
 
 - **Inferred**: target users own several devices and want their data to stay on machines and a LAN they control.
-- **Observed**: traditional file transfer usually splits text, files and history into separate entry points. The fork has tests for transfers between browsers; those do not verify a complete Web, iOS and Android journey on real devices.
+- **Observed**: traditional file transfer usually splits text, files and history into separate entry points. Tests for transfers between browsers do not verify a complete Web, iOS and Android journey on real devices.
 - **Recommended**: keep text and files together in chronological order within each shared timeline.
 
 ## Core actions
 
-The Android chat features below are also the target for the native iOS source, using iOS pickers, security-scoped folders and foreground transfers. The iOS port's source coverage is not evidence of an Apple build or device acceptance. The physical-keyboard Enter preference, group actions and group ZIP, attachment gallery, photo crop editor and inline video player described below are Web features, not claims of native parity.
+These four actions already exist in [v1.0.5](releases/1.0.5.md), with one shared timeline, one attachment at a time and a 64 MiB file limit:
 
-1. **Decided**: the user deliberately sends a piece of text or a file. Picking or dropping multiple files into the Web or Android timeline queues them. Only Send publishes them, one timeline item per file; retry must not resend files already acknowledged. Sending a Web file queue does not send a text draft with the attachments. In the Web composer, the default physical-keyboard setting is Enter to send and Shift+Enter for a new line; the alternative is Ctrl/⌘+Enter to send and Enter for a new line. The current Web, Android and server builds accept each file through 512 MiB inclusive; the limit is independent of whether the client can display it inline.
+1. **Decided**: the user deliberately sends text or a file.
 2. **Decided**: other connected devices see it in the same timeline.
-3. **Decided**: the user copies the text, or previews and downloads the file. HTTP(S) URLs are clickable, including in address-only mode. Keep the original address clickable once. In card mode, an eligible link visible in the active chat, Favorites or Search can automatically show its published title, description or same-origin image, requested through the Ferry Server. Show only useful results: no load/retry control, repeated address or empty card. For recognized YouTube videos, the server looks up the published title and optional description; the client requests the thumbnail independently. Show available parts without inventing a title or description. On Web, the title opens the original video. Only activating a thumbnail loads the fixed-host privacy-enhanced player; show any description below the media, up to two lines. Keep the original link even if embedding is refused. Remove the player when leaving the view or disabling its preview. **Show YouTube video previews** off suppresses video previews; **Address only** suppresses all link previews. No background scraping, publisher HTML execution by the preview fetcher, external preview aggregator, forwarded Ferry credentials or private-network preview targets. See [Privacy](../PRIVACY.md) for the player’s origin-only referrer boundary.
-4. **Requested (Max, 2026-11-01)**: the user can recall sent content. In the Web and Android clients, selecting several items and confirming once recalls them individually. Cancel changes nothing; failures must remain identifiable and retryable.
+3. **Decided**: the user copies the text, or previews and downloads the file.
+4. **Decided (Max, 2026-11-01)**: any connected device can recall any message without a time limit, including legacy messages with no recorded sender. Recall removes content from the server and updated clients, including stored file bytes. Copies, completed or in-flight downloads and backups remain outside recall. See [Message recall](message-recall.md) for the acceptance contract and client upgrade boundary.
+
+**Decided (Max, 2026-09-09)**: Ferry never reads or writes a device's clipboard on its own. Content enters through the user's Paste command and leaves through a copy control. Automatic clipboard monitoring risks accidental disclosure. The earlier synchronization feature was withdrawn because it still required Ferry to be in the foreground; see [Clipboard synchronization](clipboard-sync.md) for the measurements.
+
+### Current source: changes since v1.0.5
+
+The following requirements describe unreleased changes. The iOS source uses native pickers, security-scoped folders and foreground transfers for the Android chat and file workflows. Source review does not establish an Apple build or device acceptance. The physical-keyboard Enter preference, group actions and group ZIP, attachment gallery, photo crop editor and inline video player described below are Web features, not claims of native parity.
+
+1. Picking or dropping multiple files into the Web or Android timeline queues them. Only Send publishes them, one timeline item per file; retry must not resend files already acknowledged. Sending a Web file queue does not send a text draft with the attachments. In the Web composer, the default physical-keyboard setting is Enter to send and Shift+Enter for a new line; the alternative is Ctrl/⌘+Enter to send and Enter for a new line. The server and clients now set the file limit to 512 MiB inclusive; the limit is independent of whether the client can display it inline.
+2. Other connected devices see the item when viewing the same timeline. The native apps use Default only.
+3. HTTP(S) URLs are clickable, including in address-only mode. Keep the original address clickable once. In card mode, an eligible link visible in the active chat, Favorites or Search can automatically show its published title, description or same-origin image, requested through the Ferry Server. Show only useful results: no load/retry control, repeated address or empty card. For recognized YouTube videos, the server looks up the published title and optional description; the client requests the thumbnail independently. Show available parts without inventing a title or description. On Web, the title opens the original video. Only activating a thumbnail loads the fixed-host privacy-enhanced player; show any description below the media, up to two lines. Keep the original link even if embedding is refused. Remove the player when leaving the view or disabling its preview. **Show YouTube video previews** off suppresses video previews; **Address only** suppresses all link previews. No background scraping, publisher HTML execution by the preview fetcher, external preview aggregator, forwarded Ferry credentials or private-network preview targets. See [Privacy](../PRIVACY.md) for the player’s origin-only referrer boundary.
+4. In the Web and Android clients, selecting several items and confirming once recalls them individually. Cancel changes nothing; failures must remain identifiable and retryable.
 5. In the Web and Android clients, any joined device in the trusted space can correct published **text**. Keep the original message ID, sender and position; identify the last editor separately. Cancelling must not publish; a stale edit must not overwrite a newer one or restore a recalled message. Connected clients catch up on edits independently of new messages.
 6. Folder export is a foreground queue of original files. Repeat exports to the same destination skip completed attachments even after reopening the app. Write `conversation.txt` in chronological order with timestamps, current text and relative attachment references. For browsers without a folder picker, **Download all (.zip)** must issue one browser download, not a save dialog per file. Stream the transcript and original attachments in ZIP Store format (no compression); never stage or retain the ZIP on the server. This full-export ZIP is a complete conversation snapshot. In contrast, Web **Save group** streams only the requested original files of one displayed group, with no transcript. Neither ZIP is incremental or a restorable database backup. The individual download list shows each file’s name, type and size immediately, without fetching the original. Only hovering over an eligible image loads its thumbnail; keyboard focus alone does not. Enter still downloads the chosen file. A sent response does not prove a file was saved. Failed writes are not completed items; existing exported copies survive recall.
 7. Search the full live timeline on the server for message text, links and filenames. Results point to the original message, including items older than the first page. Do not index attachment contents or send search terms to third parties. Search results and Favorites use the chat’s current message layout, font, spacing, image and link preview settings. Render only matched or starred members of a group. Keep each member's **Go to message** action; never substitute a nearby message.
@@ -36,13 +47,7 @@ The Android chat features below are also the target for the native iOS source, u
 11. Group files only when their sender explicitly sent them together; never infer a batch by time. A send appears as one expanded bubble, with previewable photos arranged in a mosaic. Each member keeps its identity, download and menu. On Web the header or background also has a **group** menu, distinct from a file tile’s menu. Snapshot the exact file IDs represented in the originating view, not every file ever sent under that batch ID. Save only those originals as one ZIP or add missing shared stars. Confirm the affected count before unstarring or recalling. Never include hidden search/favorite siblings, replace a failed group ZIP with a full export, or report a partial recall as complete. Grouping and offering to prepare an oversized paste as a UTF-8 `.txt` are initially on. Ask before preparing by default. Pasting never publishes; messages are searchable by content and files by name. Appearance uses fictional messages to preview theme, size and spacing. Timeline content has its own compact live sample of grouping, inline images and link previews. Neither sample uses chat history or contacts outside sites. There is no language switcher.
 12. The Web attachment gallery browses only eligible, already listed images (up to 8 MiB each) in the originating chat, Search or Favorites view. Exclude hidden and collapsed content. With at least two images, the side arrows and arrow keys cycle in both directions across the ends; a single image has no next or previous. Keep the selected thumbnail centered, limit image reads to a small window and respect tap-to-preview. **Save** uses the current original bytes and filename. Do not mix in link thumbnails, local profile photos or an unseen page of history.
 
-**Decided (Max, 2026-11-01)**: any connected device can recall any message without a time limit. It removes the content from the server and updated clients' timelines, including stored file bytes. Copies, completed or in-flight downloads and backups remain outside recall. This includes legacy messages without a recorded sending device. See [Message recall](message-recall.md) for the acceptance contract and client upgrade boundary.
-
-The first version sticks to deliberate sending. Automatically watching the system clipboard involves accidental transfer, privacy and platform background limits, and is not in the currently confirmed scope.
-
-- **Decided (Max, 2026-09-09)**: Ferry never reads or writes any device's clipboard on its own. Content enters Ferry through the system's own paste and leaves through the copy control on each message. Automatic synchronisation was implemented once and withdrawn in full; the reasons and measured evidence are in `docs/clipboard-sync.md`.
-
-## Web sidebar acceptance
+## Web sidebar acceptance (current source)
 
 - On desktop, toggling between the full sidebar and compact icons must keep the current view and timeline. Reopening Ferry in the same browser must restore the choice. At viewport widths of **640 px or less**, the compact sidebar must expand as a temporary overlay, without changing the saved desktop choice.
 - In the expanded sidebar, place the collapse toggle to the right of the profile name, separate from the avatar that opens Local profile. In compact mode, the expand toggle replaces the avatar. To reach the profile, expand first and select the avatar, or use **Settings → Local profile**.
@@ -51,7 +56,7 @@ The first version sticks to deliberate sending. Automatically watching the syste
 
 ## Shared timelines (Web and Server)
 
-**Decided (fork)**: let people keep separate histories, for example work files and family photos, on one Ferry Server. A timeline organizes what joined devices share; it is not a private room. Any joined device using the timeline-aware API may read or send there, clear its history or remove a named timeline. Devices and the join password belong to the server. The local profile, opening lock and display preferences belong to the installation, not the timeline.
+In the current source, a user can keep separate histories on one Ferry Server, for example work files and family photos. A timeline organizes what joined devices share; it is not a private room. Any joined device using the timeline-aware API may read or send there, clear its history or remove a named timeline. Devices and the join password belong to the server. The local profile, opening lock and display preferences belong to the installation, not the timeline.
 
 Acceptance criteria:
 
@@ -65,8 +70,8 @@ Acceptance criteria:
 
 ## First-run journey
 
-- **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. Upstream uses a published image and deployment bundle.
-- **Fork default (Xalalau/ferry)**: clone the fork and build its server and Web app with Docker Compose; the host does not need Go.
+- **Decided (Max, 2026-09-14)**: a first-time visitor to the GitHub repository must be able to use the README alone to deploy Ferry, join from a phone browser, copy a text and download a file. For v1.0.5, the release’s Compose bundle pulls its matching published image; neither Git nor Go is required.
+- To try unreleased features, build the Server and embedded Web app from the current source using Docker Compose. This path does not need Go on the host. For existing data, [back up before changing versions](user-guide.md).
 - **Decided (Max, 2026-09-14)**: a phone or computer needs only a browser. Native apps are optional and are described separately from the Web journey, without download links that do not exist.
 - **Decided (Max, 2026-09-14)**: an empty timeline tells the user what to send and offers **Connect another device**. The Devices page shows the server address, a copy control and a QR code generated locally in the browser. The code carries only the browser's current origin, never a device token or password, and it is not shown for a local-only address. The empty state follows the real message state, with no first-run flag or invented progress.
 - **Decided (Max, 2026-09-14)**: this journey keeps the existing boundaries: private network, deliberate sending, optional shared password, no new HTTP API or database field.
@@ -76,7 +81,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 1. From an empty directory, following the README, a deployment starts and its log names the address to open.
 2. A real phone browser scans the QR code and joins, both without and with a password.
 3. Text sent from one device is copied on the other; an image previews and a file downloads.
-4. A restart keeps messages, files, device identities and the password; an existing source deployment moves to the image without losing them.
+4. A restart keeps messages, files, device identities and the password; moving a source deployment to a compatible image keeps the same data. This is not a rollback procedure for a database already migrated by a newer server.
 
 ## Product principles
 

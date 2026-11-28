@@ -2,7 +2,9 @@
 
 > English | [简体中文](message-recall.zh-Hans.md)
 
-> **This record covers upstream single-message recall.** In the fork, open a message’s menu to recall it, or use **Select messages** to recall several. **Clear history** on Web applies to the whole selected timeline, including messages not loaded on screen. An error cleaning up files after a clear does not mean the messages survived. See the [fork guide](fork-guide.md) before clearing a timeline.
+> **v1.0.5:** the trash icon under a message asks for confirmation before recalling that one item. The contract and interface design below describe that release.
+>
+> **Current source:** open a message’s menu to recall one item, or use **Select messages** to recall several. On Web, **Clear history** applies to the entire selected timeline, including messages not loaded on screen. If the server reports `timeline_cleanup_incomplete`, recalls have been recorded but file cleanup is not finished. See the [user guide](user-guide.md) before clearing a timeline.
 
 ## Contract and acceptance — 2026-11-01
 
@@ -25,7 +27,7 @@ Recall cannot erase copies, completed or in-flight downloads, or backups. Only m
 
 Message sequences and retraction sequences are independent. Clients carry both cursors, apply recalls before appending a page, remember recalled IDs for the session and drain both paginated streams. A message cursor advances only from a fetched page, not a send response. Polling remains the existing foreground mechanism.
 
-Upgrade the server before the clients. New clients can still read/send against older servers, but recall returns an error. Older clients ignore the added retraction fields and can retain already loaded content until reconnect/reload; they cannot provide live recall. The new Web client is served with the server. Native app updates require their separate authorised distribution.
+When upgrading from a version without recall, upgrade the server before the clients. Clients from the single-message recall release could still read and send against the preceding server, but recall returned an error. Clients predating recall ignore retraction fields and can retain already loaded content until reconnect/reload; they cannot provide live recall. The new Web client is served with the server. Native app updates require their separate authorised distribution.
 
 ## Scoped interface design
 

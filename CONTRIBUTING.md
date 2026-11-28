@@ -2,7 +2,7 @@
 
 > English | [简体中文](CONTRIBUTING.zh-Hans.md)
 
-Contribute against the [`Xalalau/ferry` fork](https://github.com/Xalalau/ferry). Build from this checkout; upstream binaries are not fork builds. See the [README](README.md) for platform status and the [security policy](SECURITY.md) for reporting.
+Ferry publishes its Server, embedded Web app and signed Android APK in [versioned releases](https://github.com/max1874/ferry/releases); iOS is distributed separately. Build from the checkout to test unreleased changes; see the [README](README.md) for platform status and verification limits. Use the [v1.0.5 release notes](docs/releases/1.0.5.md) when describing what shipped in that version. Treat contributions as publicly visible. For vulnerabilities, follow the [security policy](SECURITY.md): fixes target `main` and the latest release.
 
 ## Before changing code
 

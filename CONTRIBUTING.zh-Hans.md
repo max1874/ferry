@@ -2,7 +2,7 @@
 
 > [English](CONTRIBUTING.md) | 简体中文
 
-请面向 [`Xalalau/ferry` 分支](https://github.com/Xalalau/ferry)贡献，并从此处源码构建；上游发布的程序并非本分支的构建产物。各平台状态见 [README](README.zh-Hans.md)，安全问题报告方式见[安全策略](SECURITY.zh-Hans.md)。
+Ferry 通过[带版本号的 Release](https://github.com/max1874/ferry/releases) 发布 Server、内嵌 Web 应用和签名 Android APK；iOS 单独分发。测试尚未发布的改动时，请从检出的源码构建；各平台的状态和验证范围见 [README](README.zh-Hans.md)。说明 v1.0.5 已发布的功能时，以[该版发布说明](docs/releases/1.0.5.zh-Hans.md)为准。请把贡献视为公开可见的内容。报告漏洞请遵循[安全策略](SECURITY.zh-Hans.md)：安全修复针对 `main` 和最新 Release。
 
 ## 改代码之前
 

@@ -2,7 +2,7 @@
 
 > English | [简体中文](release-process.zh-Hans.md)
 
-This is the release process and acceptance record for **upstream `max1874/ferry`**. The images, APKs and versioned release notes below are upstream artifacts. The inherited release workflow refuses to publish from this fork. To install or update `Xalalau/ferry`, follow the [fork guide](fork-guide.md); its Compose file builds the checkout rather than pulling a release image. Account secrets never belong here.
+Ferry publishes releases only from [max1874/ferry](https://github.com/max1874/ferry). The latest stable release is [v1.0.5](releases/1.0.5.md); its Compose bundle runs a pinned image. The [user guide](user-guide.md) also covers unreleased changes built from a source checkout. Before merge, build from the PR revision to review those changes. The dated acceptance records below apply only to the versions they name. Account secrets never belong here.
 
 ## Release identity
 
@@ -17,8 +17,8 @@ This is the release process and acceptance record for **upstream `max1874/ferry`
 
 ## From candidate to release
 
-1. **CI builds the candidate.** Start CI on `main` by hand with `gh workflow run ci.yml --ref main`. Its `image` job builds both architectures once, checks that the local registry and the OCI archive hold the same index digest, starts each architecture through `compose.yaml`, keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing that data. It uploads `ferry-candidate`: the OCI archive, the bundle, `candidate.json` (commit, ref, run, digest, platforms) and `SHA256SUMS`.
-2. **The version files already name the version.** `compose.yaml` and `.env.example` default to `ghcr.io/max1874/ferry:<version>`, and `scripts/check-repo.sh` keeps the two equal. Bump both, and add the release notes, in a commit before choosing a candidate.
+1. **CI builds the candidate.** Start CI on `main` by hand with `gh workflow run ci.yml --ref main`. Its `image` job builds both architectures once, checks that the local registry and the OCI archive hold the same index digest, starts each architecture through the image-only release manifest (`deploy/upstream-release/compose.yaml`), keeps a device, text, file and password across a restart, and moves a source-built deployment to the image without losing that data. It uploads `ferry-candidate`: the OCI archive, the bundle, `candidate.json` (commit, ref, run, digest, platforms) and `SHA256SUMS`.
+2. **Pin the bundle to the intended version.** Under `deploy/upstream-release/`, set both `compose.yaml` and `.env.example` to `ghcr.io/max1874/ferry:<version>`; `scripts/check-repo.sh` checks that they agree. Commit both release templates and the bilingual release notes before choosing a candidate. Leave the root `compose.yaml` as a local source build.
 3. **Acceptance evidence is recorded** in the checklist below, and Max explicitly authorizes the release.
 4. **Run the workflow** with the version and the successful CI run on `main`:
 
@@ -30,7 +30,7 @@ This is the release process and acceptance record for **upstream `max1874/ferry`
 5. **First release only: make the package public.** GitHub creates a new container package as private. The workflow then fails at the anonymous pull with a link to the package settings. Set the package to Public and re-run the workflow.
 6. **Anonymous pull.** With an empty Docker client configuration, the workflow pulls both architectures by tag, checks they resolve to the released digest, and runs the container journey on each.
 7. **Draft release.** The workflow creates a draft `v<version>` Release on the candidate commit with the Compose download, English notes linking the Chinese notes, image digest and CI run. Attach the accepted Android APK before publishing. Publishing the draft requires Max's explicit authorization (which may authorize the agent to publish it) and creates the tag.
-8. **Point the READMEs at the new version.** After publishing, confirm that the image pulls anonymously and the Compose download URL answers, then change the version in both READMEs: the download commands, the image named in the quick start and the `FERRY_IMAGE` default in Settings. Until then the READMEs keep naming the previous release, never an unpublished download.
+8. **Point the READMEs at the new version.** After publishing, confirm that the image pulls anonymously and the Compose download URL answers, then update the stable download and pinned image references in both READMEs. `FERRY_IMAGE` selects a version in the release bundle, not in the checkout. Until then the READMEs keep naming the previous release, never an unpublished download.
 9. **After publishing**, update the supported-version wording in `SECURITY.md` and `CONTRIBUTING.md` and their Chinese siblings.
 
 ## 1.0.0 ship checklist

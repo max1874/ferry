@@ -2,7 +2,7 @@
 
 > English | [简体中文](web-attachment-picker.zh-Hans.md)
 
-> **Upstream picker record.** The single-file restriction below was specific to that version. In this fork’s Web app, picking multiple photos or files, or dropping files into chat, adds them to a queue. Remove unwanted files before pressing **Send**.
+> **Historical picker design:** v1.0.5 offered **Photos** and **Files** and staged one attachment at a time. The checks below are for that single-attachment design. In the current Web source, picking multiple photos or files, or dropping files into chat, adds them to a queue. Remove unwanted items before pressing **Send**; each file becomes a separate message.
 
 ## Scope card
 

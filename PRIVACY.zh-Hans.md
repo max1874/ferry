@@ -2,18 +2,18 @@
 
 > [English](PRIVACY.md) | 简体中文
 
-本源码版本生效日期：2026-11-27
+源码版隐私政策修订日期：2026-11-27（尚未发布）
 
-本政策适用于 Ferry Server、它提供的 Web 应用、Ferry iOS App（上架名 FerryDrop）和 Ferry Android App。
+本文说明从当前源码构建的 Ferry Server、它提供的 Web 应用以及 FerryDrop 的 iOS 和 Android 应用如何处理数据。发布版本请参阅 [v1.0.5 隐私政策](https://github.com/max1874/ferry/blob/v1.0.5/PRIVACY.zh-Hans.md)（生效日期：2026-10-16）。下文的链接预览、本机资料、命名时间线和会话导出是尚未发布的改动，不属于 v1.0.5。
 
 ## 简要说明
 
-Ferry 项目不运营服务器，没有账号系统，也不收集任何数据。消息和文件发送到你自己（或你信任的人）在自己网络里运行的 Ferry Server。默认启用链接卡片；显示链接时，Ferry 可能会访问其公开网站或 YouTube 来生成预览。在 Web 应用中点击 YouTube 缩略图播放时，浏览器会另外连接 YouTube 的嵌入式播放器。若不希望预览访问网络，请在 **Settings → Timeline content → Supported links** 中选择 **Address only**。
+消息和文件发送到你自己（或你信任的人）在自己网络里运行的 Ferry Server。Ferry 项目没有接收副本的服务，也不要求创建账号。当前源码默认启用链接卡片；显示链接时，Ferry 可能会访问其公开网站或 YouTube 来生成预览。在 Web 应用中点击 YouTube 缩略图播放时，浏览器会另外连接 YouTube 的嵌入式播放器。若不希望预览访问网络，请在每台设备的 **Settings → Timeline content**（设置 → 时间线内容）中将链接设为 **Address only**（仅显示地址）。
 
 ## App 在你的设备上保存什么
 
-- 你填写的**服务器地址**，用于重新连接。Android 还会保存你填写的设备名。iOS 不保存设备名：加入界面会预先填好你在 iOS 设置里给这台 iPhone 起的名字，你可以在那里修改，设备加入时发给你的 Server。
-- 设备加入时由你的 Ferry Server 签发的**设备 token**。iOS 把它存在钥匙串里；Android 用 Android Keystore 中的密钥加密保存。Android 的应用数据不参与系统备份。
+- 你填写的**服务器地址**，用于重新连接。Android 还会保存你填写的设备名。iOS 的加入界面会预填系统提供的设备名称，加入前可修改。应用把加入时填写的名称发给你的 Server，但不在本机保存它。
+- 设备加入时由你的 Ferry Server 签发的**设备 token**。iOS 把它存在钥匙串里；Android 用 Android Keystore 中的密钥加密保存。Android 的应用数据不参与系统备份。Web 应用将 token 保存在浏览器中该 Ferry 来源的存储空间里。
 - 你主动保存的文件会离开 Ferry，存到你选择的位置：iOS 上是你在「文件」里选的位置，Android 上是下载目录等位置。
 
 App 不在后台读取剪贴板，也不包含统计、广告或崩溃上报 SDK。启用链接卡片时，在当前时间线、收藏或搜索界面显示符合条件的普通链接，Ferry Server 会请求其公开网页，以及可用的同源小图。网站可以看到服务器的出口 IP、网页路径和查询参数，后两者可能含有私人信息。服务器不会向网站发送网址片段（`#` 之后的部分）、浏览器 Cookie、Ferry 凭据或链接所在的聊天正文。不使用第三方预览聚合服务，也不执行网页代码。没有可用信息时不显示卡片，更不会要求登录。
@@ -52,4 +52,4 @@ Ferry 是通用工具，不面向儿童。
 
 ## 变更与联系
 
-本政策的变更会发布在[本分支](https://github.com/Xalalau/ferry)的这个文件里，并更新生效日期。敏感问题请参阅[安全策略](SECURITY.zh-Hans.md)，不要公开个人数据。
+本政策的变更会发布在 Ferry 仓库的这个文件里，并更新生效日期。一般问题可在 [GitHub issues](https://github.com/max1874/ferry/issues) 提出。敏感问题请按[安全策略](SECURITY.zh-Hans.md)报告，不要公开私人数据。

@@ -2,7 +2,7 @@
 
 > [English](android-mvp.md) | 简体中文
 
-> **本文是上游 MVP 记录，不是构建指南。** 下文的 SDK 35 环境和真机结果对应最初的 APK。要使用本 fork，请按 [fork 指南](fork-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从本仓库源码构建。Android 客户端仍支持 API 26 及以上版本，只使用 Default（默认）时间线。
+> **早期 MVP 记录。** 下文的 SDK 35 构建环境和真机结果对应最初的 Android MVP，而非 [Ferry v1.0.5](releases/1.0.5.zh-Hans.md) 附带的签名 FerryDrop 1.0.1 (3) APK。要试用尚未发布的 Android 改动，请按[用户指南](user-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从源码构建。当前应用的最低系统版本为 Android 8，只使用 Default（默认）时间线。
 
 ## S0 — Confirmed scope
 

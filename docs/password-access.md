@@ -2,7 +2,9 @@
 
 > English | [简体中文](password-access.zh-Hans.md)
 
-> **In this fork:** Manage the shared join password in **Settings → Authentication** on Web or in the native apps. It gates new devices across all timelines; changing it does not sign out joined devices. The separate local opening password locks only this installation. Neither password encrypts files. See the [fork guide](fork-guide.md) for changing or removing either password.
+> **v1.0.5:** set the optional shared join password under **Devices → Access password** on Web. The design and verification below record the introduction of that admission rule.
+>
+> **Current source:** Web and native clients group password controls under **Settings → Authentication**. The shared password gates new devices across all timelines; changing it does not sign out joined devices. The separate local opening password locks only this installation. Neither password encrypts files. See the [user guide](user-guide.md) for changing or removing either password.
 
 ## Scope card
 

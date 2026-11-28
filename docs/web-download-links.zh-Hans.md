@@ -2,7 +2,7 @@
 
 > [English](web-download-links.md) | 简体中文
 
-> **本 fork 的单文件链接**：下文的五分钟是开始下载的时限，不是完成下载的时限。在文件所属的时间线中申请链接，然后原样打开返回的 URL。只有申请链接的设备才能用自己的 Bearer token 查询 `GET /api/v1/downloads/{ticket}/status`。`sent` 表示服务器已写出完整响应，不代表浏览器已保存文件。ZIP 导出使用另一种票据，详见 [API](../api/openapi.yaml)。
+> **当前源码：**v1.0.5 已能签发五分钟内有效的单文件链接。有了命名时间线后，请在文件所属的时间线中申请链接，然后原样打开返回的 URL。五分钟是开始下载的时限，不是完成下载的时限。新增的 `GET /api/v1/downloads/{ticket}/status` 接口要求提供申请链接的设备的 Bearer token。`sent` 表示服务器已写出完整响应，不代表浏览器已保存文件。ZIP 导出使用另一种票据，详见 [API](../api/openapi.yaml)。
 
 ## 问题
 
@@ -12,7 +12,7 @@
 
 ## 机制
 
-这是上游当时的提案，已随 1.0.2 发布。
+单文件下载链接已随 [v1.0.2](releases/1.0.2.zh-Hans.md) 发布。
 
 1. Web 带着 Bearer token 请求 `POST /api/v1/files/{message_id}/link`。
 2. Server 返回同源路径 `/api/v1/downloads/{ticket}`：32 字节随机数，内存里只存它的 SHA-256，连同消息 ID、签发设备和五分钟后的过期时间。

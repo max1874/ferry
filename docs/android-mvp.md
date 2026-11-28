@@ -2,7 +2,7 @@
 
 > English | [简体中文](android-mvp.zh-Hans.md)
 
-> **Upstream MVP record, not build instructions.** The SDK 35 setup and device results below are for the original APK. To use this fork, build from this checkout with JDK 17, SDK 37 and Build Tools 37.0.0 as described in the [fork guide](fork-guide.md). Android still runs on API 26+; it uses the Default timeline.
+> **Historical MVP record.** The SDK 35 build and device results below describe the first Android MVP, not the signed FerryDrop 1.0.1 (3) APK distributed with [Ferry v1.0.5](releases/1.0.5.md). To try unreleased Android changes, build from source with JDK 17, SDK 37 and Build Tools 37.0.0; see the [user guide](user-guide.md). The current app targets Android 8+ devices and uses only the Default timeline.
 
 ## S0 — Confirmed scope
 

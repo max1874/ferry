@@ -2,9 +2,10 @@
 
 > English | [简体中文](ios-mvp.zh-Hans.md)
 
-> The admission flow in this document was superseded on 2026-08-30 by `docs/password-access.md`; the current App uses direct connection with an optional shared password.
+> The pairing flow below was replaced on 2026-08-30 by [direct connection with an optional shared password](password-access.md).
 
-Upstream MVP status: `implemented — verified`. The simulator results below apply to that version. This fork’s iOS port has been source-reviewed only, not built or tested; upstream TestFlight and App Store binaries do not contain the port. See the [fork guide](fork-guide.md) for build instructions.
+The simulator results below are for the first iOS MVP. The [v1.0.5 release notes](releases/1.0.5.md) separately record FerryDrop 1.0.1 (2) for existing internal TestFlight testers. Neither record verifies the unreleased iOS changes in the current source: those have source review, not an Apple build, simulator run or device acceptance. See the [user guide](user-guide.md) for build instructions.
+
 Confirmation: Max replied `go` to the iOS scope card on 2026-08-30, then explicitly required iOS 26 as the minimum with Liquid Glass by default.
 
 ## S0 — Confirmed scope
@@ -137,7 +138,7 @@ Conclusion: the author-side gate is **PASS**. Recorded in order 1–13:
 3. Unchanged callers — `rg 'FerryServicing|CredentialStoring|ServerEndpoint|setActive' ios/Ferry` hits only the App, the single model and test seams; there is no second caller.
 4. Contract surfaces — Server/OpenAPI/DB unchanged; URLProtocol asserts `/messages?after=7&limit=200` and Bearer, and the real 0.2.0 Server completes claim/text/file/session.
 5. Fix reproduction — the poll restart case was the only failure before the fix and the whole suite passed after; the first Swift compile error passed in the same build afterwards.
-6. Current-HEAD journey — after all production fixes, replayed on an ad-hoc signed iPhone 17 Pro/iOS 26.5; Server sequence 11 text and 12 file, exact sender `iPhone UI Test`, downloaded bytes `cmp=0`, DELETE 204, XCUITest 1/1, exit 0.
+6. Current-HEAD journey — after all production fixes, replayed with an ad-hoc signed build in the iPhone 17 Pro simulator (iOS 26.5); Server sequence 11 text and 12 file, exact sender `iPhone UI Test`, downloaded bytes `cmp=0`, DELETE 204, XCUITest 1/1, exit 0.
 7. Mechanism discrimination — uses a real Keychain round-trip; a kill probe without signing returns `-34018` and the new warning is visible, so a simulated failure is no longer taken for Keychain success.
 8. Regression scan — candidates were a warning hiding revoke, file send losing the draft, and cancel turning offline; closed respectively by a separate warning/reset, the draft test and the cancellation test.
 9. Scale/edge — empty timeline, duplicate append, 64 MiB + 1, the forged size side door and invalid origin/kind are covered; streaming is explicitly left for later.

@@ -1,10 +1,12 @@
-# Ferry 分支使用指南
+# Ferry 使用指南
 
-[English](fork-guide.md) · [快速开始](../README.zh-Hans.md) · [图解本分支的新功能](whats-new.zh-Hans.md)
+[English](user-guide.md) · [快速开始](../README.zh-Hans.md) · [新功能图解](whats-new.zh-Hans.md)
+
+要安装或升级到最新稳定版，请按 [v1.0.5 说明](releases/1.0.5.zh-Hans.md)操作。该版的 Compose 部署包运行固定版本的镜像 `ghcr.io/max1874/ferry:1.0.5`。本指南也介绍当前源码中尚未发布的改动，包括命名时间线、文件队列和会话导出。
 
 ## 更新与备份
 
-升级前，记下当前提交号（`git rev-parse HEAD`）或发布镜像。保留 `.env`、Compose 项目名、覆盖配置和 `ferry-data` 卷。**在新服务端首次打开数据之前，先停服，再备份整个卷。**聊天导出和 ZIP 均不含数据库和设备凭据，不能用于恢复服务。在**现有分支源码目录里**运行以下命令；每次使用新的备份文件名，妥善保管，不要公开。
+升级前，记下当前提交号（`git rev-parse HEAD`）或发布镜像。保留 `.env`、Compose 项目名、覆盖配置和 `ferry-data` 卷。**在新服务端首次打开数据之前，先停服，再备份整个卷。**聊天导出和 ZIP 均不含数据库和设备凭据，不能用于恢复服务。在**现有部署目录**（源码目录或解压后的部署包目录）运行以下命令；每次使用新的备份文件名，妥善保管，不要公开。
 
 ```sh
 docker compose stop ferry
@@ -13,22 +15,31 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 
 备份成功后再继续。支持多时间线的服务端首次启动时会就地迁移现有数据库。原有记录和附件归入 **Default**，归档 ID 和修订号保持不变，原文件夹的导出进度记录仍能匹配。每条命名时间线有单独的导出标识，不需要单独的数据库或设备登录。备份整个数据目录即可涵盖所有时间线。
 
+**从发布包切换到源码？** 确认备份成功后，在部署包目录运行 `docker compose down`（**不要加 `-v`**）。在源码目录中将 `COMPOSE_PROJECT_NAME` 设为原项目名，沿用数据卷和局域网配置，不要复制部署包的镜像覆盖项。先升级服务端，再升级应用。
+
+**先选定源码版本，再构建。** 官方仓库是 [max1874/ferry](https://github.com/max1874/ferry)。如果要更新的分支已经包含所需改动，可用 `git pull --ff-only` 更新。PR 合并前，评审者须检出该 PR 对应的提交，而不是 `main`。请在该目录核对 `HEAD` 是否为目标提交，并确认 `ferry` 服务的构建上下文指向当前目录、`/data` 挂载的是预期的数据卷：
+
 ```sh
-git remote -v                     # origin: https://github.com/Xalalau/ferry
-git pull --ff-only
+git remote -v
+git rev-parse HEAD
+docker compose config
+```
+
+确认提交号、构建上下文和数据卷都正确后，再构建并启动服务：
+
+```sh
 docker compose up -d --build
 docker compose logs --tail=50 ferry
 ```
 
-- **从上游发布包迁移？** 先在旧目录备份。用 `docker compose down` 停止并移除旧容器（**不要加 `-v`**）。克隆本分支，把 `COMPOSE_PROJECT_NAME` 设为原项目名，沿用数据卷和局域网配置，不要复制上游镜像覆盖项。先升级服务端再升级应用；回退时应恢复匹配的备份，不要只换回旧程序。
 - **需要回退？切勿让旧服务端打开已经迁移的数据库。**恢复**之前**先用 `docker compose stop ferry` 停止升级后的服务，避免脚本在恢复后自动重启新版本。对同一个卷运行 `scripts/ferry-data.sh restore ../ferry-before-upgrade.tar.gz ../safety-before-restore.tar.gz`。脚本会验证升级前的备份，将当前卷另存为新的安全备份，再替换卷的内容。只有恢复成功后，才能用与备份匹配的旧版源码或镜像启动服务。恢复后的服务不包含备份之后的更改。
 - **不用 Compose？** 停止 Ferry，然后备份整个 `-data-dir`（数据库、可能存在的 SQLite 辅助文件以及附件原件）。需要回退时，先停止新服务端，另存当前目录，恢复停服时所做的完整备份，最后再启动匹配的旧程序。不要复制运行中的 `.db`，也不要合并两个数据目录。
-- **看不到新功能？** 远端应指向 `Xalalau/ferry`，`docker compose config --images` 应输出 `xalalau/ferry:local`。确认后从本分支重新构建。`docker compose pull` 不会更新分支源码。迁移后找不到旧记录，请先打开 **Default**。如果它也是空的，先核对 Compose 项目名和卷名，暂勿写入。
+- **看不到新功能？** 镜像名不能说明构建用的是哪份源码。请按上文核对提交号和构建上下文，再从该目录重新构建。`docker compose pull` 不会更新源码。迁移后找不到旧记录，请先打开 **Default**。如果它也是空的，先核对 Compose 项目名和卷名，暂勿写入。
 
 ## 网络与访问
 
 - `127.0.0.1` 只指向当前设备。连接手机时，在 `.env` 中把 `FERRY_HOST_IP` 设为服务器的局域网私有 IP，再重新创建服务。局域网地址打不开时，请检查 Wi-Fi 客户端隔离、防火墙和 `FERRY_PORT`（默认 `42817`）。
-- 若容器连到多个网络，在**容器内**设 `FERRY_LISTEN_HOST=0.0.0.0`，宿主机端口仍只绑定私网地址。使用私网 TLS 代理时，设置 `FERRY_TRUSTED_ORIGIN`，保留 `Host`，请求体上限需能容纳 **512 MiB 加上 multipart 封装**。详见[网络配置](docker-deployment.zh-Hans.md)。
+- 若容器连到多个网络，在**容器内**设 `FERRY_LISTEN_HOST=0.0.0.0`，宿主机端口仍只绑定私网地址。使用私网 TLS 代理时，设置 `FERRY_TRUSTED_ORIGIN`，保留 `Host`，请求体上限需能容纳 **512 MiB 加上 multipart 封装**。详见[网络配置](docker-deployment.zh-Hans.md#监听地址选项)。
 
 Web 版的 **Settings → Authentication（身份验证）** 下面有两项彼此独立的密码设置：
 
@@ -41,13 +52,13 @@ Web 版的 **Settings → Authentication（身份验证）** 下面有两项彼�
 
 两种布局都能进入 **Timeline**（聊天）、**Search**（搜索）、**Favorites**（收藏）、**Export**（导出）、**Devices**（设备）和 **Settings**（设置）。在桌面布局下，用同一浏览器重新打开 Ferry 会恢复上次的侧栏状态。窗口宽度**不超过 640 像素**时，仍可直接使用图标导航；展开的面板只是临时覆盖在页面上。选择一个导航入口、轻点面板外部或按 Esc 即可收起面板，不会更改桌面设置。
 
-两种布局中，**Settings** 和下方的服务器状态之间都留有间距。要查看[服务器提示](images/fork/server-notice.png)，请将指针悬停在 **Local** 上、用键盘将焦点移到它上面，或轻点它。侧栏收起时，请改用服务器图标。「Your data stays on this Ferry server.」（数据保存在这台 Ferry 服务器上）只作为浮动提示显示，不是常驻脚注。
+两种布局中，**Settings** 和下方的服务器状态之间都留有间距。要查看[服务器提示](images/features/server-notice.png)，请将指针悬停在 **Local** 上、用键盘将焦点移到它上面，或轻点它。侧栏收起时，请改用服务器图标。「Your data stays on this Ferry server.」（数据保存在这台 Ferry 服务器上）只作为浮动提示显示，不是常驻脚注。
 
 ## 使用共享时间线（Web）
 
 展开侧栏时，直接用头像下方的下拉框选择时间线。只有收起侧栏后，**Expand sidebar** 正下方才会出现 **Choose timeline**（选择时间线）图标。点它可打开对话框，里面有相同的下拉框和两个上下排列的按钮；聊天标题栏既不显示切换图标，也不显示这些控件。两种布局下，选中其他名称即开始切换，无需再点按钮打开。
 
-支持自定义下拉框（`base-select`）的浏览器会[按 Ferry 的主题显示列表](images/fork/timeline-picker.png)，条目多时可滚动。如果收起时长名称以省略号结尾，可展开列表，分行查看全名。其他浏览器使用系统自带的选择器。两种情况下都保留浏览器的键盘操作方式，包括输入名称开头的字符来定位。
+支持自定义下拉框（`base-select`）的浏览器会[按 Ferry 的主题显示列表](images/features/timeline-picker.png)，条目多时可滚动。如果收起时长名称以省略号结尾，可展开列表，分行查看全名。其他浏览器使用系统自带的选择器。两种情况下都保留浏览器的键盘操作方式，包括输入名称开头的字符来定位。
 
 要创建时间线，请点下拉框旁上方的 **+**，在弹出的对话框中输入新名称，再点 **Add and open**。名称需互不相同（忽略大小写），去掉首尾空白后为 1 至 64 个 UTF-8 字节。一台服务器最多可有 64 条时间线，含 Default。
 
@@ -63,7 +74,7 @@ Web 版的 **Settings → Authentication（身份验证）** 下面有两项彼�
 
 本机发出的消息在右侧，其他设备发来的消息在左侧。同一次发送的文件可显示为一个默认展开的气泡（分组默认开启），但每个文件仍是独立消息。搜索匹配消息正文和附件**名称**，不索引文件内容。
 
-Web 版的 [Settings → Writing and sending](images/fork/paste-options.png)（设置 → 撰写与发送）里有两项独立的偏好：
+Web 版的 [Settings → Writing and sending](images/features/paste-options.png)（设置 → 撰写与发送）里有两项独立的偏好：
 
 - **Pasted text over 64 KiB**：粘贴的文本超过 65,536 个 UTF-8 字节时，默认先询问是否转为待发 `.txt` 文件。可改为直接加入队列；想保留文本粘贴，可关闭 **Offer .txt for long pasted text**。粘贴不会触发发送。
 - **Physical keyboard**（实体键盘）：在消息输入框中，默认用 Enter 发送、Shift+Enter 换行。选择 **Ctrl/⌘+Enter sends** 后，Enter 用于换行，Ctrl+Enter（Mac 上为 ⌘+Enter）用于发送。
@@ -85,7 +96,7 @@ Web 版的 [Settings → Writing and sending](images/fork/paste-options.png)（�
 
 ### 打开视频链接或在聊天中播放（Web）
 
-启用卡片和 YouTube 预览后，对于可见且受支持的链接，Ferry 可代为查询发布的标题和可选简介，浏览器则直接向 YouTube 请求缩略图。点标题会打开原视频；点缩略图才会在卡片内加载隐私增强模式的播放器。滚动到播放器完全离开可视范围、离开当前视图、锁定 Ferry 或关闭预览时，都会移除播放器；返回不会自动续播。若有简介，会显示在媒体下方，最多两行。没有可播放的缩略图时，仍可打开原始网址。即使视频能在 YouTube 打开，也未必能在局域网的 Ferry 内嵌播放。发布者的限制、来源与 referrer 校验、浏览器设置和网络条件都可能影响播放。测试使用受控播放器，未连接真实的 YouTube 服务。选择 **Address only** 可关闭所有链接预览。谁能看到你的 IP、播放器何时可能得知 Ferry 的来源，详见[隐私策略](../PRIVACY.zh-Hans.md)。
+启用卡片和 YouTube 预览后，对于可见且受支持的链接，Ferry 可代为查询发布的标题和可选简介，浏览器则直接向 YouTube 请求缩略图。点标题会打开原视频；点缩略图才会在卡片内加载隐私增强模式的播放器。滚动到播放器完全离开可视范围、离开当前视图、锁定 Ferry 或关闭预览时，都会移除播放器；返回不会自动续播。若有简介，会显示在媒体下方，最多两行。没有可播放的缩略图时，仍可打开原始网址。即使视频能在 YouTube 打开，也未必能在局域网的 Ferry 内嵌播放。发布者的限制、来源与 referrer 校验、浏览器设置和网络条件都可能影响播放。选择 **Address only** 可关闭所有链接预览。谁能看到你的 IP、播放器何时可能得知 Ferry 的来源，详见[隐私策略](../PRIVACY.zh-Hans.md)。
 
 ### 导出整个会话
 
@@ -104,10 +115,10 @@ go build -o ferry-export ./cmd/ferry-export
 
 ## 其他运行方式
 
-| 平台 | 从本分支源码运行 |
+| 平台 | 从当前源码运行 |
 | --- | --- |
 | 不用 Docker 的服务端 | 用 Go 1.26.3+ 运行 `go run ./cmd/ferry -listen 127.0.0.1:42817`；局域网访问另加 `-lan` 并改用私有 IP。数据默认存放在 `./ferry-data`；复制前应停服。Compose 备份脚本只适用于 Docker 数据卷。 |
 | Android 8+ | 使用 JDK 17、SDK 37 和 Build Tools 37.0.0，运行 `cd android && ./gradlew :app:assembleDebug`，产物为 `app/build/outputs/apk/debug/app-debug.apk`。签名不同的 APK 不能原地覆盖已有安装。 |
-| iOS 26+ | 在 Xcode 中打开 [Ferry.xcodeproj](../ios/Ferry/Ferry.xcodeproj)，选择 `Ferry` scheme；在设备上运行需选择自己的开发团队。本次移植仅审阅源码；上游 App Store/TestFlight 不分发此移植。 |
+| iOS 26+ | 在 Xcode 中打开 [Ferry.xcodeproj](../ios/Ferry/Ferry.xcodeproj)，选择 `Ferry` scheme；在设备上运行需选择自己的开发团队。这些 iOS 改动仅经过源码审阅；App Store 或 TestFlight 上的构建不能作为这份源码的验证依据。 |
 
 [产品行为](product-core.zh-Hans.md) · [API](../api/openapi.yaml) · [Tabler Icons](../internal/webui/assets/tabler-icons-LICENSE.txt) · [QR Code generator](../internal/webui/assets/qrcodegen-LICENSE.txt)

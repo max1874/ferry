@@ -2,7 +2,7 @@
 
 > [English](release-process.md) | 简体中文
 
-本文是**上游 `max1874/ferry`** 的发布流程和验收记录。下文的镜像、APK 和各版本发布说明均来自上游。继承的发布工作流不允许从本 fork 发布。安装或更新 `Xalalau/ferry` 请按 [fork 指南](fork-guide.zh-Hans.md)操作；本 fork 的 Compose 文件会从当前源码构建，而不是拉取发布镜像。账号密钥永远不写在这里。
+Ferry 只从官方仓库 [max1874/ferry](https://github.com/max1874/ferry) 发布版本。最新稳定版为 [v1.0.5](releases/1.0.5.zh-Hans.md)，其 Compose 部署包运行固定版本的镜像。[使用指南](user-guide.zh-Hans.md)也介绍了尚未发布的源码改动；要在合并前评审这些改动，须检出 PR 对应的提交并构建。下文带日期的验收记录只适用于各条注明的版本。账号密钥永远不写在这里。
 
 ## 发布身份
 
@@ -17,8 +17,8 @@
 
 ## 从候选到正式发布
 
-1. **CI 构建候选。** 用 `gh workflow run ci.yml --ref main` 在 `main` 上手动启动 CI。它的 `image` job 会一次构建两个架构，检查本地 registry 和 OCI 归档里是同一个索引摘要，通过 `compose.yaml` 分别启动两个架构，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢数据。它上传 `ferry-candidate`：OCI 归档、部署包、`candidate.json`（提交、ref、run、摘要、平台）和 `SHA256SUMS`。
-2. **版本文件已经写好版本号。** `compose.yaml` 和 `.env.example` 默认使用 `ghcr.io/max1874/ferry:<version>`，`scripts/check-repo.sh` 保证两者一致。选定候选之前，先用一个提交更新两者并加入发布说明。
+1. **CI 构建候选。** 用 `gh workflow run ci.yml --ref main` 在 `main` 上手动启动 CI。它的 `image` job 会一次构建两个架构，检查本地 registry 和 OCI 归档里是同一个索引摘要，通过仅运行发布镜像的配置（`deploy/upstream-release/compose.yaml`）分别启动两个架构，让设备、文字、文件和密码挺过一次重启，并把源码构建的部署切换到镜像而不丢数据。它上传 `ferry-candidate`：OCI 归档、部署包、`candidate.json`（提交、ref、run、摘要、平台）和 `SHA256SUMS`。
+2. **将部署包固定到目标版本。** 把 `deploy/upstream-release/` 下的 `compose.yaml` 和 `.env.example` 都设为 `ghcr.io/max1874/ferry:<version>`；`scripts/check-repo.sh` 会检查两处是否一致。选定候选前，先提交这两个发布模板和双语发布说明。仓库根目录的 `compose.yaml` 仍用于从本地源码构建。
 3. **在下方清单里记录验收证据**，并取得 Max 的明确发布授权。
 4. **运行 workflow**，传入版本号和 `main` 上成功的 CI run：
 
@@ -30,7 +30,7 @@
 5. **仅首次发布：把包设为公开。** GitHub 新建的容器包默认是私有的。这时 workflow 会在匿名拉取一步失败，并给出包设置页的链接。把包设为 Public 后重跑 workflow。
 6. **匿名拉取。** workflow 使用空的 Docker 客户端配置，按标签拉取两个架构，确认都解析到发布的摘要，并在每个架构上跑一遍容器旅程。
 7. **Release 草稿。** workflow 在候选提交上创建 `v<version>` 的 Release 草稿，附带 Compose 下载包、链接到中文说明的英文正文、镜像摘要和 CI run。发布之前附加已验收的 Android APK。发布草稿需要 Max 明确授权（可以授权代理代为发布），同时创建标签。
-8. **把 README 指向新版本。** 发布之后，先确认镜像能匿名拉取、Compose 下载地址能访问，再修改中英文 README 里的版本号：下载命令、快速开始里提到的镜像，以及配置项表里 `FERRY_IMAGE` 的默认值。在此之前 README 继续指向上一个版本，绝不指向尚未发布的下载。
+8. **把 README 指向新版本。** 发布之后，先确认镜像能匿名拉取、Compose 下载地址能访问，再更新中英文 README 中的稳定版下载地址和固定版本的镜像名。`FERRY_IMAGE` 用于在发布包中选择版本，不用于源码构建。在此之前 README 继续指向上一个版本，绝不指向尚未发布的下载。
 9. **发布之后**，更新 `SECURITY.md`、`CONTRIBUTING.md` 及其中文版里关于受支持版本的表述。
 
 ## 1.0.0 交付清单

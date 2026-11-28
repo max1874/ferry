@@ -2,9 +2,10 @@
 
 > [English](ios-mvp.md) | 简体中文
 
-> 本文中的准入流程已在 2026-08-30 被 `docs/password-access.md` 取代；当前 App 使用直接连接与可选共享密码。
+> 下文的配对流程已于 2026-08-30 改为[直接连接，可选共享密码](password-access.zh-Hans.md)。
 
-上游 MVP 状态：`implemented — verified`。下文的模拟器结果只适用于当时的版本。本 fork 的 iOS 移植版仅做过源码审查，尚未构建或测试；上游 TestFlight 和 App Store 安装包不包含此移植版。构建方法见 [fork 指南](fork-guide.zh-Hans.md)。
+下文的模拟器结果属于最初的 iOS MVP。[v1.0.5 发布说明](releases/1.0.5.zh-Hans.md)另行记录了向已有内部 TestFlight 测试员提供的 FerryDrop 1.0.1 (2)。两份记录都不能验证当前源码中尚未发布的 iOS 改动：这些改动仅做过源码审查，没有 Apple 平台的构建、模拟器运行或真机验收记录。构建方法见[用户指南](user-guide.zh-Hans.md)。
+
 确认依据：Max 在 2026-08-30 对 iOS 范围卡回复 `go`，随后明确要求最低 iOS 26，并默认使用 Liquid Glass。
 
 ## S0 — Confirmed scope
@@ -137,7 +138,7 @@ Frozen journey：empty data dir Server prints code → iPhone 17 Pro launches �
 3. Unchanged callers — `rg 'FerryServicing|CredentialStoring|ServerEndpoint|setActive' ios/Ferry` 只命中 App、唯一 model、test seams，无第二调用方。
 4. Contract surfaces — 未改 Server/OpenAPI/DB；URLProtocol 断言 `/messages?after=7&limit=200` 与 Bearer，真实 0.2.0 Server 完成 claim/text/file/session。
 5. Fix reproduction — poll restart 用例修复前唯一失败、修复后全套通过；首次 Swift compile error 的同一 build 后续通过。
-6. Current-HEAD journey — 所有 production 修复后，以 ad-hoc signed iPhone 17 Pro/iOS 26.5 重放；Server sequence 11 text、12 file，exact sender `iPhone UI Test`，下载 bytes `cmp=0`，DELETE 204，XCUITest 1/1、exit 0。
+6. Current-HEAD journey — 所有 production 修复后，在 iPhone 17 Pro 模拟器（iOS 26.5）中用 ad-hoc 签名构建重放；Server sequence 11 text、12 file，exact sender `iPhone UI Test`，下载 bytes `cmp=0`，DELETE 204，XCUITest 1/1、exit 0。
 7. Mechanism discrimination — 使用真实 Keychain round-trip；去掉 signing 的 kill probe 返回 `-34018` 且新 warning 可见，不再把模拟失败当 Keychain 成功。
 8. Regression scan — 候选为 warning 遮住 revoke、file 发送丢 draft、取消变 offline；分别用独立 warning/reset、draft test、cancellation test关闭。
 9. Scale/edge — empty timeline、duplicate append、64 MiB + 1、伪造 size side door、invalid origin/kind 覆盖；streaming 明确留作后续。

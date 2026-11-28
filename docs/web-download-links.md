@@ -2,7 +2,7 @@
 
 > English | [简体中文](web-download-links.zh-Hans.md)
 
-> **Single-file links in this fork:** The five-minute window below is for starting a download. Request the link in the file’s timeline, then open the URL exactly as returned. Only the issuing device can check `GET /api/v1/downloads/{ticket}/status` with its Bearer token. `sent` means the server wrote the complete response, not that the browser saved it. ZIP exports use separate tickets; see the [API](../api/openapi.yaml).
+> **Current source:** v1.0.5 already issued five-minute links to single files. With named timelines, request the link in the file’s timeline, then open the URL exactly as returned. The five-minute window is for starting a download. The new `GET /api/v1/downloads/{ticket}/status` endpoint requires the issuing device’s Bearer token. `sent` means the server wrote the complete response, not that the browser saved it. ZIP exports use separate tickets; see the [API](../api/openapi.yaml).
 
 ## Problem
 
@@ -12,7 +12,7 @@
 
 ## Mechanism
 
-Originally proposed upstream; shipped in 1.0.2.
+The single-file download mechanism shipped in [v1.0.2](releases/1.0.2.md).
 
 1. The Web app asks `POST /api/v1/files/{message_id}/link` with its Bearer token.
 2. The Server returns a same-origin path `/api/v1/downloads/{ticket}`: 32 random bytes, kept in memory as a SHA-256 hash together with the message ID, the issuing device and an expiry five minutes ahead.
