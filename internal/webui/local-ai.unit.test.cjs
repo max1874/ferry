@@ -20,13 +20,14 @@ function fixture({room=A, capability=true} = {}) {
   class Element {
     constructor(tag = 'div', id = '') {
       Object.assign(this,{tag,id,attrs:{},listeners:{},hidden:false,children:[],style:{},dataset:{},value:'',textContent:'',options:[]});
-      const names = new Set(); this.classList = {add:k=>names.add(k),remove:k=>names.delete(k),toggle:(k,v)=>v?names.add(k):names.delete(k)};
+      const names = new Set(); this.classList = {add:k=>names.add(k),remove:k=>names.delete(k),contains:k=>names.has(k),toggle:(k,v)=>v?names.add(k):names.delete(k)};
     }
     addEventListener(k,fn) { (this.listeners[k] ||= []).push(fn); }
     fire(k,event={}) { const e = {preventDefault:noop,target:this,...event}; return Promise.all([this['on'+k]?.(e),...(this.listeners[k]||[]).map(fn=>fn(e))]); }
     setAttribute(k,v) { this.attrs[k]=v; } getAttribute(k) { return this.attrs[k]; } removeAttribute(k) { delete this.attrs[k]; }
     focus() { focused=this; } select() {} showModal() { this.open=true; } close() { this.open=false; }
     append(...nodes) { for (const el of nodes) { if (!(el instanceof Element)) continue; el.remove(); el.parentElement=this; this.children.push(el); } }
+    prepend(...nodes) { for (const el of nodes.reverse()) { if (!(el instanceof Element)) continue; el.remove(); el.parentElement=this; this.children.unshift(el); } }
     replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
     get childElementCount() { return this.children.length; } get firstElementChild() { return this.children[0]; }
     get isConnected() { return !!this.root || !!this.parentElement?.isConnected; }
