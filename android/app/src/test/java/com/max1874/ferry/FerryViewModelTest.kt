@@ -641,7 +641,7 @@ class FerryViewModelTest {
             try { done.await() } finally { released++ }
         }
         fun play(message: FerryMessage.File, surface: PreviewSurface = timeline) { bar.start(message, message.file.playbackKind!!, surface, model) { true }; runCurrent() }
-        play(a); assertEquals(listOf("stream-m1"), streams); assertEquals(a, bar.session(a)?.message)
+        play(a); assertEquals(listOf("stream-m1"), streams); assertEquals(a, bar.session(a, PreviewSurface.Search)?.message)
         play(a, PreviewSurface.Search); assertEquals(1, streams.size) // any row of the playing message shows it
         play(b); assertEquals(1, released); assertEquals(b, bar.current?.message) // one player at a time
         end!!.complete(Unit); runCurrent(); assertNull(bar.current); assertEquals(2, released) // finished: the bar goes
@@ -658,6 +658,11 @@ class FerryViewModelTest {
         peer.playbackResult = { "stream-" + it.id }
         play(a); assertNull(bar.failed); model.setActive(false); runCurrent(); assertNull(bar.current); assertEquals(5, released)
         assertEquals(listOf("stream-m1", "stream-m2", "stream-m1", "stream-m1", "stream-m1"), streams)
+        // With the bar turned off in Settings: the playback it carried ends, and a session belongs to its own surface.
+        model.setActive(true); runCurrent(); play(a); assertEquals(a, bar.current?.message)
+        bar.showBar(false); runCurrent(); assertNull(bar.current); assertEquals(6, released)
+        play(a); assertEquals(a, bar.session(a, timeline)?.message); assertNull(bar.session(a, PreviewSurface.Search))
+        bar.showBar(true); assertEquals(a, bar.session(a, PreviewSurface.Search)?.message) // turning it on keeps playback
         model.disconnect()
     }
 

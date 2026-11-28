@@ -97,7 +97,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             // The play bar sits above every screen and its top bar, so playback survives moving between them.
-            PlaybackHost { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            PlaybackHost(bar = state.display.playBar) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             NowPlayingBar()
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.locked) OpeningScreen(state, model)

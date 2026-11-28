@@ -21,13 +21,14 @@ data class DisplayOptions(
     val paste: PasteChoice = PasteChoice.Ask,
     val automaticYouTubeThumbnails: Boolean = true,
     val showStorageIndicator: Boolean = true, val storageStyle: StorageStyle = StorageStyle.Ring,
+    val playBar: Boolean = true,
 ) {
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name)
         .put("autoImages", automaticImages).put("cards", linkCards).put("group", groupFiles)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
         .put("autoYouTubeThumbnails", automaticYouTubeThumbnails)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("playBar", playBar).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, default: T): T =
@@ -38,7 +39,8 @@ data class DisplayOptions(
                 optBoolean("autoImages", true), optBoolean("cards", true), optBoolean("group", true),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
                 automaticYouTubeThumbnails = optBoolean("autoYouTubeThumbnails", true),
-                showStorageIndicator = optBoolean("showStorageIndicator", true), storageStyle = option("storageStyle", StorageStyle.Ring))
+                showStorageIndicator = optBoolean("showStorageIndicator", true), storageStyle = option("storageStyle", StorageStyle.Ring),
+                playBar = optBoolean("playBar", true))
         }
     }
 }

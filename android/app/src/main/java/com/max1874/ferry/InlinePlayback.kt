@@ -73,11 +73,18 @@ internal class InlinePlaybackController(private val scope: CoroutineScope, priva
     /** The message ID and surface of the row whose last attempt failed, until the next start. */
     var failed by mutableStateOf<Pair<String, PreviewSurface>?>(null); private set
 
-    /** Any row of the playing message shows its controls, whichever surface started it. */
-    fun session(message: FerryMessage.File): ActivePlayback? = current?.takeIf { it.message.id == message.id }
+    /** The play bar preference. Off, playback stays with the row that started it, as before the bar. Turning it off
+     * ends playback, since it is changed on a screen where no row shows it. */
+    var bar by mutableStateOf(true)
+        private set
+    fun showBar(value: Boolean) { if (bar && !value) stop(); bar = value }
+
+    /** With the bar, any row of the playing message shows its controls, whichever surface started it. */
+    fun session(message: FerryMessage.File, surface: PreviewSurface): ActivePlayback? =
+        current?.takeIf { it.message.id == message.id && (bar || it.surface == surface) }
 
     fun start(message: FerryMessage.File, kind: PlaybackKind, surface: PreviewSurface, model: FerryViewModel, foreground: () -> Boolean) {
-        if (session(message) != null || !foreground()) return
+        if (session(message, surface) != null || !foreground()) return
         stop()
         val session = ActivePlayback(message, kind, surface)
         current = session; failed = null
@@ -104,13 +111,14 @@ internal val LocalInlinePlayback = staticCompositionLocalOf<InlinePlaybackContro
 
 /** Owns the controller for the whole app, so playback outlives every screen change; pausing the activity ends it. */
 @Composable
-internal fun PlaybackHost(content: @Composable () -> Unit) {
+internal fun PlaybackHost(bar: Boolean, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current.applicationContext
     val controller = remember(scope, context) {
         InlinePlaybackController(scope) { session, url -> session.player.play(context, url, session.message.file.size, session.kind) }
     }
     LifecycleResumeEffect(controller) { onPauseOrDispose { controller.stop() } }
+    SideEffect { controller.showBar(bar) }
     CompositionLocalProvider(LocalInlinePlayback provides controller, content = content)
 }
 
@@ -122,7 +130,7 @@ private val playBarBlue = Color(0xFF0066CC)
  * Full-screen dialogs that cover it (Search) show their own copy. */
 @Composable
 internal fun NowPlayingBar() {
-    val controller = LocalInlinePlayback.current ?: return
+    val controller = LocalInlinePlayback.current?.takeIf { it.bar } ?: return
     val active = controller.current ?: return
     val name = active.message.file.name
     val white = Color.White
@@ -172,7 +180,12 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
     val controller = LocalInlinePlayback.current ?: return
     OnScreen(viewport) { visible ->
         val label = if (kind == PlaybackKind.Audio) "Play audio" else "Play video"
-        val active = controller.session(message)
+        val active = controller.session(message, surface)
+        // Without the bar, the row is the only control: scrolling it away, leaving or covering its surface ends it.
+        if (!controller.bar && active != null) {
+            if (!visible || !enabled) SideEffect { controller.stop(active) }
+            DisposableEffect(active) { onDispose { if (!controller.bar) controller.stop(active) } }
+        }
         if (!visible || !enabled) {
             // Don't consume the parent row's selection gesture. Off screen or while selecting, the bar carries the controls.
             Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) { Text(label) }

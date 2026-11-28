@@ -32,6 +32,12 @@ class DeviceSettingsTest {
         assertEquals(PasteChoice.Ask, DisplayOptions.decode("""{"paste":"unknown"}""").paste)
     }
 
+    @Test fun thePlayBarDefaultsOnAndItsOptOutPersists() {
+        assertTrue(DisplayOptions.decode("""{"alias":"Tablet"}""").playBar) // settings saved before the option
+        val off = DisplayOptions().copy(playBar = false)
+        assertEquals(off, DisplayOptions.decode(off.encode())); assertTrue(DisplayOptions.decode(off.copy(playBar = true).encode()).playBar)
+    }
+
     @Test fun serverStorageDefaultsOnAndRingAndKeepsItsLocalStyleWhileDisabled() {
         val legacy = DisplayOptions.decode("""{"alias":"Tablet"}""")
         assertTrue(legacy.showStorageIndicator); assertEquals(StorageStyle.Ring, legacy.storageStyle)

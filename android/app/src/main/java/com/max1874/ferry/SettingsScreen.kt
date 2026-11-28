@@ -225,6 +225,9 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             SettingsGroup("Timeline & sending", "This device · All timelines") {
                 SectionTitle("Timeline content")
                 CheckOption("Group files from the same send", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
+                CheckOption("Show a play bar while audio or video plays", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
+                Text("Playback continues above every screen while you scroll or move around. Off: scrolling its message away or leaving the screen stops it.",
+                    style = MaterialTheme.typography.bodySmall)
                 Choice("Inline images", if (display.automaticImages) "Preview automatically" else "Tap to preview", listOf("Preview automatically", "Tap to preview")) {
                     model.updateDisplay(display.copy(automaticImages = it == 0))
                 }
