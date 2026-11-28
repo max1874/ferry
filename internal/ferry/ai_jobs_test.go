@@ -320,8 +320,22 @@ func TestAIJobsControlWhileBusy(t *testing.T) {
 	}
 }
 
+func TestAIJobsSurviveDeniedTimelineRemoval(t *testing.T) {
+	f := newJobsFixture(t)
+	f.start()
+	f.submit("prompt", "active")
+	job := f.claim(false, 200)
+	waiting := f.submit("prompt", "waiting")
+	detail := catalogGetDetail(t, f.h, f.owner.Token, f.settings.TimelineID, true)
+	f.req("DELETE", f.root, f.peer.Token, map[string]string{"confirmation": "Delete timeline", "revision": detail.Revision}, 409)
+	f.publish(f.resultBody(job, "still current"), 200)
+	if next := f.claim(false, 200); next == nil || next.ID != waiting {
+		t.Fatal("denied removal disturbed waiting work")
+	}
+}
+
 func TestAIJobsLifecycleFences(t *testing.T) {
-	for _, mode := range []string{"disable", "rotate", "revoke", "restart", "clear", "delete", "operator revoked", "timeout"} {
+	for _, mode := range []string{"disable", "rotate", "revoke", "restart", "clear", "operator revoked", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newJobsFixture(t)
 			f.start()
@@ -355,17 +369,9 @@ func TestAIJobsLifecycleFences(t *testing.T) {
 				defer s.Close()
 				f.store = s
 				f.h = NewHandler(s, HandlerOptions{})
-			case "clear", "delete":
-				info, err := f.store.catalogDetail(t.Context(), f.settings.TimelineID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				method, path, phrase := "POST", f.root+"/clear", "Delete all"
-				if mode == "delete" {
-					method, path, phrase = "DELETE", f.root, "Delete timeline"
-					status = 404
-				}
-				f.req(method, path, f.owner.Token, map[string]any{"confirmation": phrase, "revision": info.Revision}, 200)
+			case "clear":
+				info := catalogGetDetail(t, f.h, f.owner.Token, f.settings.TimelineID, true)
+				f.req("POST", f.root+"/clear", f.owner.Token, map[string]any{"confirmation": "Delete all", "revision": info.Revision}, 200)
 			case "operator revoked":
 				f.req("DELETE", "/api/v1/devices/"+f.peer.Device.ID, f.owner.Token, nil, 204)
 			case "timeout":
@@ -388,10 +394,10 @@ func TestAIJobsLifecycleFences(t *testing.T) {
 			if mode == "operator revoked" {
 				return
 			}
-			if mode != "delete" && mode != "clear" && f.receipt(wait) != "cancelled" {
+			if mode != "clear" && f.receipt(wait) != "cancelled" {
 				t.Fatal("stale waiting work survived")
 			}
-			if mode == "delete" || mode == "revoke" {
+			if mode == "revoke" {
 				return
 			}
 			f.status()

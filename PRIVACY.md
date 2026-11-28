@@ -47,7 +47,9 @@ On Web, **Save group** requests only the original file IDs represented in that g
 
 Local AI is off by default. When an allowlisted device deliberately submits text, a command or a reply choice in the managed timeline, the connector receives that input for a dedicated Pi session. Prompts and final replies are **shared Ferry messages**, readable by other joined devices and general-purpose tokens with read access. The connector does not scan files, the clipboard or Ferry history. The dedicated Pi session can use its earlier turns as context for the local model. The updated Web app shows links there without previews, including in Search and Favorites; the server refuses preview requests for that timeline. Older clients may still request thumbnails independently.
 
-Ferry stores the binding, interaction receipts, queued input and any active reply choices; public messages expose button labels and opaque IDs, not the hidden follow-up prompts. The local model service processes submitted turns separately from Ferry. Use a backend you trust: a local address alone does not establish what it logs or where it forwards data. Disabling AI keeps shared history. Recall or clearing history cannot erase data already received by Pi or the model service, copies, exports or backups. See [setup and recovery](docs/user-guide.md#local-ai).
+Ferry stores the binding, interaction receipts, queued input and any active reply choices; public messages expose button labels and opaque IDs, not the hidden follow-up prompts. The local model service processes submitted turns separately from Ferry. Use a backend you trust: a local address alone does not establish what it logs or where it forwards data.
+
+Disabling AI hides the managed timeline from the list but does not erase its history or change who can read it by ID. Re-enabling shows the same timeline and history. You cannot delete or rename the managed timeline, but you can confirm **Clear history** to remove its Ferry messages. Recall or clearing history cannot erase data already received by Pi or the model service, copies, exports or backups. See [setup and recovery](docs/user-guide.md#local-ai).
 
 ## Network security
 

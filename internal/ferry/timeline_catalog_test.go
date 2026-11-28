@@ -34,12 +34,21 @@ func catalogCreate(t *testing.T, h http.Handler, token, name string) timelineEnt
 
 func catalogGet(t *testing.T, h http.Handler, token, id string) timelineInfo {
 	t.Helper()
+	return catalogGetDetail(t, h, token, id, false)
+}
+
+func catalogGetDetail(t *testing.T, h http.Handler, token, id string, protected bool) timelineInfo {
+	t.Helper()
 	w := authenticatedRequest(t, h, "GET", catalogPath+"/"+id, "", token)
 	assertStatus(t, w, 200)
-	assertJSONKeys(t, w.Body.Bytes(), "detail", []string{"id", "name", "revision", "message_count"})
+	keys := []string{"id", "name", "revision", "message_count"}
+	if protected {
+		keys = append(keys, "protected")
+	}
+	assertJSONKeys(t, w.Body.Bytes(), "detail", keys)
 	var info timelineInfo
 	decodeResponse(t, w, &info)
-	if info.ID != id || !validID(info.Revision) {
+	if info.ID != id || info.Protected != protected || !validID(info.Revision) {
 		t.Fatalf("invalid detail: %+v", info)
 	}
 	return info
@@ -67,7 +76,7 @@ func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
 	assertStatus(t, w, 200)
 	var list struct{ Timelines []timelineEntry }
 	decodeResponse(t, w, &list)
-	if len(list.Timelines) != 2 || list.Timelines[0] != (timelineEntry{"default", "Default"}) || list.Timelines[1] != named {
+	if len(list.Timelines) != 2 || list.Timelines[0] != (timelineEntry{ID: defaultTimelineID, Name: "Default"}) || list.Timelines[1] != named {
 		t.Fatalf("unexpected catalog: %+v", list)
 	}
 	detail := catalogGet(t, h, claim.Token, named.ID)
@@ -102,7 +111,11 @@ func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
 		}
 	}
 	def := catalogGet(t, h, claim.Token, "default")
-	assertStatus(t, do("DELETE", catalogPath+"/default", catalogPhrase("Delete timeline", def.Revision)), 409)
+	w = do("DELETE", catalogPath+"/default", catalogPhrase("Delete timeline", def.Revision))
+	assertStatus(t, w, 409)
+	if code := errorCode(t, w); code != "default_timeline" {
+		t.Fatalf("removing Default returned %q", code)
+	}
 	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase("Delete all", def.Revision)), 200)
 	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase("Delete all", def.Revision)), 409)
 	assertStatus(t, do("DELETE", catalogPath+"/"+named.ID, catalogPhrase("Delete timeline", detail.Revision)), 200)

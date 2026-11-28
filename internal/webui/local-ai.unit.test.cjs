@@ -39,6 +39,10 @@ function fixture({room=A, capability=true} = {}) {
   }
   const ids=new Map();
   const get=id=>{ if(!ids.has(id)) { const el=new Element('div',id); el.root=true; ids.set(id,el); } return ids.get(id); };
+  const actions = new Element(); actions.className = 'timeline-buttons'; get('timeline-problem').append(actions);
+  get('timeline-select').options = get('timeline-select').children;
+  get('timeline-confirm-phrase').textContent = 'Delete all';
+  class Option extends Element { constructor(name,value) { super('option'); this.textContent=name; this.value=value; } }
   get('server-notice').textContent = source('index.html').match(/id="server-notice"[^>]*>([^<]*)</)[1];
   get('text').placeholder="What's on your mind?"; get('interaction-menu').hidden=true; get('timeline-recovery').hidden=true;
   const document=Object.assign(new Element(),{hidden:false,body:get('body'),documentElement:get('html'),createElement:tag=>new Element(tag),
@@ -47,11 +51,12 @@ function fixture({room=A, capability=true} = {}) {
   const location={origin:'http://ferry.test',protocol:'http:',search:room==='default'?'':'?timeline='+room,assign:url=>f.navigation.push(url)};
   const window=Object.assign(new Element(),{innerHeight:640,innerWidth:320,scrollY:0,scrollTo:noop,confirm:()=>f.confirm});
   const idle={reset:noop,clear:noop,close:noop,add:noop,sync:noop,refresh:noop,scrolled:noop,syncSelection:noop,clearActions:noop,viewChanged:noop,
-    updateRow:noop,preferenceChanged:noop,invalidate:noop,forget:noop,poll:noop,leave:noop,stop:noop,query:()=>'',row:()=>null};
-  const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,get,document};
+    updateRow:noop,preferenceChanged:noop,invalidate:noop,forget:noop,poll:noop,leave:noop,stop:noop,cleared:noop,query:()=>'',row:()=>null};
+  const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,get,document,
+    rooms:[{id:'default',name:'Default'},{id:B,name:'Agent'},{id:A,name:'Agent (2)'}]};
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,navigator:{},
-    devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option:Element,IntersectionObserver:class{},localStorage:{getItem:k=>storage.get(k)??null},
+    devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},localStorage:{getItem:k=>storage.get(k)??null},
     FerryLocalLock:{key:'fixture-lock'},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
@@ -64,7 +69,7 @@ function fixture({room=A, capability=true} = {}) {
       assert.equal(o.mode,'same-origin'); assert.equal(o.redirect,'error');
       if(f.handle) {const res=await f.handle(r); if(res) return res;}
       if(p===settings) return Response.json(f.state);
-      if(p===base+'/timelines') return Response.json({timelines:[{id:'default',name:'Default'},{id:B,name:'Agent'},{id:A,name:'Agent (2)'}]});
+      if(p===base+'/timelines') return Response.json({timelines:f.rooms});
       if(p.endsWith('/interactions')) return Response.json({id:body.id,state:'queued'},{status:201});
       if(p.endsWith('/messages/text')) return Response.json({},{status:201});
       throw Error('Unexpected fixture path: '+p);
@@ -103,6 +108,104 @@ test('failed, disabled, unauthorized or offline descriptor never downgrades an A
   assert.deepEqual(post(f),[]);assert.deepEqual(f.previewCards,[]);
   assert.ok(f.get('ai-enabled').disabled);assert.equal(f.run('localAI.bridgeBinding'),'');
   for(const list of ['search-results','favorites-results']) assert.equal(f.get(list).querySelectorAll('fieldset').length,0);
+});
+
+test('manager protects by marker or legacy binding, never by name; protected history can still be cleared',async()=>{
+  for (const [room,marker,offline,mutable] of [
+    ['default',false,false,false], [A,true,true,false], [A,false,false,false], [A,false,true,false],
+    [B,true,true,true], [B,false,false,true],
+  ]) {
+    const f=fixture({room}), entry=f.rooms.find(r=>r.id===A), path=base+'/timelines/'+room;
+    entry.name='Historical name'; if(marker) entry.protected=true;
+    f.handle=r=>{
+      if(offline && r.p===settings) throw Error('unavailable');
+      if(r.p===path) return Response.json({id:room,name:'Latest name',message_count:2,revision:B});
+      if(r.p===path+'/clear') return Response.json({id:room,cleared:2});
+    };
+    await f.open(); await f.get('timeline-manage').fire('click');
+    for(const action of ['rename','remove']) {
+      const button=f.get('timeline-'+action); assert.equal(button.disabled,!mutable);
+      if(!mutable) {button.disabled=false; await button.fire('click');}
+    }
+    if(!mutable) {
+      assert.equal(f.get('timeline-create').hidden,true); assert.ok(!f.get('timeline-confirm-dialog').open);
+      assert.ok(!f.requests.some(r=>r.p===path));
+    }
+    await f.get('timeline-menu-close').fire('click'); await f.get('clear-history').fire('click');
+    assert.match(f.get('timeline-confirm-summary').textContent,/Latest name.+2 messages/);
+    f.get('timeline-confirmation').value='Delete all'; await f.get('timeline-confirmation').fire('input');
+    assert.equal(f.get('timeline-confirm').disabled,false); await f.get('timeline-confirm').fire('click');
+    assert.deepEqual(post(f),[{p:path+'/clear',method:'POST',body:{confirmation:'Delete all',revision:B}}]);
+  }
+});
+
+test('recheck authorization on a stale rename submit or a previously armed removal',async()=>{
+  for (const rename of [true,false]) {
+    const f=fixture({room:B}); await f.open(); await f.get('timeline-manage').fire('click'); await turn();
+    f.handle=r=>r.p===base+'/timelines/'+B ? Response.json({id:B,name:'Agent',message_count:1,revision:A}) : null;
+    if(rename) {
+      await f.get('timeline-rename').fire('click'); f.get('timeline-name').value='Rename draft';
+      await f.get('timeline-name').fire('input'); assert.equal(f.get('timeline-add').disabled,false);
+      // Same IDs and labels; a refreshed marker alone must change the policy.
+      f.rooms.find(r=>r.id===B).protected=true; await f.run('timelines.refresh(true)');
+      assert.equal(f.get('timeline-add').disabled,true); f.get('timeline-add').disabled=false;
+      await f.get('timeline-create').fire('submit');
+    } else {
+      await f.get('timeline-remove').fire('click'); f.get('timeline-confirmation').value='Delete timeline';
+      await f.get('timeline-confirmation').fire('input'); assert.equal(f.get('timeline-confirm').disabled,false);
+      f.state=descriptor({timeline_id:B}); await f.status();
+      assert.equal(f.get('timeline-confirm').disabled,true); f.get('timeline-confirm').disabled=false;
+      await f.get('timeline-confirm').fire('click');
+    }
+    assert.ok(!f.requests.some(r=>r.method!=='GET'));
+  }
+});
+
+test('confirmed disable freezes the current Agent with its text and files; re-enable lists the same ID without moving the draft',async()=>{
+  const f=fixture(); const agent=f.rooms.find(r=>r.id===A); agent.protected=true;
+  await f.open(); await f.type('keep on Agent');
+  f.run(`const chip=document.createElement('li'); attachmentQueue.append(chip);
+    queuedFiles.set(chip,Object.assign(new Blob(['local']),{name:'draft.txt'}));
+    activeView='settings';settingsPage.hidden=false`);
+  f.handle=r=>{
+    if(r.method==='PUT' && r.p===settings) {
+      f.state=descriptor({enabled:r.body.enabled}); f.rooms=f.rooms.filter(r=>r.id!==A);
+      if(r.body.enabled) f.rooms.push(agent);
+    }
+  };
+  const listed=()=>f.get('timeline-select').options.map(o=>o.value);
+  const toggle=f.get('ai-enabled'); toggle.checked=false; await toggle.fire('change'); await turn();
+  assert.deepEqual(listed(),['','default',B]); assert.equal(f.run('timelines.ready'),false);
+  assert.equal(f.get('timeline-drafts').querySelector('textarea').value,'keep on Agent');
+  assert.equal(f.get('timeline-drafts').querySelector('a').download,'draft.txt');
+  await f.send(); await f.get('timeline-default').fire('click'); assert.deepEqual(f.navigation,[]);
+  f.run(`activeView='settings';settingsPage.hidden=false`); await f.status();
+  assert.equal(f.get('ai-open').hidden,true); await f.get('ai-open').fire('click');
+  f.get('timeline-select').value=A; await f.get('timeline-select').fire('change'); assert.deepEqual(f.navigation,[]);
+  toggle.checked=true; await toggle.fire('change'); await turn();
+  assert.deepEqual(listed(),['','default',B,A]); assert.equal(f.get('ai-open').hidden,false);
+  assert.equal(f.run('timelines.ready'),false); await f.get('ai-open').fire('click'); assert.deepEqual(f.navigation,[]);
+  f.confirm=true; await f.get('ai-open').fire('click'); assert.deepEqual(f.navigation,['/?timeline='+A]);
+  assert.deepEqual(f.requests.filter(r=>r.method!=='GET').map(r=>[r.p,r.method]),[[settings,'PUT'],[settings,'PUT']]);
+});
+
+test('catalog and descriptor changes in either order fence stale Open and selector events on another room',async()=>{
+  const f=fixture({room:'default'}); const agent=f.rooms.pop(); agent.protected=true; f.rooms.push(agent);
+  await f.open(); f.run(`activeView='settings';settingsPage.hidden=false`); await f.status(); f.confirm=true;
+  const open=f.get('ai-open'), select=f.get('timeline-select');
+  // A peer disabled AI. The catalog can arrive before Settings learns about it.
+  f.rooms.pop(); await f.run('timelines.refresh(true)'); assert.equal(open.hidden,true); await open.fire('click');
+  select.value=A; await select.fire('change'); assert.deepEqual(f.navigation,[]);
+  f.rooms.push(agent); await f.run('timelines.refresh(true)'); assert.equal(open.hidden,false);
+  // This time the descriptor wins; an old in-flight catalog cannot undo it.
+  const held=deferred(); f.handle=r=>r.p===base+'/timelines'?held.promise:null; const stale=f.run('timelines.refresh(true)');
+  f.state=descriptor({enabled:false}); await f.status(); held.resolve(Response.json({timelines:f.rooms})); await stale;
+  assert.deepEqual(select.options.map(o=>o.value),['default',B]); assert.equal(open.hidden,true);
+  delete agent.protected; f.handle=null; await f.run('timelines.refresh(true)'); // legacy list includes disabled ID
+  assert.deepEqual(select.options.map(o=>o.value),['default',B]); await open.fire('click'); assert.deepEqual(f.navigation,[]);
+  // Even if we leave Settings, a later authoritative marked row is visible on the existing catalog refresh.
+  agent.protected=true; f.run(`activeView='timeline'`); await f.run('timelines.refresh(true)');
+  assert.deepEqual(select.options.map(o=>o.value),['default',B,A]); assert.equal(open.hidden,true);
 });
 
 test('slash completion only prefills; IME, incompatible drafts, queued files and stale menu selections never submit',async()=>{

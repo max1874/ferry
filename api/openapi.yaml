@@ -178,7 +178,7 @@ paths:
     put:
       security: [{ deviceBearer: [ai_operator] }]
       summary: Enable or disable local AI without deleting the managed timeline
-      description: Use the binding revision from GET. If the ID is already bound, re-enable that ID; otherwise allocate a new named timeline without adopting an existing one by name. JSON body limit 2048 bytes.
+      description: Use the binding revision from GET. If no timeline is bound, enabling allocates one without adopting an existing Agent by name. Disabling hides the managed catalog entry but keeps its ID and history; re-enabling lists that same timeline again. JSON body limit 2048 bytes.
       requestBody:
         required: true
         content:
@@ -263,7 +263,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/IntegrationID' }]
     delete:
       summary: Revoke an owned integration token
-      description: Send an empty DELETE. An allowlisted owner may revoke an obsolete bridge credential even after its timeline has been disabled or removed.
+      description: Send an empty DELETE. An allowlisted owner may revoke an obsolete bridge credential even after local AI has been disabled.
       responses:
         "204": { description: Revoked. New requests cannot use this token. }
         "400": { $ref: '#/components/responses/Error', description: Request body was not empty. }
@@ -306,7 +306,11 @@ paths:
       summary: List the timelines shared by all joined devices
       responses:
         "200":
-          description: Default first, followed by named timelines. No message counts in this listing.
+          description: |
+            Default first, followed by named timelines. When local AI is disabled, omit only the
+            managed timeline, identified by its bound ID rather than its name. An ordinary timeline
+            named Agent remains listed. Catalog visibility does not change history access by ID.
+            No message counts in this listing.
           content:
             application/json:
               schema:
@@ -355,22 +359,25 @@ paths:
       summary: Read the name, live message count and revision before confirming an action
       responses:
         "200":
-          description: Current detail for this timeline. Each text or file counts as one message, including files displayed as a group; pending and completed recalls are excluded.
+          description: Current detail by ID, including for the managed timeline while local AI is disabled. Each text or file counts as one message, including files displayed as a group; pending and completed recalls are excluded.
           content:
             application/json:
               schema:
                 type: object
                 required: [id, name, revision, message_count]
+                if: { properties: { id: { const: default } } }
+                then: { not: { required: [protected] } }
                 additionalProperties: false
                 properties:
                   id: { $ref: '#/components/schemas/TimelineID' }
                   name: { type: string }
+                  protected: { $ref: '#/components/schemas/TimelineEntry/properties/protected' }
                   revision: { $ref: '#/components/schemas/TimelineRevision' }
                   message_count: { type: integer, format: int64, minimum: 0 }
         "401": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
     patch:
-      summary: Rename a named timeline as a joined device
+      summary: Rename an ordinary named timeline as a joined device
       description: |
         Compare expected_name with the stored name exactly, then apply the trimmed name. Case-only
         changes are allowed. Renaming preserves history, timeline and file URLs, and the export archive ID.
@@ -398,12 +405,12 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
-        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be renamed; timeline_name_taken — another timeline (including Default) uses the name; timeline_changed — expected_name no longer matches. Refresh before retrying.' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be renamed; timeline_protected — the managed timeline cannot be renamed; timeline_name_taken — another timeline (including Default) uses the name; timeline_changed — expected_name no longer matches. Refresh before retrying.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
     delete:
-      summary: Recall all content and remove a named timeline
-      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Removing Default is not allowed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
+      summary: Recall all content and remove an ordinary named timeline
+      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Neither Default nor the managed timeline can be removed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
       requestBody: { $ref: '#/components/requestBodies/TimelineRemovalConfirmation' }
       responses:
         "200": { $ref: '#/components/responses/TimelineCleared' }
@@ -411,7 +418,7 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
-        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be removed; timeline_changed — review fresh detail before confirming again.' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be removed; timeline_protected — the managed timeline cannot be removed; timeline_changed — review fresh detail before confirming again.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
         "500": { $ref: '#/components/responses/TimelineCleanupError' }
@@ -419,7 +426,7 @@ paths:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
     post:
       summary: Recall the entire confirmed history but keep the timeline
-      description: Applies to Default or a named timeline. Recalls every live message, including unloaded items, removes their stars and deletes stored attachments. Does not affect another timeline or sends committed after the clear. New reads of recalled files fail and the old ZIP revision expires; bytes already copied outside Ferry, completed exports and backups cannot be recalled. Even an empty clear consumes the confirmed revision.
+      description: The same confirmation is required for every timeline, including Default and the managed timeline. Recalls every live message, including unloaded items, removes their stars and deletes stored attachments. Does not affect another timeline or sends committed after the clear. New reads of recalled files fail and the old ZIP revision expires; bytes already copied outside Ferry, completed exports and backups cannot be recalled. Even an empty clear consumes the confirmed revision.
       requestBody: { $ref: '#/components/requestBodies/TimelineConfirmation' }
       responses:
         "200": { $ref: '#/components/responses/TimelineCleared' }
@@ -1195,7 +1202,7 @@ components:
       properties:
         enabled: { type: boolean }
         timeline_id: { type: string, pattern: '^([0-9a-f]{32})?$' }
-        timeline_name: { type: string, description: 'Empty if not yet bound; otherwise the allocated name, not necessarily Agent.' }
+        timeline_name: { type: string, description: 'Empty if not yet bound; otherwise the current display name of the bound ID, not necessarily Agent.' }
         revision: { $ref: '#/components/schemas/AIGeneration' }
         can_operate: { type: boolean, description: Whether this joined device is allowlisted. }
         online: { type: boolean, description: Presence of a fresh connector heartbeat for the active binding; not proof of model success. }
@@ -1314,10 +1321,16 @@ components:
     TimelineEntry:
       type: object
       required: [id, name]
+      if: { properties: { id: { const: default } } }
+      then: { not: { required: [protected] } }
       additionalProperties: false
       properties:
         id: { $ref: '#/components/schemas/TimelineID' }
         name: { type: string }
+        protected:
+          type: boolean
+          const: true
+          description: Present only for the managed Agent timeline. Protection follows the immutable bound ID even if it was allocated as Agent (2) or renamed in an earlier version. Omitted for ordinary timelines and for Default, which clients recognize by ID default.
     TimelineRevision:
       type: string
       pattern: '^[0-9a-f]{32}$'

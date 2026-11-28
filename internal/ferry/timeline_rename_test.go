@@ -37,7 +37,7 @@ func TestTimelineRenamePreservesHistoryAndInvalidatesConfirmation(t *testing.T) 
 	assertJSONKeys(t, w.Body.Bytes(), "renamed timeline", []string{"id", "name"})
 	var renamed timelineEntry
 	decodeResponse(t, w, &renamed)
-	if renamed != (timelineEntry{room.ID, "NOTEBOOK"}) || w.Header().Get("Cache-Control") != "no-store" {
+	if renamed != (timelineEntry{ID: room.ID, Name: "NOTEBOOK"}) || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("rename returned %+v with headers %v", renamed, w.Header())
 	}
 	current := catalogGet(t, h, owner.Token, room.ID)

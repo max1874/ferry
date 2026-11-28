@@ -127,8 +127,14 @@ func TestLocalAIBridgeOrphanNeverPivotsAfterReopen(t *testing.T) {
 	if bytes.Equal(stored, plain[:]) || !bytes.Equal(stored, fingerprint[:]) {
 		t.Fatal("AI credential does not use its keyed fingerprint")
 	}
-	detail := catalogGet(t, h, owner.Token, initial.TimelineID)
-	aiTestCall(t, h, owner.Token, "DELETE", catalogPath+"/"+detail.ID, catalogPhrase("Delete timeline", detail.Revision), 200)
+	// Seed the state left by pre-protection servers when an empty managed
+	// timeline was removed. Its credential still exists with the retired ID.
+	if _, err := s.db.Exec(`UPDATE ai_binding SET enabled=0,timeline_id=NULL,toggle_from=NULL,generation=lower(hex(randomblob(16))) WHERE timeline_id=?`, initial.TimelineID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM timelines WHERE id=?`, initial.TimelineID); err != nil {
+		t.Fatal(err)
+	}
 	replacement := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
 	fresh := aiTestIssue(t, h, owner.Token, replacement.TimelineID, 201)
 	if replacement.TimelineID == initial.TimelineID || retired.ID == fresh.ID {

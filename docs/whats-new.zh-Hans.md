@@ -82,4 +82,4 @@
 
 [API 速查图](images/features/api-field-guide.png) · [OpenAPI 规范](../api/openapi.yaml)。对于单个下载，`sent` 表示服务器已写完响应，**不代表**浏览器已将文件保存到磁盘。
 
-**Web 侧栏还可以：**[切换时间线](images/features/timeline-picker.png)，或[查看清空记录的确认框](images/features/clear-history.png)。清空历史须输入 `Delete all`，移除时间线本身须输入 `Delete timeline`。
+**Web 侧栏还可以：**[切换时间线](images/features/timeline-picker.png)，或[查看清空记录的确认框](images/features/clear-history.png)。清空历史须输入 `Delete all`，移除普通命名时间线本身须输入 `Delete timeline`。Default 和托管的 Agent 时间线可以清空，但不能移除或重命名。

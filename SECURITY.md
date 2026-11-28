@@ -30,7 +30,7 @@ Do not expose Ferry directly to the Internet. Use a host firewall, a specific pr
 
 ## Additional considerations for the current source (after v1.0.5)
 
-v1.0.5 has one shared history. Named timelines in the current source organize history; they do not isolate users. Every joined device can access or clear any timeline and remove any named timeline. A local opening password gates the interface on one installation; it does not change these permissions or encrypt files.
+v1.0.5 has one shared history. Named timelines in the current source organize history; they do not isolate users. Every joined device can access any timeline or clear its history with confirmation. Only ordinary named timelines can be renamed or removed. Default and the managed Agent timeline are protected by ID, not by display name. Hiding the managed timeline from the catalog when local AI is off does not change permissions for direct history access by ID. A local opening password gates the interface on one installation; it does not change these permissions or encrypt files.
 
 General-purpose integration tokens (`read` and `read_write`) delegate access across timelines, not to a single timeline. Use `read` unless the tool needs to change content: `read_write` can edit text and recall individual messages, including other devices’ messages. Neither scope grants device or settings access. The owning device’s authenticated bearer is sufficient to manage its general-purpose tokens. If a local app lock is configured, Web prompts for fresh proof before displaying a newly issued secret; neither the local password nor proof is sent to or enforced by the server. This prompt does not protect against theft of a device bearer.
 

@@ -1,12 +1,13 @@
 // A document owns exactly one timeline. Switching opens a fresh document; no
 // mutable "last selected room" for another tab, a queued file or a late callback.
-function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty}) {
+function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, ordinary, disabledRoom, onListChange}) {
   const $ = id => document.getElementById(id);
   const ids = new URLSearchParams(location.search).getAll('timeline');
   const id = !ids.length ? 'default' : ids.length === 1 ? ids[0] : '';
   const hex = /^[a-f0-9]{32}$/;
   const validID = value => value === 'default' || typeof value === 'string' && hex.test(value);
-  const validRoom = room => validID(room?.id) && typeof room.name === 'string' && !!room.name.trim();
+  const validRoom = room => validID(room?.id) && typeof room.name === 'string' && !!room.name.trim() &&
+    (room.protected === undefined || typeof room.protected === 'boolean');
   const base = '/api/v1/timelines', detailPath = `${base}/${id}`;
   const chooser = $('timeline-chooser'), select = $('timeline-select');
   const switcher = $('timeline-switcher'), manage = $('timeline-manage'), menu = $('timeline-menu');
@@ -52,7 +53,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   function disconnect() {
     stopRefresh(); close(); supported = ready = leaving = false; showChooser(false); label('');
     rooms = []; lastCheck = 0; switchStatus.textContent = ''; delete switchStatus.dataset.error;
-    select.options.length = 0; syncControls();
+    select.options.length = 0; syncControls(); onListChange();
     problem.textContent = ''; $('timeline-problem').hidden = true;
   }
   function unavailable(reason) {
@@ -105,10 +106,14 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     });
   }
   async function catalog(signal) {
+    const disabledAtStart = disabledRoom();
     const {timelines} = await json(base, {signal});
     if (!Array.isArray(timelines) || timelines[0]?.id !== 'default' || !timelines.every(validRoom) ||
         new Set(timelines.map(room => room.id)).size !== timelines.length) throw new Error('Invalid timeline list.');
-    return timelines;
+    // Older catalogs include the disabled room, without a marker. A fresh
+    // marked entry is evidence of a peer re-enable; a pre-disable read isn't.
+    const disabled = disabledRoom();
+    return timelines.filter(room => room.id !== disabled || room.protected === true && disabled === disabledAtStart);
   }
   async function connect(capability) {
     disconnect(); supported = capability;
@@ -151,14 +156,22 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   };
   $('timeline-default').onclick = () => { if (mayLeave(problem)) navigate('default'); };
 
+  function listed(target) { return rooms.some(room => room.id === target); }
+  function canChangeRoom() {
+    if (!ready || id === 'default') return false;
+    const entry = rooms.find(room => room.id === id);
+    // Without a descriptor, a positive marker still identifies the managed ID.
+    return !!entry && !entry.protected && (ordinary() ?? rooms.some(room => room.protected));
+  }
   function syncControls() {
     select.disabled = addButton.disabled = manage.disabled = switcher.disabled = !rooms.length || leaving;
-    renameButton.disabled = removeButton.disabled = !ready || id === 'default' || leaving || select.value !== id;
-    renameButton.title = id === 'default' ? 'Default cannot be renamed' : 'Rename timeline';
-    removeButton.title = id === 'default' ? 'Default cannot be removed' : 'Remove timeline';
+    const mutable = canChangeRoom();
+    renameButton.disabled = removeButton.disabled = !mutable || leaving || select.value !== id;
+    renameButton.title = ready && !mutable ? `${name} cannot be renamed` : 'Rename timeline';
+    removeButton.title = ready && !mutable ? `${name} cannot be removed` : 'Remove timeline';
     input.disabled = writing;
     const value = input.value.trim();
-    submit.disabled = writing || !value || (expectedName !== null && (name !== expectedName || value === expectedName));
+    submit.disabled = writing || !value || (expectedName !== null && (!mutable || name !== expectedName || value === expectedName));
     $('timeline-picker-close').disabled = writing;
   }
   function renderRooms() {
@@ -169,12 +182,12 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     }
     select.options.length = 0; // Preserve the native select's selectedcontent button.
     select.append(...options);
-    select.value = ready ? id : ''; syncControls();
+    select.value = ready ? id : ''; syncControls(); onListChange();
   }
   function updateRooms(list) {
     const selected = list.find(room => room.id === id);
     if (ready && !selected) { rooms = list; missing(); return; }
-    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name)) return;
+    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name && room.protected === rooms[i].protected)) return;
     rooms = list;
     if (ready) label(selected.name);
     renderRooms();
@@ -220,7 +233,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   }
   $('timeline-menu-close').onclick = closeMenu;
   function editName(rename) {
-    if (!menu.open || !session() || leaving || visit || (rename ? renameButton : addButton).disabled) return;
+    if (!menu.open || !session() || leaving || visit || (rename ? !canChangeRoom() || renameButton.disabled : addButton.disabled)) return;
     visit = new AbortController(); expectedName = rename ? name : null;
     input.value = expectedName ?? '';
     overview.hidden = true; form.hidden = false;
@@ -245,7 +258,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     event.preventDefault();
     const newName = input.value.trim(), rename = expectedName !== null;
     if (!visit || !menu.open || form.hidden || !session() || leaving || document.hidden || writing || !rooms.length || !newName || submit.disabled ||
-        (rename ? !ready || id === 'default' || name !== expectedName : !mayLeave(pickerStatus))) return;
+        (rename ? !canChangeRoom() || name !== expectedName : !mayLeave(pickerStatus))) return;
     const signal = visit.signal;
     stopRefresh(); writing = true; syncControls(); pickerStatus.textContent = rename ? 'Renaming timeline…' : 'Adding timeline…';
     try {
@@ -274,10 +287,10 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     }
   };
 
-  function updateConfirm() { apply.disabled = !proof || writing || field.value !== proof.phrase; }
+  function updateConfirm() { apply.disabled = !proof || (proof.remove && !canChangeRoom()) || writing || field.value !== proof.phrase; }
   field.oninput = updateConfirm;
   async function review(remove) {
-    if (!ready || !supported || !session() || leaving || visit || confirm.open || (remove ? !menu.open || removeButton.disabled : menu.open)) return;
+    if (!ready || !supported || !session() || leaving || visit || confirm.open || (remove ? !menu.open || !canChangeRoom() || removeButton.disabled : menu.open)) return;
     stopRefresh(); endVisit();
     const signal = (visit = new AbortController()).signal;
     const phrase = remove ? 'Delete timeline' : 'Delete all';
@@ -291,7 +304,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       if (!validRoom(detail) || detail.id !== id || typeof detail.revision !== 'string' || !hex.test(detail.revision) || !Number.isSafeInteger(detail.message_count) || detail.message_count < 0) {
         throw new Error('Invalid timeline detail.');
       }
-      if (detail.name !== name) updateRooms(rooms.map(other => other.id === id ? {id, name: detail.name} : other));
+      updateRooms(rooms.map(other => other.id === id ? {...other, name: detail.name, protected: other.protected || detail.protected} : other));
+      if (remove && !canChangeRoom()) { feedback.textContent = 'This timeline cannot be removed.'; return; }
       const count = detail.message_count;
       summary.textContent = `“${detail.name}” — ${count} ${count === 1 ? 'message' : 'messages'}. ` + (remove ?
         'This permanently removes the timeline itself and recalls its entire history from joined devices.' :
@@ -310,7 +324,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   apply.onclick = async () => {
     if (!ready || !supported || !session() || !confirm.open || !proof || !visit || field.value !== proof.phrase || writing || busy() || document.hidden) return;
     const {remove, revision} = proof, confirmation = field.value, signal = visit.signal;
-    if (remove && (id === 'default' || dirty())) return;
+    if (remove && (!canChangeRoom() || dirty())) return;
     proof = null; writing = true; removing = remove;
     field.value = ''; field.disabled = apply.disabled = $('timeline-cancel').disabled = true;
     feedback.textContent = remove ? 'Removing timeline…' : 'Clearing history…';
@@ -339,10 +353,17 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   // Disarm destructive consent on backgrounding. A name draft can wait for the
   // user to return; disconnect/lock, unlike a tab change, wipes both dialogs.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !writing && confirm.open) cancelReview(); });
-  return {connect, disconnect, route, refresh, id,
-    // A settings response can confirm a newly created ID before the catalog poll.
+  return {connect, disconnect, route, refresh, listed, id,
+    bindingChanged({enabled, timeline_id: target}) {
+      if (!rooms.length || leaving) return; // connect() will read the catalog after initial classification.
+      if (!enabled && listed(target)) { stopRefresh(); updateRooms(rooms.filter(room => room.id !== target)); }
+      else {
+        syncControls(); updateConfirm();
+        if (enabled && !listed(target)) { stopRefresh(); void refresh(true); }
+      }
+    },
     openManaged(target, status) {
-      if (!supported || !session() || leaving || visit || !hex.test(target)) return false;
+      if (!supported || !session() || leaving || visit || !hex.test(target) || !listed(target)) return false;
       if (ready && target === id) return true;
       if (mayLeave(status)) navigate(target);
       return false;

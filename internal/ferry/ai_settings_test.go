@@ -133,7 +133,7 @@ func TestLocalAIToggleAndCatalogFence(t *testing.T) {
 	}
 	aiTestToggle(t, h, owner.Token, st.Revision, false, 409)
 	off := aiTestToggle(t, h, owner.Token, a.Revision, false, 200)
-	if off.Enabled || off.TimelineID != a.TimelineID || off.Revision == a.Revision || catalogGet(t, h, peer.Token, a.TimelineID).MessageCount != 1 {
+	if off.Enabled || off.TimelineID != a.TimelineID || off.Revision == a.Revision || catalogGetDetail(t, h, peer.Token, a.TimelineID, true).MessageCount != 1 {
 		t.Fatalf("disable lost identity/history: %+v", off)
 	}
 	if err := s.checkPreviewLink(withTimeline(t.Context(), off.TimelineID), peer.Device.ID, msg.ID, *msg.Text); !errors.Is(err, ErrNotFound) {
@@ -144,29 +144,18 @@ func TestLocalAIToggleAndCatalogFence(t *testing.T) {
 		t.Fatal("reenable broke identity or fencing")
 	}
 	base := catalogPath + "/" + a.TimelineID
-	clear := func() {
-		t.Helper()
-		detail := catalogGet(t, h, peer.Token, a.TimelineID)
-		aiTestCall(t, h, peer.Token, "POST", base+"/clear", catalogPhrase("Delete all", detail.Revision), 200)
-	}
-	for range 2 {
+	for range 2 { // populated and then empty: both clears fence AI work
 		before := aiTestStatus(t, h, owner.Token)
-		clear()
+		detail := catalogGetDetail(t, h, peer.Token, a.TimelineID, true)
+		aiTestCall(t, h, peer.Token, "POST", base+"/clear", catalogPhrase("Delete all", detail.Revision), 200)
 		after := aiTestStatus(t, h, owner.Token)
 		if !after.Enabled || after.TimelineID != a.TimelineID || before.Revision == after.Revision {
 			t.Fatal("clear did not advance AI binding")
 		}
+		if cleared := catalogGetDetail(t, h, peer.Token, a.TimelineID, true); cleared.MessageCount != 0 || cleared.Revision == detail.Revision {
+			t.Fatalf("clear did not consume the catalog revision: %+v", cleared)
+		}
 		aiTestToggle(t, h, owner.Token, before.Revision, true, 409)
-	}
-	detail := catalogGet(t, h, peer.Token, a.TimelineID)
-	aiTestCall(t, h, peer.Token, "DELETE", base, catalogPhrase("Delete timeline", detail.Revision), 200)
-	gone := aiTestStatus(t, h, owner.Token)
-	if gone.Enabled || gone.TimelineID != "" || gone.TimelineName != "" {
-		t.Fatal("deleted binding survived")
-	}
-	fresh := aiTestToggle(t, h, owner.Token, gone.Revision, true, 200)
-	if fresh.TimelineID == a.TimelineID || fresh.TimelineName != a.TimelineName {
-		t.Fatal("deleted binding was reused")
 	}
 }
 

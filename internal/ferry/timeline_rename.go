@@ -45,7 +45,8 @@ func (s *Store) renameTimeline(ctx context.Context, deviceID, id, name, expected
 	if err := requireCatalogWriter(ctx, tx, deviceID); err != nil {
 		return entry, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT id,name FROM timelines WHERE id=?`, id).Scan(&entry.ID, &entry.Name)
+	err = tx.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL`+catalogWithBinding+`WHERE t.id=?`, id).
+		Scan(&entry.ID, &entry.Name, &entry.Protected)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return timelineEntry{}, ErrTimelineNotFound
@@ -53,6 +54,8 @@ func (s *Store) renameTimeline(ctx context.Context, deviceID, id, name, expected
 		return timelineEntry{}, err
 	case id == defaultTimelineID:
 		return timelineEntry{}, errTimelineDefault
+	case entry.Protected:
+		return timelineEntry{}, errTimelineProtected
 	case entry.Name != expectedName: // the exact name observed, not its folded or trimmed form
 		return timelineEntry{}, errTimelineChanged
 	case entry.Name == name:

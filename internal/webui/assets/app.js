@@ -163,6 +163,8 @@ const timelines = createTimelines({
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved),
   busy: () => !!(interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
+  onListChange: () => localAI.syncOpen(),
   onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -203,6 +205,7 @@ const localAI = createLocalAI({
   device: () => currentDevice, room: () => timelines.id,
   settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  listed: timelines.listed, bindingChanged: timelines.bindingChanged,
   openRoom(id, status) { if (timelines.openManaged(id, status)) selectView('timeline'); },
   changed() {
     serverNotice.textContent = localAI.managed ? 'Shared on Ferry. Submitted turns also reach local Pi and its model.' :

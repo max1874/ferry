@@ -1,10 +1,10 @@
 // The capability header only negotiates the endpoint. The descriptor, not the
 // room name, catalog, existence of a token or a chat message, owns readiness.
-function createLocalAI({session, device, room, settingsOpen, request, lostSession, openRoom, changed}) {
+function createLocalAI({session, device, room, settingsOpen, request, lostSession, listed, openRoom, bindingChanged, changed}) {
   const $ = id => document.getElementById('ai-' + id);
   const toggle = $('enabled'), status = $('status'), open = $('open');
   const path = '/api/v1/settings/local-ai';
-  let supported = false, descriptor = null, classified = false, managed = false;
+  let supported = false, descriptor = null, binding = null, managed = false;
   let operation = null, failure = '', published = '';
   function validate(d) {
     if (typeof d?.enabled !== 'boolean' || typeof d.can_operate !== 'boolean' || typeof d.online !== 'boolean' ||
@@ -26,9 +26,11 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     if (!descriptor.enabled) return 'Local AI is disabled.';
     return `${descriptor.timeline_name} timeline ready · Connector ${descriptor.online ? 'online' : 'offline'}`;
   }
+  function canOpen() { return descriptor?.enabled && listed(descriptor.timeline_id); }
+  function syncOpen() { open.hidden = !canOpen(); }
   function render() {
     const id = device()?.id;
-    const key = JSON.stringify([id, supported, classified, managed, descriptor, failure, operation?.method === 'PUT' ? operation.enabled : null]);
+    const key = JSON.stringify([id, supported, binding, managed, descriptor, failure, operation?.method === 'PUT' ? operation.enabled : null]);
     if (key === published) return;
     published = key;
     toggle.checked = operation?.method === 'PUT' ? operation.enabled : descriptor?.enabled === true;
@@ -36,7 +38,7 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     toggle.indeterminate = supported && !descriptor && operation?.method !== 'PUT';
     status.textContent = operation?.method === 'PUT' ? 'Changing local AI settings…' : bindingStatus();
     $('refresh').hidden = !supported || !failure;
-    open.hidden = !descriptor?.timeline_id;
+    syncOpen();
     open.textContent = descriptor?.timeline_name ? `Open ${descriptor.timeline_name} timeline` : 'Open Agent timeline';
     $('setup').textContent = !supported || !id ? '' : `This device ID: ${id}. ` + (descriptor?.can_operate ?
       'Enable local AI, then use Integrations → Manage tokens to issue an AI bridge token for the connector.' :
@@ -44,7 +46,7 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     changed();
   }
   function reset(capable) {
-    operation = null; supported = capable; descriptor = null; classified = managed = false; failure = '';
+    operation = null; supported = capable; descriptor = binding = null; managed = false; failure = '';
     render();
   }
   async function exchange(method, enabled) {
@@ -56,6 +58,7 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     const body = write && JSON.stringify({enabled, revision: descriptor.revision});
     const token = operation = {method, enabled, identity};
     const current = () => operation === token && identity === session() && !identity.aborted;
+    let notifyBinding = false;
     if (write) { descriptor = null; failure = ''; render(); }
     try {
       const d = await FerryExport.bounded(identity, async signal => {
@@ -68,7 +71,10 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
       });
       if (!current()) return;
       if (write && d.enabled !== enabled) throw new Error('Unexpected switch confirmation.');
-      descriptor = d; classified = true;
+      descriptor = d;
+      notifyBinding = binding?.id !== d.timeline_id || binding?.enabled !== d.enabled ||
+        (!d.enabled && d.timeline_id && listed(d.timeline_id));
+      binding = {id:d.timeline_id, enabled:d.enabled};
       // A document owns one immutable timeline ID. Never downgrade a known
       // managed conversation (or its draft/links) to ordinary text on failure.
       managed ||= !!d.timeline_id && d.timeline_id === room();
@@ -76,7 +82,10 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     } catch (error) {
       if (current()) { descriptor = null; failure = `Local AI status not confirmed: ${error.message}`; }
     } finally {
-      if (current()) { operation = null; render(); }
+      if (current()) {
+        operation = null; render();
+        if (notifyBinding) bindingChanged(descriptor);
+      }
     }
   }
   toggle.onchange = () => {
@@ -85,8 +94,9 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     void exchange('PUT', desired);
   };
   $('refresh').onclick = () => void exchange('GET');
-  open.onclick = () => { if (settingsOpen() && !document.hidden && descriptor?.timeline_id) openRoom(descriptor.timeline_id, status); };
-  return {reset, refresh: () => exchange('GET'),
+  open.onclick = () => { if (settingsOpen() && !document.hidden && canOpen()) openRoom(descriptor.timeline_id, status); };
+  return {reset, syncOpen, refresh: () => exchange('GET'),
+    get disabledRoom() { return binding && !binding.enabled ? binding.id : ''; },
     invalidate() {
       // A suspended tab or confirmed clear can outlive its heartbeat/generation.
       // Preserve the classification for routing/privacy, never the dispatch grant.
@@ -102,6 +112,6 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
       return bindingStatus() + (descriptor?.enabled && !descriptor.can_operate ? ' · This device cannot submit turns.' :
         descriptor?.enabled && !descriptor.online ? ' · Connect Pi to send.' : '');
     },
-    get ordinary() { return !supported || room() === 'default' || classified && !managed; },
+    get ordinary() { return !supported || room() === 'default' || !!binding && !managed; },
   };
 }

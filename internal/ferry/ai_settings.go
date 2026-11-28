@@ -151,7 +151,7 @@ func (s *Store) toggleAI(ctx context.Context, enabled bool, revision string) (lo
 		return localAIStatus{}, err
 	}
 	// Accept a replay of the immediately preceding transition only. A clear,
-	// delete, credential change or restart consumes that replay window too.
+	// credential change or restart consumes that replay window too.
 	if revision != status.Revision && !(revision == previous && previous != "" && enabled == status.Enabled) {
 		return localAIStatus{}, errAIBindingChanged
 	}

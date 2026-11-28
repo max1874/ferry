@@ -50,6 +50,58 @@ async function enable(t) {
   return {...f, origin,id,revision,root,state,claim,result,post,device,other};
 }
 
+test('Manage timelines protects Default and the bound Agent; disabling hides only Agent and clearing keeps its ID', async t => {
+  const {page,peer,errors} = await startFixture(t,null,null,{enrollOperator:true,contextOptions:{hasTouch:true,colorScheme:'dark',reducedMotion:'reduce'}});
+  const origin = page.url(), device = await bearer(page), api = (route,method,body) => call(origin,device,route,method,body);
+  const catalog = '/api/v1/timelines', state = async () => ok(await api(settingsPath),200);
+  const list = async () => ok(await api(catalog),200).timelines;
+  async function checkActions(p,compact,disabled) {
+    await p.locator(compact ? '#timeline-switcher' : '#timeline-manage').click();
+    const menu=p.getByRole('dialog',{name:'Manage timelines',exact:true}); await menu.waitFor();
+    for (const name of ['Remove timeline','Rename timeline']) {
+      const control=menu.getByRole('button',{name,exact:true}); assert.ok(await control.isVisible());
+      assert.equal(await control.isDisabled(),disabled, `${name}: ${p.url()}`);
+    }
+    if(compact && disabled && process.env.FERRY_SCREENSHOTS) await p.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,'protected-agent-manager-phone.png')});
+    await menu.getByRole('button',{name:'Close',exact:true}).click();
+  }
+  await checkActions(page,false,true);
+  const ordinary = ok(await api(catalog,'POST',{name:'Agent'}),201);
+  await page.locator('#settings-button').click(); const toggle=page.getByRole('switch',{name:'Enable local AI'});
+  async function setEnabled(value) {
+    const ack = page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname===settingsPath);
+    await toggle.setChecked(value); assert.ok((await ack).ok());
+  }
+  await setEnabled(true); const bound=await state(), id=bound.timeline_id, root=`${catalog}/${id}`;
+  assert.equal(bound.timeline_name,'Agent (2)'); assert.notEqual(id,ordinary.id);
+  const first=ok(await api(root+'/messages/text','POST',{text:'Save this until I explicitly clear history.'}),201);
+  await peer.goto(new URL(`/?timeline=${id}`,origin).href); await row(peer,first.text).waitFor();
+  await checkActions(peer,false,true); await peer.setViewportSize({width:390,height:780}); await checkActions(peer,true,true);
+  await peer.locator('#text').fill('Do not move my Agent draft to Default'); await page.bringToFront(); await setEnabled(false);
+  assert.ok(!(await list()).some(r=>r.id===id)); assert.ok((await list()).some(r=>r.id===ordinary.id));
+  await page.locator('#ai-open').waitFor({state:'hidden'});
+  await page.locator(`#timeline-select option[value="${id}"]`).waitFor({state:'detached'});
+  assert.equal(await page.locator(`#timeline-select option[value="${ordinary.id}"]`).count(),1);
+  await peer.bringToFront(); await peer.locator('#timeline-problem').waitFor({timeout:25000});
+  assert.equal(new URL(peer.url()).searchParams.get('timeline'),id);
+  assert.equal(await peer.locator('#timeline-drafts textarea').inputValue(),'Do not move my Agent draft to Default');
+  const fresh=await peer.context().newPage(); await fresh.goto(new URL(`/?timeline=${id}`,origin).href);
+  await fresh.locator('#timeline-problem').waitFor(); await fresh.locator('#timeline-default').waitFor();
+  assert.ok(await fresh.locator('#composer').isHidden()); await fresh.close();
+  await page.bringToFront(); await setEnabled(true); assert.equal((await state()).timeline_id,id);
+  await page.locator('#ai-open').click(); await row(page,first.text).waitFor();
+  await page.locator('#clear-history').click(); await page.locator('#timeline-confirmation').fill('Delete all');
+  await page.locator('#timeline-confirm').click(); await row(page,first.text).waitFor({state:'detached'});
+  assert.equal(ok(await api(root),200).message_count,0); assert.equal((await state()).timeline_id,id);
+  await page.locator('#timeline-select').selectOption(ordinary.id); await page.waitForURL(u=>u.searchParams.get('timeline')===ordinary.id);
+  await page.locator('#composer').waitFor(); await checkActions(page,false,false);
+  await page.locator('#timeline-manage').click(); await page.locator('#timeline-remove').click();
+  await page.locator('#timeline-confirmation').fill('Delete timeline'); await page.locator('#timeline-confirm').click();
+  await page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('timeline')); // Explicit ordinary-room removal returns to Default.
+  assert.ok(!(await list()).some(r=>r.id===ordinary.id)); assert.equal((await state()).timeline_id,id);
+  assert.deepEqual(errors,[]);
+});
+
 async function sendTurn(page, root, text) {
   await page.locator('#text').fill(text);
   const receipt = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === root+'/interactions');

@@ -25,13 +25,15 @@ var (
 	errTimelineNameTaken = errors.New("a timeline with that name already exists")
 	errTimelineLimit     = errors.New("the timeline limit has been reached")
 	errTimelineDefault   = errors.New("the default timeline cannot be renamed or deleted")
+	errTimelineProtected = errors.New("the managed AI timeline cannot be renamed or deleted")
 	errTimelineChanged   = errors.New("the timeline changed; review it again before confirming")
 	errTimelineCleanup   = errors.New("recalls were recorded but cleanup is incomplete")
 )
 
 type timelineEntry struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Protected bool   `json:"protected,omitempty"`
 }
 
 type timelineInfo struct {
@@ -49,8 +51,13 @@ func (s *Store) timelineAvailable(ctx context.Context, id string) (bool, error) 
 	return available, err
 }
 
+// Protection follows the bound ID, even while disabled. Only enumeration
+// filters on enabled; detail and content access by ID are unchanged.
+const catalogWithBinding = ` FROM timelines t LEFT JOIN ai_binding b ON b.timeline_id=t.id `
+
 func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name FROM timelines ORDER BY (id=?) DESC, name COLLATE NOCASE, id`, defaultTimelineID)
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL`+catalogWithBinding+`
+		WHERE b.timeline_id IS NULL OR b.enabled=1 ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +65,7 @@ func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
 	entries := make([]timelineEntry, 0)
 	for rows.Next() {
 		var e timelineEntry
-		if err := rows.Scan(&e.ID, &e.Name); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.Protected); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -68,10 +75,10 @@ func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
 
 func (s *Store) catalogDetail(ctx context.Context, id string) (timelineInfo, error) {
 	var info timelineInfo
-	err := s.db.QueryRowContext(ctx, `SELECT id,name,revision,
+	err := s.db.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,t.revision,
 		(SELECT COUNT(*) FROM messages m WHERE m.timeline_id=t.id AND NOT EXISTS
-		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id)) FROM timelines t WHERE id=?`, id).
-		Scan(&info.ID, &info.Name, &info.Revision, &info.MessageCount)
+		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id))`+catalogWithBinding+`WHERE t.id=?`, id).
+		Scan(&info.ID, &info.Name, &info.Protected, &info.Revision, &info.MessageCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return info, ErrTimelineNotFound
 	}
@@ -199,7 +206,8 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 		return 0, 0, err
 	}
 	var current string
-	err = tx.QueryRowContext(ctx, `SELECT revision FROM timelines WHERE id=?`, id).Scan(&current)
+	var managed bool
+	err = tx.QueryRowContext(ctx, `SELECT t.revision,b.timeline_id IS NOT NULL`+catalogWithBinding+`WHERE t.id=?`, id).Scan(&current, &managed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return 0, 0, ErrTimelineNotFound
@@ -207,6 +215,8 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 		return 0, 0, err
 	case remove && id == defaultTimelineID:
 		return 0, 0, errTimelineDefault
+	case remove && managed:
+		return 0, 0, errTimelineProtected
 	case revision != current:
 		return 0, 0, errTimelineChanged
 	}
@@ -230,12 +240,12 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 	if inserted != count {
 		return 0, 0, fmt.Errorf("could not capture the complete scoped recall set")
 	}
-	// Fence the dispatcher in the destructive-intent transaction, not later
-	// during physical cleanup. This also covers a clear with no messages.
-	if _, err := tx.ExecContext(ctx, `UPDATE ai_binding SET generation=lower(hex(randomblob(16))), toggle_from=NULL,
-		enabled=CASE WHEN ? THEN 0 ELSE enabled END, timeline_id=CASE WHEN ? THEN NULL ELSE timeline_id END
-		WHERE timeline_id=?`, remove, remove, id); err != nil {
-		return 0, 0, err
+	// Fence the dispatcher in the clear-intent transaction, not later during
+	// physical cleanup. Even an empty clear consumes the current generation.
+	if managed {
+		if _, err := tx.ExecContext(ctx, `UPDATE ai_binding SET generation=lower(hex(randomblob(16))), toggle_from=NULL WHERE timeline_id=?`, id); err != nil {
+			return 0, 0, err
+		}
 	}
 	var changed string
 	if remove {
@@ -463,6 +473,8 @@ func (s *server) catalogError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "timeline_limit", err.Error())
 	case errors.Is(err, errTimelineDefault):
 		writeError(w, http.StatusConflict, "default_timeline", err.Error())
+	case errors.Is(err, errTimelineProtected):
+		writeError(w, http.StatusConflict, "timeline_protected", err.Error())
 	case errors.Is(err, errTimelineChanged):
 		writeError(w, http.StatusConflict, "timeline_changed", err.Error())
 	default:
