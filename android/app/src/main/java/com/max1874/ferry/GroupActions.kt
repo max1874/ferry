@@ -29,7 +29,8 @@ internal val LocalGroupSave = staticCompositionLocalOf<(GroupSave) -> Unit> { {}
 /** Items of a group's own menu, distinct from a member file's menu. [members] are exactly the files
  * the originating view lists for this group, never hidden siblings with the same batch ID. */
 @Composable
-internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSurface, state: FerryUiState, model: FerryViewModel, close: () -> Unit) {
+internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSurface, state: FerryUiState, model: FerryViewModel,
+                            tags: (() -> Unit)? = null, close: () -> Unit) {
     val saveGroup = LocalGroupSave.current
     val idle = state.group?.busy != true && state.bulkRecall == null
     DropdownMenuItem({ Text("Save group") }, {
@@ -43,6 +44,7 @@ internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSu
             close(); model.startGroupAction(if (all) GroupMode.Unfavorite else GroupMode.Favorite, members, surface)
         }, enabled = idle && members.none { it.id in stars.pending })
     }
+    tags?.let { TagsMenuItem(state, enabled = idle, open = it) }
     DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) }, {
         close(); model.startGroupAction(GroupMode.Delete, members, surface)
     }, enabled = idle && members.none { it.id in state.recalling })

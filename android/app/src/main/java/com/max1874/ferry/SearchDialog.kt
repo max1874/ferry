@@ -57,7 +57,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }))
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box {
                         var expanded by remember { mutableStateOf(false) }
                         OutlinedButton(onClick = { expanded = true }) { Text("Type: ${panel.query.kind.filterLabel}") }
@@ -68,6 +68,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
                             }) }
                         }
                     }
+                    TagPicker(panel.query, state) { model.updateSearch(panel.query.copy(tag = it)) }
                     Button(onClick = submit, enabled = !panel.busy && panel.query.validation == null) { Text("Search") }
                 }
             }

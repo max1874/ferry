@@ -42,6 +42,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     val surface = history?.surface ?: PreviewSurface.Timeline
     // The group's own menu: header or background, never a member tile (each keeps its file menu).
     var groupMenu by remember(row.key) { mutableStateOf<Offset?>(null) }
+    var groupTags by remember(row.key) { mutableStateOf<Offset?>(null) }
     val canGroup = state.bulkRecall == null && state.activePreviewSurface == surface
     val groupGesture = if (canGroup) Modifier.messageContext("Group actions") { groupMenu = it } else Modifier
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -52,18 +53,24 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 Row(Modifier.fillMaxWidth().then(groupGesture).clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
                     .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val first = row.members.first()
+                    if (mine) TagPills(state.tags.union(row.members, state.timelineId))
                     if (mine) ExpiryBadge(earliestExpiry(row.members))
                     OriginIcon(first)
                     TimeLabel(first)
                     if (!mine) ExpiryBadge(earliestExpiry(row.members))
+                    if (!mine) TagPills(state.tags.union(row.members, state.timelineId))
                     Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
                 groupMenu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
                     DropdownMenu(true, { groupMenu = null }) {
-                        GroupMenuItems(row.members, surface, state, model) { groupMenu = null }
+                        GroupMenuItems(row.members, surface, state, model, tags = { groupMenu = null; groupTags = point }) { groupMenu = null }
                     }
                 } }
+                groupTags?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
+                    TagMenu(row.members, row.key, surface, state, model, back = { groupTags = null; groupMenu = point }) { groupTags = null }
+                } }
+                state.tags.errors[row.key]?.let { ErrorText(it) }
                 if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = if (maxWidth < 220.dp) 1 else 2
                     val prepend = history == null
@@ -100,6 +107,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val selected = id in batch?.selectedIds.orEmpty()
     val recalling = id in state.recalling
     var menu by remember(id, interactive) { mutableStateOf<Offset?>(null) }
+    var tagMenu by remember(id, interactive) { mutableStateOf<Offset?>(null) }
     var confirm by remember(id) { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val requester = remember { BringIntoViewRequester() }
@@ -121,6 +129,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (focused) Text("Original message", color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge)
             if (!grouped) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mine) TagPills(state.tags.of(message, state.timelineId))
                 if (mine) ExpiryBadge(message.expiresAt)
                 OriginIcon(message)
                 (message as? FerryMessage.Text)?.editLabel?.let { editor ->
@@ -128,6 +137,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
                 TimeLabel(message)
                 if (!mine) ExpiryBadge(message.expiresAt)
+                if (!mine) TagPills(state.tags.of(message, state.timelineId))
                 SelectionSlot(batch, selected)
             }
             when (message) {
@@ -162,6 +172,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (recalling) Text("Deleting…", style = MaterialTheme.typography.labelSmall)
             if (id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
             state.favorites.errors[id]?.let { ErrorText(it) }
+            state.tags.errors[id]?.let { ErrorText(it) }
             batch?.failures?.get(id)?.let { ErrorText(it) }
         }
         var unstar by remember(id) { mutableStateOf<FavoriteChange?>(null) }
@@ -177,8 +188,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 val stars = state.favorites
                 if (stars.pollCursor != null) DropdownMenuItem({ Text(if (stars.starred(id)) "Remove from favorites" else "Add to favorites") },
                     { menu = null; if (stars.starred(id)) unstar = stars.versions[id] else model.setFavorite(id, true) }, enabled = !recalling && stars.canSet(id))
+                TagsMenuItem(state, enabled = !recalling) { menu = null; tagMenu = point }
                 DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirm = true }, enabled = !recalling)
             }
+        } }
+        tagMenu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
+            TagMenu(listOf(message), id, surface, state, model, back = { tagMenu = null; menu = point }) { tagMenu = null }
         } }
     }
 }

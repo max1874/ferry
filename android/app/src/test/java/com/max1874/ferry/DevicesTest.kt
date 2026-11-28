@@ -385,7 +385,7 @@ class DevicesTest {
         override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String) = AccessClaim(me, "token")
         override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long) =
             HistoryPage(SearchPage(emptyList(), 0L), 0L, 0L, 0L, 0L)
-        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?) =
+        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?, afterTag: Long?) =
             MessagesPage(emptyList(), after, nextRetractionCursor = afterRetraction, nextEditCursor = afterEdit, nextFavoriteCursor = afterFavorite)
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean = error("unexpected")
         override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice = error("unexpected")

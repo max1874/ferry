@@ -1890,7 +1890,7 @@ class FerryViewModelTest {
         override suspend fun session(endpoint: ServerEndpoint, token: String) = sessionResult()
         override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long) =
             editResult(id, text, expectedEditSequence)
-        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage {
+        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?, afterTag: Long?): MessagesPage {
             messageCursors += after
             editCursors += afterEdit
             retractionCursors += afterRetraction

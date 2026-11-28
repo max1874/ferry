@@ -518,7 +518,7 @@ class NotificationsTest {
             return HistoryPage(SearchPage(newest, 0, emptyList()), of(endpoint).maxOfOrNull { it.sequence } ?: 0L, 0, 0, 0)
         }
         override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage = error("unexpected search")
-        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage {
+        override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?, afterTag: Long?): MessagesPage {
             val page = of(endpoint).filter { it.sequence > after }.take(FerryJson.MESSAGE_PAGE_LIMIT)
             return MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = afterRetraction, nextEditCursor = afterEdit,
                 nextFavoriteCursor = afterFavorite ?: 0)

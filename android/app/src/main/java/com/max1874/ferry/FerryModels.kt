@@ -56,6 +56,8 @@ sealed interface FerryMessage {
     val isCurrentDevice: Boolean
     /** RFC 3339 time the server recalls this message, or null when it never expires. Edits never change it. */
     val expiresAt: String?
+    /** Tag IDs as this row was read. The current set lives in [Tags]; see [Tags.ids]. */
+    val tags: List<String>
 
     data class Text(
         override val id: String,
@@ -70,6 +72,7 @@ sealed interface FerryMessage {
         override val agent: Boolean = false,
         override val replyMarkup: List<List<ReplyChoice>>? = null,
         override val expiresAt: String? = null,
+        override val tags: List<String> = emptyList(),
     ) : FerryMessage {
         override val version: Long get() = editSequence
         val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
@@ -90,6 +93,7 @@ sealed interface FerryMessage {
         /** Menu edit version of a connector file result, never a change to its bytes. */
         val menuSequence: Long = 0,
         override val expiresAt: String? = null,
+        override val tags: List<String> = emptyList(),
     ) : FerryMessage {
         override val version: Long get() = menuSequence
     }
@@ -100,7 +104,8 @@ data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: L
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
                         val editedMessages: List<FerryMessage> = emptyList(), val nextEditCursor: Long = 0,
-                        val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
+                        val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null,
+                        val tagChanges: List<TagChange> = emptyList(), val nextTagCursor: Long? = null, val tagsRevision: String? = null)
 
 open class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class PagingUnavailable : FerryProtocolException("Update your Ferry server and reconnect to use paged chat history, favorites and search.")
@@ -199,7 +204,9 @@ object FerryJson {
                 }
             }
         }
-        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor, favorites, favoriteCursor)
+        val tags = TagJson.stream(root, MESSAGE_PAGE_LIMIT)
+        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor, favorites, favoriteCursor,
+            tags?.changes.orEmpty(), tags?.cursor, tags?.revision)
     }
 
     fun searchPage(bytes: ByteArray, before: Long): SearchPage = decode(bytes) { root ->
@@ -212,7 +219,9 @@ object FerryJson {
             if (!root.has(key)) throw PagingUnavailable()
             return integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
         }
-        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"))
+        val tags = TagJson.snapshot(root)
+        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"),
+            tags?.first, tags?.second)
         if (rows.messages.any { it.sequence > page.nextCursor || it.version > page.nextEditCursor } ||
             rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) }) {
             throw FerryProtocolException("Invalid history snapshot")
@@ -308,6 +317,7 @@ object FerryJson {
         if (value.has("reply_markup") && !agent) throw FerryProtocolException("Reply menu without an agent result")
         // A malformed menu is shown as plain output, never as partial buttons.
         val markup = if (agent && value.has("reply_markup")) replyMarkup(value.opt("reply_markup")) else null
+        val tags = TagJson.messageTags(value)
         val hasText = value.has("text") && !value.isNull("text")
         val hasFile = value.has("file") && !value.isNull("file")
         val expiresAt = if (value.isNull("expires_at")) null else requiredString(value, "expires_at").also(::requireTimestamp)
@@ -318,7 +328,7 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 val editor = if (value.isNull("edited_by")) null else value.getString("edited_by").takeIf { it.isNotBlank() }
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor, agent, markup,
-                    expiresAt = expiresAt)
+                    expiresAt = expiresAt, tags = tags)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -335,7 +345,7 @@ object FerryJson {
                     agent, markup, if (agent && value.has("edit_sequence")) value.getLong("edit_sequence").also {
                         if (it < 0) throw FerryProtocolException("Invalid edit version")
                     } else 0L,
-                    expiresAt = expiresAt,
+                    expiresAt = expiresAt, tags = tags,
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

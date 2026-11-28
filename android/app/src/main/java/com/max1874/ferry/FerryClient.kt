@@ -24,7 +24,8 @@ interface FerryService {
     suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
     suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
-    suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
+    suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null,
+                         afterTag: Long? = null): MessagesPage
     suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long): FerryMessage?
     /** Notifications: live rows created after [after], forward, without edits or favorites. */
     suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage = unsupported()
@@ -70,6 +71,19 @@ interface FerryService {
     suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = unsupported()
     /** Sets auto-cleanup to [seconds] (0 = off) only while it is still [expected]; 409 `timeline_changed` otherwise. Returns the stored value. */
     suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long = unsupported()
+    /** The server-wide tag catalog. Writes need the device bearer and bind to the catalog revision. */
+    suspend fun tags(endpoint: ServerEndpoint, token: String): TagCatalog = unsupported()
+    /** A shared tag, or one local to [timeline] (the open timeline) when the draft isn't shared. */
+    suspend fun createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft, timeline: String): TagInfo = unsupported()
+    /** Turning sharing off keeps the tag only in [timeline] and removes it from messages everywhere else. */
+    suspend fun updateTag(endpoint: ServerEndpoint, token: String, tag: TagInfo, draft: TagDraft, timeline: String, expectedRevision: String): TagUpdate = unsupported()
+    /** Returns how many assignments the deletion removed. */
+    suspend fun deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String): Long = unsupported()
+    suspend fun tagUsage(endpoint: ServerEndpoint, token: String, id: String): TagUsage = unsupported()
+    /** Copies the names and colors of [ids], local tags of [from], into [to] as its own tags. Assignments stay. */
+    suspend fun copyTags(endpoint: ServerEndpoint, token: String, from: String, to: String, ids: List<String>, expectedRevision: String): TagCopyResult = unsupported()
+    /** One atomic change of the open timeline's messages [ids]: all of them change, or none. */
+    suspend fun setMessageTags(endpoint: ServerEndpoint, token: String, ids: List<String>, add: List<String>, remove: List<String>): List<TagChange> = unsupported()
 }
 
 private fun unsupported(): Nothing = throw FerryApiException(404, "not_found", "This Ferry server does not support this action.")
@@ -123,10 +137,12 @@ class FerryClient(
         throw error
     }
 
-    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage = withContext(dispatcher) {
-        require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0 && (afterFavorite == null || afterFavorite >= 0))
+    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?,
+                                  afterTag: Long?): MessagesPage = withContext(dispatcher) {
+        require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0 && (afterFavorite == null || afterFavorite >= 0) && (afterTag == null || afterTag >= 0))
         val favorites = afterFavorite?.let { "&after_favorite=$it" }.orEmpty()
-        forwardPage(endpoint, token, "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit$favorites&limit=${FerryJson.MESSAGE_PAGE_LIMIT}")
+        val tags = afterTag?.let { "&after_tag=$it" }.orEmpty()
+        forwardPage(endpoint, token, "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit$favorites$tags&limit=${FerryJson.MESSAGE_PAGE_LIMIT}")
     }
 
     override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long): FerryMessage? = withContext(dispatcher) {
@@ -422,6 +438,36 @@ class FerryClient(
             connection.disconnect()
         }
     }
+
+    override suspend fun tags(endpoint: ServerEndpoint, token: String): TagCatalog =
+        TagJson.catalog(jsonRequest(endpoint.url("/api/v1/tags"), "GET", token, expectedStatus = 200))
+
+    override suspend fun createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft, timeline: String): TagInfo =
+        TagJson.created(jsonRequest(endpoint.url("/api/v1/tags"), "POST", token, TagJson.createBody(draft, timeline), expectedStatus = 201), draft, timeline)
+
+    override suspend fun updateTag(endpoint: ServerEndpoint, token: String, tag: TagInfo, draft: TagDraft, timeline: String, expectedRevision: String): TagUpdate {
+        FerryJson.requireId(tag.id)
+        return TagJson.updated(jsonRequest(endpoint.url("/api/v1/tags/${tag.id}"), "PATCH", token,
+            TagJson.updateBody(expectedRevision, tag, draft, timeline), expectedStatus = 200), tag.id, draft, timeline)
+    }
+
+    override suspend fun copyTags(endpoint: ServerEndpoint, token: String, from: String, to: String, ids: List<String>, expectedRevision: String): TagCopyResult =
+        TagJson.copied(jsonRequest(endpoint.url("/api/v1/tags/copy"), "POST", token, TagJson.copyBody(expectedRevision, from, to, ids),
+            expectedStatus = 200), to, ids)
+
+    override suspend fun deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String): Long {
+        FerryJson.requireId(id)
+        return TagJson.removed(jsonRequest(endpoint.url("/api/v1/tags/$id"), "DELETE", token, TagJson.deleteBody(expectedRevision), expectedStatus = 200))
+    }
+
+    override suspend fun tagUsage(endpoint: ServerEndpoint, token: String, id: String): TagUsage {
+        FerryJson.requireId(id)
+        return TagJson.usage(jsonRequest(endpoint.url("/api/v1/tags/$id/usage"), "GET", token, expectedStatus = 200))
+    }
+
+    override suspend fun setMessageTags(endpoint: ServerEndpoint, token: String, ids: List<String>, add: List<String>, remove: List<String>): List<TagChange> =
+        TagJson.changes(jsonRequest(endpoint.content("/api/v1/messages/tags"), "POST", token, TagJson.assignBody(ids, add, remove),
+            expectedStatus = 200), ids, add, remove)
 
     // Inline preview only. Refuse over-budget metadata before making a request.
     override suspend fun attachment(

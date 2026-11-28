@@ -57,6 +57,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
     val name = state.display.alias.ifBlank { state.currentDevice?.name ?: "FerryDrop" }
     val canBrowse = state.timelinePage.before != null && !state.incompatible
     val filter = state.search?.takeIf { it.filter }?.query?.kind
+    val tagFilter = state.search?.takeIf { it.filter }?.query?.tag
     Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(openMenu, Modifier.semantics { contentDescription = "Open menu" }) {
@@ -93,17 +94,18 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                 StorageMeter(style, sample, Modifier.size(width = 46.dp, height = 9.dp))
             }
             Box {
-                IconButton({ filters = true }, Modifier.semantics { contentDescription = "Filter timeline" + (filter?.let { ": ${it.filterLabel}" } ?: "") },
+                IconButton({ filters = true }, Modifier.semantics { contentDescription = "Filter timeline" + (state.search?.takeIf { it.filter }?.let { ": ${filterTitle(it.query, state)}" } ?: "") },
                     enabled = canBrowse && state.bulkRecall == null && (state.search == null || filter != null)) {
                     StrokeIcon(filterIconPaths, if (filter != null) MaterialTheme.colorScheme.primary else LocalContentColor.current, size = 20.dp)
                 }
                 DropdownMenu(filters, { filters = false }) {
                     SearchKind.filters.forEach { kind ->
-                        val selected = (filter ?: SearchKind.ALL) == kind
+                        val selected = tagFilter == null && (filter ?: SearchKind.ALL) == kind
                         DropdownMenuItem({ Text(kind.filterLabel) }, { filters = false; model.openFilter(kind) },
                             trailingIcon = { if (selected) Text("✓") },
                             modifier = Modifier.semantics { this.selected = selected })
                     }
+                    TagFilterItems(state, model) { filters = false }
                 }
             }
             // Favorites and Search don't apply to a filter's results; they return with All messages.

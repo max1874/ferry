@@ -18,10 +18,10 @@ enum class SearchKind(val wire: String, val label: String) {
 
 internal val SearchKind.filterLabel: String get() = if (this == SearchKind.ALL) "All messages" else label
 
-data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL) {
+data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL, val tag: String? = null) {
     val term = text.trim()
     val validation = when {
-        term.isEmpty() && kind == SearchKind.ALL -> "Enter a search term or choose a type."
+        term.isEmpty() && kind == SearchKind.ALL && tag == null -> "Enter a search term or choose a type."
         term.length > 256 || term.toByteArray().size > 256 -> "Search terms can be at most 256 UTF-8 bytes."
         !Charsets.UTF_8.newEncoder().canEncode(term) -> "Enter valid Unicode text."
         else -> null
@@ -30,7 +30,9 @@ data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.
     internal fun parameters(before: Long): String {
         require(validation == null && before >= 0)
         val q = URLEncoder.encode(term, "UTF-8").replace("+", "%20")
-        return "q=$q&kind=${kind.wire}&before=$before&limit=${FerryJson.HISTORY_LIMIT}"
+        // With a tag the term is optional, even for all kinds; the tag ID is sent once.
+        val tagged = tag?.let { FerryJson.requireId(it); "&tag=$it" }.orEmpty()
+        return (if (term.isEmpty() && tag != null) "" else "q=$q&") + "kind=${kind.wire}&before=$before&limit=${FerryJson.HISTORY_LIMIT}$tagged"
     }
 }
 
@@ -39,7 +41,9 @@ data class SearchPage(val messages: List<FerryMessage>, val nextBefore: Long, va
 enum class History(val wire: String) { TIMELINE("timeline"), FAVORITES("favorites") }
 
 data class HistoryPage(val rows: SearchPage, val nextCursor: Long, val nextRetractionCursor: Long,
-                       val nextEditCursor: Long, val nextFavoriteCursor: Long)
+                       val nextEditCursor: Long, val nextFavoriteCursor: Long,
+                       // Absent from a server before tags. Rows' tags are as of [nextTagCursor].
+                       val nextTagCursor: Long? = null, val tagsRevision: String? = null)
 
 // null: not loaded, positive: exclusive continuation, zero: a confirmed end.
 data class PagePosition(val before: Long? = null, val loading: Boolean = false, val error: String? = null)

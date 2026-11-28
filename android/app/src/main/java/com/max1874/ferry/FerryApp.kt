@@ -238,6 +238,10 @@ private fun TimelineScreen(
             listState.requestScrollToItem(entries.lastIndex - index)
         }
     }
+    if (state.tagsPanel != null) { // Over Favorites or Search too, which return as they were.
+        TagsScreen(state, model)
+        return
+    }
     if (state.viewingFavorites) {
         FavoritesScreen(state, model, open = { member ->
             focusOriginal(member.id)
@@ -465,6 +469,9 @@ private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: ()
                 Modifier.padding(horizontal = 28.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
             state.timelineError?.let { Box(Modifier.padding(horizontal = 28.dp)) { ErrorText(it) } }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            NavigationDrawerItem({ Text("Tags") }, selected = false, onClick = { close(); model.openTags() },
+                icon = { StrokeIcon(tagIconPaths, LocalContentColor.current, size = 18.dp) },
+                modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },
                 icon = { StrokeIcon(devicesIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
@@ -562,7 +569,7 @@ private fun FilteredTimeline(panel: ChatSearch, state: FerryUiState, model: Ferr
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(panel.query.kind.filterLabel, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(filterTitle(panel.query, state), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(model::closeSearch) { Text("All messages") }
         }
         val status = panel.error ?: when {
