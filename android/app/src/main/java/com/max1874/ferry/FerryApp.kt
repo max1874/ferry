@@ -96,7 +96,10 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
     val dark = when (state.display.theme) { ThemeChoice.System -> isSystemInDarkTheme(); ThemeChoice.Dark -> true; ThemeChoice.Light -> false }
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // The play bar sits above every screen and its top bar, so playback survives moving between them.
+            PlaybackHost { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            NowPlayingBar()
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.locked) OpeningScreen(state, model)
                 else if (state.access != null) SettingsScreen(state, model) { pickers.launch(PickKind.HeaderPhoto) }
                 else if (state.changingServer || state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
@@ -119,6 +122,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                     )
                 }
             }
+            } }
         }
     }
 }

@@ -582,12 +582,14 @@ class FerryViewModelTest {
         } } }; runCurrent()
         late!!.resume("obsolete"); runCurrent(); assertTrue(first.await().isFailure)
         assertEquals(listOf(a.id, b.id), posts); assertEquals(listOf("second"), played)
-        model.startRecallSelection(); runCurrent(); assertTrue(second.await().isFailure && released)
-        model.cancelBulkRecall(); runCurrent(); assertEquals(2, posts.size) // requires another tap
+        // Selecting messages no longer ends it: the play bar carries the controls. A new session does.
+        model.startRecallSelection(); runCurrent(); assertTrue(second.isActive && !released); model.cancelBulkRecall()
+        model.disconnect(); runCurrent(); assertTrue(second.await().isFailure && released)
+        assertEquals(2, posts.size) // nothing replays on its own
         model.disconnect()
     }
 
-    @Test fun coveredHistoryBackgroundLockAndRecallTearDownPlaybackWithoutResuming() = runTest {
+    @Test fun playbackOutlivesFavoritesSearchAndSettingsButNotBackgroundLockRecallOrTimeline() = runTest {
         val row = imageMessage().copy(file = FerryFile("clip", "video/mp4", 8, "/api/v1/files/m1"))
         val peer = FakeService().apply {
             playbackResult = { "stream" }; savedStars[row.id] = FavoriteChange(row.id, true, 1)
@@ -601,21 +603,65 @@ class FerryViewModelTest {
         fun play(surface: PreviewSurface) = async { runCatching { model.playAttachment(row, surface, { true }) {
             started++; try { kotlinx.coroutines.awaitCancellation() } finally { released++ }
         } } }
-        val chat = play(PreviewSurface.Timeline); runCurrent(); model.openFavorites(); runCurrent(); assertTrue(chat.await().isFailure)
-        val star = play(PreviewSurface.Favorites); runCurrent(); model.closeFavorites(); runCurrent(); assertTrue(star.await().isFailure)
-        model.openSearch(); model.updateSearch(SearchQuery("clip")); model.search(); runCurrent()
-        val hit = play(PreviewSurface.Search); runCurrent(); model.closeSearch(); runCurrent(); assertTrue(hit.await().isFailure)
-        model.openSettings(); model.changeLock("", "local"); runCurrent(); model.closeSettings()
-        val playing = play(PreviewSurface.Timeline); runCurrent(); model.setActive(false); runCurrent(); assertTrue(playing.await().isFailure)
+        // Moving between screens keeps the player: the play bar sits above all of them.
+        val chat = play(PreviewSurface.Timeline); runCurrent()
+        model.openFavorites(); runCurrent(); model.closeFavorites(); model.openSearch(); runCurrent(); model.closeSearch()
+        model.openSettings(); runCurrent(); model.closeSettings(); runCurrent()
+        assertTrue(chat.isActive); assertEquals(1, started)
+        // Leaving the foreground ends it.
+        model.setActive(false); runCurrent(); assertTrue(chat.await().isFailure)
+        model.setActive(true); runCurrent()
+        // A row on a screen that isn't shown cannot start one.
+        play(PreviewSurface.Favorites).await(); play(PreviewSurface.Search).await(); assertEquals(1, started)
+        model.openFavorites(); runCurrent()
+        val star = play(PreviewSurface.Favorites); runCurrent(); model.closeFavorites(); runCurrent(); assertTrue(star.isActive)
+        // Setting the opening lock and the lock itself end it.
+        model.openSettings(); model.changeLock("", "local"); runCurrent(); model.closeSettings(); runCurrent()
+        val playing = play(PreviewSurface.Timeline); runCurrent(); model.setActive(false); runCurrent()
+        assertTrue(star.await().isFailure && playing.await().isFailure)
         model.setActive(true); runCurrent(); assertTrue(model.state.value.locked)
-        play(PreviewSurface.Timeline).await(); model.unlock("local"); runCurrent(); assertEquals(4, started)
+        play(PreviewSurface.Timeline).await(); model.unlock("local"); runCurrent(); assertEquals(3, started)
+        // So does the message's recall, without resuming.
         val recalled = play(PreviewSurface.Timeline); runCurrent(); peer.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, listOf(row.id), 1) }
         advanceTimeBy(2_000); runCurrent(); assertTrue(recalled.await().isFailure)
-        play(PreviewSurface.Timeline).await(); assertEquals(5, started); assertEquals(started, released)
+        play(PreviewSurface.Timeline).await(); assertEquals(4, started); assertEquals(started, released)
         model.disconnect()
     }
 
-    @Test fun menusTheDrawerAndInAppDialogsKeepARowPlayingUntilItsSurfaceSelectionRecallOrSessionChanges() = runTest {
+    @Test fun theBarsPlayerOutlivesItsRowAndScreensAndEndsOnCloseEndTimelineFailureOrBackground() = runTest {
+        val a = imageMessage().copy(file = FerryFile("song.mp3", "audio/mpeg", 8, "/api/v1/files/m1"))
+        val b = a.copy(id = "m2", sequence = 2, file = FerryFile("clip.webm", "video/webm", 8, "/api/v1/files/m2"))
+        val peer = FakeService().apply { playbackResult = { "stream-" + it.id }; timelinesResult = { listOf(TimelineInfo("default", "Default"), work) } }
+        val model = connectedTimeline(peer, a, b)
+        val timeline = PreviewSurface.Timeline
+        val streams = mutableListOf<String>(); var released = 0; var end: CompletableDeferred<Unit>? = null
+        // No row is composed here: the session belongs to the controller, so a row scrolling away cannot end it.
+        val bar = InlinePlaybackController(this) { _, url ->
+            streams += url; val done = CompletableDeferred<Unit>(); end = done
+            try { done.await() } finally { released++ }
+        }
+        fun play(message: FerryMessage.File, surface: PreviewSurface = timeline) { bar.start(message, message.file.playbackKind!!, surface, model) { true }; runCurrent() }
+        play(a); assertEquals(listOf("stream-m1"), streams); assertEquals(a, bar.session(a)?.message)
+        play(a, PreviewSurface.Search); assertEquals(1, streams.size) // any row of the playing message shows it
+        play(b); assertEquals(1, released); assertEquals(b, bar.current?.message) // one player at a time
+        end!!.complete(Unit); runCurrent(); assertNull(bar.current); assertEquals(2, released) // finished: the bar goes
+        play(a); bar.stop(); runCurrent(); assertNull(bar.current); assertEquals(3, released) // Close
+        play(a); model.openFavorites(); runCurrent(); model.openSettings(); runCurrent()
+        assertEquals(a, bar.current?.message); assertEquals(3, released) // other screens keep it
+        model.closeSettings(); model.closeFavorites(); runCurrent()
+        model.loadTimelines(); runCurrent(); model.requestTimeline(work); runCurrent(); assertEquals(work.id, model.state.value.timelineId)
+        assertNull(bar.current); assertEquals(4, released) // another timeline ends it
+        peer.historyRows = listOf(a, b); model.requestTimeline(TimelineInfo("default", "Default")); runCurrent()
+        bar.start(a, PlaybackKind.Audio, timeline, model) { false }; runCurrent(); assertNull(bar.current) // not in the foreground
+        peer.playbackResult = { throw java.io.IOException("no ticket") }
+        play(b); assertNull(bar.current); assertEquals(b.id to timeline, bar.failed) // the row shows its error, not the bar
+        peer.playbackResult = { "stream-" + it.id }
+        play(a); assertNull(bar.failed); model.setActive(false); runCurrent(); assertNull(bar.current); assertEquals(5, released)
+        assertEquals(listOf("stream-m1", "stream-m2", "stream-m1", "stream-m1", "stream-m1"), streams)
+        model.disconnect()
+    }
+
+    @Test fun menusDialogsOtherScreensAndSelectionKeepPlaybackUntilRecallOrSessionChanges() = runTest {
         val row = imageMessage().copy(file = FerryFile("song.mp3", "audio/mpeg", 8, "/api/v1/files/m1"))
         var retract: Continuation<Unit>? = null
         val peer = FakeService().apply {
@@ -647,12 +693,16 @@ class FerryViewModelTest {
             change(); runCurrent(); assertTrue(!rowActive()); assertTrue(playing.await().isFailure)
             if (restore != null) { restore(); runCurrent(); assertTrue(rowActive()) }
         }
-        revokes(model::openFavorites, model::closeFavorites)
-        revokes(model::openSearch, model::closeSearch)
-        revokes({ model.startRecallSelection() }, { model.cancelBulkRecall() })
+        // Other screens and selection only pause the row's own gate: the same player keeps going in the play bar.
+        val bar = play(); runCurrent()
+        for ((open, close) in listOf<Pair<() -> Unit, () -> Unit>>(model::openFavorites to model::closeFavorites,
+            model::openSearch to model::closeSearch, { model.startRecallSelection() } to { model.cancelBulkRecall() })) {
+            open(); runCurrent(); assertTrue(!rowActive() && bar.isActive); close(); runCurrent(); assertTrue(rowActive())
+        }
+        bar.cancel(); runCurrent() // Close in the bar
         revokes({ model.recall(row) }, { retract!!.resumeWith(Result.failure(IllegalStateException("offline"))) })
         revokes(model::disconnect, null)
-        assertEquals(6, started); assertEquals(started, released)
+        assertEquals(4, started); assertEquals(started, released)
         // Lifecycle, not window focus, is the foreground signal.
         val lifecycle = androidx.lifecycle.Lifecycle.State.entries
         assertEquals(listOf(androidx.lifecycle.Lifecycle.State.RESUMED), lifecycle.filter(::playbackForeground))

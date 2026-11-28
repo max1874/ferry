@@ -13,8 +13,11 @@ import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -26,6 +29,7 @@ import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -59,64 +63,135 @@ private fun OnScreen(viewport: LayoutBoundsHolder?, content: @Composable (Boolea
     Column(Modifier.onVisibilityChanged(minFractionVisible = 0f, viewportBounds = viewport) { onScreen = it }) { content(onScreen) }
 }
 
+/** One explicitly started attachment player at a time, kept outside the rows that show it: a row can scroll out
+ * of view and be disposed, and the user can move to another screen, without ending playback. [NowPlayingBar] carries
+ * its controls. [FerryViewModel.playAttachment] ends it with the session, timeline, lock or the message's recall;
+ * [PlaybackHost] when the activity pauses. */
+@Stable
+internal class InlinePlaybackController(private val scope: CoroutineScope, private val play: suspend (ActivePlayback, String) -> Unit) {
+    var current by mutableStateOf<ActivePlayback?>(null); private set
+    /** The message ID and surface of the row whose last attempt failed, until the next start. */
+    var failed by mutableStateOf<Pair<String, PreviewSurface>?>(null); private set
+
+    /** Any row of the playing message shows its controls, whichever surface started it. */
+    fun session(message: FerryMessage.File): ActivePlayback? = current?.takeIf { it.message.id == message.id }
+
+    fun start(message: FerryMessage.File, kind: PlaybackKind, surface: PreviewSurface, model: FerryViewModel, foreground: () -> Boolean) {
+        if (session(message) != null || !foreground()) return
+        stop()
+        val session = ActivePlayback(message, kind, surface)
+        current = session; failed = null
+        session.job = scope.launch {
+            try {
+                model.playAttachment(message, surface, foreground) { play(session, it) }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { currentCoroutineContext().ensureActive(); failed = message.id to surface } // Never display capability URLs or transport errors.
+            finally { if (current === session) current = null }
+        }
+    }
+
+    fun stop() { current?.let { current = null; it.job?.cancel() } }
+    fun stop(session: ActivePlayback) { if (current === session) stop() }
+}
+
+@Stable
+internal class ActivePlayback(val message: FerryMessage.File, val kind: PlaybackKind, val surface: PreviewSurface) {
+    internal val player = RowPlayer()
+    internal var job: Job? = null
+}
+
+internal val LocalInlinePlayback = staticCompositionLocalOf<InlinePlaybackController?> { null }
+
+/** Owns the controller for the whole app, so playback outlives every screen change; pausing the activity ends it. */
+@Composable
+internal fun PlaybackHost(content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
+    val controller = remember(scope, context) {
+        InlinePlaybackController(scope) { session, url -> session.player.play(context, url, session.message.file.size, session.kind) }
+    }
+    LifecycleResumeEffect(controller) { onPauseOrDispose { controller.stop() } }
+    CompositionLocalProvider(LocalInlinePlayback provides controller, content = content)
+}
+
+/** The same blue in light and dark themes; white text keeps AA contrast on it. */
+private val playBarBlue = Color(0xFF0066CC)
+
+/** Above every screen's top bar while an attachment opens or plays, whichever screen is shown. Paused playback
+ * keeps it, so it can resume; it goes when playback ends, is closed or the player is ended for another reason.
+ * Full-screen dialogs that cover it (Search) show their own copy. */
+@Composable
+internal fun NowPlayingBar() {
+    val controller = LocalInlinePlayback.current ?: return
+    val active = controller.current ?: return
+    val name = active.message.file.name
+    val white = Color.White
+    CompositionLocalProvider(LocalContentColor provides white) {
+        // A full-width strip at the top of the screen, above the screen's own top bar.
+        Row(Modifier.fillMaxWidth().background(playBarBlue).padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.semantics { contentDescription = "Now playing: $name" })
+                PlaybackControls(active, onBlue = true)
+            }
+            TextButton({ controller.stop(active) }, colors = ButtonDefaults.textButtonColors(contentColor = white),
+                modifier = Modifier.semantics { contentDescription = "Stop $name" }) { Text("Close") }
+        }
+    }
+}
+
+/** The audio bar's controls: Play/Pause, seek and time. Shared by the row and [NowPlayingBar]. */
+@Composable
+private fun PlaybackControls(active: ActivePlayback, onBlue: Boolean = false) {
+    val player = active.player
+    val name = active.message.file.name
+    val buttons = if (onBlue) ButtonDefaults.textButtonColors(contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = .7f))
+        else ButtonDefaults.textButtonColors()
+    // Same button slot as Play and Pause, so the control doesn't shift while the file opens.
+    if (!player.ready) TextButton({}, enabled = false, colors = buttons) { Text("Opening ${if (active.kind == PlaybackKind.Audio) "audio" else "video"}…") }
+    else {
+        var seeking by remember(active) { mutableStateOf<Float?>(null) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ player.command(PlaybackCommand.Toggle) }, colors = buttons) { Text(if (player.playing) "Pause" else "Play") }
+            if (player.duration > 0) {
+                Slider(value = seeking ?: player.position.toFloat(), onValueChange = { seeking = it },
+                    onValueChangeFinished = { seeking?.let { player.command(PlaybackCommand.Seek(it.toLong())) }; seeking = null },
+                    valueRange = 0f..player.duration.toFloat(), modifier = Modifier.weight(1f).semantics { contentDescription = "Seek in $name" },
+                    colors = if (onBlue) SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = .35f)) else SliderDefaults.colors())
+                Text("${mediaTime(seeking?.toInt() ?: player.position)} / ${mediaTime(player.duration)}", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, model: FerryViewModel, surface: PreviewSurface,
                             enabled: Boolean, viewport: LayoutBoundsHolder?) {
+    val controller = LocalInlinePlayback.current ?: return
     OnScreen(viewport) { visible ->
         val label = if (kind == PlaybackKind.Audio) "Play audio" else "Play video"
+        val active = controller.session(message)
         if (!visible || !enabled) {
-            // Don't consume the parent row's selection gesture.
+            // Don't consume the parent row's selection gesture. Off screen or while selecting, the bar carries the controls.
             Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) { Text(label) }
-        } else key(message, surface) {
-            val scope = rememberCoroutineScope()
+        } else if (active == null) {
             val lifecycle = LocalLifecycleOwner.current.lifecycle
-            val context = LocalContext.current.applicationContext
-            var player by remember { mutableStateOf<RowPlayer?>(null) }
-            var request by remember { mutableStateOf<Job?>(null) }
-            var failed by remember { mutableStateOf(false) }
-            LifecycleResumeEffect(lifecycle) { onPauseOrDispose { request?.cancel() } }
-            val active = player
-            if (active == null) {
-                TextButton(onClick = {
-                    if (player == null && playbackForeground(lifecycle.currentState)) {
-                        val session = RowPlayer()
-                        player = session; failed = false
-                        request = scope.launch {
-                            try {
-                                model.playAttachment(message, surface, { playbackForeground(lifecycle.currentState) }) {
-                                    session.play(context, it, message.file.size, kind)
-                                }
-                            } catch (error: CancellationException) { throw error }
-                            catch (_: Exception) { currentCoroutineContext().ensureActive(); failed = true } // Never display capability URLs or transport errors.
-                            finally { player = null }
-                        }
-                    }
-                }, modifier = Modifier.semantics { contentDescription = "$label: ${message.file.name}" }) { Text(label) }
-                if (failed) ErrorText("Cannot play this file. Try again or save the original.")
-            } else {
-                if (kind == PlaybackKind.Video) Box(Modifier.fillMaxWidth().height(192.dp).background(Color.Black), contentAlignment = Alignment.Center) {
-                    AndroidEmbeddedExternalSurface(Modifier.aspectRatio(active.aspect)) {
-                        onSurface { output, _, _ ->
-                            active.surface.complete(output)
-                            output.onDestroyed { if (player === active) request?.cancel() }
-                        }
-                    }
-                }
-                // Same button slot as Play and Pause, so the control doesn't shift while the file opens.
-                if (!active.ready) TextButton({}, enabled = false) { Text("Opening ${if (kind == PlaybackKind.Audio) "audio" else "video"}…") }
-                else {
-                    var seeking by remember(active) { mutableStateOf<Float?>(null) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ active.command(Command.Toggle) }) { Text(if (active.playing) "Pause" else "Play") }
-                        if (active.duration > 0) {
-                            Slider(value = seeking ?: active.position.toFloat(), onValueChange = { seeking = it },
-                                onValueChangeFinished = { seeking?.let { active.command(Command.Seek(it.toLong())) }; seeking = null },
-                                valueRange = 0f..active.duration.toFloat(), modifier = Modifier.weight(1f).semantics { contentDescription = "Seek in ${message.file.name}" })
-                            Text("${mediaTime(seeking?.toInt() ?: active.position)} / ${mediaTime(active.duration)}", style = MaterialTheme.typography.labelSmall)
-                        }
+            TextButton(onClick = { controller.start(message, kind, surface, model) { playbackForeground(lifecycle.currentState) } },
+                modifier = Modifier.semantics { contentDescription = "$label: ${message.file.name}" }) { Text(label) }
+            if (controller.failed == (message.id to surface)) ErrorText("Cannot play this file. Try again or save the original.")
+        } else {
+            if (kind == PlaybackKind.Video) Box(Modifier.fillMaxWidth().height(192.dp).background(Color.Black), contentAlignment = Alignment.Center) {
+                AndroidEmbeddedExternalSurface(Modifier.aspectRatio(active.player.aspect)) {
+                    onSurface { output, _, _ ->
+                        active.player.attach(output)
+                        // Scrolled away: keep the sound, drop the picture. Before it starts, end it instead.
+                        output.onDestroyed { if (!active.player.detach(output)) controller.stop(active) }
                     }
                 }
             }
+            PlaybackControls(active)
         }
     }
 }
@@ -153,28 +228,47 @@ internal fun VoicePreviewButton(name: String, descriptor: FileDescriptor) {
 
 private fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
-private sealed interface Command {
-    data object Toggle : Command
-    data object Update : Command
-    data object End : Command
-    data class Seek(val millis: Long) : Command
+internal sealed interface PlaybackCommand {
+    data object Toggle : PlaybackCommand
+    data object Update : PlaybackCommand
+    data object End : PlaybackCommand
+    data class Seek(val millis: Long) : PlaybackCommand
 }
 
 /** One foreground decoder per explicit activation. Use inline native Compose controls instead
- * of MediaController's separate focusable popup. The row stops when its activity pauses (see
+ * of MediaController's separate focusable popup. Playback stops when its activity pauses (see
  * [playbackForeground]), not when another window takes focus. */
-private class RowPlayer {
-    val surface = CompletableDeferred<Surface>()
-    private val commands = Channel<Command>(Channel.UNLIMITED)
+internal class RowPlayer {
+    private val firstSurface = CompletableDeferred<Surface>()
+    private val commands = Channel<PlaybackCommand>(Channel.UNLIMITED)
+    private val lock = Any()
+    /** Guarded by [lock]: the started player and its picture, for main-thread surface changes. */
+    private var started: MediaPlayer? = null
+    private var output: Surface? = null
     var ready by mutableStateOf(false); private set
     var playing by mutableStateOf(false); private set
     var duration by mutableIntStateOf(0); private set
     var position by mutableIntStateOf(0); private set
     var aspect by mutableFloatStateOf(16f / 9f); private set
-    fun command(action: Command) { commands.trySend(action) }
+    fun command(action: PlaybackCommand) { commands.trySend(action) }
+
+    /** Main thread, from a row's surface callback. A returning row shows the picture again. */
+    fun attach(surface: Surface) {
+        if (firstSurface.complete(surface)) return
+        synchronized(lock) { output = surface; started?.let { runCatching { it.setSurface(surface) } } }
+    }
+
+    /** Main thread, before [surface] is released. A started player keeps the sound without a picture, synchronously,
+     * so it never draws into a released surface. Before that, setDataSource may still hold the player while it
+     * probes remote bytes: return false so the caller ends playback instead of blocking the UI on it. */
+    fun detach(surface: Surface): Boolean = synchronized(lock) {
+        val media = started ?: return false
+        if (output === surface) { output = null; runCatching { media.setSurface(null) } }
+        true
+    }
 
     suspend fun play(context: Context, url: String, size: Long, kind: PlaybackKind) {
-        val output = if (kind == PlaybackKind.Video) withTimeoutOrNull(15_000) { surface.await() } ?: throw IOException("Video surface unavailable") else null
+        val output = if (kind == PlaybackKind.Video) withTimeoutOrNull(15_000) { firstSurface.await() } ?: throw IOException("Video surface unavailable") else null
         val source = PlaybackDataSource(url, size)
         // setDataSource can synchronously probe remote bytes. Construct, drive and release
         // the player on a single Looper off the UI thread, including its native callbacks.
@@ -198,7 +292,7 @@ private class RowPlayer {
             .setContentType(if (output == null) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE).build()
         val audio = context.getSystemService(AudioManager::class.java) ?: throw IOException("Audio unavailable")
         val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(attributes)
-            .setOnAudioFocusChangeListener({ if (it < 0) command(Command.End) }, handler).build()
+            .setOnAudioFocusChangeListener({ if (it < 0) command(PlaybackCommand.End) }, handler).build()
         var hasFocus = false
         val media = MediaPlayer()
         try {
@@ -212,8 +306,8 @@ private class RowPlayer {
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_NOT_PLAYING || what == MediaPlayer.MEDIA_INFO_AUDIO_NOT_PLAYING) fail()
                 false
             }
-            media.setOnCompletionListener { command(Command.End) }
-            media.setOnSeekCompleteListener { command(Command.Update) }
+            media.setOnCompletionListener { command(PlaybackCommand.End) }
+            media.setOnSeekCompleteListener { command(PlaybackCommand.Update) }
             media.setOnVideoSizeChangedListener { _, w, h -> if (w > 0 && h > 0) aspect = w.toFloat() / h }
             media.setSource()
             currentCoroutineContext().ensureActive()
@@ -222,18 +316,21 @@ private class RowPlayer {
             hasFocus = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             if (!hasFocus) throw IOException("Audio focus unavailable")
             duration = media.duration
-            media.start(); playing = true; ready = true
+            media.start()
+            synchronized(lock) { started = media; this.output = output }
+            playing = true; ready = true
             while (currentCoroutineContext().isActive) {
                 val action = if (playing) withTimeoutOrNull(300) { commands.receive() } else commands.receive()
                 when (action) {
-                    is Command.Seek -> media.seekTo(action.millis, MediaPlayer.SEEK_CLOSEST)
-                    Command.Toggle -> { if (playing) media.pause() else media.start(); playing = !playing }
-                    Command.End -> break
-                    Command.Update, null -> Unit
+                    is PlaybackCommand.Seek -> media.seekTo(action.millis, MediaPlayer.SEEK_CLOSEST)
+                    PlaybackCommand.Toggle -> { if (playing) media.pause() else media.start(); playing = !playing }
+                    PlaybackCommand.End -> break
+                    PlaybackCommand.Update, null -> Unit
                 }
                 position = media.currentPosition.coerceIn(0, duration.coerceAtLeast(0))
             }
         } finally {
+            synchronized(lock) { if (started === media) { started = null; this.output = null } }
             if (hasFocus) audio.abandonAudioFocusRequest(focus)
             media.release()
         }

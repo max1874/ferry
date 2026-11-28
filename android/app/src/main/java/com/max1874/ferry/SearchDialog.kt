@@ -41,7 +41,9 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
         if (images.none { it.id == id }) SideEffect { gallery = null }
         else ImageGallery(images, id, state, model, PreviewSurface.Search, save, select = { gallery = it }) { gallery = null }
     }
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
+    // This full-screen dialog covers the app's play bar, so it shows the same bar above its own top bar.
+    Column(Modifier.fillMaxSize().imePadding()) { NowPlayingBar()
+    Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = model::closeSearch) { Text("Close") }
@@ -89,5 +91,6 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
             }
         }
         }
+    }
     }
 }

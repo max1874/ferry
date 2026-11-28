@@ -849,13 +849,15 @@ class FerryViewModel(
         PreviewSurface.Search -> message in search?.hits.orEmpty() // Search already invalidates recalled and superseded versions.
     }
 
-    /** Only a tap enters this scope. Losing the row, foreground or session disposes both the
-     * ticket POST and native player; neither the URL nor player belongs in saved UI state. */
+    /** Only a tap on a row of the shown [surface] enters this scope. The play bar then carries it across screens
+     * and scrolling: only the foreground, session, timeline, lock or the message's recall dispose both the ticket
+     * POST and native player. Neither the URL nor the player belongs in saved UI state. */
     internal suspend fun playAttachment(message: FerryMessage.File, surface: PreviewSurface, visible: () -> Boolean,
                                         play: suspend (String) -> Unit): Unit = coroutineScope {
         val current = generation
-        fun allowed(s: FerryUiState) = active && generation == current && s.bulkRecall == null && message.id !in s.recalling && s.owns(surface, message)
-        if (!visible() || !allowed(state.value) || message.file.playbackKind == null) return@coroutineScope
+        fun allowed(s: FerryUiState) = active && generation == current && !s.locked && message.id !in retracted && message.id !in s.recalling
+        val tapped = state.value.let { it.bulkRecall == null && it.owns(surface, message) }
+        if (!visible() || !tapped || !allowed(state.value) || message.file.playbackKind == null) return@coroutineScope
         val server = content ?: return@coroutineScope
         val credential = token ?: return@coroutineScope
         val owner = checkNotNull(coroutineContext[Job])
