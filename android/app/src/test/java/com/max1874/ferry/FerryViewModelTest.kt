@@ -1304,6 +1304,42 @@ class FerryViewModelTest {
         assertEquals("keep", model.state.value.draft); assertEquals("queued", model.state.value.files.single().file.uri); model.disconnect()
     }
 
+    @Test fun confirmedUnstarActsOnlyOnTheAskedStarVersionStillShownWhereItWasAsked() = runTest {
+        val service = FakeService().apply {
+            listOf(FavoriteChange("m1", true, 4), FavoriteChange("m2", true, 5), FavoriteChange("m3", true, 6)).forEach { savedStars[it.id] = it }
+            favoriteResult = { id, value -> FavoriteChange(id, value, 20) }
+        }
+        val model = connectedTimeline(service, textMessage(1), textMessage(2), textMessage(3))
+        fun poll(change: FavoriteChange) {
+            service.withFavorites = { p, _ -> p.copy(favoriteChanges = listOf(change), nextFavoriteCursor = change.sequence) }
+            advanceTimeBy(2_000); runCurrent()
+        }
+        val stars = { model.state.value.favorites }
+        val (first, second, third) = listOf("m1", "m2", "m3").map { stars().versions.getValue(it) }
+        // Another device removed and restored m1's star while the dialog was open: a new version, not the asked one.
+        poll(FavoriteChange("m1", false, 7)); poll(FavoriteChange("m1", true, 8))
+        model.removeFavorite("m1", PreviewSurface.Timeline, first); runCurrent()
+        assertTrue(stars().starred("m1")); assertEquals(8L, stars().versions["m1"]?.sequence)
+        // Wrong message, a star that was not set, or another view than the one asked from.
+        model.removeFavorite("m1", PreviewSurface.Timeline, second); model.removeFavorite("m2", PreviewSurface.Timeline, second.copy(favorite = false))
+        model.removeFavorite("m2", PreviewSurface.Favorites, second); runCurrent()
+        // Recalled before confirming.
+        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, listOf("m3"), 1) }
+        service.historyRows = service.historyRows.filterNot { it.id == "m3" }
+        advanceTimeBy(2_000); runCurrent(); assertTrue(model.state.value.messages.none { it.id == "m3" })
+        service.messagesResult = { after, retraction, _ -> MessagesPage(emptyList(), after, nextRetractionCursor = retraction) }
+        model.removeFavorite("m3", PreviewSurface.Timeline, third); runCurrent()
+        assertTrue(service.favoriteWrites.isEmpty())
+        // The asked version, still shown where it was asked: on the Favorites view, then on the timeline.
+        model.openFavorites(); runCurrent(); assertEquals(listOf("m2", "m1"), model.state.value.favoriteRows.map { it.id })
+        model.removeFavorite("m2", PreviewSurface.Timeline, second); runCurrent(); assertTrue(service.favoriteWrites.isEmpty())
+        model.removeFavorite("m2", PreviewSurface.Favorites, second); runCurrent()
+        assertEquals(listOf("m2" to false), service.favoriteWrites); assertEquals(FavoriteChange("m2", false, 20), stars().versions["m2"])
+        model.closeFavorites(); model.removeFavorite("m1", PreviewSurface.Timeline, stars().versions.getValue("m1")); runCurrent()
+        assertEquals(listOf("m2" to false, "m1" to false), service.favoriteWrites); assertTrue(!stars().starred("m1"))
+        model.disconnect()
+    }
+
     @Test fun newerPollBeatsLateFavoriteSuccessAndFailureAndRecallBeatsBothStreams() = runTest {
         lateinit var late: Continuation<FavoriteChange>
         val service = FakeService().apply {

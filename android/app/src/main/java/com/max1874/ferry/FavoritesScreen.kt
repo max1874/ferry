@@ -30,13 +30,24 @@ internal fun HistoryControls(message: FerryMessage, history: HistoryActions, sta
         }
         if (state.favorites.pollCursor != null) {
             val starred = state.favorites.starred(message.id)
-            IconButton({ model.setFavorite(message.id, !starred) }, enabled = state.favorites.canSet(message.id) && message.id !in state.recalling,
+            var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
+            unstar?.let { asked -> RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, history.surface, asked) } }
+            IconButton({ if (starred) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true) },
+                enabled = state.favorites.canSet(message.id) && message.id !in state.recalling,
                 modifier = Modifier.semantics { contentDescription = if (starred) "Remove from favorites" else "Add to favorites" }) {
                 StrokeIcon(starIconPaths, if (starred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
             }
         }
     }
 }
+
+/** Web's single-star confirmation; adding a star never asks. Cancel leaves the star as it is. */
+@Composable
+internal fun RemoveFavoriteDialog(dismiss: () -> Unit, confirm: () -> Unit) = AlertDialog(onDismissRequest = dismiss,
+    title = { Text("Remove from favorites?") },
+    text = { Text("The star will be removed for all devices. The message will stay in the timeline.") },
+    confirmButton = { TextButton(confirm) { Text("Remove favorite", color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(dismiss) { Text("Cancel") } })
 
 @Composable
 internal fun HistoryEntry(row: TimelineEntry, state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit,

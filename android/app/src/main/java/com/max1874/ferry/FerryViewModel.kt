@@ -1099,6 +1099,14 @@ class FerryViewModel(
         job.start()
     }
 
+    /** A confirmed unstar applies only to the star version the user was asked about, still shown
+     * in the view where they were asked. Anything else changed meanwhile: do nothing. */
+    fun removeFavorite(id: String, surface: PreviewSurface, asked: FavoriteChange) {
+        val s = state.value
+        if (asked.id != id || !asked.favorite || s.favorites.versions[id] != asked || !s.shows(surface, id)) return
+        setFavorite(id, false)
+    }
+
     fun openSearch() {
         val state = mutableState.value
         if (!active || state.timelinePage.before == null || state.incompatible || state.currentDevice == null || state.viewingFavorites ||

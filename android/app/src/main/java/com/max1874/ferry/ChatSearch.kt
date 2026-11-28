@@ -8,10 +8,11 @@ enum class SearchKind(val wire: String, val label: String) {
     MEDIA("media", "Media"), GIF("gif", "GIFs"), VOICE("voice", "Voice"), MUSIC("music", "Music"), DOCUMENT("document", "Files");
 
     companion object {
-        /** The search dialog's legacy types. */
-        val search = listOf(ALL, TEXT, LINK, IMAGE, FILE)
         /** The chat filter, in menu order; All messages restores the chat. */
         val filters = listOf(MEDIA, GIF, LINK, VOICE, MUSIC, DOCUMENT, ALL)
+        /** The search dialog offers the filter's types, All messages first as the default. The server
+         * still accepts the legacy text, image and file wire values; no client view offers them. */
+        val search = listOf(ALL) + filters.filterNot { it == ALL }
     }
 }
 

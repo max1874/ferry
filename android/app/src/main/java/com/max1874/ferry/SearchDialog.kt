@@ -58,9 +58,9 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box {
                         var expanded by remember { mutableStateOf(false) }
-                        OutlinedButton(onClick = { expanded = true }) { Text("Type: ${panel.query.kind.label}") }
+                        OutlinedButton(onClick = { expanded = true }) { Text("Type: ${panel.query.kind.filterLabel}") }
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                            SearchKind.search.forEach { kind -> DropdownMenuItem(text = { Text(kind.label) }, onClick = {
+                            SearchKind.search.forEach { kind -> DropdownMenuItem(text = { Text(kind.filterLabel) }, onClick = {
                                 expanded = false
                                 model.updateSearch(panel.query.copy(kind = kind))
                             }) }

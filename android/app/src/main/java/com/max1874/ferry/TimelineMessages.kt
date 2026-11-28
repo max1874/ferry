@@ -159,6 +159,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             state.favorites.errors[id]?.let { ErrorText(it) }
             batch?.failures?.get(id)?.let { ErrorText(it) }
         }
+        var unstar by remember(id) { mutableStateOf<FavoriteChange?>(null) }
+        unstar?.let { asked -> if (interactive) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(id, surface, asked) } }
         menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
             DropdownMenu(true, { menu = null }) {
                 if (message is FerryMessage.Text) {
@@ -169,7 +171,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
                 val stars = state.favorites
                 if (stars.pollCursor != null) DropdownMenuItem({ Text(if (stars.starred(id)) "Remove from favorites" else "Add to favorites") },
-                    { menu = null; model.setFavorite(id, !stars.starred(id)) }, enabled = !recalling && stars.canSet(id))
+                    { menu = null; if (stars.starred(id)) unstar = stars.versions[id] else model.setFavorite(id, true) }, enabled = !recalling && stars.canSet(id))
                 DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirm = true }, enabled = !recalling)
             }
         } }
