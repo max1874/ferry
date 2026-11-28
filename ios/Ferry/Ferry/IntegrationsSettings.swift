@@ -264,12 +264,23 @@ struct IntegrationsSettings: View {
                 Toggle("AI compatibility", isOn: Binding(get: { panel.ai?.enabled == true },
                                                          set: { panel.refreshAI(model: model, enabled: $0) }))
                     .disabled(panel.ai?.canOperate != true || panel.aiBusy)
-                Text(status(panel, connected: connected)).font(.footnote).accessibilityAddTraits(.updatesFrequently)
+                HStack(spacing: 6) {
+                    // A soft green or red dot beside a confirmed online/offline connector; the text still says which.
+                    if !panel.aiBusy, let ai = panel.ai, ai.enabled {
+                        Circle().fill(ai.online ? Self.connectorOnline : Self.connectorOffline)
+                            .frame(width: 8, height: 8).accessibilityHidden(true)
+                    }
+                    Text(status(panel, connected: connected)).font(.footnote).accessibilityAddTraits(.updatesFrequently)
+                }
                 aiButtons(panel, connected: connected)
             }
             if let notice = panel.notice { Text(notice).font(.footnote) }
         }.buttonStyle(.borderless)
     }
+
+    /// The same soft green and red as the Web and Android Settings.
+    private static let connectorOnline = Color(red: 0x6F / 255, green: 0xCF / 255, blue: 0x97 / 255)
+    private static let connectorOffline = Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0x82 / 255)
 
     private func status(_ panel: IntegrationsPanel, connected: Bool) -> String {
         if panel.aiBusy { return "Updating…" }
