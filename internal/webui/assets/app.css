@@ -413,8 +413,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .play-bar-seek { width: 100%; margin: 0; accent-color: #fff; }
 .play-bar-seek:disabled { opacity: .6; }
 .play-bar-time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
-.play-bar-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
-.play-bar-close:hover { background: rgb(255 255 255 / .16); }
+.play-bar-close, .play-bar-go { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
+:is(.play-bar-close, .play-bar-go):hover { background: rgb(255 255 255 / .16); }
+.play-bar-go:disabled { opacity: .6; cursor: default; }
 .play-bar button:focus-visible, .play-bar input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .file-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .file-meta { margin-top: 3px; color: var(--muted); font-size: 12px; }

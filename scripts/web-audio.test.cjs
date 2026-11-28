@@ -397,6 +397,46 @@ test('Search and Favorites render without byte reads and play only within the na
   assert.deepEqual(errors, []);
 });
 
+test('Go to message in the play bar returns to the playing message from scrolling, Settings and Favorites', async t => {
+  const {tracks:[file]} = await fixtures(t, false);
+  const {page, peer, errors} = await startFixture(t), transfers = watchTransfers(page);
+  await send(peer, file);
+  for (let i = 1; i <= 12; i++) await sendText(peer, `Filler message ${i}`);
+  await page.bringToFront(); await page.setViewportSize({width:1280, height:600});
+  const row = fileRow(page, file); await row.waitFor();
+  const bar = page.locator('#app-shell > .play-bar'), go = bar.getByRole('button', {name:/^Go to message: /});
+  const {element} = await play(page, row, transfers); await bar.waitFor();
+  const onScreen = () => row.evaluate(r => { const b = r.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; });
+  const stillPlaying = async () => assert.ok(await element.evaluate(a => a.isConnected && !a.paused), 'Playback continued');
+  // Scrolled away in the chat.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction(r => r.getBoundingClientRect().bottom < 0, await row.elementHandle());
+  await go.click(); await page.waitForFunction(r => { const b = r.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; }, await row.elementHandle());
+  await stillPlaying();
+  // From Settings.
+  await openView(page, 'settings'); await page.locator('#settings-page').waitFor();
+  await go.click(); await page.locator('#conversation').waitFor();
+  assert.ok(await onScreen(), 'Back in the chat at the message'); await stillPlaying();
+  // From Favorites, where it played: the chat row takes over the same element.
+  await clickMessageAction(row, 'Add to favorites');
+  await row.locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
+  await bar.locator('.play-bar-close').click(); await bar.waitFor({state:'hidden'});
+  await openView(page, 'favorites');
+  const starred = fileRow(page, file, '#favorites-results'); await starred.locator(controls).waitFor();
+  const gate = starred.locator('button.audio-toggle');
+  await Promise.all([page.waitForResponse(ticketResponse(await starred.getAttribute('data-message-id'))), gate.click()]);
+  const fromFavorites = await starred.locator(controls).elementHandle();
+  await page.waitForFunction(a => !a.paused && a.currentTime > 0, fromFavorites, {timeout:10000}); await bar.waitFor();
+  await go.click(); await page.locator('#conversation').waitFor();
+  await page.waitForFunction(r => { const b = r.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; }, await row.elementHandle());
+  assert.ok(await row.locator('audio').evaluate((a, e) => a === e, fromFavorites), 'The chat row shows the playing element');
+  assert.ok(!await fromFavorites.evaluate(a => a.paused)); assert.match(await row.locator('button.audio-toggle').getAttribute('aria-label'), /^Pause /);
+  assert.equal(transfers.filter(r => r.method() === 'POST').length, 2, 'Go to message issues no ticket');
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, 'play-bar-go.png')});
+  await bar.locator('.play-bar-close').click();
+  assert.deepEqual(errors, []);
+});
+
 test('turning the play bar off in Settings hides it and leaves playback with its row', async t => {
   const {tracks:[file]} = await fixtures(t, false);
   const {page, peer, errors} = await startFixture(t), transfers = watchTransfers(page);

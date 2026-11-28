@@ -32,13 +32,15 @@ const FerryMedia = (() => {
   const bar = document.createElement('div'), barInner = document.createElement('div'), barToggle = document.createElement('button');
   const barTrack = document.createElement('div'), barTitle = document.createElement('span'), barSeek = document.createElement('input');
   const barTime = document.createElement('span'), barClose = document.createElement('button'), parking = document.createElement('div');
+  const barGo = document.createElement('button');
   bar.className = 'play-bar'; bar.hidden = true; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Now playing');
   barInner.className = 'play-bar-inner'; parking.className = 'play-bar-parking'; parking.hidden = true;
-  barToggle.type = barClose.type = 'button'; barToggle.className = 'play-bar-toggle'; barClose.className = 'play-bar-close';
+  barToggle.type = barClose.type = barGo.type = 'button'; barToggle.className = 'play-bar-toggle'; barClose.className = 'play-bar-close'; barGo.className = 'play-bar-go';
   barTrack.className = 'play-bar-track'; barTitle.className = 'play-bar-title'; barTime.className = 'play-bar-time';
   barSeek.className = 'play-bar-seek'; barSeek.type = 'range'; barSeek.min = '0'; barSeek.step = 'any';
   barClose.innerHTML = '<svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>';
-  barTrack.append(barTitle, barSeek); barInner.append(barToggle, barTrack, barTime, barClose); bar.append(barInner, parking);
+  barGo.innerHTML = '<svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14l-4-4 4-4"></path><path d="M5 10h11a4 4 0 1 1 0 8h-1"></path></svg>';
+  barTrack.append(barTitle, barSeek); barInner.append(barToggle, barTrack, barTime, barGo, barClose); bar.append(barInner, parking);
   let bound = null, scrubbing = false;
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const named = (button, text) => { button.setAttribute('aria-label', text); button.title = text; };
@@ -52,6 +54,8 @@ const FerryMedia = (() => {
     barToggle.classList.toggle('is-playing', playing); named(barToggle, `${playing ? 'Pause' : 'Play'} ${name}`);
     if (!scrubbing) { barSeek.max = String(duration); barSeek.value = String(Math.min(media.currentTime, duration)); }
     barTime.textContent = opening ? 'Opening…' : `${clock(scrubbing ? Number(barSeek.value) : media.currentTime)} / ${clock(duration)}`;
+    barTitle.textContent = bound.issue ? `${name} · ${bound.issue}` : name;
+    barGo.disabled = Boolean(bound.going);
   }
   function unbind() {
     bound?.events.abort(); bound = null; scrubbing = false;
@@ -62,6 +66,7 @@ const FerryMedia = (() => {
     if (!bar.isConnected) document.getElementById('app-shell')?.append(bar);
     bound = {...session, events: new AbortController()};
     barTitle.textContent = session.name; barSeek.setAttribute('aria-label', `Seek in ${session.name}`); named(barClose, `Close ${session.name}`);
+    named(barGo, `Go to message: ${session.name}`);
     for (const type of ['play', 'pause', 'playing', 'timeupdate', 'durationchange', 'loadedmetadata', 'seeked', 'ended', 'emptied']) {
       session.media.addEventListener(type, render, {signal: bound.events.signal});
     }
@@ -74,6 +79,21 @@ const FerryMedia = (() => {
     scrubbing = false;
     if (bound?.media.hasAttribute('src')) bound.media.currentTime = Number(barSeek.value);
     render();
+  });
+  // Back to the playing message in the chat, from any view, as Search and Favorites' Go to message do.
+  barGo.addEventListener('click', async () => {
+    const session = active, shown = bound;
+    if (!session || shown?.media !== session.media || shown.going) return;
+    shown.going = true; shown.issue = ''; render();
+    try {
+      await openPlayingMessage(session.message, AbortSignal.any([shown.events.signal, authController.signal]));
+      if (active !== session) return;
+      // The chat row of this message shows the playing element, wherever it was.
+      const row = document.querySelector(`#messages article.message[data-message-id="${CSS.escape(session.id)}"] ferry-media`);
+      row?.ferryHost?.();
+    } catch (error) {
+      if (active === session && bound === shown && error.name !== 'AbortError') shown.issue = error.message || 'Could not open the message.';
+    } finally { if (bound === shown) { shown.going = false; render(); } }
   });
   barClose.addEventListener('click', () => {
     const root = active?.root;
@@ -137,6 +157,7 @@ const FerryMedia = (() => {
       from?.vacate(); view.sync();
     }
     root.ferryAttach = () => { if (active?.id === message.id && !active.root) host(); };
+    root.ferryHost = () => { if (active?.id === message.id && !hosting()) host(); };
     root.ferryDetach = () => {
       if (!hosting()) return;
       if (!barOn()) { active.stop(); return; } // Without the bar, playback stays with its row.
@@ -162,7 +183,7 @@ const FerryMedia = (() => {
   function start(message, kind, root, view, media) {
     active?.stop();
     const request = new AbortController(), events = new AbortController(), session = authController.signal;
-    const s = {id: message.id, name: message.file.name, media, root, view, stop, toggle};
+    const s = {id: message.id, message, name: message.file.name, media, root, view, stop, toggle};
     function stop() {
       if (active !== s) return;
       active = null;

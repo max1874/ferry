@@ -830,6 +830,12 @@ async function openTimelineOriginal(id, sequence, signal, admitted, minVersion =
   focusTimelineMessage(id);
 }
 
+// The play bar's Go to message: the chat at the playing original, loading it first if needed.
+async function openPlayingMessage(message, signal) {
+  if (!pager.liveOnly && rendered.has(message.id)) return focusTimelineMessage(message.id);
+  return openTimelineOriginal(message.id, message.sequence, signal, () => true);
+}
+
 function focusTimelineMessage(id) {
   const article = rendered.get(id)?.article;
   if (!article) return;
