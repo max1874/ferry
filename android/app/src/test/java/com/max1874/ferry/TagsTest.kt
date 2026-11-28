@@ -70,7 +70,7 @@ class TagsTest {
         assertEquals(listOf(red.id, blue.id), catalog.known(listOf(blue.id, red.id), work.id).map { it.id })
         val bad = listOf(
             """{"revision":"xyz","tags":[]}""", """{"tags":[]}""", """{"revision":"$rev1"}""",
-            """{"revision":"$rev1","tags":[${tagJson(color = "black")}]}""", """{"revision":"$rev1","tags":[${tagJson(scope = "list")}]}""",
+            """{"revision":"$rev1","tags":[${tagJson(color = "")}]}""", """{"revision":"$rev1","tags":[{"id":"${red.id}","name":"Red","color":5,"scope":"all","count":1}]}""", """{"revision":"$rev1","tags":[${tagJson(scope = "list")}]}""",
             """{"revision":"$rev1","tags":[${tagJson(scope = "timeline")}]}""", """{"revision":"$rev1","tags":[${tagJson(timeline = "default")}]}""",
             """{"revision":"$rev1","tags":[${tagJson(scope = "timeline", timeline = "nope")}]}""",
             """{"revision":"$rev1","tags":[{"id":"${red.id}","name":"Red","color":"red","scope":"timeline","timeline_id":null,"count":1}]}""",
@@ -81,6 +81,10 @@ class TagsTest {
             """{"revision":"$rev1","tags":[${(0 until 65).joinToString(",") { tagJson(id = hex(0x100 + it), name = "t$it") }}]}""",
         )
         for (invalid in bad) assertThrows(invalid, FerryProtocolException::class.java) { TagJson.catalog(invalid.toByteArray()) }
+        // A newer server's color this build does not know is shown as gray, not a failed catalog.
+        assertEquals(TagColor.GRAY, TagJson.catalog("""{"revision":"$rev1","tags":[${tagJson(color = "chartreuse")}]}""".toByteArray()).tags.single().color)
+        assertEquals(27, TagColor.entries.size); assertEquals(TagColor.entries.size, TagColor.entries.map { it.wire }.toSet().size)
+        assertEquals(TagColor.MAGENTA, TagJson.catalog("""{"revision":"$rev1","tags":[${tagJson(color = "magenta")}]}""".toByteArray()).tags.single().color)
         assertEquals(64, TagJson.catalog("""{"revision":"$rev1","tags":[${(0 until 64).joinToString(",") { tagJson(id = hex(0x100 + it), name = "t$it") }}]}""".toByteArray()).tags.size)
     }
 

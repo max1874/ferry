@@ -13,7 +13,34 @@ extension TagColor {
         case .blue: .systemBlue
         case .purple: .systemPurple
         case .pink: .systemPink
+        case .slate: Self.adaptive(0x5F7D95, 0x8FA7BA)
+        case .coral: Self.adaptive(0xFF7043, 0xFF8A65)
+        case .amber: Self.adaptive(0xFFB300, 0xFFC107)
+        case .lime: Self.adaptive(0xC0CA33, 0xD4E157)
+        case .mint: Self.adaptive(0x4CC9A0, 0x69D9B4)
+        case .cyan: Self.adaptive(0x00ACC1, 0x26C6DA)
+        case .sky: Self.adaptive(0x4FC3F7, 0x81D4FA)
+        case .violet: Self.adaptive(0x7C4DFF, 0x9E7BFF)
+        case .rose: Self.adaptive(0xF06292, 0xF48FB1)
+        case .brown: Self.adaptive(0x795548, 0xA1887F)
+        case .maroon: Self.adaptive(0x8E1B2B, 0xC2404F)
+        case .gold: Self.adaptive(0xC9A227, 0xDDB83A)
+        case .olive: Self.adaptive(0x827717, 0xAFA530)
+        case .tan: Self.adaptive(0xC4A484, 0xD2B896)
+        case .navy: Self.adaptive(0x283593, 0x5C6BC0)
+        case .indigo: Self.adaptive(0x5C6BC0, 0x7986CB)
+        case .lavender: Self.adaptive(0xB39DDB, 0xC5B3E6)
+        case .magenta: Self.adaptive(0xD500F9, 0xE040FB)
         }
+    }
+
+    /// The newer colors have no system equivalent: a slightly lighter variant keeps them visible on dark backgrounds.
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> UIColor {
+        func rgb(_ hex: UInt32) -> UIColor {
+            UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        }
+        let lightColor = rgb(light), darkColor = rgb(dark)
+        return UIColor { $0.userInterfaceStyle == .dark ? darkColor : lightColor }
     }
 
     var tint: Color { Color(uiColor: uiColor) }
@@ -224,7 +251,7 @@ struct TagsView: View {
     }
 }
 
-/// Add or Edit one tag: name, one of nine named colors and whether all timelines share it.
+/// Add or Edit one tag: name, one of 27 named colors and whether all timelines share it.
 struct TagEditorView: View {
     let model: AppModel
 

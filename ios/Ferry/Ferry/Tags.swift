@@ -6,22 +6,21 @@ import Observation
 // (`scope: timeline` with `timeline_id`). A timeline offers, shows and manages only the shared tags
 // and its own. Assignments live on messages; names and colors come from the catalog.
 
-/// The nine catalog colors, in the order of the Edit form. `label` names each swatch.
+/// The 27 catalog colors, in the order of the Edit form. `label` names each swatch.
+/// The server palette may grow: a color this build does not know decodes as gray, never as a failed catalog.
 nonisolated enum TagColor: String, CaseIterable, Decodable, Identifiable, Sendable {
     case gray, red, orange, yellow, green, teal, blue, purple, pink
+    case slate, coral, amber, lime, mint, cyan, sky, violet, rose
+    case brown, maroon, gold, olive, tan, navy, indigo, lavender, magenta
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .gray: "Gray"
-        case .red: "Red"
-        case .orange: "Orange"
-        case .yellow: "Yellow"
-        case .green: "Green"
-        case .teal: "Teal"
-        case .blue: "Blue"
-        case .purple: "Purple"
-        case .pink: "Pink"
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard !raw.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Empty tag color"))
         }
+        self = TagColor(rawValue: raw) ?? .gray
     }
 }
 

@@ -3,9 +3,15 @@ package ferry
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 )
 
+// The palette (tagColors) is validated in Go only, so it can grow without a
+// migration. Until 2026-11 the tags table pinned the nine first colors in a
+// CHECK; migrateTags rebuilds such a table once.
+//
 // A tag is global (timeline_id NULL) or local to one timeline, and is gone
 // with that timeline. Assignments and their change stream are per message.
 // message_tag_states keeps only the last change per message, like
@@ -22,7 +28,7 @@ CREATE TABLE IF NOT EXISTS tags (
     id TEXT NOT NULL PRIMARY KEY CHECK(length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
     name TEXT NOT NULL,
     name_key TEXT NOT NULL,
-    color TEXT NOT NULL CHECK(color IN ('gray','red','orange','yellow','green','teal','blue','purple','pink')),
+    color TEXT NOT NULL CHECK(color <> ''),
     timeline_id TEXT REFERENCES timelines(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL
 );
@@ -66,8 +72,48 @@ func migrateTags(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("add timelines.tag_cursor: %w", err)
 		}
 	}
+	if err := dropTagColorCheck(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, tagsSchema); err != nil {
 		return fmt.Errorf("install tags: %w", err)
+	}
+	return nil
+}
+
+// dropTagColorCheck rebuilds a tags table created with the nine-color CHECK,
+// keeping every tag, assignment, ID and index. SQLite cannot drop a CHECK in
+// place, and with foreign keys on, dropping tags would cascade-delete
+// message_tags; renaming also rewrites the references of other tables and
+// triggers. So both tables are moved aside together, the triggers and indexes
+// that name them are dropped, tagsSchema recreates all of them, and the rows
+// are copied back before the legacy tables (child first) are dropped. It runs
+// inside the schema transaction and is a no-op once the CHECK is gone.
+func dropTagColorCheck(ctx context.Context, tx *sql.Tx) error {
+	var definition string
+	err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='tags'`).Scan(&definition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect tags: %w", err)
+	}
+	if !strings.Contains(definition, "CHECK(color IN (") {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+DROP TRIGGER IF EXISTS tag_recall_intent;
+DROP TRIGGER IF EXISTS tag_timeline_removed;
+DROP INDEX IF EXISTS tags_name;
+DROP INDEX IF EXISTS message_tags_tag;
+ALTER TABLE message_tags RENAME TO legacy_message_tags;
+ALTER TABLE tags RENAME TO legacy_tags;`+tagsSchema+`
+INSERT INTO tags(id, name, name_key, color, timeline_id, created_at)
+    SELECT id, name, name_key, color, timeline_id, created_at FROM legacy_tags;
+INSERT INTO message_tags(message_id, tag_id) SELECT message_id, tag_id FROM legacy_message_tags;
+DROP TABLE legacy_message_tags;
+DROP TABLE legacy_tags;`); err != nil {
+		return fmt.Errorf("drop the tag color check: %w", err)
 	}
 	return nil
 }

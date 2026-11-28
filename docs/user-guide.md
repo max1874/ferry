@@ -240,7 +240,7 @@ The timer is hidden in the Agent timeline and while you select messages. To limi
 
 ### Tag messages and file groups
 
-Tags are labels with a name and one of nine colors. Like stars, they are shared: every joined device sees them. Open **Tags** (in the Web sidebar before **Export**; in the Android and iOS menu before **Devices**) to manage the tags of the timeline you have open with **Add tag**, **Edit**, **Delete** and **Copy tags…**. The page has two lists:
+Tags are labels with a name and one of 27 named colors. The palette grew from nine colors; Android and iOS builds made before that change cannot read a catalog that uses a newer color, while current builds show any color they do not know in gray. Like stars, they are shared: every joined device sees them. Open **Tags** (in the Web sidebar before **Export**; in the Android and iOS menu before **Devices**) to manage the tags of the timeline you have open with **Add tag**, **Edit**, **Delete** and **Copy tags…**. The page has two lists:
 
 - **Shared with all timelines:** the tag can be used and managed from every timeline. A new tag starts here, because **Share with all timelines** is checked.
 - **Only in** the open timeline: the tag belongs to this timeline and is not listed in any other.

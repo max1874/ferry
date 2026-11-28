@@ -12,6 +12,9 @@ const options = {contextOptions: {reducedMotion: 'reduce', locale: 'en-US', colo
 const article = (p, text, root = '#messages') => p.locator(`${root} article.message`).filter({hasText: text});
 const txt = (name, body = name) => ({name, mimeType: 'text/plain', buffer: Buffer.from(body)});
 const origin = p => new URL(p.url()).origin;
+const TAG_COLOR_NAMES = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink',
+  'slate', 'coral', 'amber', 'lime', 'mint', 'cyan', 'sky', 'violet', 'rose',
+  'brown', 'maroon', 'gold', 'olive', 'tan', 'navy', 'indigo', 'lavender', 'magenta'];
 async function screenshot(p, filename) {
   if (process.env.FERRY_SCREENSHOTS) await p.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, filename), animations: 'disabled'});
 }
@@ -71,13 +74,13 @@ async function fillEditor(p, {name, color, shared}) {
   await dialog.getByRole('button', {name: 'Save', exact: true}).click();
 }
 // WCAG contrast of every pill color against its own background over the page, in the theme now applied.
-const pillContrast = p => p.evaluate(() => {
+const pillContrast = p => p.evaluate(TAG_COLOR_NAMES => {
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
   const ctx = canvas.getContext('2d', {willReadFrequently: true});
   const over = (...colors) => { ctx.clearRect(0, 0, 1, 1); for (const c of colors) { ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); } return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   const luminance = rgb => rgb.map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
   const base = getComputedStyle(document.body).backgroundColor, out = {};
-  for (const color of ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', '']) {
+  for (const color of [...TAG_COLOR_NAMES, '']) {
     const pill = document.createElement('span'); pill.className = `tag-pill ${color ? `tag-color-${color}` : 'tag-more'}`; pill.textContent = 'Tag';
     document.querySelector('#messages').append(pill);
     const style = getComputedStyle(pill), back = luminance(over(base, style.backgroundColor)), ink = luminance(over(base, style.backgroundColor, style.color));
@@ -85,7 +88,7 @@ const pillContrast = p => p.evaluate(() => {
     pill.remove();
   }
   return out;
-});
+}, TAG_COLOR_NAMES);
 const status = p => p.locator('#tags-status').innerText();
 const settled = (p, text) => p.waitForFunction(t => document.querySelector('#tags-status').textContent === t, text);
 // Pills of one mounted message or group header: [[text, color]...] as painted, hidden containers read as none.
@@ -146,12 +149,12 @@ test('Tags page: add, edit, keep only here, delete and copy, with the exact copy
   assert.ok(bar.x + bar.width <= content.x + content.width + 1 && bar.x > content.x + content.width / 2, 'Back is at the top right');
   await screenshot(page, 'tags-empty.png');
 
-  // Add: nine named colors, sharing on by default.
+  // Add: 27 named colors, sharing on by default.
   await page.getByRole('button', {name: 'Add tag', exact: true}).click();
   const dialog = editor(page); await dialog.waitFor();
   assert.equal(await dialog.locator('h2').innerText(), 'Add tag');
   assert.deepEqual(await dialog.getByRole('radio').evaluateAll(es => es.map(e => e.getAttribute('aria-label'))),
-    ['Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink']);
+    TAG_COLOR_NAMES.map(n => n[0].toUpperCase() + n.slice(1)));
   assert.ok(await dialog.getByRole('checkbox', {name: 'Share with all timelines', exact: true}).isChecked());
   assert.ok(await dialog.getByRole('textbox', {name: 'Name', exact: true}).evaluate(e => e === document.activeElement));
   // An empty name is refused in place, before any request.
@@ -683,5 +686,16 @@ test('touch: a long press opens the menu, and the Tags submenu works by tap on a
   assert.equal(rows.length, 2); for (const [left, right] of rows) assert.ok(left >= 0 && right <= 390);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await screenshot(page, 'tags-page-phone.png');
+  // The 27 swatches: three rows of nine inside the phone dialog, in the dark theme too.
+  await page.emulateMedia({colorScheme: 'dark'});
+  await tagRow(page, 'Work').getByRole('button', {name: 'Edit Work', exact: true}).tap();
+  const dialog = editor(page); await dialog.waitFor();
+  const boxes = await dialog.locator('.tag-swatch span').evaluateAll(es => es.map(e => { const b = e.getBoundingClientRect(); return [Math.round(b.top), b.left, b.right, b.width]; }));
+  assert.equal(boxes.length, 27);
+  assert.equal(new Set(boxes.map(b => b[0])).size, 3, 'Three rows');
+  for (const [, left, right, width] of boxes) assert.ok(left >= 0 && right <= 390 && width >= 24, `swatch ${left}-${right}`);
+  assert.ok(await dialog.getByRole('radio', {name: 'Blue', exact: true}).isChecked());
+  await screenshot(page, 'tags-swatches-phone-dark.png');
+  await dialog.getByRole('button', {name: 'Cancel', exact: true}).tap();
   assert.deepEqual(errors, []);
 });

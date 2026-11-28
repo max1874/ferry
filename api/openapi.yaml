@@ -2301,7 +2301,8 @@ components:
       description: After trimming, 1–32 Unicode characters. Control characters and integration token-shaped strings are rejected. Compared under simple Unicode case folding, names are unique among the tags available in each timeline. A local name may not equal a global name or another local name of the same timeline (local tags of different timelines may share a name); a global name may not equal any other tag's name anywhere.
     TagColor:
       type: string
-      enum: [gray, red, orange, yellow, green, teal, blue, purple, pink]
+      enum: [gray, red, orange, yellow, green, teal, blue, purple, pink, slate, coral, amber, lime, mint, cyan, sky, violet, rose, brown, maroon, gold, olive, tan, navy, indigo, lavender, magenta]
+      description: A write must use one of these names. The palette may grow in later servers, so a client that reads a name it does not know shows it as gray instead of rejecting the catalog.
     TagScope:
       type: string
       enum: [all, timeline]

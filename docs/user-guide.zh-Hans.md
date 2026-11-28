@@ -240,7 +240,7 @@ Web 版的 [Settings → Writing and sending](images/features/paste-options.png)
 
 ### 给消息和文件分组加标签
 
-标签是带名称和颜色（九种之一）的标记。与星标一样，标签是共享的：所有已加入的设备都能看到。打开 **Tags**（Web 侧栏中位于 **Export** 之前；Android 和 iOS 菜单中位于 **Devices** 之前），即可用 **Add tag**、**Edit**、**Delete** 和 **Copy tags…** 管理当前时间线的标签。页面分为两个列表：
+标签是带名称和颜色（27 种命名颜色之一）的标记。调色板由九种颜色扩充而来；此前构建的 Android 和 iOS App 无法读取使用了新颜色的标签目录，当前构建则会把不认识的颜色显示为灰色。与星标一样，标签是共享的：所有已加入的设备都能看到。打开 **Tags**（Web 侧栏中位于 **Export** 之前；Android 和 iOS 菜单中位于 **Devices** 之前），即可用 **Add tag**、**Edit**、**Delete** 和 **Copy tags…** 管理当前时间线的标签。页面分为两个列表：
 
 - **Shared with all timelines：**标签可在所有时间线中使用和管理。新标签默认在此列，因为 **Share with all timelines** 默认勾选。
 - **Only in** 当前时间线：标签只属于这条时间线，不会出现在其他时间线中。

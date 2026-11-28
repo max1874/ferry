@@ -2,8 +2,11 @@
 // Per-message state follows favorites: the opening snapshot owns the poll
 // cursor, a change applies only when its sequence is newer, a recall wins, and
 // an acknowledgement never advances the cursor.
-const TAG_COLORS = Object.freeze([['gray', 'Gray'], ['red', 'Red'], ['orange', 'Orange'], ['yellow', 'Yellow'], ['green', 'Green'],
-  ['teal', 'Teal'], ['blue', 'Blue'], ['purple', 'Purple'], ['pink', 'Pink']]);
+const TAG_COLORS = Object.freeze([
+  ['gray', 'Gray'], ['red', 'Red'], ['orange', 'Orange'], ['yellow', 'Yellow'], ['green', 'Green'], ['teal', 'Teal'], ['blue', 'Blue'], ['purple', 'Purple'], ['pink', 'Pink'],
+  ['slate', 'Slate'], ['coral', 'Coral'], ['amber', 'Amber'], ['lime', 'Lime'], ['mint', 'Mint'], ['cyan', 'Cyan'], ['sky', 'Sky'], ['violet', 'Violet'], ['rose', 'Rose'],
+  ['brown', 'Brown'], ['maroon', 'Maroon'], ['gold', 'Gold'], ['olive', 'Olive'], ['tan', 'Tan'], ['navy', 'Navy'], ['indigo', 'Indigo'], ['lavender', 'Lavender'], ['magenta', 'Magenta'],
+]);
 const TAG_ICON_PATHS = Object.freeze(['M3 6v5.2a2 2 0 0 0 .6 1.4l7.7 7.7a2.4 2.4 0 0 0 3.4 0l5.6-5.6a2.4 2.4 0 0 0 0-3.4L12.6 3.6A2 2 0 0 0 11.2 3H6a3 3 0 0 0-3 3z',
   'M8.5 7.5a1 1 0 1 1-2 0a1 1 0 1 1 2 0']);
 const TAG_ID = /^[a-f0-9]{32}$/;

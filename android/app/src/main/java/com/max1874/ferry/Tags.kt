@@ -3,10 +3,20 @@ package com.max1874.ferry
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The nine catalog colors, in the order of the Edit form. [label] names a swatch for accessibility. */
+/** The 27 catalog colors, in the order of the Edit form. [label] names a swatch for accessibility.
+ * The server palette may grow: [decode] shows a color this build does not know as gray. */
 enum class TagColor(val wire: String, val label: String) {
     GRAY("gray", "Gray"), RED("red", "Red"), ORANGE("orange", "Orange"), YELLOW("yellow", "Yellow"), GREEN("green", "Green"),
     TEAL("teal", "Teal"), BLUE("blue", "Blue"), PURPLE("purple", "Purple"), PINK("pink", "Pink"),
+    SLATE("slate", "Slate"), CORAL("coral", "Coral"), AMBER("amber", "Amber"), LIME("lime", "Lime"), MINT("mint", "Mint"),
+    CYAN("cyan", "Cyan"), SKY("sky", "Sky"), VIOLET("violet", "Violet"), ROSE("rose", "Rose"),
+    BROWN("brown", "Brown"), MAROON("maroon", "Maroon"), GOLD("gold", "Gold"), OLIVE("olive", "Olive"), TAN("tan", "Tan"),
+    NAVY("navy", "Navy"), INDIGO("indigo", "Indigo"), LAVENDER("lavender", "Lavender"), MAGENTA("magenta", "Magenta"),
+    ;
+
+    companion object {
+        fun decode(wire: String): TagColor = entries.firstOrNull { it.wire == wire } ?: GRAY
+    }
 }
 
 /** Shared with all timelines, or local to one timeline. */
@@ -189,7 +199,7 @@ internal object TagJson {
         val id = (value.get("id") as? String)?.takeIf(hex::matches) ?: throw FerryProtocolException("Invalid tag ID")
         val name = value.get("name") as? String
         if (name == null || name != name.trim() || nameProblem(name) != null) throw FerryProtocolException("Invalid tag name")
-        val color = TagColor.entries.firstOrNull { it.wire == value.get("color") } ?: throw FerryProtocolException("Invalid tag color")
+        val color = (value.get("color") as? String)?.takeIf { it.isNotEmpty() }?.let(TagColor::decode) ?: throw FerryProtocolException("Invalid tag color")
         val scope = TagScope.entries.firstOrNull { it.wire == value.get("scope") } ?: throw FerryProtocolException("Invalid tag scope")
         // The timeline is present exactly when the tag is local.
         if (value.has("timeline_id") != (scope == TagScope.TIMELINE)) throw FerryProtocolException("Invalid tag timeline")

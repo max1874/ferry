@@ -47,11 +47,19 @@ extension FerryTests {
         let bad: [[String: Any]] = [
             ["id": TagFixture.alpha, "name": "X", "color": "blue", "scope": "all", "timeline_id": ServerEndpoint.defaultTimeline, "count": 0],
             ["id": TagFixture.alpha, "name": "X", "color": "blue", "scope": "timeline", "count": 0],
-            ["id": TagFixture.alpha, "name": "X", "color": "brown", "scope": "all", "count": 0],
+            ["id": TagFixture.alpha, "name": "X", "color": "", "scope": "all", "count": 0],
+            ["id": TagFixture.alpha, "name": "X", "color": 5, "scope": "all", "count": 0],
             ["id": "not-hex", "name": "X", "color": "blue", "scope": "all", "count": 0],
         ]
         for row in bad {
             XCTAssertThrowsError(try decoder.decode(TagInfo.self, from: JSONSerialization.data(withJSONObject: row)), "\(row)")
+        }
+
+        // The palette grows on the server: an unknown color is shown as gray, a known new one as itself.
+        XCTAssertEqual(TagColor.allCases.count, 27)
+        for (raw, color) in [("chartreuse", TagColor.gray), ("magenta", .magenta), ("brown", .brown)] {
+            let row: [String: Any] = ["id": TagFixture.alpha, "name": "X", "color": raw, "scope": "all", "count": 0]
+            XCTAssertEqual(try decoder.decode(TagInfo.self, from: JSONSerialization.data(withJSONObject: row)).color, color)
         }
 
         let unsorted = TagFixture.text(1, tags: [TagFixture.beta, TagFixture.alpha])

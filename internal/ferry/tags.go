@@ -22,7 +22,12 @@ const (
 	tagAssignBodyBytes  = 16384
 )
 
-var tagColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"}
+// The only authority on the palette: the database does not pin it. Clients
+// show a color they do not know as gray, so the list may grow; never remove
+// or rename a color that stored tags may use.
+var tagColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink",
+	"slate", "coral", "amber", "lime", "mint", "cyan", "sky", "violet", "rose",
+	"brown", "maroon", "gold", "olive", "tan", "navy", "indigo", "lavender", "magenta"}
 
 var (
 	errTagsChanged   = errors.New("the tag catalog changed; review it again before saving")
