@@ -21,6 +21,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.playBar") var playBar = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true
+    /// The composer's message expiry default in seconds; 0 is "Don't expire". AppModel owns and writes it.
+    nonisolated static let expiryDefaultKey = "ferry.display.expiryDefault"
 
     var timelineSpacing: CGFloat { compact ? 10 : 22 }
 

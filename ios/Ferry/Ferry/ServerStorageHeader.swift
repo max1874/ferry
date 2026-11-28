@@ -13,8 +13,12 @@ struct ServerStorageHeader: ViewModifier {
     let timelineName: String
     let openMenu: () -> Void
     let openProfile: () -> Void
+    /// The open timeline's auto-cleanup age in seconds; nil when off.
+    var autoCleanup: Int? = nil
     var prefs = LocalPreferences()
     @State private var showingDetails = false
+
+    private var subtitle: String { AutoCleanupReview.subtitle(timelineName, autoCleanup) }
 
     private var session: UUID? { uncovered && !selecting && style != nil ? model.storageSession : nil }
     private var sample: ServerStorage? { session != nil ? model.serverStorage : nil }
@@ -40,13 +44,13 @@ struct ServerStorageHeader: ViewModifier {
                             Button(action: openProfile) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text(verbatim: timelineName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    timelineLine.font(.caption).foregroundStyle(.secondary)
                                 }
                                 .frame(minHeight: 44).frame(maxWidth: 112, alignment: .leading).contentShape(.rect)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
-                            .accessibilityHint(Text(verbatim: timelineName))
+                            .accessibilityHint(Text(verbatim: subtitle))
                             .accessibilityIdentifier("current-device")
                             if style == .segments {
                                 Button { showingDetails.toggle() } label: { segments }
@@ -75,6 +79,23 @@ struct ServerStorageHeader: ViewModifier {
             }
             .onChange(of: session) { showingDetails = false }
             .onDisappear { showingDetails = false }
+    }
+
+    /// "<timeline> · Auto-cleanup 1d" when it fits; otherwise the name gives way to a timer and the duration.
+    @ViewBuilder private var timelineLine: some View {
+        if let autoCleanup {
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: subtitle).lineLimit(1)
+                HStack(spacing: 2) {
+                    Text(verbatim: timelineName).lineLimit(1)
+                    Text(verbatim: "·").fixedSize()
+                    Image(systemName: "timer")
+                    Text(verbatim: MessageExpiry.compact(autoCleanup)).fixedSize()
+                }
+            }
+        } else {
+            Text(verbatim: timelineName).lineLimit(1)
+        }
     }
 
     @ViewBuilder private var photo: some View {

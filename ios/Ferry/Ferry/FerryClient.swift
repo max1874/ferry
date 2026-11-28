@@ -12,7 +12,8 @@ protocol FerryServicing: Sendable {
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
-    func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
+    /// `expiresIn` (seconds) is sent only when set; a file's expiry travels on `SelectedFile.expiresIn`.
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
@@ -24,6 +25,10 @@ protocol FerryServicing: Sendable {
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
     func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
     func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
+    // Server-wide auto-cleanup of one timeline: a read (with an age preview when `seconds` is set) and a
+    // write against the value the dialog showed. nil is Off.
+    func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
+    func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int?
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String], limit: Int64) async throws -> TransferFile
     func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken]
     func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken
@@ -123,9 +128,9 @@ struct FerryClient: FerryServicing {
         guard receipt.retracted_id == id else { throw ClientError.invalidResponse }
     }
 
-    func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int? = nil) async throws -> MessagePayload {
         try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
-                       body: try JSONSerialization.data(withJSONObject: ["text": text]), content: true)
+                       body: try MessageExpiry.textBody(text, expiresIn: expiresIn), content: true)
     }
 
     func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
@@ -134,6 +139,7 @@ struct FerryClient: FerryServicing {
     }
 
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
+        let expiry = try file.expiresIn.map { try MessageExpiry.header($0) }
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try await multipartBody(file, boundary: boundary)
         defer { withExtendedLifetime(body) {} }
@@ -142,6 +148,7 @@ struct FerryClient: FerryServicing {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
+        if let expiry { request.setValue(expiry, forHTTPHeaderField: "X-Ferry-Expires-In") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: NoTransferRedirect())
         // A refusal keeps its status, so a caller can tell a definite rejection from an unknown outcome.
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode), http.statusCode != 401,

@@ -42,7 +42,7 @@ struct TimelineBlockView<Member: View>: View {
                     } label: {
                         HStack {
                             Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
-                            Spacer(); MessageMetadata(message: first)
+                            Spacer(); MessageMetadata(message: first, members: block.members)
                         }
                     }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
                         .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
@@ -117,6 +117,7 @@ struct TimelineView: View {
     @State private var menuChoice: MenuChoice?
     @State private var galleryID: String?
     @State private var awayFromNewest = false
+    @State private var expirySheet: ExpirySheet?
 
     private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
@@ -130,6 +131,7 @@ struct TimelineView: View {
             && filter == nil && galleryID == nil && !showingMenu && model.clear == nil
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
             && model.timelineEditor == nil && model.devices == nil
+            && expirySheet == nil && model.autoCleanup == nil
     }
     // Where a tap may start a player: not under what replaces or takes over the chat. The navigation menu,
     // top-bar menus, the storage popover and confirmation dialogs are transient. Once started, a sent
@@ -137,6 +139,7 @@ struct TimelineView: View {
     private var playbackUncovered: Bool {
         path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
             && model.clear == nil && model.groups.document == nil && model.devices == nil && model.timelineEditor == nil
+            && model.autoCleanup == nil
     }
     // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
@@ -165,6 +168,9 @@ struct TimelineView: View {
         Binding(get: { model.timelineEditor != nil }, set: { if !$0 { model.closeTimelineEditor() } })
     }
     private var showingDevices: Binding<Bool> { Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } }) }
+    private var reviewingAutoCleanup: Binding<Bool> {
+        Binding(get: { model.autoCleanup != nil }, set: { if !$0 { model.closeAutoCleanup() } })
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -287,7 +293,8 @@ struct TimelineView: View {
                                           style: prefs.showStorageIndicator ? prefs.storageStyle : nil,
                                           name: profileName, timelineName: model.timeline.name,
                                           openMenu: { composerFocused = false; model.loadTimelines(); showingMenu = true },
-                                          openProfile: { path.append(.settings) }))
+                                          openProfile: { path.append(.settings) },
+                                          autoCleanup: model.retentionSeconds))
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .toolbar {
                 if selection.active {
@@ -327,6 +334,15 @@ struct TimelineView: View {
             if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: prep.busy) }
         }) { TimelineEditorView(model: model, preparing: { prep.busy }) }
         .sheet(isPresented: showingDevices) { DevicesView(model: model).playbackBar(model.playback) }
+        .sheet(isPresented: reviewingAutoCleanup) { AutoCleanupView(model: model) }
+        .sheet(item: $expirySheet) { sheet in
+            switch sheet {
+            case .custom:
+                CustomDurationSheet(title: "Custom expiry", initial: model.expiryChoice) { model.chooseExpiry($0) }
+            case .changeDefault:
+                ExpiryDefaultSheet(initial: model.expiryDefault) { model.setExpiryDefault($0) }
+            }
+        }
         .alert("Leave this timeline?", isPresented: leavingTimeline, presenting: model.pendingTimeline) { _ in
             Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: prep.busy) }
             Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
@@ -341,6 +357,7 @@ struct TimelineView: View {
             earlierJob?.cancel(); earlierIssue = nil; selection.close(); filter = nil; galleryID = nil
             collapsed = []; readingID = nil; memberJump = nil; keepMemberVisible = nil; pendingJump = nil
             visibleBatchMembers = []; pickerSession = nil; prep.stop()
+            expirySheet = nil
         }
         .onDisappear { model.camera.composerDisappeared(); leaveVoiceComposer(); earlierJob?.cancel(); prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
@@ -373,6 +390,11 @@ struct TimelineView: View {
             Menu {
                 Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
                     .disabled(filter != nil || model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
+                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") {
+                    composerFocused = false; model.openAutoCleanup()
+                }
+                .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+                .accessibilityIdentifier("auto-cleanup")
                 Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
                     .disabled(filter != nil || model.phase != .connected || model.timelineBefore == nil || model.timelineBusy || prep.busy)
             } label: { Label("More options", systemImage: "ellipsis") }
@@ -674,6 +696,11 @@ struct TimelineView: View {
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 6) {
                     attachMenu
+                    // Ordinary sends only: never the managed timeline's turns, never while selecting.
+                    if !model.timeline.protected && !selection.active {
+                        ComposerExpiryMenu(model: model, disabled: model.isSending || captureBusy || !model.isActive,
+                                           sheet: $expirySheet)
+                    }
                     MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile && model.agentFilesAllowed ? handlePaste : nil,
                                  hint: model.agentHint)

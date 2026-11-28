@@ -721,9 +721,20 @@ final class FerryTests: XCTestCase {
 protocol ScriptedServiceAPI: FerryServicing {
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
+    func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
 }
 
 extension ScriptedServiceAPI {
+    // A double that checks the wire expiry implements this itself.
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
+        try await sendText(endpoint: endpoint, token: token, text: text)
+    }
+    func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int? {
+        throw FerryClient.ClientError.invalidResponse
+    }
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage { throw FerryClient.ClientError.invalidResponse }
     func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL { throw FerryClient.ClientError.invalidResponse }
     func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot {

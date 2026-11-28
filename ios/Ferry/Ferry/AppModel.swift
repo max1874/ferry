@@ -116,6 +116,7 @@ final class AppModel {
         self.defaults = defaults
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
+        expiryDefault = MessageExpiry.stored(defaults.integer(forKey: LocalPreferences.expiryDefaultKey))
     }
 
     var canSend: Bool {
@@ -181,12 +182,15 @@ final class AppModel {
         }
         let current = generation
         stoppingQueue = false
+        // One send carries one expiry: text now, newly claimed files with their batch (a retry keeps theirs).
+        let expiry = expiryChoice
         // Tag unassigned entries only. A retry keeps its original membership,
         // even if new files were queued after a partial failure.
         let count = files.filter { !$0.assignedToSend }.count
         let batch = count > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
         for i in files.indices where !files[i].assignedToSend {
             files[i].batchID = batch
+            files[i].expiresIn = expiry
             files[i].assignedToSend = true
         }
         if let preview = playback.owner, files.contains(where: { $0.id.uuidString == preview.messageID }) { playback.stop() }
@@ -204,12 +208,13 @@ final class AppModel {
         }
         do {
             if sending.isEmpty {
-                let task = Task { try await client.sendText(endpoint: endpoint, token: token, text: sentDraft) }
+                let task = Task { try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry) }
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
                 append(message)
                 if sentDraftRevision == draftRevision { draft = "" }
+                if expiry != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
             } else {
                 for id in sending {
                     guard isActive, current == generation, !Task.isCancelled, !stoppingQueue else { return }
@@ -220,8 +225,11 @@ final class AppModel {
                     guard current == generation else { return }
                     append(message)
                     removeFile(id) // only acknowledged entries leave the queue
+                    if file.expiresIn != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
                 }
             }
+            // Only a confirmed send of the text, or of the whole queue, returns the choice to the default.
+            if files.isEmpty { resetExpiry() }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -436,6 +444,7 @@ final class AppModel {
         setActive(false)
         if voice.busy { voice.cancel() } // Revoke even a not-yet-answered permission prompt.
         if clear?.clearing != true { clear = nil } // A typed confirmation never survives backgrounding.
+        if autoCleanup?.working != .saving { resetAutoCleanup() } // Nor a counted preview; a sent write reports first.
         leaveManagement(background: true)
         integrations.closeTokens()
         guard localLock.locked else { return }
@@ -448,6 +457,7 @@ final class AppModel {
         isSending = false
         clear = nil; catalogTicket = nil; downloads = []; exporting = false
         groups.reset(); integrations.reset(); resetManagement()
+        resetAutoCleanup()
         if phase == .connecting { phase = .setup }
     }
 
@@ -562,6 +572,7 @@ final class AppModel {
         clear = nil; catalogTicket = nil; downloads = []; exporting = false
         groups.reset(); integrations.reset(); resetManagement()
         resetAgent()
+        resetExpiry(); resetAutoCleanup()
         return generation
     }
 
@@ -583,7 +594,8 @@ final class AppModel {
 
     private func beginHistory(generation current: UUID) async {
         await refreshMessages(generation: current)
-        if generation == current { startPolling() }
+        // The catalog also carries each timeline's auto-cleanup, which the header shows.
+        if generation == current { startPolling(); loadTimelines() }
     }
 
     func retryAfterUpgrade() {
@@ -933,6 +945,7 @@ final class AppModel {
         isSending || exporting || !downloads.isEmpty || !retracting.isEmpty || groups.busy || clear?.clearing == true
             || agent.pending?.busy == true
             || timelineEditor?.busy == true
+            || autoCleanup?.working == .saving
     }
 
     /// Unsent work that a timeline switch would discard.
@@ -1012,6 +1025,7 @@ final class AppModel {
         favorites = [:]; retracted = []; retracting = []
         draft = ""; files = []; isSending = false; sendError = nil; statusMessage = nil
         resetAgent()
+        resetExpiry(); resetAutoCleanup()
         startPolling()
         refreshAgentIfDue()
     }
@@ -1062,6 +1076,196 @@ final class AppModel {
                 clear?.clearing = false; clear?.detail = nil
                 clear?.error = (error as? FerryAPIError)?.status == 409 ? "The timeline changed. Close and review it again before clearing."
                     : "Not confirmed: \(Self.readable(error)) Close and review the latest timeline before trying again."
+            }
+        }
+    }
+
+    // ---- Message expiry ----------------------------------------------------------------------------
+    // The composer's choice for the next send (nil: Don't expire). It follows the local default until the
+    // user picks another value, and returns to it after a confirmed send and on every timeline or session
+    // change; a failure keeps it. A claimed file carries its value, so a retried suffix keeps its send's expiry.
+
+    /// Stored with the display preferences of this installation; nil is Don't expire.
+    private(set) var expiryDefault: Int? = nil
+    /// `.some` once the user picked a value for the next send; nil follows the default.
+    private var expiryOverride: Int?? = nil
+
+    var expiryChoice: Int? {
+        if let picked = expiryOverride { return picked }
+        return expiryDefault
+    }
+
+    func chooseExpiry(_ seconds: Int?) {
+        guard !localLock.locked, !isSending, !timeline.protected, MessageExpiry.valid(seconds) else { return }
+        expiryOverride = .some(seconds)
+    }
+
+    func setExpiryDefault(_ seconds: Int?) {
+        guard !localLock.locked, MessageExpiry.valid(seconds) else { return }
+        defaults.set(seconds ?? 0, forKey: LocalPreferences.expiryDefaultKey)
+        expiryDefault = seconds
+    }
+
+    private func resetExpiry() { expiryOverride = nil }
+
+    // ---- Auto-cleanup ----------------------------------------------------------------------------
+    // The open timeline's server-wide retention. The catalog owns the value; the dialog reads it again,
+    // previews what turning it on or shortening it deletes, and writes once against the value it showed.
+    // Every reply is gated by the session generation, the dialog and its timeline. A conflict or an
+    // unconfirmed write is reported, never retried.
+
+    private(set) var autoCleanup: AutoCleanupReview?
+    private var autoCleanupJob: Task<Void, Never>?
+
+    /// The open timeline's auto-cleanup age as the catalog lists it; nil when off or not listed.
+    var retentionSeconds: Int? { timelines.first { $0.id == timeline.id }?.retentionSeconds }
+
+    /// Default, named and the managed timeline alike, once the catalog lists the open one.
+    var canConfigureAutoCleanup: Bool { timelines.contains { $0.id == timeline.id } }
+
+    func openAutoCleanup() {
+        guard isActive, !localLock.locked, currentDevice != nil, phase == .connected, autoCleanup == nil,
+              canConfigureAutoCleanup else { return }
+        autoCleanup = AutoCleanupReview(timelineID: timeline.id, name: timeline.name)
+        readAutoCleanup(note: nil)
+    }
+
+    func reloadAutoCleanup() {
+        guard let review = autoCleanup, review.working == nil, review.affected == nil else { return }
+        readAutoCleanup(note: nil)
+    }
+
+    func chooseAutoCleanup(_ seconds: Int?) {
+        guard let review = autoCleanup, review.loaded, review.working == nil, review.affected == nil,
+              MessageExpiry.valid(seconds) else { return }
+        autoCleanup?.choice = seconds; autoCleanup?.error = nil
+    }
+
+    /// Unchanged closes; turning on or shortening previews first; lengthening or Off writes directly.
+    func saveAutoCleanup() {
+        guard let review = autoCleanup, review.loaded, review.working == nil, review.affected == nil,
+              isActive, !localLock.locked, autoCleanupLive(generation, review.id) else { return }
+        guard review.choice != review.current else { closeAutoCleanup(); return }
+        if AutoCleanupReview.needsPreview(review.choice, current: review.current), let seconds = review.choice {
+            previewAutoCleanup(seconds)
+        } else {
+            writeAutoCleanup()
+        }
+    }
+
+    /// The confirmation step's destructive button.
+    func confirmAutoCleanup() {
+        guard let review = autoCleanup, review.affected != nil, review.working == nil, isActive, !localLock.locked,
+              autoCleanupLive(generation, review.id) else { return }
+        writeAutoCleanup()
+    }
+
+    /// Cancel on the confirmation step returns to the choices. Nothing was sent.
+    func reviewAutoCleanupChoices() {
+        guard let review = autoCleanup, review.affected != nil, review.working == nil else { return }
+        autoCleanup?.affected = nil; autoCleanup?.error = nil
+    }
+
+    /// Cancel changes nothing. A write already sent must report its outcome first.
+    func closeAutoCleanup() {
+        guard autoCleanup?.working != .saving else { return }
+        resetAutoCleanup()
+    }
+
+    private func resetAutoCleanup() {
+        autoCleanupJob?.cancel(); autoCleanupJob = nil
+        autoCleanup = nil
+    }
+
+    private func autoCleanupLive(_ session: UUID, _ review: UUID) -> Bool {
+        session == generation && autoCleanup?.id == review && autoCleanup?.timelineID == timeline.id
+    }
+
+    /// Keep the header and menu in step with the value the server just reported.
+    private func noteRetention(_ seconds: Int?, for id: String) {
+        guard let i = timelines.firstIndex(where: { $0.id == id }), timelines[i].retentionSeconds != seconds else { return }
+        timelines[i].retentionSeconds = seconds
+    }
+
+    /// The value the dialog shows and later writes against. `note` explains why it is read again.
+    private func readAutoCleanup(note: String?) {
+        guard let review = autoCleanup else { return }
+        let current = generation, reviewID = review.id, id = review.timelineID
+        autoCleanup?.working = .reading; autoCleanup?.loaded = false; autoCleanup?.affected = nil; autoCleanup?.error = note
+        autoCleanupJob = Task {
+            do {
+                let read = try await foreground { try await $0.retention(endpoint: $1, token: $2, id: id, seconds: nil) }
+                guard autoCleanupLive(current, reviewID) else { return }
+                noteRetention(read.current, for: id)
+                autoCleanup?.current = read.current; autoCleanup?.choice = read.current
+                autoCleanup?.loaded = true; autoCleanup?.working = nil
+            } catch {
+                guard autoCleanupLive(current, reviewID) else { return }
+                autoCleanup?.working = nil
+                let api = error as? FerryAPIError
+                // A removed timeline names itself; an older server answers a plain 404.
+                let problem = api?.status == 404 && api?.code != "timeline_not_found"
+                    ? AutoCleanupReview.unavailable : "Could not read auto-cleanup: \(Self.readable(error))"
+                autoCleanup?.error = [note, problem].compactMap { $0 }.joined(separator: " ")
+                if api?.code == "timeline_not_found" { loadTimelines() }
+            }
+        }
+    }
+
+    private func previewAutoCleanup(_ seconds: Int) {
+        guard let review = autoCleanup else { return }
+        let current = generation, reviewID = review.id, id = review.timelineID, shown = review.current
+        autoCleanup?.working = .previewing; autoCleanup?.error = nil
+        autoCleanupJob = Task {
+            do {
+                let preview = try await foreground { try await $0.retention(endpoint: $1, token: $2, id: id, seconds: seconds) }
+                guard autoCleanupLive(current, reviewID) else { return }
+                autoCleanup?.working = nil
+                noteRetention(preview.current, for: id)
+                guard preview.current == shown, let affected = preview.affected else {
+                    // Changed elsewhere since the dialog opened: show the new value, confirm nothing.
+                    autoCleanup?.current = preview.current; autoCleanup?.choice = preview.current
+                    autoCleanup?.error = AutoCleanupReview.changed
+                    return
+                }
+                autoCleanup?.affected = affected
+            } catch {
+                guard autoCleanupLive(current, reviewID) else { return }
+                autoCleanup?.working = nil
+                autoCleanup?.error = "Could not check this timeline: \(Self.readable(error))"
+                if (error as? FerryAPIError)?.code == "timeline_not_found" { loadTimelines() }
+            }
+        }
+    }
+
+    /// One PUT bound to the value shown. A failure may follow a committed write: it is reported, never retried.
+    private func writeAutoCleanup() {
+        guard let review = autoCleanup, review.loaded else { return }
+        let current = generation, reviewID = review.id, id = review.timelineID
+        let seconds = review.choice, expected = review.current
+        autoCleanup?.working = .saving; autoCleanup?.error = nil
+        autoCleanupJob = Task {
+            do {
+                let saved = try await foreground {
+                    try await $0.setRetention(endpoint: $1, token: $2, id: id, seconds: seconds, expected: expected)
+                }
+                guard autoCleanupLive(current, reviewID) else { return }
+                noteRetention(saved, for: id)
+                autoCleanupJob = nil; autoCleanup = nil
+                // A catalog read that started before this write may still carry the old value: replace it.
+                catalogTicket = nil
+                loadTimelines()
+            } catch {
+                guard autoCleanupLive(current, reviewID) else { return }
+                autoCleanup?.working = nil
+                let api = error as? FerryAPIError
+                if api?.status == 409 && api?.code == "timeline_changed" {
+                    readAutoCleanup(note: AutoCleanupReview.changed)
+                    return
+                }
+                autoCleanup?.affected = nil
+                autoCleanup?.error = "Not confirmed: \(Self.readable(error)) Review the current setting before trying again."
+                if api?.code == "timeline_not_found" { loadTimelines() }
             }
         }
     }
@@ -1174,7 +1378,11 @@ final class AppModel {
                 guard current == generation, timelineEditor?.id == editor.id else { return }
                 if rename {
                     guard room.id == id else { throw TransferIssue("Invalid timeline response.") }
-                    timelines = timelines.map { $0.id == room.id ? room : $0 }
+                    // A rename never changes auto-cleanup; keep the catalog's value whatever the reply carries.
+                    timelines = timelines.map {
+                        $0.id == room.id ? TimelineInfo(id: room.id, name: room.name, protected: room.protected,
+                                                        retentionSeconds: $0.retentionSeconds) : $0
+                    }
                     if timeline.id == room.id { timeline = TimelineInfo(id: room.id, name: room.name, protected: timeline.protected) }
                     timelineEditor = nil
                     timelineError = nil; timelineNotice = "Renamed timeline to “\(room.name)”."

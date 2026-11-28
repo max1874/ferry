@@ -48,9 +48,12 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let agent: Bool
     /// The validated one-shot menu of a connector result. A malformed menu is nil: plain output, never partial buttons.
     let replyMarkup: [[ReplyChoice]]?
+    /// When the server recalls this message; nil when it does not expire. Edits never change it.
+    let expiresAt: Date?
 
     // Read only; kept out of `CodingKeys` so encoding stays unchanged.
     private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
+    private enum ExpiryKeys: String, CodingKey { case expiresAt = "expires_at" }
     private nonisolated struct WireMarkup: Decodable {
         nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
         let inline_keyboard: [[Choice]]
@@ -108,6 +111,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .replyMarkup, in: marks, debugDescription: "Reply menu without an agent result")
         }
         replyMarkup = agent ? (try? marks.decode(WireMarkup.self, forKey: .replyMarkup)).flatMap(Self.validMarkup) : nil
+        let expiry = try decoder.container(keyedBy: ExpiryKeys.self)
+        expiresAt = MessageExpiry.instant(try? expiry.decodeIfPresent(String.self, forKey: .expiresAt))
     }
 }
 
@@ -182,6 +187,8 @@ struct APIErrorEnvelope: Decodable, Sendable {
 nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     let id = UUID()
     var batchID: String?
+    /// Set with the batch when a send claims the entry, so every file of one send (and its retry) carries the same expiry.
+    var expiresIn: Int?
     var assignedToSend = false
 
     /// A picked file is read from disk when it is sent. A pasted image has no
