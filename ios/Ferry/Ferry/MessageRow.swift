@@ -28,8 +28,8 @@ struct MessageRow: View {
     var highlighted = false
     /// Off in the managed Agent timeline: links stay address-only and the server fetches nothing.
     var linkPreviews = true
-    /// The player's own gate when it differs from `active`: transient in-app chrome over the list
-    /// (menus, the navigation menu, popovers, confirmation dialogs) doesn't end playback.
+    /// Where a tap may start the player when it differs from `active`: transient in-app chrome over the
+    /// list (menus, the navigation menu, popovers, confirmation dialogs) doesn't disable Play.
     var playerActive: Bool?
     /// The chat's one-shot reply buttons under a live connector menu; nil elsewhere.
     var reply: ReplyMenu?
@@ -134,12 +134,9 @@ struct MessageRow: View {
         .onChange(of: prefs.autoImages) { revealImage = false }
         .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
         .preference(key: MessageCoverKey.self, value: editing != nil || saving.document != nil || confirmingRecall)
-        // An edit sheet or save picker replaces the list: end the one shared player wherever it plays.
-        .onChange(of: presentingSheet) { _, sheet in if sheet { playback.stop() } }
         .layoutValue(key: BatchImageTile.self, value: tile)
     }
 
-    private var presentingSheet: Bool { editing != nil || saving.document != nil }
 
     private var removingFavorite: Binding<Bool> {
         Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } })

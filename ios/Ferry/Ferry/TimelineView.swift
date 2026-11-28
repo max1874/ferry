@@ -131,8 +131,9 @@ struct TimelineView: View {
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
             && model.timelineEditor == nil && model.devices == nil
     }
-    // Only what replaces or takes over the chat ends its players. The navigation menu, top-bar menus,
-    // the storage popover and confirmation dialogs are transient; a row's own sheet stops the player itself.
+    // Where a tap may start a player: not under what replaces or takes over the chat. The navigation menu,
+    // top-bar menus, the storage popover and confirmation dialogs are transient. Once started, a sent
+    // attachment keeps playing in the play bar across all of them; only a composer preview ends here.
     private var playbackUncovered: Bool {
         path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
             && model.clear == nil && model.groups.document == nil && model.devices == nil && model.timelineEditor == nil
@@ -247,13 +248,16 @@ struct TimelineView: View {
                     pendingJump = nil
                     reveal(target, proxy: proxy)
                 }) { tool in
-                    switch tool {
-                    case .search, .favorites:
-                        HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
-                            pendingJump = target
-                        }.id(model.sessionID)
-                    case .export: ArchiveExportView(model: model)
-                    }
+                    // A sheet covers the app's play bar; show it again above the sheet's own top bar.
+                    Group {
+                        switch tool {
+                        case .search, .favorites:
+                            HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
+                                pendingJump = target
+                            }.id(model.sessionID)
+                        case .export: ArchiveExportView(model: model)
+                        }
+                    }.playbackBar(model.playback)
                 }
                 .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                     NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
@@ -317,7 +321,7 @@ struct TimelineView: View {
         .sheet(isPresented: editingTimeline, onDismiss: {
             if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: prep.busy) }
         }) { TimelineEditorView(model: model, preparing: { prep.busy }) }
-        .sheet(isPresented: showingDevices) { DevicesView(model: model) }
+        .sheet(isPresented: showingDevices) { DevicesView(model: model).playbackBar(model.playback) }
         .alert("Leave this timeline?", isPresented: leavingTimeline, presenting: model.pendingTimeline) { _ in
             Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: prep.busy) }
             Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }

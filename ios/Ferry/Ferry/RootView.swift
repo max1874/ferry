@@ -6,8 +6,6 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
-                           startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
             if model.localLock.locked { UnlockView(model: model) }
             else if model.changingServer || model.phase == .setup || model.phase == .connecting {
                 NavigationStack {
@@ -24,6 +22,13 @@ struct RootView: View {
                         }
                 }
             } else { TimelineView(model: model) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Above every screen and its top bar, so playback outlives moving between them.
+        .playbackBar(model.playback)
+        .background {
+            LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
+                           startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
         }
         .background { SwitcherShield(enabled: model.localLock.enabled) }
         .preferredColorScheme(prefs.theme.scheme)

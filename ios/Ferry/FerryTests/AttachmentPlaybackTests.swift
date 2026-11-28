@@ -83,7 +83,7 @@ extension FerryTests {
         wav.append(Data("data".utf8)); write(UInt32(32_000)); wav.append(Data(repeating: 128, count: 32_000))
         try wav.write(to: url); defer { try? FileManager.default.removeItem(at: url) }
 
-        let model = makeModel(client: FerryClient()), source = AttachmentPlayback.Owner(messageID: "one", row: UUID())
+        let model = makeModel(client: FerryClient()), source = AttachmentPlayback.Owner(messageID: "one")
         defer { model.setActive(false) }
         model.playback.open(source) { url }
         await waitUntil(timeout: .seconds(5)) {
@@ -99,10 +99,40 @@ extension FerryTests {
         model.setActive(false); XCTAssertNil(model.playback.owner); XCTAssertNil(player.currentItem)
     }
 
+    func testPlayBarFollowsTheSentAttachmentPausesSeeksAndGoesWhenPlaybackEndsOrCloses() async throws {
+        // Three seconds of silent mono PCM in the test's temp directory.
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+        var wav = Data("RIFF".utf8)
+        func write<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) } }
+        write(UInt32(24_036)); wav.append(Data("WAVEfmt ".utf8)); write(UInt32(16))
+        write(UInt16(1)); write(UInt16(1)); write(UInt32(8_000)); write(UInt32(8_000)); write(UInt16(1)); write(UInt16(8))
+        wav.append(Data("data".utf8)); write(UInt32(24_000)); wav.append(Data(repeating: 128, count: 24_000))
+        try wav.write(to: url); defer { try? FileManager.default.removeItem(at: url) }
+
+        let playback = AttachmentPlayback()
+        defer { playback.stop() }
+        // A composer preview never shows the bar.
+        playback.open(.init(messageID: "draft", local: true), title: "Draft.m4a") { url }
+        XCTAssertFalse(playback.showsBar)
+        playback.open(.init(messageID: "one"), title: "Harbor tone.wav") { url }
+        XCTAssertTrue(playback.showsBar); XCTAssertEqual(playback.title, "Harbor tone.wav") // while opening
+        await waitUntil(timeout: .seconds(5)) { playback.playing && playback.elapsed > 0.2 && playback.duration > 2.5 }
+        XCTAssertEqual(playback.duration, 3, accuracy: 0.1)
+        playback.toggle()
+        await waitUntil(timeout: .seconds(2)) { !playback.playing }
+        XCTAssertTrue(playback.showsBar, "Pausing keeps the bar")
+        playback.seek(to: 2.6); XCTAssertEqual(playback.elapsed, 2.6, accuracy: 0.01)
+        playback.toggle()
+        await waitUntil(timeout: .seconds(3)) { playback.ended }
+        XCTAssertFalse(playback.showsBar, "Finished playback hides the bar"); XCTAssertFalse(playback.playing)
+        XCTAssertEqual(playback.owner, AttachmentPlayback.Owner(messageID: "one")) // The row keeps its native controls.
+        playback.stop(); XCTAssertNil(playback.owner); XCTAssertFalse(playback.showsBar); XCTAssertEqual(playback.title, "")
+    }
+
     func testUnreadableMediaLeavesPlayerInRetryableFailureState() async throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
         try Data("not a movie".utf8).write(to: url); defer { try? FileManager.default.removeItem(at: url) }
-        let playback = AttachmentPlayback(), source = AttachmentPlayback.Owner(messageID: "bad", row: UUID())
+        let playback = AttachmentPlayback(), source = AttachmentPlayback.Owner(messageID: "bad")
         defer { playback.stop() }
         playback.open(source) { url }
         await waitUntil(timeout: .seconds(5)) { if case .failed = playback.phase { return true }; return false }
@@ -112,7 +142,8 @@ extension FerryTests {
 
     func testLateTicketCannotReplaceNewSurfaceAndOnlyExplicitRetryOpensAgain() async throws {
         let playback = AttachmentPlayback()
-        let chat = AttachmentPlayback.Owner(messageID: "one", row: UUID()), hit = AttachmentPlayback.Owner(messageID: "one", row: UUID())
+        // A later tap on another message (any surface) owns the player; the first one's late ticket can't replace it.
+        let chat = AttachmentPlayback.Owner(messageID: "one"), hit = AttachmentPlayback.Owner(messageID: "two")
         var pending: CheckedContinuation<URL, Never>?, returned = false, calls = 0
         playback.open(chat) {
             defer { returned = true }

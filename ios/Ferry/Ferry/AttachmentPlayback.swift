@@ -4,22 +4,42 @@ import Foundation
 import Observation
 import SwiftUI
 
-// There is only one transport across chat, Search and Favorites. A row's identity
-// is distinct from its message: a covered chat row cannot stop the sheet's player.
+// There is only one transport across chat, Search, Favorites and every other screen. A message's
+// player belongs to the message, not to the row that started it: rows of a lazy list can scroll away
+// and be released, and the user can move to Settings, Devices or a sheet, while the play bar carries
+// the controls. AppModel ends it with the session, timeline, recall, background, camera or recording.
+// A composer preview is its own owner kind: it still ends with its row and never shows the bar.
 @MainActor @Observable final class AttachmentPlayback {
-    struct Owner: Equatable { let messageID: String; let row: UUID }
+    struct Owner: Equatable { let messageID: String; var local = false }
     enum Phase { case idle, opening, playing(AVPlayer), failed }
     private(set) var owner: Owner?
     private(set) var phase = Phase.idle
+    // What the play bar shows.
+    private(set) var title = ""
+    private(set) var elapsed: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var playing = false
+    private(set) var ended = false
     private var generation = UUID()
     private var request: Task<Void, Never>?
-    private var observers: [NSKeyValueObservation] = []
-    private var endFailure: NSObjectProtocol?
+    @ObservationIgnored private var observers: [NSKeyValueObservation] = []
+    @ObservationIgnored private var endFailure: NSObjectProtocol?
+    @ObservationIgnored private var endReached: NSObjectProtocol?
+    @ObservationIgnored private var clock: (player: AVPlayer, token: Any)?
 
-    func open(_ source: Owner, ticket: @escaping @MainActor () async throws -> URL) {
+    /// Opening, playing or paused, for a sent attachment. Finished playback hides it until played again.
+    var showsBar: Bool {
+        guard let owner, !owner.local, !ended else { return false }
+        switch phase {
+        case .opening, .playing: return true
+        case .idle, .failed: return false
+        }
+    }
+
+    func open(_ source: Owner, title: String = "", ticket: @escaping @MainActor () async throws -> URL) {
         if owner == source { guard case .failed = phase else { return } }
         stop()
-        owner = source; phase = .opening
+        owner = source; self.title = title; phase = .opening
         let attempt = generation
         request = Task {
             defer { if generation == attempt { request = nil } }
@@ -40,14 +60,46 @@ import SwiftUI
         generation = UUID()
         request?.cancel(); request = nil
         observers.forEach { $0.invalidate() }; observers.removeAll()
-        if let endFailure { NotificationCenter.default.removeObserver(endFailure); self.endFailure = nil }
+        for token in [endFailure, endReached].compactMap({ $0 }) { NotificationCenter.default.removeObserver(token) }
+        endFailure = nil; endReached = nil
+        if let clock { clock.player.removeTimeObserver(clock.token); self.clock = nil }
         if case .playing(let player) = phase { player.pause(); player.replaceCurrentItem(with: nil) }
         owner = nil; phase = .idle
+        title = ""; elapsed = 0; duration = 0; playing = false; ended = false
+    }
+
+    /// The bar's Play/Pause. The time observer confirms the state once playback starts or stops.
+    func toggle() {
+        guard case .playing(let player) = phase else { return }
+        playing = player.timeControlStatus == .paused
+        if playing { player.play() } else { player.pause() }
+    }
+
+    /// The bar's seek track, in seconds.
+    func seek(to seconds: Double) {
+        guard case .playing(let player) = phase, seconds.isFinite else { return }
+        let target = min(max(0, seconds), duration > 0 ? duration : seconds)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        elapsed = target
     }
 
     private func fail(_ attempt: UUID) {
         guard generation == attempt, let source = owner else { return }
         stop(); owner = source; phase = .failed
+    }
+
+    // On the main queue, periodically and whenever playback starts, stops or jumps, including through
+    // the row's native controls. Late callbacks of a replaced or stopped attempt change nothing.
+    private func tick(_ seconds: Double, _ attempt: UUID) {
+        guard generation == attempt, case .playing(let player) = phase else { return }
+        if seconds.isFinite { elapsed = max(0, seconds) }
+        if let length = player.currentItem?.duration.seconds, length.isFinite { duration = max(0, length) }
+        playing = player.timeControlStatus != .paused
+        if playing { ended = false }
+    }
+    private func reachEnd(_ attempt: UUID) {
+        guard generation == attempt else { return }
+        ended = true; playing = false
     }
 
     private func install(_ url: URL, attempt: UUID) {
@@ -61,12 +113,22 @@ import SwiftUI
         let failed: @Sendable () -> Void = { [weak self] in
             Task { @MainActor [weak self] in self?.fail(attempt) }
         }
+        let finished: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.reachEnd(attempt) }
+        }
         observers = [
             item.observe(\.status, options: [.initial, .new]) { @Sendable _, change in if change.newValue == .failed { failed() } },
             player.observe(\.status, options: [.initial, .new]) { @Sendable _, change in if change.newValue == .failed { failed() } }
         ]
         endFailure = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification,
                                                             object: item, queue: nil) { @Sendable _ in failed() }
+        endReached = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                                            object: item, queue: nil) { @Sendable _ in finished() }
+        let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { @Sendable [weak self] time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated { _ = self?.tick(seconds, attempt) }
+        }
+        clock = (player, token)
         phase = .playing(player)
         player.play()
     }
@@ -77,16 +139,15 @@ struct AttachmentPlayer: View {
     let messageID: String
     let name: String
     let kind: PlaybackKind
-    /// The surface's gate. Foreground players are released when their row or session is no longer active:
-    /// what replaces the list clears it; transient chrome (menus, popovers, the navigation menu, confirmation
-    /// dialogs, a row's context menu) must not, or opening it would stop playback and disable Play.
+    /// Whether a tap here may start playback: the surface is shown and not covered, and the row isn't being
+    /// selected or recalled. Once started, a sent attachment's player outlives this row and its surface; the
+    /// play bar carries it. Only a composer preview (`localPreview`) still ends when its row goes away.
     let active: Bool
     let ticket: @MainActor () async throws -> URL
     var localPreview = false
-    @State private var row = UUID()
     @State private var visible = false
 
-    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, row: row) }
+    private var source: AttachmentPlayback.Owner { .init(messageID: messageID, local: localPreview) }
     private var eligible: Bool { active && visible }
 
     var body: some View {
@@ -106,20 +167,81 @@ struct AttachmentPlayer: View {
             }
         }
         .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
-        .onChange(of: eligible) { if !eligible { playback.stop(ifOwnedBy: source) } }
-        .onDisappear { visible = false; playback.stop(ifOwnedBy: source) }
+        .onChange(of: eligible) { if localPreview && !eligible { playback.stop(ifOwnedBy: source) } }
+        .onDisappear { visible = false; if localPreview { playback.stop(ifOwnedBy: source) } }
     }
 
     private func playButton(retry: Bool) -> some View {
         Button(retry ? "Retry playback" : localPreview ? "Preview recording" : kind == .audio ? "Play audio" : "Play video", systemImage: "play.fill") {
             guard eligible else { return }
-            playback.open(source, ticket: ticket)
+            playback.open(source, title: name, ticket: ticket)
         }
         .buttonStyle(.bordered).disabled(!eligible).accessibilityLabel("Play \(name)")
     }
 
     private var closeButton: some View {
         Button("Close player", systemImage: "xmark") { playback.stop(ifOwnedBy: source) }.buttonStyle(.borderless)
+    }
+}
+
+/// A strip above the shown screen's own top bar while a sent attachment opens or plays: Play/Pause, name, seek,
+/// time and Close. The same blue in light and dark mode, with white content.
+struct PlaybackBar: View {
+    let playback: AttachmentPlayback
+    @State private var scrubbing: Double?
+    static let blue = Color(.sRGB, red: 0, green: 0.4, blue: 0.8) // #0066CC
+
+    private var ready: Bool { if case .playing = playback.phase { return true }; return false }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(playback.playing ? "Pause" : "Play", systemImage: playback.playing ? "pause.fill" : "play.fill") { playback.toggle() }
+                .labelStyle(.iconOnly).font(.title3).frame(width: 36, height: 36)
+                .disabled(!ready)
+                .accessibilityLabel("\(playback.playing ? "Pause" : "Play") \(playback.title)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: playback.title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                if ready && playback.duration > 0 {
+                    Slider(value: Binding(get: { scrubbing ?? min(playback.elapsed, playback.duration) }, set: { scrubbing = $0 }),
+                           in: 0...playback.duration, onEditingChanged: { editing in
+                        if !editing, let target = scrubbing { playback.seek(to: target); scrubbing = nil }
+                    })
+                    .tint(.white).accessibilityLabel("Seek in \(playback.title)")
+                } else if !ready {
+                    Text("Opening…").font(.caption)
+                }
+            }
+            if ready && playback.duration > 0 {
+                Text(verbatim: "\(Self.clock(scrubbing ?? playback.elapsed)) / \(Self.clock(playback.duration))")
+                    .font(.caption.monospacedDigit())
+            }
+            Button("Close player", systemImage: "xmark") { playback.stop() }
+                .labelStyle(.iconOnly).frame(width: 32, height: 32)
+                .accessibilityLabel("Close \(playback.title)")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+        .background(Self.blue, ignoresSafeAreaEdges: [])
+        .environment(\.colorScheme, .dark) // Light-on-dark system controls on the blue.
+        .accessibilityElement(children: .contain).accessibilityLabel("Now playing")
+        .accessibilityIdentifier("play-bar")
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let total = seconds.isFinite ? Int(max(0, seconds)) : 0
+        return "\(total / 60):" + String(format: "%02d", total % 60)
+    }
+}
+
+extension View {
+    /// The play bar above this view's own top bar. Sheets over the app apply it again, since they cover it.
+    func playbackBar(_ playback: AttachmentPlayback) -> some View {
+        VStack(spacing: 0) {
+            if playback.showsBar { PlaybackBar(playback: playback) }
+            self
+        }
     }
 }
 
