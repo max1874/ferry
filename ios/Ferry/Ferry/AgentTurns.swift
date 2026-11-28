@@ -167,7 +167,7 @@ extension AppModel {
 
     /// In the managed timeline the field is the prompt, or the optional caption of a file turn.
     var agentHint: String {
-        guard timeline.protected else { return "Message Ferry" }
+        guard timeline.protected else { return "Send to your devices" }
         return !files.isEmpty || agent.media != nil ? "Optional caption" : "Message the AI connector"
     }
 
