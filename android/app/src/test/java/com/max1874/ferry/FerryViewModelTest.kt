@@ -1294,6 +1294,33 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun thePlayBarsGoToMessageLeavesOtherScreensAndRevealsTheOriginalInTheChat() = runTest {
+        val song = imageMessage().copy(file = FerryFile("song.mp3", "audio/mpeg", 8, "/api/v1/files/m1"))
+        val rows = listOf<FerryMessage>(song) + (2..60).map(::textMessage)
+        val peer = FakeService().apply { savedStars[song.id] = FavoriteChange(song.id, true, 2) }
+        val model = connectedTimeline(peer, *rows.toTypedArray())
+        assertTrue(model.state.value.messages.none { it.id == song.id }) // older than the chat has loaded
+        // Played from Favorites, then Go to message: read at its position, back to the chat, revealed there.
+        model.openFavorites(); runCurrent()
+        assertTrue(model.revealMessage(song)); runCurrent()
+        val first = model.state.value.reveal!!
+        assertEquals(song.id, first.id); assertTrue(!model.state.value.viewingFavorites)
+        assertTrue(model.state.value.messages.any { it.id == song.id })
+        model.finishReveal(first); assertNull(model.state.value.reveal)
+        // From Settings, with the message already in the chat: no read, a new request.
+        peer.liveResult = { _, _, _ -> error("already loaded") }
+        model.openSettings(); runCurrent(); assertTrue(model.state.value.access != null)
+        assertTrue(model.revealMessage(song)); assertNull(model.state.value.access)
+        assertEquals(song.id, model.state.value.reveal?.id); assertTrue(model.state.value.reveal != first)
+        // A selection refuses it; a message that is gone is reported, not revealed.
+        model.finishReveal(model.state.value.reveal!!); model.startRecallSelection()
+        assertTrue(!model.revealMessage(song)); model.cancelBulkRecall()
+        val gone = song.copy(id = "m99", sequence = 99); peer.liveResult = { _, _, _ -> null }
+        assertTrue(runCatching { model.revealMessage(gone) }.exceptionOrNull() is FerryProtocolException)
+        assertNull(model.state.value.reveal)
+        model.disconnect()
+    }
+
     @Test fun targetedFavoriteJumpDoesNotUseCachedPendingContentOrAcceptALateLookup() = runTest {
         val all = (1..60).map(::textMessage)
         val peer = FakeService().apply { savedStars["m1"] = FavoriteChange("m1", true, 2) }

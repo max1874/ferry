@@ -98,7 +98,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             // The play bar sits above every screen and its top bar, so playback survives moving between them.
             PlaybackHost(bar = state.display.playBar) { Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            NowPlayingBar()
+            NowPlayingBar(model)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.locked) OpeningScreen(state, model)
                 else if (state.access != null) SettingsScreen(state, model) { pickers.launch(PickKind.HeaderPhoto) }
@@ -256,6 +256,13 @@ private fun TimelineScreen(
         if (jump != null) {
             focusOriginal(jump.id)
             model.finishSearchJump(jump)
+        }
+    }
+    val reveal = state.reveal
+    LaunchedEffect(reveal) {
+        if (reveal != null) {
+            focusOriginal(reveal.id)
+            model.finishReveal(reveal)
         }
     }
     state.export?.let { ExportDialog(it, model, chooseFolder) }

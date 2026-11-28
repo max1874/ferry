@@ -95,6 +95,8 @@ data class FerryUiState(
     val edit: MessageEdit? = null,
     val bulkRecall: BulkRecall? = null,
     val search: ChatSearch? = null,
+    /** The play bar's Go to message, for the chat to reveal once it is shown. */
+    val reveal: SearchJump? = null,
     val favorites: Favorites = Favorites(),
     val viewingFavorites: Boolean = false,
     val export: ExportPanel? = null,
@@ -1215,6 +1217,40 @@ class FerryViewModel(
     fun finishSearchJump(jump: SearchJump) {
         if (mutableState.value.search?.jump == jump) closeSearch()
     }
+
+    private var revealRequest = 0L
+
+    /** The play bar's Go to message: leave Settings, Devices, Favorites, Search or Export for the chat and reveal the
+     * playing message there, as Search's Go to message does. One the chat hasn't loaded (played from Search or
+     * Favorites) is first read at its exact position. False when the session, lock or a selection refuses it. */
+    suspend fun revealMessage(message: FerryMessage): Boolean {
+        val server = content ?: return false
+        val credential = token ?: return false
+        fun allowed() = active && !state.value.locked && state.value.currentDevice != null && state.value.bulkRecall == null &&
+            message.id !in retracted
+        if (!allowed()) return false
+        val current = generation
+        if (state.value.messages.none { it.id == message.id }) try {
+            val target = service.liveMessage(server, credential, message.id, message.sequence, retractionCursor)
+            currentCoroutineContext().ensureActive()
+            if (current != generation || !allowed()) return false
+            mergeOriginal(message, target)
+        } catch (error: FerryApiException) {
+            currentCoroutineContext().ensureActive()
+            if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+            throw error
+        }
+        if (current != generation || !allowed()) return false
+        if (state.value.access != null) closeSettings()
+        if (state.value.devices != null) closeDevices()
+        if (state.value.viewingFavorites) closeFavorites()
+        if (state.value.search != null) closeSearch()
+        if (state.value.export != null) closeExport() // A running export keeps its panel.
+        mutableState.update { it.copy(reveal = SearchJump(message.id, ++revealRequest)) }
+        return true
+    }
+
+    fun finishReveal(jump: SearchJump) = mutableState.update { if (it.reveal == jump) it.copy(reveal = null) else it }
 
     fun openExport() {
         val origin = endpoint?.origin ?: return
