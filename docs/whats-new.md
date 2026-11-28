@@ -26,6 +26,8 @@ Two devices can correct the same text. If someone saved first, you can compare t
 
 [Edit a posted message](images/features/edit.png) · [Set the long-paste and physical-keyboard behavior](images/features/paste-options.png). Pasting a long message as a `.txt` queues it; it does not send it.
 
+On Web, **Reply** in a message’s menu quotes it above your answer; click the quote to jump to the original.
+
 ## 3. Organize messages and files
 
 Right-click or long-press the group to act on its files together. The outline shows the target. Opening a file tile’s menu acts only on that original. In Search or Favorites, a group action excludes siblings not represented there. Use **Select messages** to pick a different set: a dash in the group checkbox means only some members are selected. The Ferry delete dialog names the scope and defaults to **Cancel**; confirming recalls the originals for everyone, not external copies.

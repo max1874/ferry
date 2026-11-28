@@ -105,7 +105,7 @@ Web 设置各分区保留在同一页，可用浏览器的页内查找功能检�
 - 左上角的菜单按钮先列出时间线目录：**Default**、普通命名时间线，以及标为 **Managed** 的受管 AI 时间线；其后是 Tags、Devices、Export chat、Settings 和 Change server。选中名称即切换。Timeline 标题旁提供 **Manage timelines**，按 Web 的规则添加、重命名和删除：添加后打开新时间线，重命名时附上最后看到的名称，删除前读取最新详情并要求输入 `Delete timeline`。Default 和受管时间线不能重命名或删除。
 - 顶栏依次为菜单按钮、带存储圆环的本机头像和名称，然后是内容筛选、**Favorites** 星标、**Search** 和 ⋮（**Select messages**、**Auto-cleanup**、**Clear history**）。**Devices** 显示服务器地址及 Copy 和 Share、已加入的设备（其他设备显示加入日期及上次联系距今多久，与 Web 相同，见 [Devices](devices-page.zh-Hans.md)），并可在确认后撤销其他设备；iOS 还在本机生成服务器地址的二维码，Android 没有系统二维码编码器，因此不显示。
 - 正在发送、下载、导出、撤回或执行分组操作时，须等其完成才能切换。若有未发送的草稿、待发文件、打开的编辑框、正在进行的拍摄或结果未明的 Agent 轮次，须先点 **Discard and leave**；不会把任何内容发到另一条时间线。每个请求都使用发起时所选的时间线，上一条时间线迟到的响应一律丢弃。
-- **Decided（Victor，2026-11-28）**：与 AI 对话最需要在手机上进行。在受管 AI 时间线中，Android 和 iOS 源码与 Web 一样通过 interaction 接口提交用户主动发起的轮次：原样的提示词、连接器公布的命令（**Commands** 只填入草稿；无法识别的斜杠草稿按文本发送）、一次性回复选项，以及在在线连接器协商了媒体 v1 时，每次 Send 提交一轮文件。结果不明时按回执核对，绝不重发。其中的链接仍只显示地址。引用消息回复仍是 Web 功能。⋮ 菜单中的 **Clear history** 与 Web 一样先核对详情并要求输入 `Delete all`，Default 和受管时间线同样适用。
+- **Decided（Victor，2026-11-28）**：与 AI 对话最需要在手机上进行。在受管 AI 时间线中，Android 和 iOS 源码与 Web 一样通过 interaction 接口提交用户主动发起的轮次：原样的提示词、连接器公布的命令（**Commands** 只填入草稿；无法识别的斜杠草稿按文本发送）、一次性回复选项，以及在在线连接器协商了媒体 v1 时，每次 Send 提交一轮文件。结果不明时按回执核对，绝不重发。其中的链接仍只显示地址。带引用的回复（任何时间线中）目前仍是 Web 功能；原生应用只显示回复文本，不显示引用。⋮ 菜单中的 **Clear history** 与 Web 一样先核对详情并要求输入 `Delete all`，Default 和受管时间线同样适用。
 - Settings → Integrations 按下文规则管理本机的 API 令牌和 AI 兼容性。设置了本地锁时，应用在请求或重新生成令牌前先在本机核对当前本地密码；密钥只在显示期间保存在内存中。
 
 ## 集成令牌（Web 和服务端，当前源码）
