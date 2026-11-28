@@ -9,6 +9,7 @@ const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {startFixture} = require('./web-test-fixture.cjs');
 const {clickMessageAction, openView} = require('../internal/webui/test-actions.cjs');
+const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 
 const seconds = 20, rate = 16000;
 const controls = '.audio-player audio[controls]';
@@ -266,6 +267,84 @@ test('ticket and media failures visibly offer retry without breaking the file do
   assert.deepEqual(errors, []);
 });
 
+async function sendText(page, text) {
+  await page.locator('#text').fill(text);
+  await page.locator('#send').click();
+  await page.locator('#messages article.message').filter({hasText:text}).first().waitFor();
+}
+
+// A trusted pointer click on the bar's seek track at a fraction of its width.
+async function seekBar(page, bar, fraction) {
+  const box = await bar.locator('.play-bar-seek').boundingBox();
+  await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2);
+}
+
+test('the play bar keeps playing across scrolling and views, controls it in both themes and goes when playback stops', async t => {
+  const {tracks:[file]} = await fixtures(t, false);
+  const {page, peer, errors} = await startFixture(t);
+  const transfers = watchTransfers(page);
+  await send(peer, file);
+  for (let i = 1; i <= 12; i++) await sendText(peer, `Filler message ${i}`);
+  await page.bringToFront(); await page.setViewportSize({width:1280, height:600});
+  const row = fileRow(page, file); await row.waitFor();
+  const bar = page.locator('#app-shell > .play-bar'), toggle = bar.locator('.play-bar-toggle');
+  assert.equal(await page.locator('.play-bar:visible').count(), 0, 'No bar before Play');
+  const {element} = await play(page, row, transfers);
+  await bar.waitFor();
+  assert.equal(await bar.locator('.play-bar-title').innerText(), path.basename(file));
+  const advances = async () => {
+    const at = await element.evaluate(a => a.currentTime);
+    await page.waitForFunction(({a, at}) => !a.paused && a.currentTime >= at + 1, {a:element, at}, {timeout:5000});
+  };
+  // Scroll the row away: playback continues; the bar is at the top of the screen, the chat bar right below it.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction(r => r.getBoundingClientRect().bottom < 0, await row.elementHandle());
+  await advances();
+  const shown = await bar.boundingBox(), chatBar = await page.locator('#recall-toolbar').boundingBox();
+  assert.equal(shown.y, 0, 'The bar is at the top of the screen');
+  assert.ok(Math.abs(chatBar.y - (shown.y + shown.height)) <= 1, `The chat bar sits below it (${chatBar.y} vs ${shown.y + shown.height})`);
+  assert.match(await bar.locator('.play-bar-time').innerText(), /^0:\d{2} \/ 0:20$/);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({colorScheme:scheme});
+    await page.waitForFunction(s => document.documentElement.dataset.theme === s, scheme);
+    assert.equal(await bar.evaluate(b => getComputedStyle(b).backgroundColor), 'rgb(0, 102, 204)', `${scheme}: blue bar`);
+    assert.equal(await bar.evaluate(b => getComputedStyle(b).color), 'rgb(255, 255, 255)', `${scheme}: white text`);
+    if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `play-bar-${scheme}.png`)});
+  }
+  // Other views keep it, still at the top: Settings, Devices and Export.
+  for (const view of ['settings', 'devices', 'export']) {
+    await openView(page, view); await page.locator(`#${view}-page`).waitFor();
+    await advances();
+    assert.ok(await bar.isVisible() && (await bar.boundingBox()).y === 0, `${view}: the bar stays at the top`);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const heading = await page.locator(`#${view}-page h1`).first().boundingBox();
+    assert.ok(heading.y >= shown.height, `${view}: the page heading starts below the bar (${heading.y})`);
+  }
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, 'play-bar-settings.png')});
+  // Pause, seek and resume from the bar outside the chat; the row's own control agrees.
+  await toggle.click(); await page.waitForFunction(a => a.paused, element);
+  assert.ok(await bar.isVisible(), 'Pausing keeps the bar');
+  assert.match(await toggle.getAttribute('aria-label'), /^Play /);
+  assert.match(await row.locator('button.audio-toggle').getAttribute('aria-label'), /^Play /);
+  await seekBar(page, bar, 0.75);
+  await page.waitForFunction(a => a.paused && Math.abs(a.currentTime - 15) < 1.5, element);
+  await toggle.click(); await page.waitForFunction(a => !a.paused && a.currentTime > 15, element);
+  assert.match(await toggle.getAttribute('aria-label'), /^Pause /);
+  // Close ends playback and removes the bar.
+  await bar.locator('.play-bar-close').click(); await bar.waitFor({state:'hidden'});
+  assert.ok(await element.evaluate(a => a.paused && !a.hasAttribute('src')), 'Close releases the player');
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('has-play-bar')), false);
+  // Playing to the end also removes it. Play again resumes where Close left off, with a new ticket.
+  await page.locator('#timeline-button').click();
+  const gate = row.locator('button.audio-toggle'); await gate.scrollIntoViewIfNeeded();
+  await Promise.all([page.waitForResponse(ticketResponse(await row.getAttribute('data-message-id'))), gate.click()]);
+  await bar.waitFor(); await page.waitForFunction(a => !a.paused && a.currentTime > 15, element);
+  await seekBar(page, bar, 0.97); await bar.waitFor({state:'hidden', timeout:5000});
+  assert.ok(await element.evaluate(a => a.ended), 'The bar goes when playback ends');
+  assert.equal(transfers.filter(r => r.method() === 'POST').length, 2, 'The bar issues no tickets of its own');
+  assert.deepEqual(errors, []);
+});
+
 test('Search and Favorites render without byte reads and play only within the named timeline', async t => {
   const {tracks:[file]} = await fixtures(t, false);
   const {page, errors} = await startFixture(t), transfers = watchTransfers(page);
@@ -291,8 +370,45 @@ test('Search and Favorites render without byte reads and play only within the na
     assert.equal(transfers.length, before, `Listing ${view} did not read a file or issue a ticket`);
     const {element} = await play(page, result, transfers);
     assert.deepEqual(transfers.slice(before).filter(r => r.method() === 'POST').map(r => new URL(r.url()).pathname), [scopedLink]);
+    const bar = page.locator('#app-shell > .play-bar'); await bar.waitFor();
+    // Scrolled, the page's own top bar sticks right below the play bar, not under it.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const own = await page.locator(`#${view}-page .page-bar`).boundingBox(), top = await bar.boundingBox();
+    assert.ok(own.y >= top.y + top.height - 1, `${view}: its top bar stays below the play bar (${own.y})`);
+    // Leaving the view removes its rows; the same element keeps playing from the bar.
     await page.locator('#timeline-button').click(); await original.waitFor();
-    assert.ok(await element.evaluate(a => a.paused && !a.hasAttribute('src')), `Leaving ${view} releases playback`);
+    assert.equal(await page.locator(`#${view}-results article.message`).count(), 0, `Leaving ${view} cleared its rows`);
+    const at = await element.evaluate(a => a.currentTime);
+    await page.waitForFunction(({a, at}) => a.isConnected && !a.paused && a.currentTime >= at + 0.5, {a:element, at}, {timeout:5000});
+    assert.ok(await bar.isVisible(), `The bar outlives ${view}`);
+    assert.equal(await page.locator('audio').evaluateAll(as => as.filter(a => !a.paused).length), 1);
+    // The chat row of the same message takes it over without a new ticket; Play there doesn't pause it.
+    const gate = original.locator('button.audio-toggle'); await gate.scrollIntoViewIfNeeded(); await gate.click();
+    assert.ok(await original.locator('audio').evaluate((a, e) => a === e, element), 'The chat row now shows the playing element');
+    assert.ok(!await element.evaluate(a => a.paused)); assert.match(await gate.getAttribute('aria-label'), /^Pause /);
+    await bar.locator('.play-bar-close').click(); await bar.waitFor({state:'hidden'});
   }
+  // Another timeline is another page load on the Web, which ends playback.
+  await play(page, original, transfers);
+  await Promise.all([page.waitForNavigation(), page.locator('#timeline-select').selectOption('default')]);
+  await page.locator('#messages').waitFor({state:'attached'});
+  assert.equal(await page.locator('.play-bar:visible').count(), 0, 'Switching timelines removes the bar');
+  assert.equal(await page.locator('audio').evaluateAll(as => as.filter(a => !a.paused).length), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('recalling the playing message ends playback wherever it is shown', async t => {
+  const {tracks:[file]} = await fixtures(t, false);
+  const {page, peer, errors} = await startFixture(t), transfers = watchTransfers(page);
+  await send(peer, file); await page.bringToFront();
+  const row = fileRow(page, file); await row.waitFor();
+  const {element} = await play(page, row, transfers);
+  const bar = page.locator('#app-shell > .play-bar'); await bar.waitFor();
+  await openView(page, 'settings'); await page.locator('#settings-page').waitFor();
+  const sent = fileRow(peer, file);
+  await peer.bringToFront();
+  await Promise.all([decideConfirmation(peer), clickMessageAction(sent, 'Delete')]);
+  await bar.waitFor({state:'hidden', timeout:10000});
+  assert.ok(await element.evaluate(a => a.paused && !a.hasAttribute('src')), 'The recalled file stopped playing');
   assert.deepEqual(errors, []);
 });

@@ -1097,7 +1097,7 @@ function renderMessage(message) {
 
 function removeMessage(id) {
   interactions.remove(id);
-  FerryLinkPreview.forget(id);
+  FerryLinkPreview.forget(id); FerryMedia.forget(id);
   messageSearch.invalidate(id); timelineFilter.invalidate(id);
   retracted.add(id);
   favorites.forget(id);
