@@ -22,7 +22,7 @@ import androidx.core.widget.doAfterTextChanged
 private class PasteEditor(context: Context, val model: FerryViewModel) : EditText(context) {
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        maxLines = 5; minLines = 1; hint = "Send to your devices"; isSaveEnabled = false
+        maxLines = 5; minLines = 1; hint = "Send to other devices"; isSaveEnabled = false
         // No platform underline. The composer draws the focus outline around the whole field.
         background = null
         val inset = (12 * resources.displayMetrics.density).toInt()
@@ -78,7 +78,7 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
     AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
         // In the managed timeline the field is the prompt, or the optional caption of a file turn.
         it.isEnabled = state.files.isEmpty() || (state.timelineProtected && state.agent.pending == null)
-        it.hint = if (!state.timelineProtected) "Send to your devices" else if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption"
+        it.hint = if (!state.timelineProtected) "Send to other devices" else if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption"
             else "Message the AI connector"
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
         // Native editing updates the model synchronously. Only programmatic draft resets write back.

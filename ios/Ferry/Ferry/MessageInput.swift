@@ -49,7 +49,7 @@ struct MessageInput: UIViewRepresentable {
     var onPasteImage: (PastedImage) -> Void
     var onLongPaste: ((LongTextPaste) -> Void)?
     /// The placeholder: the prompt or caption hint in the managed Agent timeline.
-    var hint = "Send to your devices"
+    var hint = "Send to other devices"
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()

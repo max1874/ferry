@@ -45,7 +45,7 @@ function fixture({room=A, capability=true, timers={}} = {}) {
   get('timeline-confirm-phrase').textContent = 'Delete all';
   class Option extends Element { constructor(name,value) { super('option'); this.textContent=name; this.value=value; } }
   for (const id of ['server-notice','ai-open','integration-reveal-hint']) get(id).textContent = source('index.html').match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))[1];
-  get('text').placeholder="Send to your devices"; get('interaction-menu').hidden=true; get('timeline-recovery').hidden=true;
+  get('text').placeholder="Send to other devices"; get('interaction-menu').hidden=true; get('timeline-recovery').hidden=true;
   const document=Object.assign(new Element(),{hidden:false,body:get('body'),documentElement:get('html'),createElement:tag=>new Element(tag),
     createElementNS:(_,tag)=>new Element(tag),getElementById:get,querySelector:s=>s.startsWith('#')?get(s.slice(1)):null,querySelectorAll:()=>[]});
   Object.defineProperty(document,'activeElement',{get:()=>focused});
