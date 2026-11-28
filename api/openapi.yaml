@@ -316,16 +316,20 @@ paths:
     get:
       responses:
         "200":
-          description: Connected devices.
+          description: Connected devices, each with its last contact when recorded.
           content:
             application/json:
               schema:
                 type: object
-                required: [devices]
+                required: [devices, server_time]
                 properties:
                   devices:
                     type: array
-                    items: { $ref: "#/components/schemas/Device" }
+                    items: { $ref: "#/components/schemas/ListedDevice" }
+                  server_time:
+                    type: string
+                    format: date-time
+                    description: The server's clock when it built this list. Measure last_seen_at ages against it, not the client's clock.
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -1882,6 +1886,22 @@ components:
         name: { type: string }
         kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }
+      additionalProperties: false
+    ListedDevice:
+      type: object
+      required: [id, name, kind, created_at]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        created_at: { type: string, format: date-time }
+        last_seen_at:
+          type: string
+          format: date-time
+          description: >-
+            The last time this device authenticated with its own device token (joining counts). Requests made with an
+            integration or AI connector token it owns do not count. The server writes it at most once a minute, so after
+            a restart it can be up to a minute early. Absent for a device not seen since the server started recording it.
       additionalProperties: false
     DeviceKind:
       type: string

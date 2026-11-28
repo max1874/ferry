@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS devices (
     name TEXT NOT NULL,
     kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser')),
     token_hash BLOB NOT NULL UNIQUE CHECK(length(token_hash) = 32),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT
 );
 CREATE TABLE IF NOT EXISTS access_settings (
     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
@@ -63,6 +64,7 @@ type Store struct {
 	blobsDir    string
 	aiOperators aiOperatorPolicy
 	aiTokenKey  []byte // keyed credential fingerprints, persisted across restarts
+	presence    devicePresence
 }
 
 func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
@@ -129,6 +131,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		{"retractions", "timeline_id", "ALTER TABLE retractions ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
 		{"messages", "batch_id", "ALTER TABLE messages ADD COLUMN batch_id TEXT CHECK(batch_id IS NULL OR (kind = 'file' AND length(batch_id) = 32 AND batch_id NOT GLOB '*[^0-9a-f]*'))"},
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
+		{"devices", "last_seen_at", "ALTER TABLE devices ADD COLUMN last_seen_at TEXT"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
 	}
@@ -291,12 +294,13 @@ func (s *Store) createDevice(ctx context.Context, name string, kind DeviceKind, 
 		return Device{}, err
 	}
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
-	query := `INSERT INTO devices (id, name, kind, token_hash, created_at) VALUES (?, ?, ?, ?, ?)`
-	arguments := []any{id, name, kind, tokenHash[:], createdAt}
+	// Joining is the device's first contact.
+	query := `INSERT INTO devices (id, name, kind, token_hash, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)`
+	arguments := []any{id, name, kind, tokenHash[:], createdAt, createdAt}
 	if issuerID != "" {
 		query = `
-            INSERT INTO devices (id, name, kind, token_hash, created_at)
-            SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?)
+            INSERT INTO devices (id, name, kind, token_hash, created_at, last_seen_at)
+            SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?)
         `
 		arguments = append(arguments, issuerID)
 	}
@@ -336,21 +340,26 @@ func (s *Store) AuthenticateDevice(ctx context.Context, tokenHash [32]byte) (Dev
 	return device, err
 }
 
-func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
+func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, name, kind, created_at FROM devices ORDER BY created_at, id
+        SELECT id, name, kind, created_at, last_seen_at FROM devices ORDER BY created_at, id
     `)
 	if err != nil {
 		return nil, fmt.Errorf("query devices: %w", err)
 	}
 	defer rows.Close()
-	devices := make([]Device, 0)
+	devices := make([]ListedDevice, 0)
 	for rows.Next() {
-		device, err := scanDevice(rows)
+		var stored sql.NullString
+		device, err := scanDevice(presenceRow{rows, &stored})
 		if err != nil {
 			return nil, err
 		}
-		devices = append(devices, device)
+		seen, err := s.lastSeen(device.ID, stored)
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, ListedDevice{device, seen})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate devices: %w", err)
@@ -390,6 +399,7 @@ func (s *Store) DeleteDevice(ctx context.Context, requesterID, id string) error 
 		}
 		return ErrInvalid
 	}
+	s.forgetSeen(id)
 	return nil
 }
 

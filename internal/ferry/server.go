@@ -261,6 +261,12 @@ func (s *server) requireBearer(api *protectedAPI) http.Handler {
 		var err error
 		if hash, valid := hashDeviceToken(token); valid {
 			device, err = s.store.AuthenticateDevice(ctx, hash)
+			if err == nil {
+				// Only the device's own token is its contact; an integration acting for it is not.
+				if seenErr := s.store.markSeen(ctx, device.ID, s.now()); seenErr != nil {
+					s.logger.Printf("%v", seenErr)
+				}
+			}
 			if err == nil && !api.allowsDevice(r) {
 				writeError(w, http.StatusForbidden, "insufficient_scope", "this action requires a connector credential")
 				return
@@ -461,7 +467,11 @@ func (s *server) listDevices(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]Device{"devices": devices})
+	// server_time lets a client measure "last seen" ages on the server's clock, not its own.
+	writeJSON(w, http.StatusOK, struct {
+		Devices    []ListedDevice `json:"devices"`
+		ServerTime string         `json:"server_time"`
+	}{devices, s.now().UTC().Format(time.RFC3339Nano)})
 }
 
 func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {

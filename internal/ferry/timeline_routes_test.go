@@ -75,7 +75,7 @@ func TestTimelineRecallRacingRemovalReportsMissingTimeline(t *testing.T) {
 	var message Message
 	decodeResponse(t, created, &message)
 	detail := catalogGet(t, h, claim.Token, room.ID)
-	s := &server{store: store, logger: log.New(io.Discard, "", 0)}
+	s := &server{store: store, logger: log.New(io.Discard, "", 0), now: time.Now}
 	router := newProtectedAPI()
 	router.HandleFunc("DELETE /api/v1/timelines/{timeline_id}/messages/{message_id}", s.inTimeline(func(w http.ResponseWriter, r *http.Request) {
 		removed := authenticatedRequest(t, h, "DELETE", base, catalogPhrase("Delete timeline", detail.Revision), claim.Token)
