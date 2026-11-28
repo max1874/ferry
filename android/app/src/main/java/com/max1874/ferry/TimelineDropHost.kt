@@ -17,7 +17,7 @@ internal class TimelineDropHost(
         val state = model.state.value
         if (event.action == DragEvent.ACTION_DRAG_ENDED || event.action == DragEvent.ACTION_DRAG_EXITED) showTarget(false)
         if (state.phase != ConnectionPhase.CONNECTED && state.phase != ConnectionPhase.OFFLINE) return super.dispatchDragEvent(event)
-        if (state.locked || state.access != null || state.viewingFavorites || state.bulkRecall != null) return false
+        if (state.locked || state.access != null || state.viewingFavorites || state.devices != null || state.bulkRecall != null) return false
         return when (event.action) {
             // ClipData itself is not available until DROP. In particular, text/plain can describe a .txt file.
             DragEvent.ACTION_DRAG_STARTED -> true

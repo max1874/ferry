@@ -130,6 +130,13 @@ object FerryJson {
 
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
 
+    fun devices(bytes: ByteArray): List<FerryDevice> = decode(bytes) { root ->
+        val rows = root.getJSONArray("devices")
+        List(rows.length()) { device(rows.getJSONObject(it)) }.also { list ->
+            if (list.distinctBy { it.id }.size != list.size) throw FerryProtocolException("Duplicate device in list")
+        }
+    }
+
     fun messages(bytes: ByteArray): MessagesPage = decode(bytes) { root ->
         val values = root.getJSONArray("messages")
         val messages = buildList(values.length()) {

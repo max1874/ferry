@@ -53,6 +53,10 @@ interface FerryService {
     suspend fun createTimeline(endpoint: ServerEndpoint, token: String, name: String): TimelineInfo = unsupported()
     suspend fun renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String): TimelineInfo = unsupported()
     suspend fun removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long = unsupported()
+    /** Joined identities, server-wide. Not live presence. */
+    suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> = unsupported()
+    /** Revokes another device and every integration token it owns. The server refuses the current device with 409. */
+    suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
 }
 
 private fun unsupported(): Nothing = throw FerryApiException(404, "not_found", "This Ferry server does not support this action.")
@@ -358,6 +362,22 @@ class FerryClient(
         FerryJson.requireId(id)
         return TimelineJson.cleared(jsonRequest(endpoint.url("/api/v1/timelines/$id"), "DELETE", token,
             TimelineJson.removeBody(revision), expectedStatus = 200), id)
+    }
+
+    override suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> =
+        FerryJson.devices(jsonRequest(endpoint.url("/api/v1/devices"), "GET", token, expectedStatus = 200))
+
+    override suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String) = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        val connection = configured(endpoint.url("/api/v1/devices/$id"), "DELETE", token)
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 204) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
     }
 
     // Inline preview only. Refuse over-budget metadata before making a request.

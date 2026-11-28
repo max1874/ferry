@@ -230,6 +230,10 @@ private fun TimelineScreen(
         }, save = onDownload)
         return
     }
+    if (state.devices != null) {
+        DevicesScreen(state, model)
+        return
+    }
     val search = state.search
     val filter = search?.takeIf { it.filter }
     val jump = search?.jump
@@ -446,10 +450,9 @@ private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: ()
                 Modifier.padding(horizontal = 28.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
             state.timelineError?.let { Box(Modifier.padding(horizontal = 28.dp)) { ErrorText(it) } }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            val canBrowse = state.timelinePage.before != null && !state.incompatible && state.bulkRecall == null
-            NavigationDrawerItem({ Text("Favorites") }, selected = false, onClick = { close(); model.openFavorites() },
-                icon = { StrokeIcon(starIconPaths, LocalContentColor.current, size = 18.dp) },
-                modifier = Modifier.padding(horizontal = 12.dp).alphaIf(!canBrowse), )
+            NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },
+                icon = { StrokeIcon(devicesIconPaths, LocalContentColor.current, size = 18.dp) },
+                modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Export chat") }, selected = false, onClick = { close(); model.openExport() },
                 icon = { StrokeIcon(exportIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
@@ -679,8 +682,10 @@ private fun RowScope.ComposerActions(state: FerryUiState, model: FerryViewModel,
             contentDescription = "Add attachments"
         }) { Text("+", fontSize = 26.sp) }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
-            DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
+            DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() },
+                leadingIcon = { StrokeIcon(photosIconPaths, LocalContentColor.current, size = 18.dp) })
+            DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() },
+                leadingIcon = { StrokeIcon(filesIconPaths, LocalContentColor.current, size = 18.dp) })
         }
     }
     if (separateEditor) Spacer(Modifier.weight(1f)) else MessageInput(state, model, Modifier.weight(1f).align(Alignment.CenterVertically), onFocus)

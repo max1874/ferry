@@ -35,6 +35,11 @@ internal val manageIconPaths = listOf("M3 5h15", "M3 10h9", "M3 15h5", "M12 15l7
 internal val musicIconPaths = listOf("M9 18V6l11-3v12", "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0", "M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0")
 internal val videoIconPaths = listOf("M3 5h18v14H3z", "M10 8l6 4-6 4z")
 val fileIconPaths = listOf("M14 3v4a1 1 0 0 0 1 1h4", "M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z")
+// The Web sidebar's Devices icon and its attachment menu's Photos and Files icons, as path data.
+internal val devicesIconPaths = listOf("M8 3h8a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z", "M9 7h6", "M10 17h4")
+internal val photosIconPaths = listOf("M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z",
+    "M11 10a2 2 0 1 1-4 0a2 2 0 1 1 4 0", "M5.5 18l4.2-4.2 3.1 3.1 2.5-2.5 3.2 3.6")
+internal val filesIconPaths = listOf("M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z")
 
 @Composable
 fun DeviceIcon(kind: DeviceKind, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) =
