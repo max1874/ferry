@@ -20,6 +20,16 @@ protocol FerryServicing: Sendable {
     func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data
     func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
+    // Server-wide catalog, detail and clear routes; content follows the endpoint's timeline elsewhere.
+    func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
+    func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
+    func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
+    func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String], limit: Int64) async throws -> TransferFile
+    func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken]
+    func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken
+    func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken
+    func revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws
+    func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus
 }
 
 struct FerryClient: FerryServicing {
@@ -63,22 +73,22 @@ struct FerryClient: FerryServicing {
                      URLQueryItem(name: "after_retraction", value: String(afterRetraction)), URLQueryItem(name: "live_only", value: "1")]
         if let afterEdit { query.append(URLQueryItem(name: "after_edit", value: String(afterEdit))) }
         if let afterFavorite { query.append(URLQueryItem(name: "after_favorite", value: String(afterFavorite))) }
-        return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)
+        return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query, content: true)
     }
 
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload {
         try await json(endpoint: endpoint, path: "/api/v1/messages/\(message.id)/text", method: "PUT", token: token,
-                       body: try JSONSerialization.data(withJSONObject: ["text": text, "expected_edit_sequence": message.editSequence]))
+                       body: try JSONSerialization.data(withJSONObject: ["text": text, "expected_edit_sequence": message.editSequence]), content: true)
     }
 
     func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
         try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)/favorite", method: "PUT", token: token,
-                       body: try JSONSerialization.data(withJSONObject: ["favorite": value]))
+                       body: try JSONSerialization.data(withJSONObject: ["favorite": value]), content: true)
     }
 
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
         guard ArchivePage.validID(id), url.utf8.count <= 4096 else { throw ClientError.invalidResponse }
-        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/\(id)/link-preview"), token: token)
+        var request = ForegroundHTTP.request(endpoint.content(path: "/api/v1/messages/\(id)/link-preview"), token: token)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["url": url])
@@ -100,13 +110,13 @@ struct FerryClient: FerryServicing {
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
         struct Receipt: Decodable { let retracted_id: String }
         guard ArchivePage.validID(id) else { throw ClientError.invalidResponse }
-        let receipt: Receipt = try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)", method: "DELETE", token: token)
+        let receipt: Receipt = try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)", method: "DELETE", token: token, content: true)
         guard receipt.retracted_id == id else { throw ClientError.invalidResponse }
     }
 
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
         try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
-                       body: try JSONSerialization.data(withJSONObject: ["text": text]))
+                       body: try JSONSerialization.data(withJSONObject: ["text": text]), content: true)
     }
 
     func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
@@ -119,7 +129,7 @@ struct FerryClient: FerryServicing {
         let body = try await multipartBody(file, boundary: boundary)
         defer { withExtendedLifetime(body) {} }
         try Task.checkCancellation()
-        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/file"), token: token)
+        var request = ForegroundHTTP.request(endpoint.content(path: "/api/v1/messages/file"), token: token)
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
@@ -149,8 +159,9 @@ struct FerryClient: FerryServicing {
     private func json<T: Decodable>(endpoint: ServerEndpoint, path: String, method: String = "GET", token: String?,
                                     query: [URLQueryItem] = [], body: Data? = nil,
                                     contentType: String = "application/json",
-                                    deviceKind: String? = nil, batchID: String? = nil) async throws -> T {
-        var request = URLRequest(url: endpoint.url(path: path, queryItems: query))
+                                    deviceKind: String? = nil, batchID: String? = nil, content: Bool = false) async throws -> T {
+        // Content routes follow the endpoint's timeline; server-wide routes never do.
+        var request = URLRequest(url: content ? endpoint.content(path: path, queryItems: query) : endpoint.url(path: path, queryItems: query))
         request.httpMethod = method
         request.httpBody = body
         request.cachePolicy = .reloadIgnoringLocalCacheData

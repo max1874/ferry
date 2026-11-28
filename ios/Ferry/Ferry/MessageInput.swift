@@ -61,7 +61,7 @@ struct MessageInput: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "message-input"
         view.accessibilityLabel = "Message"
-        view.placeholder.text = "Message"
+        view.placeholder.text = "Message Ferry"
         return view
     }
 

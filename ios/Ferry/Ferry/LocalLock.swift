@@ -40,6 +40,14 @@ final class LocalLock {
         locked = false
     }
 
+    /// Checks the current password on this device without changing the lock. Nothing is sent anywhere.
+    func verifyCurrent(_ password: String) async throws {
+        guard active, !locked, enabled else { throw CancellationError() }
+        let attempt = epoch
+        try await verify(password)
+        try validate(attempt)
+    }
+
     /// nil disables; changing and disabling both authenticate against the old record.
     func configure(current: String, replacement: String?) async throws {
         guard active, !locked else { throw CancellationError() }

@@ -40,7 +40,8 @@ extension FerryClient {
         guard ArchivePage.validID(id), file.downloadURL == "/api/v1/files/" + id, file.playbackKind != nil else {
             throw ClientError.invalidResponse
         }
-        var request = ForegroundHTTP.request(endpoint.url(path: file.downloadURL + "/link"), token: token)
+        // The ticket request is timeline-scoped; the issued URL is navigated unprefixed, without a bearer.
+        var request = ForegroundHTTP.request(endpoint.content(path: file.downloadURL + "/link"), token: token)
         request.httpMethod = "POST"
         let (bytes, response) = try await session.bytes(for: request, delegate: NoTransferRedirect())
         defer { bytes.task.cancel() }

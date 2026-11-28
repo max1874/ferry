@@ -738,6 +738,34 @@ extension ScriptedServiceAPI {
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
     }
+    // An older server: no catalog, so the app stays on Default. Everything else is unsupported.
+    func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] {
+        throw FerryAPIError(status: 404, code: "not_found", message: "Not found")
+    }
+    func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String], limit: Int64) async throws -> TransferFile {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken] {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus {
+        throw FerryClient.ClientError.invalidResponse
+    }
 }
 
 @MainActor

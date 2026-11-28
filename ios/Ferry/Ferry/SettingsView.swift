@@ -4,9 +4,12 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     let model: AppModel
     var prefs = LocalPreferences()
+    @Environment(\.dismiss) private var dismiss
     @State private var pickingPhoto = false
     @State private var photoError: String?
+    @State private var previewLimits = false
 
+    // Same task groups, order and scopes as the Web and Android Settings.
     var body: some View {
         Form {
             Section {
@@ -21,26 +24,12 @@ struct SettingsView: View {
                 Button("Choose profile photo from Files") { pickingPhoto = true }
                 if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data() } }
                 if let photoError { Text(photoError).foregroundStyle(.red) }
-            } header: { Text("Local profile") } footer: {
+            } header: {
+                SettingsGroupHeader(group: "Profile & appearance", scope: "This device", section: "Local profile")
+            } footer: {
                 Text("Your name and photo stay on this device. This does not change your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
-            Section("Authentication") {
-                AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
-                    LocalLockControls(lock: model.localLock)
-                }
-                AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
-                    if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
-                    else { Text("Connect to a server to manage access.").font(.footnote) }
-                }
-            }
             Section("Appearance") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Preview").font(.caption).foregroundStyle(.secondary)
-                    VStack(spacing: prefs.timelineSpacing) {
-                        ChatText(text: AttributedString("Meet at the ferry?"), mine: false)
-                        ChatText(text: AttributedString("See you at the pier."), mine: true)
-                    }.font(prefs.textSize.font)
-                }.padding(.vertical, 6)
                 Picker("Theme", selection: prefs.$theme) {
                     Text("System").tag(LocalPreferences.Theme.system); Text("Light").tag(LocalPreferences.Theme.light); Text("Dark").tag(LocalPreferences.Theme.dark)
                 }
@@ -54,28 +43,58 @@ struct SettingsView: View {
                     Text("Continuous line").tag(StorageIndicatorStyle.line)
                     Text("Segments").tag(StorageIndicatorStyle.segments)
                 }.disabled(!prefs.showStorageIndicator)
+                Text("Interface language: English").font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Preview").font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: prefs.timelineSpacing) {
+                        ChatText(text: AttributedString("Meet at the ferry?"), mine: false)
+                        ChatText(text: AttributedString("See you at the pier."), mine: true)
+                    }.font(prefs.textSize.font)
+                }.padding(.vertical, 6)
             }
             Section {
-                TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
-                                       linkCards: prefs.linkCards, videoPreviews: prefs.autoYouTubeThumbnails)
-                Picker("Inline images", selection: prefs.$autoImages) { Text("Automatic").tag(true); Text("Tap to preview").tag(false) }
-                Picker("Supported links", selection: prefs.$linkCards) { Text("Automatic preview").tag(true); Text("Address only").tag(false) }
+                Toggle("Group files from the same send", isOn: prefs.$groupFiles)
+                Picker("Inline images", selection: prefs.$autoImages) { Text("Preview automatically").tag(true); Text("Tap to preview").tag(false) }
+                Picker("Supported links", selection: prefs.$linkCards) { Text("Automatic previews").tag(true); Text("Address only").tag(false) }
                 Toggle("Show YouTube video previews", isOn: prefs.$autoYouTubeThumbnails)
                     .disabled(!prefs.linkCards)
-                Toggle("Group files from the same Send", isOn: prefs.$groupFiles)
-            } header: { Text("Timeline content") } footer: {
-                Text("Images over 8 MiB remain downloads. For visible links, your Ferry server fetches website previews and YouTube video titles. Video thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID. Turn off YouTube video previews to skip both titles and thumbnails. Address only makes no preview requests.")
+                Text("Ferry contacts linked sites for previews; this device loads YouTube thumbnails.").font(.footnote).foregroundStyle(.secondary)
+                DisclosureGroup("Preview limits & privacy", isExpanded: $previewLimits) {
+                    Text("Images over 8 MiB remain downloads. For visible links, your Ferry server fetches website previews and YouTube video titles. Video thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID. Turn off YouTube video previews to skip both titles and thumbnails. Address only makes no preview requests.")
+                        .font(.footnote)
+                }
+                TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
+                                       linkCards: prefs.linkCards, videoPreviews: prefs.autoYouTubeThumbnails)
+            } header: {
+                SettingsGroupHeader(group: "Timeline & sending", scope: "This device · All timelines", section: "Timeline content")
             }
             Section {
-                Toggle("Offer .txt for long pastes", isOn: prefs.$offerTextFile)
+                Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)
                 if prefs.offerTextFile {
-                    Picker("Long paste", selection: prefs.$askBeforeQueue) { Text("Ask before queuing").tag(true); Text("Queue directly").tag(false) }
+                    Picker("Pasted text over 64 KiB", selection: prefs.$askBeforeQueue) {
+                        Text("Ask before queuing a .txt").tag(true); Text("Queue a .txt directly").tag(false)
+                    }
                 }
             } header: { Text("Writing and sending") } footer: {
-                Text("Over 65,536 UTF-8 bytes, a paste can become a queued file. Only Send publishes it. Search matches a .txt filename, not the text inside. With this off, shorten oversized text before sending.")
+                Text("Pasting never sends. Files are searchable by name only.")
             }
-            Section("General") {
-                LabeledContent("Language — TO-DO", value: "English").foregroundStyle(.secondary).disabled(true)
+            Section {
+                AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
+                    LocalLockControls(lock: model.localLock)
+                }
+                AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
+                    if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
+                    else { Text("Connect to a server to manage access.").font(.footnote) }
+                }
+            } header: {
+                SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
+            }
+            Section("Integrations") {
+                IntegrationsSettings(model: model) { status in
+                    // Leave Settings first; the chat owns the switch and any discard confirmation.
+                    dismiss()
+                    model.openAgent(status)
+                }
             }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
@@ -83,6 +102,35 @@ struct SettingsView: View {
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             do { prefs.photo = try ImageSample.profilePhoto(result.get()); photoError = nil }
             catch { photoError = error.localizedDescription }
+        }
+        .sheet(isPresented: Binding(get: { model.integrations.manager != nil }, set: { if !$0 { model.integrations.closeTokens() } })) {
+            TokenManagerSheet(model: model)
+        }
+        .onAppear {
+            guard model.currentDevice != nil else { return }
+            model.integrations.refreshAI(model: model)
+            model.loadTimelines()
+        }
+        .onDisappear { model.integrations.closeTokens() }
+    }
+}
+
+/// A task group's title and who its settings apply to, above its first section.
+private struct SettingsGroupHeader: View {
+    let group: LocalizedStringKey
+    let scope: LocalizedStringKey?
+    let section: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(group).font(.title3.bold()).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if let scope { Text(scope).font(.caption) }
+            }
+            .textCase(nil)
+            .padding(.top, 18)
+            Text(section)
         }
     }
 }

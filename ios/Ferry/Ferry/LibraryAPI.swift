@@ -2,9 +2,19 @@ import Foundation
 
 nonisolated enum HistoryFilter: String, CaseIterable, Sendable {
     case all, text, link, image, file
+    // Content-type partitions used by the chat filter. The server classifies by stored MIME, then name.
+    case media, gif, voice, music, document
     var label: String {
-        switch self { case .all: "All"; case .text: "Text"; case .link: "Links"; case .image: "Images"; case .file: "Files" }
+        switch self {
+        case .all: "All"; case .text: "Text"; case .link: "Links"; case .image: "Images"; case .file: "Files"
+        case .media: "Media"; case .gif: "GIFs"; case .voice: "Voice"; case .music: "Music"; case .document: "Files"
+        }
     }
+    /// The Search sheet's legacy types.
+    static let search: [Self] = [.all, .text, .link, .image, .file]
+    /// The chat filter, in menu order; All messages restores the chat.
+    static let chatFilters: [Self] = [.media, .gif, .link, .voice, .music, .document, .all]
+    var filterLabel: String { self == .all ? "All messages" : label }
 }
 
 nonisolated struct HistoryResults: Decodable, Sendable {
@@ -121,7 +131,8 @@ struct LibraryAPI {
 
     private func page<T: Decodable>(_ path: String, _ query: [URLQueryItem], as: T.Type, byteLimit: Int64 = 8 << 20) async throws -> T {
         // URLComponents leaves '+' unescaped, whereas Go decodes it as a space.
-        var parts = URLComponents(url: endpoint.url(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
+        // Every page here (history, search, export manifest) is a content route of the endpoint's timeline.
+        var parts = URLComponents(url: endpoint.content(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw FerryClient.ClientError.invalidResponse }
         let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(url, token: token), session: session,
@@ -166,7 +177,8 @@ struct LibraryAPI {
 
     func download(id: String, path: String, name: String, size: Int64) async throws -> TransferFile {
         guard ArchivePage.validID(id), path == "/api/v1/files/" + id, (0...TransferIO.fileLimit).contains(size) else { throw FerryClient.ClientError.invalidResponse }
-        return try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: path), token: token), session: session,
+        // download_url keeps the unscoped shape; the authenticated read uses the timeline's files path.
+        return try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.content(path: path), token: token), session: session,
                                                name: name, limit: TransferIO.fileLimit, expected: size)
     }
 }

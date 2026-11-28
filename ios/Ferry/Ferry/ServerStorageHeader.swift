@@ -1,12 +1,19 @@
 import SwiftUI
 
-// The toolbar's server identity owns the disclosure in every style. The line
-// is also tappable at the header edge; neither control borrows the profile link.
+// Chat top bar, leading side: menu, then the local profile photo with the server storage ring,
+// then the profile name over the open timeline. With an indicator, the photo owns the capacity
+// disclosure (with a way on to Local profile); the name always opens profile settings. The line
+// and segments keep their placement and are tappable too.
 struct ServerStorageHeader: ViewModifier {
     let model: AppModel
     let selecting: Bool
     let uncovered: Bool
     let style: StorageIndicatorStyle?
+    let name: String
+    let timelineName: String
+    let openMenu: () -> Void
+    let openProfile: () -> Void
+    var prefs = LocalPreferences()
     @State private var showingDetails = false
 
     private var session: UUID? { uncovered && !selecting && style != nil ? model.storageSession : nil }
@@ -24,21 +31,27 @@ struct ServerStorageHeader: ViewModifier {
             .toolbar {
                 if !selecting {
                     ToolbarItem(placement: .topBarLeading) {
-                        if style != nil {
-                            Button { showingDetails.toggle() } label: { identity }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Server storage")
-                                .accessibilityValue(Text(verbatim: detail))
-                                .accessibilityIdentifier("server-storage")
-                                .popover(isPresented: $showingDetails) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("Server storage").font(.headline)
-                                        Text(verbatim: detail).font(.subheadline)
-                                    }.padding().presentationCompactAdaptation(.popover)
+                        Button("Open menu", systemImage: "line.3.horizontal", action: openMenu)
+                            .labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
+                    }
+                    ToolbarItem(placement: .topBarLeading) {
+                        HStack(spacing: 6) {
+                            photo
+                            Button(action: openProfile) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(verbatim: timelineName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                        } else {
-                            identity.accessibilityElement(children: .ignore)
-                                .accessibilityLabel("FerryDrop").accessibilityAddTraits(.isHeader)
+                                .frame(minHeight: 44).frame(maxWidth: 148, alignment: .leading).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
+                            .accessibilityHint(Text(verbatim: timelineName))
+                            .accessibilityIdentifier("current-device")
+                            if style == .segments {
+                                Button { showingDetails.toggle() } label: { segments }
+                                    .buttonStyle(.plain).accessibilityHidden(true) // Same action on the labeled photo.
+                            }
                         }
                     }.sharedBackgroundVisibility(.hidden)
                 }
@@ -48,7 +61,7 @@ struct ServerStorageHeader: ViewModifier {
                     Button { showingDetails.toggle() } label: {
                         lane(fraction: sample?.used).frame(height: 4).clipShape(Capsule())
                             .padding(.horizontal, 16).padding(.bottom, 6).contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityHidden(true) // Same action on the large, labeled server button.
+                    }.buttonStyle(.plain).accessibilityHidden(true) // Same action on the large, labeled photo button.
                 }
             }
             .task(id: session) { [session] in
@@ -64,31 +77,51 @@ struct ServerStorageHeader: ViewModifier {
             .onDisappear { showingDetails = false }
     }
 
-    private var identity: some View {
-        HStack(spacing: 6) {
-            Image("ServerIcon").renderingMode(.original).resizable().frame(width: 27, height: 27).clipShape(Circle())
-                .frame(width: 36, height: 36)
-                .overlay {
-                    if style == .ring {
-                        if let sample {
-                            Circle().strokeBorder(track, lineWidth: 3)
-                            if sample.used > 0 {
-                                Circle().inset(by: 1.5).trim(from: 0, to: sample.used)
-                                    .stroke(signal, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
-                            }
-                        } else { Circle().strokeBorder(.secondary, style: unknownStroke) }
-                    }
+    @ViewBuilder private var photo: some View {
+        if style != nil {
+            Button { showingDetails.toggle() } label: { ringedPhoto }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Server storage and profile")
+                .accessibilityValue(Text(verbatim: detail))
+                .accessibilityIdentifier("server-storage")
+                .popover(isPresented: $showingDetails) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Server storage").font(.headline)
+                        Text(verbatim: detail).font(.subheadline)
+                        Divider()
+                        Button("Local profile", systemImage: "person.crop.circle") { showingDetails = false; openProfile() }
+                    }.padding().presentationCompactAdaptation(.popover)
                 }
-            Text("FerryDrop").font(.headline).lineLimit(1)
-            if style == .segments {
-                HStack(spacing: 2) {
-                    ForEach(0..<9) { i in
-                        lane(fraction: sample.map { min(1, max(0, $0.used * 9 - Double(i))) })
-                            .clipShape(.rect(cornerRadius: 1.5))
-                    }
-                }.frame(width: 44, height: 10)
+        } else {
+            Button(action: openProfile) { ringedPhoto }
+                .buttonStyle(.plain).accessibilityLabel("Open profile settings")
+        }
+    }
+
+    private var ringedPhoto: some View {
+        LocalProfileAvatar(photo: prefs.photo, size: style == .ring ? 28 : 32)
+            .frame(width: 36, height: 36)
+            .overlay {
+                if style == .ring {
+                    if let sample {
+                        Circle().strokeBorder(track, lineWidth: 3)
+                        if sample.used > 0 {
+                            Circle().inset(by: 1.5).trim(from: 0, to: sample.used)
+                                .stroke(signal, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                        }
+                    } else { Circle().strokeBorder(.secondary, style: unknownStroke) }
+                }
             }
-        }.frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+    }
+
+    private var segments: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<9) { i in
+                lane(fraction: sample.map { min(1, max(0, $0.used * 9 - Double(i))) })
+                    .clipShape(.rect(cornerRadius: 1.5))
+            }
+        }.frame(width: 44, height: 10).frame(minHeight: 44).contentShape(.rect)
     }
 
     @ViewBuilder private func lane(fraction: Double?) -> some View {

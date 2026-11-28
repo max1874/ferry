@@ -26,6 +26,8 @@ struct TimelineBlockView<Member: View>: View {
     let block: TimelineBlock
     @Binding var collapsed: Set<String>
     let selection: MessageSelection
+    /// The group's own menu (header and background), distinct from each member's menu.
+    var group: GroupMenuContext? = nil
     @ViewBuilder var row: (MessagePayload, Bool) -> Member
 
     var body: some View {
@@ -44,6 +46,7 @@ struct TimelineBlockView<Member: View>: View {
                         }
                     }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
                         .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
+                        .modifier(GroupMenuModifier(members: block.members, context: selection.active ? nil : group))
                 }
                 if !grouped || open {
                     BatchLayout {
@@ -52,7 +55,13 @@ struct TimelineBlockView<Member: View>: View {
                 }
             }
             .padding(grouped ? 10 : 0)
-            .background(grouped ? Color(.secondarySystemBackground) : .clear, in: .rect(cornerRadius: 18))
+            .background {
+                // Stateless chrome only: toggling the menu never changes member row identity.
+                if grouped {
+                    RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground))
+                        .modifier(GroupMenuModifier(members: block.members, context: selection.active ? nil : group))
+                }
+            }
             .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? 24 : 0)
         }
     }
@@ -103,22 +112,47 @@ struct TimelineView: View {
     @State private var media: [PhotosPickerItem] = []
     @State private var pendingFiles: [URL] = []
     @State private var pickerSession: UUID?
+    @State private var filter: HistoryFilter?
+    @State private var showingMenu = false
+    @State private var menuChoice: MenuChoice?
+    @State private var confirmingChangeServer = false
+    @State private var galleryID: String?
+    @State private var awayFromNewest = false
 
     private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
+    /// The chat's images in reading order, minus collapsed groups and failed previews.
+    private var galleryEntries: [MessagePayload] {
+        GalleryIndex.eligible(blocks.filter { !collapsed.contains($0.id) }.flatMap(\.members), images: model.images)
+    }
+
     private var timelineUncovered: Bool {
         path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
+            && filter == nil && galleryID == nil && !showingMenu && !confirmingChangeServer && model.clear == nil
+            && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
     }
     // A camera is allowed over its own composer, but not over another tool.
-    private var composerUncovered: Bool { timelineUncovered && !selection.active }
+    private var composerUncovered: Bool { timelineUncovered && !selection.active && !model.timeline.protected }
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
-    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit }
+    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit || model.timeline.protected }
+
+    private var profileName: String {
+        let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        return alias.isEmpty ? model.currentDevice?.name ?? "FerryDrop" : alias
+    }
 
     private var cameraPresentation: Binding<CameraRequest?> {
         Binding(get: { model.camera.picker }, set: { [request = model.camera.picker] value in
             if value == nil, let request { model.camera.dismiss(request) }
         })
     }
+
+    // Buttons change the model's state themselves; these bindings never cancel what they did not see.
+    private var leavingTimeline: Binding<Bool> { Binding(get: { model.pendingTimeline != nil }, set: { _ in }) }
+    private var reviewingClear: Binding<Bool> {
+        Binding(get: { model.clear != nil }, set: { if !$0 { model.closeClearHistory() } })
+    }
+    private var showingGallery: Binding<Bool> { Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } }) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -141,6 +175,7 @@ struct TimelineView: View {
                     }
                     .scrollTargetLayout()
                     .id(model.sessionID)
+                    .environment(\.openGallery, GalleryAction { galleryID = $0 })
                     .frame(maxWidth: 760)
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
@@ -168,12 +203,27 @@ struct TimelineView: View {
                 .onScrollGeometryChange(for: ChatTailSample.self) { [tail = model.latestSequence] geometry in
                     ChatTailSample(sequence: tail, bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY)
                 } action: { old, new in
-                    guard old.shouldFollow(new, userScrolling: userScrolling), readingID == nil, tool == nil,
+                    guard old.shouldFollow(new, userScrolling: userScrolling), readingID == nil, tool == nil, filter == nil,
                           path.isEmpty, !selection.active, let last = blocks.last else { return }
                     proxy.scrollTo(last.id, anchor: .bottom)
                 }
+                // The arrow appears once the newest rows are well out of view, not after a few points.
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.visibleRect.maxY > max(120, geometry.visibleRect.height / 3)
+                } action: { _, away in awayFromNewest = away }
+                // The filter replaces what is shown, not the chat: keep its rows and reading position.
+                .opacity(filter == nil ? 1 : 0)
+                .allowsHitTesting(filter == nil)
+                .accessibilityHidden(filter != nil)
+                .overlay {
+                    if let filter {
+                        FilteredTimeline(model: model, kind: filter, close: closeFilter) { target in
+                            closeFilter(); reveal(target, proxy: proxy)
+                        }
+                    }
+                }
                 .safeAreaInset(edge: .top) {
-                    if readingID != nil {
+                    if readingID != nil && filter == nil {
                         Button("Back to latest", systemImage: "arrow.down") {
                             earlierJob?.cancel(); readingID = nil; memberJump = nil
                             if let last = blocks.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
@@ -184,21 +234,26 @@ struct TimelineView: View {
                     model.releaseHistoryRows()
                     guard let target = pendingJump else { return }
                     pendingJump = nil
-                    guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
-                        model.fileImportFailed(TransferIssue("That message was recalled.")); return
-                    }
-                    readingID = target.id
-                    // An off-screen LazyVStack block must exist before its nested
-                    // member ID is scrollable. Finish in the member's onChange.
-                    memberJump = block.id == target.id ? nil : target.id
-                    proxy.scrollTo(block.id, anchor: .center)
+                    reveal(target, proxy: proxy)
                 }) { tool in
                     switch tool {
                     case .search, .favorites:
                         HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
-                            if let group = target.batchID { collapsed.remove("batch:" + group) }; pendingJump = target
+                            pendingJump = target
                         }.id(model.sessionID)
                     case .export: ArchiveExportView(model: model)
+                    }
+                }
+                .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
+                    NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
+                }
+                .fullScreenCover(isPresented: showingGallery) {
+                    ImageGallery(model: model, entries: galleryEntries, current: $galleryID)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    if filter == nil {
+                        bottomBar.disabled(selection.active)
+                            .overlay(alignment: .topTrailing) { jumpArrow(proxy) }
                     }
                 }
             }
@@ -209,7 +264,11 @@ struct TimelineView: View {
             .navigationBarTitleDisplayMode(.inline)
             .modifier(ServerStorageHeader(model: model, selecting: selection.active,
                                           uncovered: timelineUncovered && !model.camera.busy,
-                                          style: prefs.showStorageIndicator ? prefs.storageStyle : nil))
+                                          style: prefs.showStorageIndicator ? prefs.storageStyle : nil,
+                                          name: profileName, timelineName: model.timeline.name,
+                                          openMenu: { composerFocused = false; model.loadTimelines(); showingMenu = true },
+                                          openProfile: { path.append(.settings) }))
+            .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .toolbar {
                 if selection.active {
                     ToolbarItem(placement: .topBarLeading) {
@@ -229,7 +288,6 @@ struct TimelineView: View {
                     }
                 } else { conversationTools }
             }
-            .safeAreaInset(edge: .bottom) { composer.disabled(selection.active) }
         }
         .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {
@@ -243,9 +301,26 @@ struct TimelineView: View {
         .fullScreenCover(item: cameraPresentation) { request in
             SystemCameraPicker(request: request, model: model).ignoresSafeArea().interactiveDismissDisabled()
         }
+        .sheet(isPresented: reviewingClear) { ClearHistoryView(model: model) }
+        .alert("Leave this timeline?", isPresented: leavingTimeline, presenting: model.pendingTimeline) { _ in
+            Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: prep.busy) }
+            Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
+        } message: { next in
+            Text(verbatim: "Leave “\(model.timeline.name)” for “\(next.name)” and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.")
+        }
+        .alert("Change server?", isPresented: $confirmingChangeServer) {
+            Button("Change", role: .destructive) { model.disconnect() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
         .onChange(of: media) { consumePicks() }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
         .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
+        .onChange(of: model.sessionID) {
+            // A new timeline or session: nothing view-owned from the previous one carries over.
+            earlierJob?.cancel(); earlierIssue = nil; selection.close(); filter = nil; galleryID = nil
+            collapsed = []; readingID = nil; memberJump = nil; keepMemberVisible = nil; pendingJump = nil
+            visibleBatchMembers = []; pickerSession = nil; prep.stop()
+        }
         .onDisappear { model.camera.composerDisappeared(); leaveVoiceComposer(); earlierJob?.cancel(); prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
             Button("Queue .txt") { model.queueTextFile(paste.text); pendingPaste = nil }
@@ -254,37 +329,84 @@ struct TimelineView: View {
     }
 
     @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = alias.isEmpty ? model.currentDevice?.name ?? "Device" : alias
-            NavigationLink(value: SettingsRoute.settings) {
-                HStack(spacing: 4) {
-                    LocalProfileAvatar(photo: prefs.photo, size: 36)
-                    Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
-                .frame(minWidth: 44, maxWidth: 148, minHeight: 44)
-                .contentShape(.rect)
-            }
-            .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
-            .accessibilityIdentifier("current-device")
-        }
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            // Changes what is shown, not which timeline is open.
             Menu {
-                SettingsLink()
-                Button("Search history", systemImage: "magnifyingglass") { tool = .search }.disabled(model.timelineBefore == nil)
-                Button("Favorites", systemImage: "star") { tool = .favorites }.disabled(model.timelineBefore == nil)
-                Button("Export conversation", systemImage: "folder") { tool = .export }
+                Picker("Filter timeline", selection: Binding(get: { filter ?? .all }, set: { openFilter($0) })) {
+                    ForEach(HistoryFilter.chatFilters, id: \.self) { kind in Text(kind.filterLabel).tag(kind) }
+                }.pickerStyle(.inline)
+            } label: {
+                Label("Filter timeline", systemImage: filter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+            }
+            .disabled(model.timelineBefore == nil)
+            .accessibilityValue(filter?.filterLabel ?? HistoryFilter.all.filterLabel)
+            .accessibilityIdentifier("timeline-filter")
+            Button("Search history", systemImage: "magnifyingglass") { closeFilter(); tool = .search }
+                .disabled(model.timelineBefore == nil)
+            Menu {
                 Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
-                    .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
-                Button("Add photos or videos", systemImage: "photo.on.rectangle") {
-                    pickerSession = model.sessionID; pickingMedia = true
-                }.disabled(addingDisabled)
-            } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
+                    .disabled(filter != nil || model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
+                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
+                    .disabled(filter != nil || model.phase != .connected || model.timelineBefore == nil || model.timelineBusy || prep.busy)
+            } label: { Label("More options", systemImage: "ellipsis") }
+        }
+    }
+
+    private func openFilter(_ kind: HistoryFilter) {
+        guard kind != .all else { closeFilter(); return }
+        guard model.timelineBefore != nil, !selection.active, filter != kind else { return }
+        composerFocused = false
+        filter = kind
+    }
+
+    private func closeFilter() {
+        guard filter != nil else { return }
+        filter = nil
+        model.releaseHistoryRows()
+    }
+
+    /// Shared by Search, Favorites and the filter: reveal the confirmed original in the chat.
+    private func reveal(_ target: MessagePayload, proxy: ScrollViewProxy) {
+        if let group = target.batchID { collapsed.remove("batch:" + group) }
+        guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
+            model.fileImportFailed(TransferIssue("That message was recalled.")); return
+        }
+        readingID = target.id
+        // An off-screen LazyVStack block must exist before its nested
+        // member ID is scrollable. Finish in the member's onChange.
+        memberJump = block.id == target.id ? nil : target.id
+        proxy.scrollTo(block.id, anchor: .center)
+    }
+
+    private func applyMenuChoice() {
+        guard let choice = menuChoice else { return }
+        menuChoice = nil
+        switch choice {
+        case .timeline(let target): model.requestTimeline(target, preparing: prep.busy)
+        case .favorites: closeFilter(); tool = .favorites
+        case .export: closeFilter(); tool = .export
+        case .settings: path.append(.settings)
+        case .changeServer:
+            if !model.draft.isEmpty || !model.files.isEmpty || prep.busy { confirmingChangeServer = true } else { model.disconnect() }
+        }
+    }
+
+    /// Returns to the newest message without sending the draft or reading more history.
+    @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
+        if awayFromNewest && !selection.active, let last = blocks.last {
+            Button("Jump to latest message", systemImage: "arrow.down") {
+                readingID = nil; memberJump = nil
+                withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+            .padding(.trailing, 16)
+            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .accessibilityIdentifier("jump-to-latest")
         }
     }
 
     private func earlier(_ proxy: ScrollViewProxy) {
-        guard earlierJob == nil, (model.timelineBefore ?? 0) > 0, tool == nil, path.isEmpty, model.isActive else { return }
+        guard earlierJob == nil, (model.timelineBefore ?? 0) > 0, tool == nil, filter == nil, path.isEmpty, model.isActive else { return }
         earlierIssue = nil
         let session = model.sessionID
         earlierJob = Task {
@@ -322,7 +444,8 @@ struct TimelineView: View {
     }
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
-        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
+        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
+                          group: GroupMenuContext(model: model, surface: .timeline, shown: { model.messages })) { member, grouped in
             MessageRow(model: model, message: member, visible: timelineUncovered && !captureBusy,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onScrollVisibilityChange(threshold: 0.01) { visible in
@@ -356,10 +479,13 @@ struct TimelineView: View {
         Menu {
             Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
             Button("Record Video", systemImage: "video") { openCamera(.video) }
+            Button("Add photos or videos", systemImage: "photo.on.rectangle") {
+                composerFocused = false; pickerSession = model.sessionID; pickingMedia = true
+            }
         } label: { Label("Camera", systemImage: "camera").labelStyle(.iconOnly) }
         .buttonStyle(.glass).controlSize(.large)
         .disabled(addingDisabled || !composerUncovered || !model.isActive || model.timelineBefore == nil)
-        .accessibilityLabel("Camera").accessibilityHint("Take a photo or record a video. Only Send shares it.")
+        .accessibilityLabel("Camera").accessibilityHint("Take a photo or video, or add them from Photos. Only Send shares them.")
         .accessibilityIdentifier("composer-camera")
     }
 
@@ -413,20 +539,44 @@ struct TimelineView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18)).accessibilityIdentifier("selected-file")
     }
 
+    /// Status lines and group feedback are shared; the managed timeline replaces the composer itself.
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            GroupFeedback(model: model, surface: .timeline)
+            if let notice = model.timelineError ?? model.timelineNotice {
+                HStack(alignment: .firstTextBaseline) {
+                    Label(notice, systemImage: model.timelineError != nil ? "exclamationmark.triangle" : "checkmark.circle")
+                        .foregroundStyle(model.timelineError != nil ? Color.red : Color.secondary)
+                    Spacer()
+                    Button("Dismiss") { model.dismissTimelineNotice() }.buttonStyle(.borderless)
+                }.font(.footnote)
+            }
+            if model.timeline.protected {
+                statusLines
+                ProtectedNotice()
+            } else { composer }
+        }
+        .frame(maxWidth: 760).padding(.horizontal, 12).padding(.bottom, 6).frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var statusLines: some View {
+        if let warning = model.credentialWarning {
+            Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+        }
+        if let message = model.statusMessage {
+            Label(message, systemImage: model.phase == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
+                .font(.footnote).foregroundStyle(model.phase == .offline ? .orange : .red)
+        }
+        if let error = model.sendError { Label(error, systemImage: "arrow.up.circle").font(.footnote).foregroundStyle(.red) }
+        if model.phase == .offline {
+            if model.needsHistoryUpgrade { Button("Retry history") { model.retryAfterUpgrade() }.buttonStyle(.glass) }
+            Button("Change Server", systemImage: "network") { model.disconnect() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
+        }
+    }
+
     private var composer: some View {
         VStack(spacing: 8) {
-            if let warning = model.credentialWarning {
-                Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-            }
-            if let message = model.statusMessage {
-                Label(message, systemImage: model.phase == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(model.phase == .offline ? .orange : .red)
-            }
-            if let error = model.sendError { Label(error, systemImage: "arrow.up.circle").font(.footnote).foregroundStyle(.red) }
-            if model.phase == .offline {
-                if model.needsHistoryUpgrade { Button("Retry history") { model.retryAfterUpgrade() }.buttonStyle(.glass) }
-                Button("Change Server", systemImage: "network") { model.disconnect() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
-            }
+            statusLines
             if let issue = model.voice.issue {
                 Label(issue, systemImage: "mic.slash").font(.footnote).foregroundStyle(.red)
             }
@@ -474,8 +624,13 @@ struct TimelineView: View {
                         .disabled(!model.canSend || prep.busy).accessibilityIdentifier("send-message")
                 }
                 .padding(10).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
+                // No underline under the field; the whole composer shows focus instead.
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28).strokeBorder(Color.accentColor, lineWidth: 2)
+                        .opacity(composerFocused ? 1 : 0).allowsHitTesting(false)
+                }
+                .animation(.easeOut(duration: 0.15), value: composerFocused)
             }
         }
-        .frame(maxWidth: 760).padding(.horizontal, 12).padding(.bottom, 6).frame(maxWidth: .infinity)
     }
 }

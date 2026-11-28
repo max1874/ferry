@@ -77,6 +77,9 @@ struct HistoryBrowser: View {
     @State private var moreJob: Task<Void, Never>?
     @State private var moreIssue = ""
     @State private var job: Task<Void, Never>?
+    @State private var galleryID: String?
+    private var surface: GroupSurface { favoritesOnly ? .favorites : .search }
+    private var blocks: [TimelineBlock] { TimelineBlock.collect(rows, grouped: prefs.groupFiles) }
     private var valid: Bool {
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.utf8.count <= 256 && (!q.isEmpty || kind != .all)
@@ -90,9 +93,11 @@ struct HistoryBrowser: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
                     controls
-                    ForEach(TimelineBlock.collect(rows, grouped: prefs.groupFiles)) { block in
-                        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
-                            MessageRow(model: model, message: member, visible: !covered, selection: selection, inBatch: grouped,
+                    ForEach(blocks) { block in
+                        // Group actions see only the matched or starred members this view lists.
+                        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
+                                          group: GroupMenuContext(model: model, surface: surface, shown: { rows })) { member, grouped in
+                            MessageRow(model: model, message: member, visible: !covered && galleryID == nil, selection: selection, inBatch: grouped,
                                        history: HistoryRowActions(busy: job != nil, locate: { locate(member) },
                                                                   removeFavorite: favoritesOnly ? { unstar(member) } : nil))
                         }
@@ -105,12 +110,20 @@ struct HistoryBrowser: View {
                 }
                 .scrollTargetLayout()
                 .id(model.sessionID)
+                .environment(\.openGallery, GalleryAction { galleryID = $0 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
             .scrollPosition(id: $readingBlock)
             .prefetchHistory(toward: .more, available: searched && before > 0 && moreJob == nil && job == nil && !covered && model.isActive,
                              identity: listRevision) { loadPage(more: true) }
             .onPreferenceChange(MessageCoverKey.self) { covered = $0 }
+            .safeAreaInset(edge: .bottom) { GroupFeedback(model: model, surface: surface).padding(.horizontal, 12) }
+            .modifier(GroupActionPresentation(model: model, surface: surface))
+            .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
+                // Only the images this view lists, minus collapsed groups and failed previews.
+                ImageGallery(model: model, entries: GalleryIndex.eligible(blocks.filter { !collapsed.contains($0.id) }.flatMap(\.members),
+                                                                          images: model.images), current: $galleryID)
+            }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .onChange(of: model.unknownStarRevision, initial: true) {
@@ -120,7 +133,7 @@ struct HistoryBrowser: View {
                 if favoritesOnly { loadPage(more: false) }
             }
             .onChange(of: term) { reset() }.onChange(of: kind) { reset() }
-            .onDisappear { reset() }
+            .onDisappear { reset(); model.groups.leave(surface) }
         }
     }
 
@@ -137,7 +150,7 @@ struct HistoryBrowser: View {
                 TextField("Message text, link or filename", text: $term).textInputAutocapitalization(.never)
                     .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { loadPage(more: false) } }
                 HStack {
-                    Picker("Filter", selection: $kind) { ForEach(HistoryFilter.allCases, id: \.self) { Text($0.label).tag($0) } }
+                    Picker("Filter", selection: $kind) { ForEach(HistoryFilter.search, id: \.self) { Text($0.label).tag($0) } }
                     Button("Search", systemImage: "magnifyingglass") { loadPage(more: false) }.disabled(!valid || job != nil)
                 }
                 if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
@@ -161,6 +174,7 @@ struct HistoryBrowser: View {
         listRevision = UUID(); moreJob?.cancel(); moreJob = nil; moreIssue = ""
         favoriteWindow = FavoriteWindow()
         ticket = UUID(); job?.cancel(); job = nil; hits = []; searchBefore = 0; searched = false; issue = ""; collapsed = []
+        galleryID = nil
     }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard job == nil else { return }

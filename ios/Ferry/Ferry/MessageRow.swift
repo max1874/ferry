@@ -22,14 +22,16 @@ struct MessageRow: View {
     var history: HistoryRowActions?
     var inBatch = false
     var highlighted = false
+    /// Off in the managed Agent timeline: links stay address-only and the server fetches nothing.
+    var linkPreviews = true
     var prefs = LocalPreferences()
+    @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
     @State private var editing: MessagePayload?
     @State private var starring = false
     @State private var revealImage = false
     @State private var confirmingRecall = false
     @State private var copied = false
-    @State private var viewing = false
     @State private var imageVisible = false
 
     private var isImage: Bool { message.file?.canPreview == true }
@@ -54,7 +56,7 @@ struct MessageRow: View {
             }
             Group {
                 if let text = message.text {
-                    let linked = LinkedMessageText(text, previews: prefs.linkCards, videos: prefs.autoYouTubeThumbnails)
+                    let linked = LinkedMessageText(text, previews: prefs.linkCards && linkPreviews, videos: prefs.autoYouTubeThumbnails)
                     LinkedChatText(linked: linked, mine: mine, message: message, memory: previewMemory,
                                    active: active && !recalling, loadPreview: loadPreview)
                         .id(message.editSequence)
@@ -108,12 +110,7 @@ struct MessageRow: View {
         }
         .onChange(of: prefs.autoImages) { revealImage = false }
         .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
-        .fullScreenCover(isPresented: $viewing) {
-            if case .some(.some(let decoded)) = image {
-                ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
-            }
-        }
-        .preference(key: MessageCoverKey.self, value: viewing || editing != nil || saving.document != nil || confirmingRecall)
+        .preference(key: MessageCoverKey.self, value: editing != nil || saving.document != nil || confirmingRecall)
         .layoutValue(key: BatchImageTile.self, value: tile)
     }
 
@@ -131,7 +128,8 @@ struct MessageRow: View {
         if showingImage {
             switch image {
             case .some(.some(let decoded)):
-                Button { viewing = true } label: {
+                // The originating view owns the gallery over the images it lists.
+                Button { gallery?.open(message.id) } label: {
                     if inBatch {
                         Color.clear.aspectRatio(1, contentMode: .fit)
                             .overlay { Image(uiImage: decoded).resizable().scaledToFill() }.clipped()
@@ -185,8 +183,8 @@ struct MessageRow: View {
         if message.file != nil {
             if isImage && !showingImage {
                 Button("Preview image", systemImage: "photo") { revealImage = true }
-            } else if case .some(.some(_)) = image {
-                Button("View image", systemImage: "photo") { viewing = true }
+            } else if case .some(.some(_)) = image, let gallery {
+                Button("View image", systemImage: "photo") { gallery.open(message.id) }
             }
             Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") {
                 saving.toggle(load: loadFile)
@@ -225,7 +223,8 @@ extension MessageRow {
                   recalling: model.retracting.contains(message.id),
                   recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
-                  selection: selection, history: history, inBatch: inBatch, highlighted: highlighted)
+                  selection: selection, history: history, inBatch: inBatch, highlighted: highlighted,
+                  linkPreviews: !model.timeline.protected)
     }
 }
 
@@ -289,33 +288,7 @@ private struct FileCard<Trailing: View>: View {
     }
 }
 
-private struct ImageViewer: View {
-    let image: UIImage
-    let name: String
-    let load: () async -> TransferFile?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            Image(uiImage: image).resizable().scaledToFit()
-        }
-        .onTapGesture { dismiss() }
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 12) {
-                // Saves the bytes the sender uploaded, not a re-encode of the
-                // decoded UIImage, so the file keeps its original format.
-                SaveControl(name: name, load: load)
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).buttonStyle(.glass)
-            }
-            .padding(20)
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-@MainActor @Observable private final class FileSave {
+@MainActor @Observable final class FileSave {
     var document: TransferFile?
     private var fetch: Task<Void, Never>?
     var busy: Bool { fetch != nil }
@@ -331,15 +304,15 @@ private struct ImageViewer: View {
 }
 
 // Present from the owning row/viewer, not from an ephemeral menu button.
-private struct FileSavePresentation: ViewModifier {
+struct FileSavePresentation: ViewModifier {
     @Bindable var save: FileSave
     func body(content: Content) -> some View {
         content.onDisappear { save.cancel() }
-            .sheet(item: $save.document) { file in DocumentSavePicker(file: file) { save.document = nil } }
+            .sheet(item: $save.document) { file in DocumentSavePicker(file: file) { _ in save.document = nil } }
     }
 }
 
-private struct SaveControl: View {
+struct SaveControl: View {
     let name: String
     let load: () async -> TransferFile?
     @State private var save = FileSave()
@@ -351,9 +324,10 @@ private struct SaveControl: View {
     }
 }
 
-private struct DocumentSavePicker: UIViewControllerRepresentable {
+struct DocumentSavePicker: UIViewControllerRepresentable {
     let file: TransferFile
-    let finish: () -> Void
+    /// True only when the system picker reports an exported copy.
+    let finish: (_ saved: Bool) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(finish) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
@@ -361,9 +335,9 @@ private struct DocumentSavePicker: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let finish: () -> Void
-        init(_ finish: @escaping () -> Void) { self.finish = finish }
-        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish() }
-        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish() }
+        private let finish: (Bool) -> Void
+        init(_ finish: @escaping (Bool) -> Void) { self.finish = finish }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(!urls.isEmpty) }
     }
 }

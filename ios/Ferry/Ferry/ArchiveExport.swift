@@ -85,7 +85,7 @@ struct ArchiveExportView: View {
                     if !message.isEmpty { Text(message).font(.callout) }
                 }
             }
-            .navigationTitle("Export conversation")
+            .navigationTitle("Export chat")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { job?.cancel(); dismiss() } } }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
                 switch result {

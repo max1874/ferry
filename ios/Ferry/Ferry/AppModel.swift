@@ -60,11 +60,30 @@ final class AppModel {
     /// or the decode failed and the row should stay on its file card instead of
     /// retrying on every redraw.
     private(set) var images: [String: UIImage?] = [:]
+    // The open timeline. Default unless the user picked another one from the catalog. Its protected
+    // marker is kept from the moment it was opened, even if a later catalog read hides the entry.
+    private(set) var timeline = TimelineInfo.defaultTimeline
+    // Empty until the server lists its timelines (or when it predates named timelines).
+    private(set) var timelines: [TimelineInfo] = []
+    private(set) var timelineError: String?
+    private(set) var timelineNotice: String?
+    // A switch waiting for the user to discard the draft, queue or capture. Nothing moves meanwhile.
+    private(set) var pendingTimeline: TimelineInfo?
+    private(set) var clear: ClearReview?
+    private(set) var exporting = false
+    private var downloads = Set<UUID>()
+    var isDownloading: Bool { !downloads.isEmpty }
+    private var catalogTicket: UUID?
+    let groups = GroupActions()
+    let integrations = IntegrationsPanel()
 
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let defaults: UserDefaults
     private var endpoint: ServerEndpoint?
+    // Content requests address the open timeline. Each request captures this once, so a switch
+    // can never redirect an operation that already started. Server-wide routes ignore the scope.
+    private var content: ServerEndpoint? { try? endpoint?.scoped(timeline.id) }
     private var token: String?
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
@@ -98,7 +117,7 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        timelineBefore != nil && !isSending && !voice.busy && !camera.busy && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        timelineBefore != nil && !timeline.protected && !isSending && !voice.busy && !camera.busy && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func start() async {
@@ -139,7 +158,7 @@ final class AppModel {
     }
 
     func send() async {
-        guard isActive, !localLock.locked, let endpoint, let token, canSend else { return }
+        guard isActive, !localLock.locked, let endpoint = content, let token, canSend else { return }
         if files.isEmpty && draft.utf8.count > 65536 {
             sendError = "Text exceeds 65,536 UTF-8 bytes. Shorten it or queue it as a .txt file."
             return
@@ -243,7 +262,7 @@ final class AppModel {
     func stopQueueAfterCurrent() { stoppingQueue = true }
 
     func canQueue(_ count: Int) -> Bool {
-        guard isActive, !localLock.locked else { return false }
+        guard isActive, !localLock.locked, !timeline.protected else { return false }
         guard count > 0, count <= TransferIO.queueLimit - files.count else {
             sendError = "Queue up to 16 files. No files added."; return false
         }
@@ -342,6 +361,11 @@ final class AppModel {
             }
             playback.stop()
             foregroundJobs.values.forEach { $0() }
+            pendingTimeline = nil
+            groups.leaveConfirmation()
+            // A shown secret never survives leaving the foreground; a review survives a system
+            // prompt (such as password AutoFill), but not backgrounding.
+            integrations.closeIfRevealing()
             refreshTicket = nil; earlierTicket = nil
             pageReads = []; overlappingEdits = [:]
             pollTask?.cancel()
@@ -361,6 +385,8 @@ final class AppModel {
         localLock.close()
         setActive(false)
         if voice.busy { voice.cancel() } // Revoke even a not-yet-answered permission prompt.
+        if clear?.clearing != true { clear = nil } // A typed confirmation never survives backgrounding.
+        integrations.closeTokens()
         guard localLock.locked else { return }
         lastStorage = nil // Drop the reading behind the lock but keep this join's probe deadline.
         generation = UUID()
@@ -369,6 +395,8 @@ final class AppModel {
         retracting = []
         loadingImages = [:]
         isSending = false
+        clear = nil; catalogTicket = nil; downloads = []; exporting = false
+        groups.reset(); integrations.reset()
         if phase == .connecting { phase = .setup }
     }
 
@@ -379,7 +407,7 @@ final class AppModel {
     func loadImage(for message: MessagePayload) async {
         guard !Task.isCancelled, isActive, !localLock.locked, !retracted.contains(message.id), let file = message.file, file.canPreview else { return }
         guard images[message.id] == nil else { return }
-        guard let endpoint, let token else { return }
+        guard let endpoint = content, let token else { return }
         let current = generation
         let ticket = UUID()
         loadingImages[message.id] = ticket
@@ -424,7 +452,8 @@ final class AppModel {
     /// Only the native save picker retains this file; the timeline never caches it.
     func fileForSaving(_ message: MessagePayload) async -> TransferFile? {
         guard let file = message.file else { return nil }
-        let current = generation
+        let current = generation, ticket = UUID()
+        downloads.insert(ticket); defer { downloads.remove(ticket) }
         do {
             let data = try await foreground { client, endpoint, token in
                 try await client.download(endpoint: endpoint, token: token, id: message.id, file: file)
@@ -473,6 +502,9 @@ final class AppModel {
         files = []
         sendError = nil
         credentialWarning = nil
+        timeline = .defaultTimeline; timelines = []; timelineError = nil; timelineNotice = nil; pendingTimeline = nil
+        clear = nil; catalogTicket = nil; downloads = []; exporting = false
+        groups.reset(); integrations.reset()
         return generation
     }
 
@@ -515,7 +547,7 @@ final class AppModel {
     }
 
     @discardableResult private func refreshMessages(generation current: UUID) async -> Bool {
-        guard isActive, !localLock.locked, current == generation, refreshTicket == nil, let endpoint, let token else { return false }
+        guard isActive, !localLock.locked, current == generation, refreshTicket == nil, let endpoint = content, let token else { return false }
         let ticket = UUID(); refreshTicket = ticket
         defer { if refreshTicket == ticket { refreshTicket = nil } }
         do {
@@ -719,7 +751,10 @@ final class AppModel {
     }
 
     func export(folder: URL, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
-        try await foreground { client, endpoint, token in
+        let current = generation
+        exporting = true
+        defer { if current == generation { exporting = false } }
+        return try await foreground { client, endpoint, token in
             try await ArchiveExport.shared.run(folder: folder) { after, revision in
                 try await client.manifest(endpoint: endpoint, token: token, after: after, revision: revision)
             } fetch: { id, file in
@@ -744,6 +779,18 @@ final class AppModel {
         mergeEdit(result)
     }
 
+    /// Group actions need the confirmed outcome, not a status line.
+    func setFavorite(_ id: String, value: Bool) async throws {
+        let current = generation
+        let change = try await inSession { endpoint, token in
+            try await client.favorite(endpoint: endpoint, token: token, id: id, value: value)
+        }
+        guard current == generation else { throw CancellationError() }
+        mergeFavorite(change)
+    }
+
+    func isRecalled(_ id: String) -> Bool { retracted.contains(id) }
+
     func favorite(_ message: MessagePayload, value: Bool) async {
         let current = generation
         do {
@@ -760,7 +807,7 @@ final class AppModel {
         let result = try await foreground { client, endpoint, token in
             try await self.previewReads.read {
                 // Eligibility may have changed while waiting behind another visible row.
-                guard session == self.generation, self.isActive, !self.localLock.locked,
+                guard session == self.generation, self.isActive, !self.localLock.locked, !self.timeline.protected,
                       !self.retracting.contains(message.id), self.isCurrentHit(message) else { throw CancellationError() }
                 return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
             }
@@ -805,7 +852,7 @@ final class AppModel {
     }
 
     private func inSession<T: Sendable>(_ request: @MainActor (ServerEndpoint, String) async throws -> T) async throws -> T {
-        guard !localLock.locked, isActive, let endpoint, let token else { throw CancellationError() }
+        guard !localLock.locked, isActive, let endpoint = content, let token else { throw CancellationError() }
         let current = generation
         do {
             let result = try await request(endpoint, token)
@@ -816,6 +863,169 @@ final class AppModel {
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             throw error
         }
+    }
+
+    // ---- Timelines -------------------------------------------------------------------------------
+
+    static let switchBusy = "Wait for the current transfer or change to finish, or cancel it first."
+
+    /// Work that must finish (or be stopped) before leaving the timeline.
+    var timelineBusy: Bool {
+        isSending || exporting || !downloads.isEmpty || !retracting.isEmpty || groups.busy || clear?.clearing == true
+    }
+
+    /// Unsent work that a timeline switch would discard.
+    var hasUnsentWork: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy
+    }
+
+    /// Read the shared catalog. A server without named timelines leaves the app on Default only.
+    func loadTimelines() {
+        guard isActive, !localLock.locked, currentDevice != nil, catalogTicket == nil else { return }
+        let ticket = UUID(), current = generation
+        catalogTicket = ticket
+        Task {
+            defer { if catalogTicket == ticket { catalogTicket = nil } }
+            do {
+                let list = try await foreground { try await $0.timelines(endpoint: $1, token: $2) }
+                guard current == generation, catalogTicket == ticket else { return }
+                timelines = list
+                if let listed = list.first(where: { $0.id == timeline.id }) {
+                    timeline = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || timeline.protected)
+                    timelineError = nil
+                } else {
+                    timelineError = timeline.isDefault ? nil : "“\(timeline.name)” is no longer listed on this server."
+                }
+            } catch {
+                guard current == generation, catalogTicket == ticket, !Task.isCancelled, !Self.cancelled(error) else { return }
+                if (error as? FerryAPIError)?.status == 404 { timelines = []; timelineError = nil }
+                else { timelineError = "Could not load timelines: \(error.localizedDescription)" }
+            }
+        }
+    }
+
+    /// Switching never carries the draft, queue or a capture along. Busy work must finish first;
+    /// unsent work needs an explicit discard. `preparing` covers view-owned queue preparation.
+    func requestTimeline(_ target: TimelineInfo, preparing: Bool = false) {
+        guard isActive, !localLock.locked, currentDevice != nil, target.id != timeline.id,
+              let listed = timelines.first(where: { $0.id == target.id }) else { return }
+        let next = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || target.protected)
+        if timelineBusy || preparing { timelineError = Self.switchBusy; return }
+        if hasUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
+    }
+
+    func cancelTimelineSwitch() { pendingTimeline = nil }
+
+    func confirmTimelineSwitch(preparing: Bool = false) {
+        guard let target = pendingTimeline else { return }
+        pendingTimeline = nil
+        guard isActive, !localLock.locked, currentDevice != nil else { return }
+        if timelineBusy || preparing { timelineError = Self.switchBusy; return }
+        openTimeline(target)
+    }
+
+    /// Open Agent: the managed timeline, by its bound ID and only while the catalog lists it.
+    func openAgent(_ status: LocalAIStatus) {
+        guard status.enabled, timelines.contains(where: { $0.id == status.timelineID }) else { return }
+        requestTimeline(TimelineInfo(id: status.timelineID, name: status.timelineName, protected: true))
+    }
+
+    /// Leave every timeline-bound request behind a new generation, then start a fresh feed.
+    /// The session, server-wide settings and display preferences stay.
+    private func openTimeline(_ target: TimelineInfo) {
+        camera.cancel(); voice.cancel(); playback.stop()
+        foregroundJobs.values.forEach { $0() }
+        pollTask?.cancel(); pollTask = nil
+        sendTask?.cancel(); sendTask = nil
+        groups.reset()
+        generation = UUID()
+        timeline = target; pendingTimeline = nil; timelineError = nil; timelineNotice = nil
+        clear = nil; catalogTicket = nil; exporting = false; downloads = []
+        timelineBefore = nil; refreshTicket = nil; earlierTicket = nil; needsHistoryUpgrade = false; stoppingQueue = false
+        unknownStarRevision = 0
+        timelineIDs = []; records = [:]; editVersions = [:]; pageReads = []; overlappingEdits = [:]
+        images = [:]; loadingImages = [:]
+        cursor = 0; retractionCursor = 0; editCursor = 0; favoriteCursor = 0
+        favorites = [:]; retracted = []; retracting = []
+        draft = ""; files = []; isSending = false; sendError = nil; statusMessage = nil
+        startPolling()
+    }
+
+    func dismissTimelineNotice() { timelineNotice = nil; timelineError = nil }
+
+    // ---- Clear history ---------------------------------------------------------------------------
+
+    func openClearHistory() {
+        guard isActive, !localLock.locked, currentDevice != nil, clear == nil, timelineBefore != nil else { return }
+        let review = ClearReview(), current = generation, id = timeline.id
+        clear = review
+        Task {
+            do {
+                let detail = try await foreground { try await $0.timelineDetail(endpoint: $1, token: $2, id: id) }
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.detail = detail
+            } catch {
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.error = "Could not review this timeline: \(Self.readable(error))"
+            }
+        }
+    }
+
+    func closeClearHistory() {
+        guard clear?.clearing != true else { return }
+        clear = nil
+    }
+
+    /// `phrase` must be the exact, untranslated confirmation. The reviewed revision binds it, and a
+    /// failure always requires a fresh review: nothing is retried against a newer revision.
+    func confirmClearHistory(_ phrase: String) {
+        guard let review = clear, let detail = review.detail, !review.clearing, phrase == TimelineJSON.clearPhrase,
+              detail.id == timeline.id, isActive, !localLock.locked, !timelineBusy else { return }
+        let current = generation
+        clear?.clearing = true; clear?.error = nil
+        Task {
+            do {
+                let cleared = try await foreground {
+                    try await $0.clearTimeline(endpoint: $1, token: $2, id: detail.id, revision: detail.revision)
+                }
+                guard current == generation, clear?.id == review.id else { return }
+                // Recalls arrive through the live feed from the existing cursors; nothing is reset here.
+                clear = nil
+                timelineNotice = "Cleared \(Self.messageCount(cleared)) from “\(detail.name)”."
+            } catch {
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.clearing = false; clear?.detail = nil
+                clear?.error = (error as? FerryAPIError)?.status == 409 ? "The timeline changed. Close and review it again before clearing."
+                    : "Not confirmed: \(Self.readable(error)) Close and review the latest timeline before trying again."
+            }
+        }
+    }
+
+    // ---- Group ZIP and settings requests -----------------------------------------------------------
+
+    /// Only the listed originals of one displayed group; the save picker alone keeps the result.
+    func groupZip(batch: String, members: [MessagePayload]) async throws -> TransferFile {
+        let ticket = UUID(), current = generation
+        downloads.insert(ticket); defer { downloads.remove(ticket) }
+        let ids = members.map(\.id), limit = TimelineJSON.groupLimit(members.compactMap(\.file))
+        let zip = try await foreground { try await $0.groupZip(endpoint: $1, token: $2, batch: batch, ids: ids, limit: limit) }
+        guard current == generation else { throw CancellationError() }
+        return zip
+    }
+
+    /// Settings → Integrations: server-wide routes behind the same session and foreground gate.
+    func settingsRequest<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+        try await foreground(work)
+    }
+
+    static func messageCount(_ count: Int64) -> String { count == 1 ? "1 message" : "\(count) messages" }
+
+    static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    static func readable(_ error: Error) -> String {
+        cancelled(error) ? "The request was interrupted." : error.localizedDescription
     }
 
     private func handle(_ error: Error, generation current: UUID) {
