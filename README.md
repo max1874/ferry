@@ -26,12 +26,12 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 
 ### Use the Web sidebar
 
-- Use the sidebar toggle to switch between labels and compact icons. On desktop, Ferry remembers your choice in this browser. At 640 px wide or less, expanding the sidebar opens a temporary overlay without changing your desktop preference.
-- Hover over **Local**, focus it with the keyboard, or tap it to see the notice: “Your data stays on this Ferry server.” In compact mode, use the server icon instead. The notice is hidden otherwise.
+- To collapse the sidebar, use the toggle to the right of your profile name. When the sidebar is compact, the toggle replaces your avatar; use it to expand again. On desktop, Ferry remembers your choice in this browser. At 640 px wide or less, expanding the sidebar opens a temporary overlay without changing your desktop preference.
+- **Settings** stays with the navigation, with a gap before the server status below it. Hover over **Local**, focus it with the keyboard, or tap it to see the notice: “Your data stays on this Ferry server.” In compact mode, use the server icon instead. The notice is hidden otherwise.
 
 ### Choose a shared timeline (Web)
 
-- Select a name from the dropdown to switch this tab to that timeline. Look below your avatar in the expanded sidebar, or in the header when the sidebar is compact. Other tabs keep their own selection.
+- In the expanded sidebar, use the dropdown below your avatar. The compact sidebar instead has a **Choose timeline** icon just below the toggle. It opens a dialog with the same dropdown and buttons. These controls stay out of the chat header. Selecting a name switches this tab only.
 - Two small buttons are stacked beside the name. The upper **+** lets you name and open a new timeline. The lower **−** asks you to confirm removal of the selected timeline. On **Default**, **−** stays visible but is disabled.
 - **Timeline**, **Search**, **Favorites** and **Export** use the timeline you opened. **Devices** and the shared join password apply to the whole server. Your profile and display preferences stay the same across timelines on this installation.
 - Timelines are not private rooms: anyone joined to this server can open any of them in the Web app. Use **Default** to share with older clients and the native apps; the CLI exporter reads only Default too.
@@ -100,7 +100,7 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 
 ### Personalize your chat
 
-- Give this installation a [local nickname and photo](docs/images/fork/settings.png). They don’t rename the device in other people’s chat. Open your profile from the avatar.
+- Give this installation a [local nickname and photo](docs/images/fork/settings.png). They don’t rename the device in other people’s chat. On Web, expand the sidebar and select your avatar, or go straight to **Settings → Local profile**.
 - **Web:** enlarge your saved avatar. For a replacement, [move, zoom or rotate the photo](docs/images/fork/profile-crop.png) while seeing the dimmed area outside the frame. Only **Save** changes the avatar; nothing is uploaded.
 - Choose a light or dark theme instead of following the system.
 - Change message text size and choose compact or comfortable spacing independently.

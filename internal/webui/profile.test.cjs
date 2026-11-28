@@ -41,6 +41,14 @@ async function fixture(t, width) {
 }
 
 const profileButton = (p, name = 'Ferry') => p.getByRole('button', {name:`${name} — Open local profile settings`, exact:true});
+async function revealProfile(p) {
+  const toggle = p.locator('#sidebar-toggle');
+  await toggle.waitFor();
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+}
+async function openProfile(p, name) {
+  await revealProfile(p); await profileButton(p, name).click();
+}
 const seen = (page, id, text) => page.locator(`#${id}`).filter({hasText:text}).waitFor();
 async function inViewport(locator) {
   assert.ok(await locator.evaluate(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight; }));
@@ -52,17 +60,27 @@ async function screenshot(page, name) {
 for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Local profile without restarting Authentication`, async t => {
   const {page, calls} = await fixture(t, width);
   const shortcut = profileButton(page), heading = page.getByRole('heading', {name:'Local profile', exact:true});
-  const timeline = page.locator('#timeline-button'), rail = await page.locator('#sidebar').boundingBox();
-  const hit = await shortcut.boundingBox(), photo = await page.locator('#sidebar-photo').boundingBox();
-  if (width === 320) assert.equal(rail.width, 56);
-  assert.ok(hit.width >= 44 && hit.height >= 44 && hit.x >= 0 && hit.x + hit.width <= rail.width);
-  assert.deepEqual([photo.width, photo.height], [40, 40]);
-  assert.equal(await shortcut.getAttribute('title'), 'Ferry — Open local profile settings');
+  const timeline = page.locator('#timeline-button'), toggle = page.locator('#sidebar-toggle');
+  if (width === 320) {
+    assert.equal((await page.locator('#sidebar').boundingBox()).width, 56);
+    assert.ok(await page.locator('#profile-button').isHidden());
+  }
   await page.locator('#select-messages').click(); await page.getByRole('checkbox').check();
   const positions = () => Promise.all(['#messages', '#recall-toolbar', '.recall-choice'].map(s => page.locator(s).boundingBox()));
   const before = await positions();
-  await timeline.focus(); await page.keyboard.press('Shift+Tab');
-  assert.ok(await shortcut.evaluate(e => e.matches(':focus-visible')));
+  // This fixture emulates a server without shared timelines, so no chooser is tabbable.
+  const fromToggleToProfile = async () => {
+    assert.ok(await toggle.evaluate(e => e.matches(':focus-visible')));
+    if (width === 320) await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await shortcut.evaluate(e => e.matches(':focus-visible')));
+  };
+  await timeline.focus(); await page.keyboard.press('Shift+Tab'); await fromToggleToProfile();
+  const hit = await shortcut.boundingBox(), photo = await page.locator('#sidebar-photo').boundingBox();
+  const rail = await page.locator('#sidebar').boundingBox();
+  assert.ok(hit.width >= 44 && hit.height >= 44 && hit.x >= 0 && hit.x + hit.width <= rail.width);
+  assert.deepEqual([photo.width, photo.height], [40, 40]);
+  assert.equal(await shortcut.getAttribute('title'), 'Ferry — Open local profile settings');
   await page.keyboard.press('Enter'); await inViewport(heading); assert.ok(await heading.evaluate(e => e.matches(':focus')));
   await page.keyboard.press('Tab'); assert.ok(await page.locator('#profile-name').evaluate(e => e.matches(':focus')));
   await seen(page, 'access-settings-status', 'No password');
@@ -86,7 +104,7 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
   assert.ok((await heading.boundingBox()).y < 0);
   const policyReads = () => calls.filter(s => s === 'GET /api/v1/settings/access').length;
   assert.equal(policyReads(), 1);
-  await shortcut.press('Space'); await inViewport(heading); assert.ok(await heading.evaluate(e => e.matches(':focus')));
+  await revealProfile(page); await shortcut.press('Space'); await inViewport(heading); assert.ok(await heading.evaluate(e => e.matches(':focus')));
   assert.equal(await proof.inputValue(), 'fixture-local'); assert.equal(await shared.inputValue(), 'fixture-shared');
   assert.equal(policyReads(), 1);
   await page.locator('#lock-save').click(); await seen(page, 'lock-status', 'saved');
@@ -101,7 +119,7 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
   await timeline.click(); assert.ok(await page.getByRole('checkbox').isChecked()); assert.deepEqual(await positions(), before);
   await page.locator('#favorites-button').click();
   for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Tab');
-  assert.ok(await shortcut.evaluate(e => e.matches(':focus-visible')));
+  await fromToggleToProfile();
   await page.keyboard.press('Enter'); await inViewport(heading); await seen(page, 'access-settings-status', 'No password');
   assert.equal(policyReads(), 2);
   await page.reload(); await page.locator('#local-gate').waitFor(); assert.equal(await shortcut.count(), 0);
@@ -116,13 +134,13 @@ test('saved photo expands locally by touch and keyboard, returns focus, and cann
     c.getContext('2d').fillRect(0, 0, 128, 128);
     const value = c.toDataURL(); localStorage.setItem(key, JSON.stringify(value)); return value;
   }, photoKey);
-  await page.reload(); await profileButton(page).click(); await seen(page, 'access-settings-status', 'No password');
+  await page.reload(); await openProfile(page); await seen(page, 'access-settings-status', 'No password');
   await page.locator('#lock-new').fill('fixture-opening'); await page.locator('#lock-save').click(); await seen(page, 'lock-status', 'saved');
   const expand = page.getByRole('button', {name:'Expand local profile photo'});
   const viewer = page.getByRole('dialog', {name:'Local profile photo'});
   const requests = [];
   page.on('request', r => { if (new URL(r.url()).pathname !== '/api/v1/messages') requests.push(r.url()); });
-  await profileButton(page).click(); await page.keyboard.press('Tab'); assert.ok(await expand.evaluate(e => e.matches(':focus-visible')));
+  await openProfile(page); await page.keyboard.press('Tab'); assert.ok(await expand.evaluate(e => e.matches(':focus-visible')));
   await page.keyboard.press('Enter');
   const photo = viewer.getByRole('img', {name:'Local profile photo'}), close = viewer.getByRole('button', {name:'Close'});
   await photo.waitFor(); assert.equal(await photo.getAttribute('src'), source);
@@ -143,9 +161,9 @@ test('saved photo expands locally by touch and keyboard, returns focus, and cann
 
 test('actual local raster is cropped once, shared only between same-origin tabs, and removable', async t => {
   const {page, openBrowserProfile, calls} = await fixture(t, 320);
-  const sibling = await page.context().newPage(); await sibling.goto(origin); await profileButton(sibling).click();
+  const sibling = await page.context().newPage(); await sibling.goto(origin); await openProfile(sibling);
   await seen(sibling, 'access-settings-status', 'No password');
-  await profileButton(page).click(); await seen(page, 'access-settings-status', 'No password');
+  await openProfile(page); await seen(page, 'access-settings-status', 'No password');
   const before = calls.filter(c => c !== 'GET /api/v1/messages');
   const data = await page.evaluate(() => {
     const c = document.createElement('canvas'); c.width = 192; c.height = 64;
@@ -166,7 +184,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   const alias = 'Harbor'.repeat(10);
   await page.locator('#profile-name').fill(alias); await page.locator('#profile-name').press('Tab');
   async function checkPhoto(p) {
-    await profileButton(p, alias).waitFor();
+    await revealProfile(p); await profileButton(p, alias).waitFor();
     assert.equal(await profileButton(p, alias).getAttribute('title'), `${alias} — Open local profile settings`);
     for (const id of ['sidebar-photo', 'profile-preview']) {
       const img = p.locator(`#${id}`);
@@ -179,6 +197,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
       });
       assert.deepEqual(samples, Array(3).fill([0,187,170,255]));
     }
+    await p.locator('#sidebar-toggle').click(); // Dismiss the 320px drawer before using the panel.
     assert.equal(await p.getByRole('img', {name:'Local profile photo', exact:true}).count(), 1);
     const box = await p.locator('#profile-preview').boundingBox(); assert.deepEqual([box.width,box.height], [96,96]);
   }
@@ -186,7 +205,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   await upload.setInputFiles({name:'invalid.png', mimeType:'image/png', buffer:Buffer.from('not a photo')});
   await seen(page, 'preferences-status', 'Photo not saved'); await checkPhoto(page);
   assert.deepEqual(calls.filter(c => c !== 'GET /api/v1/messages'), before);
-  await page.reload(); await profileButton(page, alias).click(); await checkPhoto(page);
+  await page.reload(); await openProfile(page, alias); await checkPhoto(page);
   for (const width of [320,1280]) {
     await page.setViewportSize({width, height:800}); await page.emulateMedia({colorScheme:width === 320 ? 'dark' : 'light'});
     // Resizing crosses the auto-collapse breakpoint; measure one settled layout,
@@ -208,7 +227,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
     assert.equal(await p.getByRole('img', {name:'Default Ferry icon', exact:true}).count(), 1);
     assert.ok(await p.getByRole('button', {name:'Expand local profile photo'}).isDisabled());
   };
-  const peer = await openBrowserProfile(); await profileButton(peer).click(); await seen(peer, 'access-settings-status', 'No password');
+  const peer = await openBrowserProfile(); await openProfile(peer); await seen(peer, 'access-settings-status', 'No password');
   await fallback(peer); assert.equal(await peer.locator('#profile-name').inputValue(), '');
   const beforeRemoval = calls.filter(c => c !== 'GET /api/v1/messages');
   const src = await page.locator('#profile-preview').getAttribute('src');
@@ -315,10 +334,10 @@ test('crop: keyboard, zoom, rotation and pointer drag agree with rendered tiles 
 
 test('crop: cancellation, stale storage, late decode and lock discard drafts without touching the saved photo', async t => {
   const {page} = await fixture(t, 320);
-  await profileButton(page).click();
+  await openProfile(page);
   const photo = await gridPhoto(page), save = page.locator('#crop-save');
   await openCrop(page, photo); await save.click(); const original = await record(page);
-  const sibling = await page.context().newPage(); await sibling.goto(origin); await profileButton(sibling).click();
+  const sibling = await page.context().newPage(); await sibling.goto(origin); await openProfile(sibling);
   for (const action of ['cancel', 'escape', 'leave', 'external name']) {
     await openCrop(page, photo); await page.locator('#crop-rotate').tap();
     if (action === 'cancel') await page.locator('#crop-cancel').tap();
@@ -326,7 +345,7 @@ test('crop: cancellation, stale storage, late decode and lock discard drafts wit
     if (action === 'leave') await page.locator('#timeline-button').evaluate(el => el.click());
     if (action === 'external name') await sibling.locator('#profile-name').fill('New name');
     await cropDialog(page).waitFor({state:'hidden'}); assert.equal(await record(page), original);
-    if (action === 'leave') await profileButton(page).click();
+    if (action === 'leave') await openProfile(page);
     else assert.ok(await page.locator('#choose-profile-photo').evaluate(e => e.matches(':focus')));
   }
   await openCrop(page, photo); await sibling.locator('#remove-photo').click();
@@ -351,7 +370,7 @@ test('crop: cancellation, stale storage, late decode and lock discard drafts wit
       return bitmap;
     };
   });
-  await page.reload(); await profileButton(page, 'New name').click();
+  await page.reload(); await openProfile(page, 'New name');
   await page.locator('#profile-photo').setInputFiles(photo); await page.locator('body[data-held]').waitFor({state:'attached'});
   assert.ok(await save.isDisabled());
   await sibling.locator('#lock-new').fill('synthetic-key'); await sibling.locator('#lock-save').click();
@@ -399,7 +418,7 @@ test('crop: unsafe inputs never reach decode; failed persistence leaves both the
 });
 
 test('crop: touch drag positions a local photo and the dialog fits narrow and wide screens', async t => {
-  const {page} = await fixture(t, 320); await profileButton(page).click();
+  const {page} = await fixture(t, 320); await openProfile(page);
   // Fictional lighthouse, drawn in the browser. No downloaded image or photo library.
   const data = await page.evaluate(() => {
     const c = document.createElement('canvas'); c.width = 288; c.height = 128;

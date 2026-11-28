@@ -25,8 +25,25 @@ async function get(p, pathname) {
   const {status, json} = await api(p, pathname);
   assert.equal(status, 200, pathname); return json;
 }
-async function chosen(p, label) {
-  await p.locator(selector).waitFor();
+const switcher = (p, label) => p.getByRole('button', {name:`Choose timeline: ${label}`, exact:true});
+async function openCompactMenu(p, label) {
+  const button = switcher(p, label);
+  await button.waitFor(); assert.equal(await button.getAttribute('id'), 'timeline-switcher');
+  assert.ok(await p.locator(selector).isHidden());
+  await button.click();
+  const menu = p.getByRole('dialog', {name:'Choose timeline', exact:true});
+  await menu.waitFor(); assert.ok(await menu.evaluate(el => el.matches('dialog#timeline-menu:modal')));
+  assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
+  assert.ok(await menu.locator('select#timeline-select').evaluate(el => el.matches(':focus')));
+  return menu;
+}
+async function chosen(p, label, compact = false) {
+  if (compact) {
+    await switcher(p, label).waitFor(); assert.ok(await p.locator(selector).isHidden());
+    assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
+    await p.locator('#composer-timeline').waitFor();
+    assert.equal(await p.locator('#composer-timeline').innerText(), `Timeline: ${label}`);
+  } else await p.locator(selector).waitFor();
   await p.waitForFunction(({selector, label}) => {
     const select = document.querySelector(selector), id = new URLSearchParams(location.search).get('timeline') || 'default';
     return select?.value === id && select.selectedOptions[0]?.label === label;
@@ -38,15 +55,18 @@ async function create(p) {
   await click(p, '#timeline-add'); await chosen(p, name);
   const id = room(p); assert.match(id, /^[0-9a-f]{32}$/); return id;
 }
-async function choose(p, id, label) {
-  // This browser joined before the peer created the room. Do not reload: its
-  // inline list must catch up on focus or the next catalog refresh, without switching it.
+async function choose(p, id, label, {compactFrom} = {}) {
+  // This browser joined before the peer created the room. Do not reload: the
+  // list must catch up on focus or the next catalog refresh, without switching it.
   const previous = room(p), select = p.locator(selector);
-  await p.bringToFront(); await select.focus();
+  await p.bringToFront();
+  if (compactFrom) {
+    await p.setViewportSize({width:320, height:812}); await openCompactMenu(p, compactFrom);
+  } else await select.focus();
   const option = select.locator(`option[value="${id}"]`); await option.waitFor({state:'attached',timeout:22000});
   assert.equal(await option.evaluate(el => el.label), label);
   assert.equal(await select.inputValue(), previous); assert.equal(room(p), previous);
-  await select.selectOption(id); await chosen(p, label); assert.equal(room(p), id);
+  await select.selectOption(id); await chosen(p, label, Boolean(compactFrom)); assert.equal(room(p), id);
 }
 async function ids(p, list) {
   return p.locator(`${list} article.message`).evaluateAll(els => els.map(e => e.dataset.messageId));
@@ -105,16 +125,29 @@ async function layout(p, width) {
   };
   const rail = p.locator('#sidebar'), railBox = await inside(rail);
   if (mobile) assert.equal(railBox.width, 56, `${width}px: preserve the icon rail`);
+  const right = b => b.x+b.width, bottom = b => b.y+b.height;
   const boxes = [];
-  for (const id of ['profile-button','timeline-button','search-button','favorites-button','export-button','device-button','settings-button']) {
-    boxes.push(await inside(rail.locator(`#${id}`)));
+  for (const id of ['sidebar-toggle', ...(mobile ? ['timeline-switcher'] : []), 'timeline-button','search-button','favorites-button','export-button','device-button','settings-button']) {
+    const b = await inside(rail.locator(`#${id}`));
+    assert.ok(b.x >= railBox.x && right(b) <= right(railBox), `${width}px: ${id} stays in the rail`);
+    boxes.push(b);
   }
-  for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].y >= boxes[i-1].y+boxes[i-1].height-1, 'Rail controls must not overlap');
-  const [profile, timeline, , favorites, exportButton, devices] = boxes;
+  for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].y >= bottom(boxes[i-1])-1, 'Rail controls must not overlap');
+  const [timeline, , favorites, exportButton, devices] = boxes.slice(-6);
   assert.ok(devices.y > 812/2 && devices.y-exportButton.y > exportButton.y-favorites.y, 'Global navigation is separated at the bottom');
   assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','search-button','favorites-button','export-button']);
   assert.deepEqual(await rail.getByRole('navigation', {name:'Server and browser'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['device-button','settings-button']);
-  const chooser = rail.locator('#timeline-chooser');
+  const selection = await inside(p.locator('#select-messages')), clear = await inside(p.locator('#clear-history'));
+  assert.ok(Math.abs(selection.y-clear.y) < Math.max(selection.height,clear.height)/2 && (right(selection) <= clear.x+1 || right(clear) <= selection.x+1), 'Clear history beside selection');
+  await inside(p.locator('#composer')); assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth === innerWidth));
+  let menu;
+  if (mobile) {
+    assert.ok(await rail.locator('#profile-button').isHidden());
+    assert.equal(await p.getByRole('combobox').count(), 0, 'Compact chat has no in-content selector');
+    assert.ok(selection.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
+    menu = await openCompactMenu(p, name); await inside(menu);
+  } else assert.ok(await rail.locator('#timeline-switcher').isHidden());
+  const chooser = (menu || rail).locator('#timeline-chooser');
   const controls = [];
   for (const id of ['timeline-select','timeline-new','timeline-remove']) {
     const control = chooser.locator(`#${id}`), box = await inside(control);
@@ -123,8 +156,8 @@ async function layout(p, width) {
     }), `${width}px: ${id} must not be clipped or covered`);
     controls.push(box);
   }
-  const [select, plus, minus] = controls, right = b => b.x+b.width, bottom = b => b.y+b.height;
-  // A select squeezed into the icon rail can be clickable while hiding its name.
+  const [select, plus, minus] = controls;
+  // A clipped select can be clickable while hiding its name.
   const label = await p.locator(selector).evaluate(el => {
     const style = getComputedStyle(el), ctx = document.createElement('canvas').getContext('2d');
     ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
@@ -132,24 +165,27 @@ async function layout(p, width) {
     return {name, textWidth:ctx.measureText(name).width, available:el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
   });
   assert.equal(label.name, name); assert.ok(label.available > label.textWidth, `${width}px: show the selected room name`);
-  const edge = mobile ? width : right(railBox);
+  const edge = right(menu ? await inside(menu) : railBox);
   for (const button of [plus,minus]) {
     assert.ok(button.x-right(select) >= 4 && edge-right(button) >= 4, `${width}px: leave space on both sides of the action column`);
   }
   assert.ok(bottom(plus) <= minus.y && Math.abs((plus.x+plus.width/2)-(minus.x+minus.width/2)) <= 1, `${width}px: stack + above − in one column`);
   assert.ok(Math.abs(plus.y-select.y) <= 1, `${width}px: align the top of + with the top of the select`);
   assert.ok(Math.abs(bottom(minus)-bottom(select)) <= 1, `${width}px: align the bottom of − with the bottom of the select`);
-  // The narrow rail can position its chooser beside the avatar, over the top of the content.
   if (!mobile) {
+    const profile = await inside(rail.locator('#profile-button')), toggle = boxes[0];
+    assert.ok(right(profile) <= toggle.x && Math.abs((profile.y+profile.height/2)-(toggle.y+toggle.height/2)) <= 1, 'Toggle to the right of profile');
     const photo = await inside(rail.locator('#sidebar-photo'));
     assert.ok(Math.abs(select.x-photo.x) <= 1, `${width}px: align the select's left edge with the profile photo`);
     assert.ok(controls.every(b => b.y >= bottom(profile)-1 && bottom(b) <= timeline.y+1), 'Chooser between profile and timeline views');
   }
-  const selection = await inside(p.locator('#select-messages')), clear = await inside(p.locator('#clear-history'));
-  assert.ok(Math.abs(selection.y-clear.y) < Math.max(selection.height,clear.height)/2 && (right(selection) <= clear.x+1 || right(clear) <= selection.x+1), 'Clear history beside selection');
-  await inside(p.locator('#composer')); assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth === innerWidth));
   await click(p, '#timeline-new'); await inside(p.locator('#timeline-picker')); await inside(p.locator('#timeline-name')); await inside(p.locator('#timeline-add'));
   await click(p, '#timeline-picker-close'); await p.locator('#timeline-picker').waitFor({state:'hidden'});
+  if (menu) {
+    assert.ok(await chooser.locator('#timeline-new').evaluate(el => el.matches(':focus')));
+    await menu.getByRole('button', {name:'Close', exact:true}).click(); await menu.waitFor({state:'hidden'});
+    assert.ok(await switcher(p, name).evaluate(el => el.matches(':focus')));
+  }
 }
 
 test('two joined browsers and independent tabs isolate sends, search, stars and original ZIP bytes; navigation and settings stay global', async t => {
@@ -170,7 +206,7 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
   const a = await seed(home, 'Morning crossing at Pier 4.', [0,255,1]);
   const b = await seed(page, 'Evening crossing at Beacon Island.', [255,127,0,13]);
   const archiveA = await checkViews(peer, a);
-  await choose(peer, id, name); const archiveB = await checkViews(peer, b); assert.notEqual(archiveA, archiveB);
+  await choose(peer, id, name, {compactFrom:'Default'}); const archiveB = await checkViews(peer, b); assert.notEqual(archiveA, archiveB);
   await home.reload(); await chosen(home, 'Default'); await article(home, a.text).waitFor();
   assert.deepEqual(await ids(home, '#messages'), [a.textID,a.fileID]);
   for (const p of [home, page]) {

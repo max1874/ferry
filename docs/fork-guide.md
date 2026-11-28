@@ -37,15 +37,17 @@ Under **Settings → Authentication**, the two password controls work independen
 
 ## Navigate the Web app
 
-Use **Collapse sidebar** above **Devices** to leave just the icons. Use the same button (**Expand sidebar**) to show the labels again. The same six destinations are available either way: **Timeline**, **Search**, **Favorites**, **Export**, **Devices** and **Settings**. Your avatar still opens your local profile. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
+**Collapse sidebar** sits to the right of your profile name. In the compact sidebar, **Expand sidebar** takes the avatar’s place. To open your profile from there, expand first and select your avatar, or choose **Settings → Local profile** without expanding.
 
-For the server notice, hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
+The same six destinations are available either way: **Timeline**, **Search**, **Favorites**, **Export**, **Devices** and **Settings**. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
+
+In either layout, a gap separates **Settings** from the server status below it. For the server notice, hover over **Local**, focus it with the keyboard, or tap it. When the sidebar is compact, use the server icon instead. “Your data stays on this Ferry server.” appears as a tooltip, not a permanent footnote.
 
 ## Work in a shared timeline (Web)
 
-The timeline name is a native dropdown. Look below the avatar in the expanded sidebar, or in the header when the sidebar is compact. Select a name to switch; there’s no separate Open step.
+With the sidebar expanded, use the native dropdown below your avatar directly. Only the compact sidebar has a **Choose timeline** icon just below **Expand sidebar**. It opens a dialog with the same dropdown and two stacked buttons; the chat header contains neither the switcher nor the controls. In either layout, selecting a name starts the switch without a separate Open step.
 
-Two small buttons are stacked beside the dropdown. To create a timeline, use the upper **+**, enter a distinct name in the dialog and choose **Add and open**. Names must be 1–64 UTF-8 bytes after trimming; names differing only by case are not distinct. A server can hold 64 timelines including Default.
+To create a timeline, use the upper **+** beside the dropdown, enter a distinct name in the dialog and choose **Add and open**. Names must be 1–64 UTF-8 bytes after trimming; names differing only by case are not distinct. A server can hold 64 timelines including Default.
 
 The choice belongs to this tab, so another tab can stay in Default. Finish or cancel an active transfer before switching. If you have unsent text, edits or queued files, Ferry asks whether to discard them; cancel the switch to keep working. They won’t be sent to the new timeline. Opening another timeline loads a new page, so a configured local opening lock can ask you to unlock again.
 

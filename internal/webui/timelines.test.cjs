@@ -77,10 +77,8 @@ test('named scope at 320px: all authenticated content uses the exact namespace; 
   const rail = await box('#sidebar'), devices = await box('#device-button'), exp = await box('#export-button'), server = await box('.sidebar-server');
   assert.equal(rail.width,56); assert.ok(devices.y > exp.y+exp.height && devices.y < server.y);
   assert.deepEqual(await selected(page),[A,'Work']);
-  await page.locator('#timeline-new').click();
-  const bounds = await box('#timeline-picker'); assert.ok(bounds && bounds.x >= 0 && bounds.x+bounds.width <= 320);
-  await page.keyboard.press('Escape'); await page.locator('#timeline-picker').waitFor({state:'hidden'});
-  assert.ok(await page.locator('#timeline-new').evaluate(el=>el === document.activeElement));
+  await page.getByRole('button', {name:'Choose timeline: Work', exact:true}).waitFor();
+  assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
   // Exercise the common boundary independently of presentation. Existing search,
   // group, preview, edit, gallery and export tests drive their respective callers.
   const paths = ['messages','messages/text','messages/file',`messages/${msg}`,`messages/${msg}/text`,`messages/${msg}/favorite`,
@@ -100,17 +98,80 @@ test('named scope at 320px: all authenticated content uses the exact namespace; 
   assert.ok(!errors.length && !calls.some(c=>c.p===api+'messages'));
 });
 
-test('cancel restores the native selection and draft; choosing again opens the room without moving another tab', async t => {
-  const f = await fixture(t), p = f.page; await waitText(p,'#messages','Only Default');
+const switcher = (p, name) => p.getByRole('button', {name:`Choose timeline: ${name}`, exact:true});
+const menu = p => p.getByRole('dialog', {name:'Choose timeline', exact:true});
+const focused = async loc => assert.ok(await loc.evaluate(el => el.matches(':focus')), `Expected focus on ${loc}`);
+
+test('compact rail moves the same controls into a modal; cancelling returns keyboard focus through each layer', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page;
+  await waitText(p,'#messages','Only Work');
+  // Keep actual node identities, not locators that could silently resolve to a second set.
+  const controls = await p.evaluateHandle(() => ['timeline-chooser','timeline-select','timeline-new','timeline-remove'].map(id => document.getElementById(id)));
+  const sameControls = async inMenu => assert.ok(await controls.evaluate(([chooser,...els], inMenu) =>
+    chooser.closest('#sidebar') && Boolean(chooser.closest('dialog#timeline-menu')) === inMenu &&
+    els.every(el => chooser.contains(el)) && [chooser,...els].every(el => el.isConnected && document.querySelectorAll('#'+el.id).length === 1), inMenu));
+  await sameControls(false);
+  await p.setViewportSize({width:320,height:680});
+  const opener = switcher(p,'Work'), toggle = p.locator('#sidebar-toggle');
+  await opener.waitFor(); assert.equal(await opener.getAttribute('id'), 'timeline-switcher');
+  assert.equal(await opener.getAttribute('title'), 'Choose timeline: Work');
+  await sameControls(true); assert.ok(await select(p).isHidden());
+  await toggle.press('Tab'); await focused(opener);
+  await p.keyboard.press('Enter');
+  const dialog = menu(p), add = dialog.locator('#timeline-new'), remove = dialog.locator('#timeline-remove');
+  await dialog.waitFor(); assert.ok(await dialog.evaluate(el => el.matches('dialog#timeline-menu:modal')));
+  await focused(select(p)); assert.deepEqual(await selected(p),[A,'Work']);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false'); assert.ok(await p.locator('#sidebar-shade').isHidden());
+  await p.keyboard.press('Tab'); await focused(add); await p.keyboard.press('Enter');
+  const picker = p.locator('#timeline-picker'); await picker.waitFor();
+  const bounds = await picker.boundingBox(); assert.ok(bounds.x >= 0 && bounds.x+bounds.width <= 320);
+  await p.locator('#timeline-name').fill('Never create this'); await p.keyboard.press('Escape');
+  await picker.waitFor({state:'hidden'}); await focused(add); assert.equal(await p.locator('#timeline-name').inputValue(),'');
+  await p.keyboard.press('Tab'); await focused(remove); await p.keyboard.press('Space');
+  await waitText(p,'#timeline-confirm-summary','“Work” — 82 messages');
+  await fillProof(p,'Deletar tudo'); assert.ok(await p.locator('#timeline-confirm').isEnabled());
+  await p.locator('#timeline-cancel').press('Enter'); await focused(remove);
+  assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
+  await p.keyboard.press('Tab');
+  const close = dialog.getByRole('button', {name:'Close', exact:true}); await focused(close);
+  assert.equal(await close.getAttribute('id'), 'timeline-menu-close');
+  await p.keyboard.press('Enter'); await dialog.waitFor({state:'hidden'}); await focused(opener);
+  await p.keyboard.press('Space'); await focused(select(p));
+  await p.keyboard.press('Escape'); await dialog.waitFor({state:'hidden'}); await focused(opener);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  await p.keyboard.press('Enter'); await focused(select(p));
+  await p.setViewportSize({width:1280,height:680});
+  await p.locator('#sidebar-toggle[aria-expanded="true"]').waitFor();
+  await sameControls(false); assert.ok(await dialog.isHidden()); assert.ok(await opener.isHidden());
+  await focused(select(p)); assert.deepEqual(await selected(p),[A,'Work']);
+  assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.deepEqual(f.calls.filter(c => c.method !== 'GET').map(c => c.p), [api+'access/join']);
+});
+
+for (const width of [1280,320]) test(`${width}px: cancel restores the native selection and draft; choosing again opens the room without moving another tab`, async t => {
+  const f = await fixture(t,{width}), p = f.page; await waitText(p,'#messages','Only Default');
   const peer = await f.open(''); await waitText(peer,'#messages','Only Default');
   await p.locator('#text').fill('Only in Default'); await p.locator('#file').setInputFiles({name:'only-here.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
+  const compact = width === 320;
+  if (compact) {
+    await p.bringToFront(); await switcher(p,'Default').press('Enter'); await focused(select(p));
+    const minus = menu(p).getByRole('button',{name:'Remove timeline'});
+    assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
+  }
   const prompts = [];
   p.on('dialog', d => { prompts.push(d.type()); return prompts.length === 1 ? d.dismiss() : d.accept(); });
   await choose(p,A); assert.deepEqual(prompts,['confirm']);
+  if (compact) { assert.ok(await menu(p).isVisible()); await focused(select(p)); }
   assert.deepEqual(await selected(p),['default','Default']); assert.equal(new URL(p.url()).search,'');
   assert.equal(await p.locator('#text').inputValue(),'Only in Default'); assert.equal(await p.locator('#attachment-queue li').count(),1);
   assert.ok(!f.calls.some(c => c.p === scope(A)+'messages'));
-  await choose(p,A); await waitText(p,'#messages','Only Work'); assert.deepEqual(prompts,['confirm','confirm']); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  if (compact) await p.keyboard.press('w'); // Native select type-ahead chooses Work, without an Open step.
+  else await choose(p,A);
+  await waitText(p,'#messages','Only Work'); assert.deepEqual(prompts,['confirm','confirm']); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  if (compact) {
+    await switcher(p,'Work').waitFor(); assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'),'false');
+    await waitText(p,'#composer-timeline','Timeline: Work'); assert.ok(await select(p).isHidden());
+  }
   assert.equal(await p.locator('#text').inputValue(),''); assert.equal(await p.locator('#attachment-queue li').count(),0);
   assert.equal(await p.locator('#status').textContent(),''); assert.deepEqual(await selected(p),[A,'Work']);
   assert.deepEqual(await selected(peer),['default','Default']);
@@ -318,6 +379,8 @@ test('malformed detail never arms a deletion; losing the device session disarms 
 test('old server stays quiet in Default, missing named deep links fail closed (including absent capability and invalid selectors)', async t => {
   const f = await fixture(t,{capable:false}), p = f.page; await waitText(p,'#messages','Only Default');
   assert.ok(await p.locator('#clear-history').isHidden()); assert.ok(await p.locator('#timeline-chooser').isHidden());
+  await p.setViewportSize({width:320,height:680}); await p.locator('#sidebar-toggle[aria-expanded="false"]').waitFor();
+  assert.ok(await p.locator('#timeline-switcher').isHidden()); assert.ok(await p.locator('#timeline-menu').isHidden());
   const baseline = f.calls.filter(c=>c.p === api+'messages').length;
   for (const q of [`?timeline=${A}`,'?timeline=',`?timeline=${A}&timeline=default`]) {
     await p.goto(origin+'/'+q); await p.locator('#timeline-problem').waitFor(); assert.ok(await p.locator('#composer').isHidden()); await poll(p);

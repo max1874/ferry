@@ -3,13 +3,30 @@ function createSidebar(sidebar) {
   const shell = document.getElementById('app-shell'), toggle = document.getElementById('sidebar-toggle');
   const shade = document.getElementById('sidebar-shade'), info = document.getElementById('server-info');
   const tip = document.getElementById('server-notice'), anchor = info.parentElement;
+  const chooser = document.getElementById('timeline-chooser'), switcher = document.getElementById('timeline-switcher');
+  const menu = document.getElementById('timeline-menu'), closeMenu = document.getElementById('timeline-menu-close');
   const narrow = matchMedia('(max-width: 640px)'), key = 'ferry.sidebar.collapsed';
   let collapsed = false, drawer = false, pinned = false;
   try { collapsed = localStorage.getItem(key) === 'true'; } catch { /* Keep an in-memory preference. */ }
   function hideTip() { pinned = false; tip.hidden = true; }
   function render() {
     const compact = narrow.matches ? !drawer : collapsed;
+    const focused = document.activeElement;
     shell.classList.toggle('compact-sidebar', compact);
+    // Move the live controls, not copies: both presentations use the same room,
+    // error messages, draft guards and removal confirmation.
+    if (compact && chooser.parentElement !== menu) {
+      closeMenu.before(chooser);
+      if (chooser.contains(focused)) switcher.focus({preventScroll:true});
+      else if (focused.id === 'profile-button') toggle.focus({preventScroll:true});
+    } else if (!compact && chooser.parentElement === menu) {
+      if (menu.open) menu.close();
+      switcher.before(chooser);
+      if (focused === switcher || focused === closeMenu || chooser.contains(focused)) {
+        const select = chooser.querySelector('select');
+        (select.disabled ? toggle : select).focus({preventScroll:true});
+      }
+    }
     shade.hidden = !drawer;
     const action = compact ? 'Expand sidebar' : 'Collapse sidebar';
     toggle.setAttribute('aria-expanded', String(!compact));
@@ -31,6 +48,8 @@ function createSidebar(sidebar) {
     if (e.key === key || e.key === null) { collapsed = e.newValue === 'true'; if (!narrow.matches) render(); }
   });
   shade.onclick = closeDrawer;
+  switcher.onclick = () => menu.showModal();
+  closeMenu.onclick = () => menu.close();
   sidebar.addEventListener('click', e => {
     if (drawer && e.target.closest('#profile-button, nav button')) reset();
   });

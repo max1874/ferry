@@ -9,6 +9,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const validRoom = room => validID(room?.id) && typeof room.name === 'string' && !!room.name.trim();
   const base = '/api/v1/timelines', detailPath = `${base}/${id}`;
   const chooser = $('timeline-chooser'), picker = $('timeline-picker'), select = $('timeline-select');
+  const switcher = $('timeline-switcher'), menu = $('timeline-menu');
   const confirm = $('timeline-confirm-dialog'), field = $('timeline-confirmation'), apply = $('timeline-confirm');
   const summary = $('timeline-confirm-summary'), feedback = $('timeline-confirm-status');
   const pickerStatus = $('timeline-picker-status'), switchStatus = $('timeline-switch-status'), problem = $('timeline-problem-status');
@@ -19,6 +20,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   function label(value) {
     name = value;
     select.title = value || 'Choose timeline';
+    switcher.title = value ? `Choose timeline: ${value}` : 'Choose timeline';
+    switcher.setAttribute('aria-label', switcher.title);
     $('composer-timeline').textContent = value ? `Timeline: ${value}` : '';
     $('composer-timeline').hidden = !supported || !value;
     for (const header of document.querySelectorAll(':is(#favorites-page, #search-page, #export-page) .devices-head > p')) {
@@ -35,8 +38,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     summary.textContent = feedback.textContent = pickerStatus.textContent = '';
   }
   function showChooser(show) {
-    chooser.hidden = !show;
-    $('app-shell').classList.toggle('has-timeline-chooser', show);
+    if (!show && menu.open) menu.close();
+    switcher.hidden = chooser.hidden = !show;
   }
   function disconnect() {
     close(); supported = ready = leaving = false; showChooser(false); label('');

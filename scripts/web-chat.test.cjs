@@ -35,6 +35,28 @@ async function sidebarState(page, expanded, width = expanded ? 257 : 56) {
     const w = document.querySelector('#sidebar').getBoundingClientRect().width;
     return width === null ? w > 56 && w < innerWidth : w === width;
   }, width, {timeout:5000});
+  const rail = page.locator('#sidebar');
+  const top = await button.boundingBox(), profile = rail.locator('#profile-button');
+  const switcher = rail.locator('button#timeline-switcher');
+  if (expanded) {
+    await rail.locator('#timeline-chooser select#timeline-select').waitFor();
+    const b = await profile.boundingBox();
+    assert.ok(b && b.x + b.width <= top.x + 1 && Math.abs((b.y + b.height/2) - (top.y + top.height/2)) <= 1,
+      'The toggle is on the profile row, to its right');
+    assert.ok(await switcher.isHidden());
+  } else {
+    await switcher.waitFor();
+    assert.ok(await profile.isHidden());
+    assert.ok(await page.locator('#timeline-chooser').isHidden());
+    assert.equal(await page.locator('select#timeline-select:visible').count(), 0);
+    const b = await switcher.boundingBox(), view = await rail.locator('#timeline-button').boundingBox();
+    const r = await rail.boundingBox();
+    assert.ok([top, b].every(box => box.x >= r.x && box.x + box.width <= r.x + r.width));
+    assert.ok(top.y + top.height <= b.y + 1 && b.y + b.height <= view.y + 1,
+      'The compact rail starts with the toggle, then the timeline switcher, above the views');
+  }
+  const settings = await rail.locator('#settings-button').boundingBox(), footer = await rail.locator('.sidebar-server').boundingBox();
+  assert.ok(footer.y - (settings.y + settings.height) >= 12, 'Leave at least 12px between Settings and the server footer');
 }
 
 test('desktop sidebar reclaims space, remembers collapse and can explicitly restore the full rail', async t => {
@@ -123,6 +145,8 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
     assert.ok(await checked.isChecked());
     assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
   }
+  await page.locator('#timeline-switcher').tap();
+  await page.locator('#timeline-menu:modal #timeline-menu-close').tap(); await drawer(false);
   await toggle.tap(); await drawer(true); await toggle.tap(); await drawer(false);
   await toggle.tap(); await drawer(true); await page.keyboard.press('Escape'); await drawer(false);
   await toggle.tap(); await drawer(true);
@@ -155,32 +179,42 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
         if (b.width <= 0 || b.left < left - 0.5 || b.right > right + 0.5 || (measureScroll && el.scrollWidth > el.clientWidth))
           bad.push({element:el.id || el.className || el.tagName, left:b.left, right:b.right, scroll:el.scrollWidth, client:el.clientWidth});
       }
-      for (const el of document.querySelectorAll('html, body, #conversation, #composer-shell, #timeline-chooser, #recall-toolbar')) check(el, 0, document.documentElement.clientWidth);
+      for (const el of document.querySelectorAll('html, body, #conversation, #composer-shell, #recall-toolbar')) check(el, 0, document.documentElement.clientWidth);
       // The viewport alone can pass with overflow-x:hidden; the upper scrollport can still pan or clip its own buttons.
       for (let el = nav; el && el !== rail.parentElement; el = el.parentElement) check(el, rr.left, rr.right);
       const top = nav.parentElement.getBoundingClientRect();
-      for (const el of [nav, document.querySelector('#profile-button'), document.querySelector('#sidebar-photo')]) check(el, top.left, top.right, false);
+      const header = document.querySelector('#sidebar-toggle').getAttribute('aria-expanded') === 'true'
+        ? ['#profile-button', '#sidebar-photo', '#timeline-chooser'] : ['#timeline-switcher'];
+      for (const s of ['#sidebar-toggle', ...header]) check(document.querySelector(s), top.left, top.right);
+      check(nav, top.left, top.right, false);
       const nr = nav.getBoundingClientRect();
       for (const el of nav.querySelectorAll('button, svg')) check(el, nr.left, nr.right, false);
       return bad;
     });
     assert.deepEqual(overflow, [], `${expanded ? 'overlay' : 'compact'} overflow at 320×${height}`);
     if (height !== 250) continue;
-    const ids = ['profile-button', 'timeline-select', 'timeline-new', 'timeline-remove', 'timeline-button', 'search-button',
-      'favorites-button', 'export-button', 'sidebar-toggle', 'device-button', 'settings-button', 'server-info'];
-    const reached = [];
-    await page.locator('#profile-button').focus();
-    for (let i = 0; i < ids.length; i++) {
-      if (i) await page.keyboard.press('Tab');
-      const id = await page.evaluate(() => document.activeElement.id);
-      assert.ok(ids.includes(id), `Focus left the sidebar before reaching all controls: ${reached.join(', ')}`);
+    const header = expanded ? ['profile-button', 'sidebar-toggle', 'timeline-select', 'timeline-new', 'timeline-remove']
+      : ['sidebar-toggle', 'timeline-switcher'];
+    const ids = [...header, 'timeline-button', 'search-button', 'favorites-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
+    const reachable = async id => {
+      assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id} in visual order`);
       await page.waitForFunction(id => {
         const el = document.activeElement, b = el.getBoundingClientRect();
         return el.id === id && el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2));
       }, id, {timeout:3000});
-      reached.push(id);
+    };
+    await page.locator(`#${ids[0]}`).focus();
+    for (const id of ids) {
+      if (id !== ids[0]) await page.keyboard.press('Tab');
+      await reachable(id);
+      if (id === 'timeline-switcher') {
+        await page.keyboard.press('Enter'); await reachable('timeline-select');
+        for (const control of ['timeline-new', 'timeline-remove', 'timeline-menu-close']) {
+          await page.keyboard.press('Tab'); await reachable(control);
+        }
+        await page.keyboard.press('Enter'); await reachable(id);
+      }
     }
-    assert.deepEqual(reached.sort(), ids.sort(), 'Tab should bring each control into actual hit-testing range');
   }
   assert.deepEqual(errors, []);
 });
@@ -735,7 +769,11 @@ test('Search and Favorites show the original bytes in a filtered photo mosaic, n
     const batch = client.locator('#messages > .file-batch[open]');
     await batch.locator('article.message').nth(2).waitFor();
     for (const width of [320, 1280]) {
+      // The context menu intentionally closes on resize. setViewportSize can
+      // resolve before that event; finish resizing before testing keyboard actions.
+      await client.evaluate(() => window.addEventListener('resize', () => { document.body.dataset.resizedTo = innerWidth; }, {once:true}));
       await client.setViewportSize({width, height: 840});
+      await client.waitForFunction(w => Number(document.body.dataset.resizedTo) === w, width);
       const bounds = await batch.evaluate(el => {
         const b = el.getBoundingClientRect(), chat = el.parentElement.getBoundingClientRect();
         return {left: b.left - chat.left, right: chat.right - b.right, own: el.classList.contains('is-current-device')};
