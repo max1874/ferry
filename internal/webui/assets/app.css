@@ -198,8 +198,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
 #recall-result { min-width: 0; max-height: 100%; overflow: auto; flex: 1; }
 .recall-failure { display: none; }
-/* Keep the same slot after the time in both modes. Hidden inputs cannot be
-   tabbed to or activated, but the metadata and bubble do not jump. */
+/* Reserve the checkbox slot in both modes so metadata and bubbles do not jump. */
 .recall-choice, .batch-choice { visibility: hidden; flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
 .is-selecting article.message, .is-selecting .recall-choice { cursor: pointer; }
 .is-selecting :is(.recall-choice, .batch-choice) { visibility: visible; cursor: pointer; }

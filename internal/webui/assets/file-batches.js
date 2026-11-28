@@ -77,7 +77,6 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
         }
         setRecallResult(); renderRecallToolbar();
       });
-      summary.append(choice);
     }
     summary.append(count);
     const members = div('batch-members'), photos = div('batch-photos'), files = div('batch-files');
@@ -125,7 +124,12 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
         line.dataset.sequence = first.dataset.sequence;
         line.remove();
         insert(timeline, line);
-        line.classList.toggle('is-current-device', first.classList.contains('is-current-device'));
+        const outgoing = first.classList.contains('is-current-device');
+        line.classList.toggle('is-current-device', outgoing);
+        if (group.view.choice) {
+          if (outgoing) meta.after(group.view.choice);
+          else meta.before(group.view.choice);
+        }
         meta.replaceChildren(...Array.from(first.querySelectorAll('.message-head > .message-source-icon, .message-head > .time'), node => node.cloneNode(true)));
       }
       count.textContent = `${group.rows.size} files`;

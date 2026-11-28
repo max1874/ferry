@@ -131,8 +131,8 @@ test('the open menu outlines only its original photo tile, without moving the mo
   }
 });
 
-test('tap previews stay per-file; toolbar checkboxes preserve every member and header rectangle', async t => {
-  const {page, media} = await fixture(t, [file(1), file(2, 'Notes.txt'), file(3), file(4, 'Over-limit.png', limit + 1), file(5)], 'tap');
+for (const outgoing of [false, true]) test(`group checkbox ${outgoing ? 'follows' : 'precedes'} sender metadata without moving members`, async t => {
+  const {page, media} = await fixture(t, [file(1), file(2, 'Notes.txt'), file(3), file(4, 'Over-limit.png', limit + 1), file(5)].map(m => ({...m, is_current_device: outgoing})), 'tap');
   const group = page.locator('details.file-batch');
   assert.equal(await group.locator('.preview-image').count(), 3);
   assert.deepEqual(media, []);
@@ -154,11 +154,15 @@ test('tap previews stay per-file; toolbar checkboxes preserve every member and h
   assert.equal(await group.getByRole('checkbox').count(), 6);
   const all = group.getByRole('checkbox', {name: 'Select all 5 files in this group'});
   const time = await group.locator('summary time').boundingBox();
+  const icon = await group.locator('summary .message-source-icon').boundingBox();
+  const headerBox = await all.boundingBox();
+  assert.ok(outgoing ? headerBox.x >= time.x + time.width : headerBox.x + headerBox.width <= icon.x);
   for (const n of [1,2,3,4,5]) {
     const choice = row(page,n).getByRole('checkbox');
     assert.equal(await choice.evaluate(input => input instanceof HTMLInputElement && input.type === 'checkbox'), true);
     const box = await choice.boundingBox();
-    assert.ok(box.x >= time.x + time.width, `Member ${n}: checkbox at ${box.x} overlaps timestamp ending at ${time.x + time.width}`);
+    const member = await row(page,n).boundingBox();
+    assert.ok(box.x >= member.x && box.x + box.width <= member.x + member.width, `Member ${n}: checkbox outside its tile`);
     await choice.check(); assert.ok(await choice.isChecked());
     assert.equal(await all.evaluate(el => el.indeterminate), n !== 5);
   }

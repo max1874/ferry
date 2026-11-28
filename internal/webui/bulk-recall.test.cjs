@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-const message = id => ({ id, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
+const message = id => ({ id, is_current_device: id === 'b', edit_sequence: id === 'a' ? 1 : 0, kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
 const row = (page, id) => page.locator(`article[data-message-id="${id}"]`);
 
 async function fixture(t, onDelete, {width = 1280, height = 840, touch = false, ids = ['a','b','c']} = {}) {
@@ -89,7 +89,7 @@ test('peer recall and session reset dismiss a popup instead of retargeting its a
   assert.deepEqual(requests, []);
 });
 
-for (const width of [1280, 320]) test(`bulk mode reserves the checkbox after each time without moving the timeline at ${width}px`, async t => {
+for (const width of [1280, 320]) test(`bulk mode reserves the checkbox on the sender's side without moving the timeline at ${width}px`, async t => {
   const {page, requests} = await fixture(t, undefined, {width});
   const geometry = () => page.locator('#recall-toolbar, article.message, .message-head, .message-source-icon, .time, .message-body').evaluateAll(nodes =>
     nodes.map(el => el.getBoundingClientRect().toJSON()));
@@ -101,9 +101,12 @@ for (const width of [1280, 320]) test(`bulk mode reserves the checkbox after eac
   assert.equal(await page.getByRole('checkbox', {checked:false}).count(), 3);
   assert.deepEqual(await geometry(), before);
   assert.ok(await page.locator('.recall-choice').evaluateAll(choices => choices.every(el => {
-    const time = el.previousElementSibling;
-    const box = el.getBoundingClientRect(), t = time.getBoundingClientRect();
-    return time.matches('time') && box.left >= t.right && box.left - t.right <= 8 && box.right <= innerWidth;
+    const head = el.parentElement, box = el.getBoundingClientRect();
+    const icon = head.querySelector('.message-source-icon').getBoundingClientRect(), time = head.querySelector('time').getBoundingClientRect();
+    if (el.closest('.is-current-device')) return el === head.lastElementChild && box.left >= time.right && box.right <= innerWidth;
+    const edited = head.querySelector('.edited-by:not([hidden])')?.getBoundingClientRect();
+    return el === head.firstElementChild && box.left >= 0 && box.right <= icon.left &&
+      (!edited || icon.right <= edited.left && edited.right <= time.left);
   })));
   await cancel.click(); // Dismissible at zero, not just after marking a row.
   assert.deepEqual(await geometry(), before);

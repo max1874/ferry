@@ -909,7 +909,8 @@ function renderMessage(message) {
   choice.className = "recall-choice";
   choice.disabled = recallingSelection;
   if (message.kind === "file") choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${message.file.name}`);
-  head.append(choice);
+  if (article.classList.contains('is-current-device')) head.append(choice);
+  else head.prepend(choice);
   const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
   star.classList.add("favorite-action");
   star.addEventListener("click", () => favorites.toggle(row, star));
