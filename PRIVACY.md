@@ -2,9 +2,9 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Source policy revision: 2026-11-27 (unreleased)
+Source policy revision: 2026-11-28 (unreleased)
 
-This document describes the Ferry Server, its Web app, and the FerryDrop iOS and Android apps built from the current source. For the tagged release, see the [v1.0.5 privacy policy](https://github.com/max1874/ferry/blob/v1.0.5/PRIVACY.md) (effective 2026-10-16). The link previews, local profiles, named timelines and conversation exports described below are unreleased changes, not features of v1.0.5.
+This document describes the Ferry Server, its Web app, and the FerryDrop iOS and Android apps built from the current source. For the tagged release, see the [v1.0.5 privacy policy](https://github.com/max1874/ferry/blob/v1.0.5/PRIVACY.md) (effective 2026-10-16). The link previews, local profiles, named timelines, optional local AI and conversation exports described below are unreleased changes, not features of v1.0.5.
 
 ## The short version
 
@@ -30,17 +30,24 @@ The optional profile photo, display alias, appearance, composer preferences and 
 
 ## What the Ferry Server stores
 
-The Server stores what is needed to show the shared timelines:
+In addition to the optional AI data described below, the Server stores:
 
 - timeline names and which timeline each message belongs to. Names and histories are shared with joined devices; creating a timeline in the Web app does not limit who may read or clear it;
 - the current text of each message and uploaded files as sent, with each file's name, type and size. The original send time and sender device's name, kind and ID remain on the message. Edited text also records the last editor's device name and an edit sequence for synchronization. Ferry does not offer a revision history; editing cannot change copies or backups made earlier;
 - the shared favorite state for marked or previously unmarked messages and its synchronization version. Favorites are visible to all joined devices, not private to the device that set them;
 - for each joined device, its name, its kind, when it joined, and a hash of its token;
-- a verifier for the optional shared access password.
+- a verifier for the optional shared access password;
+- for each integration token, its name, ID, scope, owner, hash and last four characters, plus the bound timeline ID for a bridge token. The server does not store the full secret.
 
 This data lives in the Server's data directory on the machine that runs it. The Server's log records startup settings and errors; it does not log message contents. Whoever runs the Server controls this data, including backups and deletion. Revoking a device in the Web app invalidates its token.
 
 On Web, **Save group** requests only the original file IDs represented in that group in the current view; **Download all (.zip)** includes the selected timeline’s transcript and live attachments. Neither adds a backup or temporary archive to the server’s disk. Ferry reads the original files and streams the ZIP to the browser; only a short-lived download grant is held in memory. Copies or partial downloads saved by your browser, and any buffering by a separate reverse proxy, are outside Ferry’s control.
+
+## Optional local AI (Web and Server)
+
+Local AI is off by default. When an allowlisted device deliberately submits text, a command or a reply choice in the managed timeline, the connector receives that input for a dedicated Pi session. Prompts and final replies are **shared Ferry messages**, readable by other joined devices and general-purpose tokens with read access. The connector does not scan files, the clipboard or Ferry history. The dedicated Pi session can use its earlier turns as context for the local model. The updated Web app shows links there without previews, including in Search and Favorites; the server refuses preview requests for that timeline. Older clients may still request thumbnails independently.
+
+Ferry stores the binding, interaction receipts, queued input and any active reply choices; public messages expose button labels and opaque IDs, not the hidden follow-up prompts. The local model service processes submitted turns separately from Ferry. Use a backend you trust: a local address alone does not establish what it logs or where it forwards data. Disabling AI keeps shared history. Recall or clearing history cannot erase data already received by Pi or the model service, copies, exports or backups. See [setup and recovery](docs/user-guide.md#local-ai).
 
 ## Network security
 

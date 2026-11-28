@@ -9,6 +9,10 @@ For a new installation, start with the [README](../README.md). For an existing i
 
 The source build may fetch Go/Alpine base images and Go modules. It needs neither `COMPOSE_FILE` nor `FERRY_IMAGE`. The old `compose.build.yaml` override is a no-op; a stale `FERRY_IMAGE` in `.env` does not turn the checkout into a release deployment.
 
+The optional [local AI setup](user-guide.md#local-ai) is separate from network publication: `FERRY_AI_OPERATOR_DEVICE_IDS` in the source `.env` lists permitted joined device IDs, not tokens. Leave it empty for ordinary Ferry use. The Ferry image does not include a model server.
+
+**Phone on the LAN + connector on the Docker host:** a port published only on the private LAN IP is not available on host loopback. Keep `FERRY_HOST_IP` set to the specific private LAN address and add `-f compose.yaml -f compose.ai-loopback.yaml` to the source Compose commands. Before starting, inspect `docker compose -f compose.yaml -f compose.ai-loopback.yaml config`: it should publish only the chosen private address and `127.0.0.1` on the same Ferry port. The phone uses the former; the connector uses the latter. Do not publish the model port to the LAN. Skip this override if Ferry is already published on loopback, e.g. with a private TLS proxy for browsers. A connector in a separate bridge container has its own loopback and cannot use the host mapping directly.
+
 ## Listen address options
 
 | `FERRY_LISTEN_HOST` | Listener inside the container | Who can reach Ferry | Use when |

@@ -88,6 +88,7 @@ func (s *Store) checkPreviewLink(ctx context.Context, device, id, raw string) er
 	var text sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?), EXISTS(SELECT 1 FROM timelines WHERE id = ?),
 		(SELECT m.text_body FROM messages m WHERE m.timeline_id = ? AND m.id = ? AND m.kind = 'text'
+		 AND NOT EXISTS (SELECT 1 FROM ai_binding WHERE timeline_id = m.timeline_id)
 		 AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id))`, device, timelineID(ctx), timelineID(ctx), id).Scan(&live, &available, &text)
 	switch {
 	case err != nil:

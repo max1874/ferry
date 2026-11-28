@@ -258,7 +258,14 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   $('timeline-cancel').onclick = () => { if (!writing) close(); };
   for (const dialog of [picker, confirm]) dialog.addEventListener('cancel', event => { event.preventDefault(); if (!writing) close(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden && !writing && visit) close(); });
-  return {connect, disconnect, route, refresh,
+  return {connect, disconnect, route, refresh, id,
+    // A settings response can confirm a newly created ID before the catalog poll.
+    openManaged(target, status) {
+      if (!supported || !session() || leaving || visit || !hex.test(target)) return false;
+      if (ready && target === id) return true;
+      if (mayLeave(status)) navigate(target);
+      return false;
+    },
     // A poll may observe our own DELETE before its cleanup ACK arrives. The
     // modal is inert to other writes; let that explicit operation report its result.
     contentMissing() { if (!removing) missing(); },

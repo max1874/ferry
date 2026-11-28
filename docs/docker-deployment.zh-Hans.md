@@ -9,6 +9,10 @@
 
 源码构建可能需要下载 Go/Alpine 基础镜像和 Go 模块，无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；即使 `.env` 中残留了 `FERRY_IMAGE`，源码部署也不会改用发布镜像。
 
+可选的[本地 AI 设置](user-guide.zh-Hans.md#本地-ai)与端口发布无关：源码部署的 `.env` 中，`FERRY_AI_OPERATOR_DEVICE_IDS` 填写获准操作 AI 的已加入设备 ID，不填令牌。只使用普通传输时留空即可。Ferry 镜像不含模型服务器。
+
+**手机通过局域网访问，连接器运行在 Docker 宿主机时：** 仅发布在私有局域网 IP 上的端口不能通过宿主机回环地址访问。将 `FERRY_HOST_IP` 设为具体的私有局域网 IP，并在源码部署的 Compose 命令中加上 `-f compose.yaml -f compose.ai-loopback.yaml`。启动前运行 `docker compose -f compose.yaml -f compose.ai-loopback.yaml config`，确认同一个 Ferry 端口只发布在所选私有地址和 `127.0.0.1` 上。手机使用前者，连接器使用后者。不要将模型端口发布到局域网。如果 Ferry 已发布在回环地址上（例如浏览器通过私网 TLS 代理访问），无需添加此覆盖文件。运行在另一个 bridge 容器中的连接器有自己的回环地址，不能直接用宿主机的这项端口映射。
+
 ## 监听地址选项
 
 | `FERRY_LISTEN_HOST` | 容器内的监听地址 | 谁能访问 Ferry | 适用场景 |

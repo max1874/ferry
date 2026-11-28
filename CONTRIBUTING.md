@@ -23,6 +23,9 @@ Ferry publishes its Server, embedded Web app and signed Android APK in [versione
 
 Run the gates relevant to your change; see the [CI workflow](.github/workflows/ci.yml). At minimum run `scripts/check-repo.sh`, `git diff --check`, and the tests/build for every touched component. Physical-device claims require physical-device evidence and must remain explicitly unverified when that evidence is unavailable.
 
+- **Local AI round trip:** Export `FERRY_BIN` (just-built server) and `FERRY_AGENT_CLI` (companion `ferry/connect.mjs`) as absolute paths, then run `node --test scripts/local-ai/real-connector.test.mjs`. It uses a disposable Pi session and a loopback model stub, not a personal session or real provider. Set `FERRY_BROWSER_DRIVER` to an installed Playwright-compatible module to include two browser profiles; `FERRY_CHROMIUM` optionally selects the browser executable.
+- **Web and storage regressions:** With Chromium and its driver available, run `node --test scripts/web-local-ai.test.cjs` for the packaged Web UI. Run `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"` with a pre-AI binary supporting named timelines and integration tokens to rehearse migration and rollback on disposable data.
+
 ## Changes and reviews
 
 Write commit messages and pull requests in English. Use a focused commit message that explains the observable change. In a pull request, include:

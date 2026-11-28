@@ -9,7 +9,7 @@ const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-async function startFixture(t, onExternal, onPreview, {independentPeer = false, contextOptions = {}, seedStore} = {}) {
+async function startFixture(t, onExternal, onPreview, {independentPeer = false, contextOptions = {}, seedStore, enrollOperator = false} = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
   let browser, secondBrowser, server, stopped;
   t.after(async () => {
@@ -23,16 +23,20 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
   const address = `127.0.0.1:${probe.address().port}`;
   await new Promise(resolve => probe.close(resolve));
   const url = `http://${address}`;
-  server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {stdio: ['ignore', 'inherit', 'pipe']});
-  let serverLog = '';
-  server.stderr.on('data', chunk => { serverLog = (serverLog + chunk).slice(-4096); });
-  await once(server, 'spawn');
-  stopped = once(server, 'exit');
-  // Verify *our* child bound the probed port; never auto-join a foreign listener.
-  for (let attempt = 0; !serverLog.includes(`listening on ${address}\n`); attempt++) {
-    if (server.exitCode !== null || server.signalCode || attempt > 100) throw Error(`Test server did not start: ${serverLog}`);
-    await delay(50);
+  async function boot(operatorID = '') {
+    server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {
+      env: {...process.env, FERRY_AI_OPERATOR_DEVICE_IDS: operatorID}, stdio: ['ignore', 'inherit', 'pipe']});
+    let serverLog = '';
+    server.stderr.on('data', chunk => { serverLog = (serverLog + chunk).slice(-4096); });
+    await once(server, 'spawn');
+    stopped = once(server, 'exit');
+    // Verify *our* child bound the probed port; never auto-join a foreign listener.
+    for (let attempt = 0; !serverLog.includes(`listening on ${address}\n`); attempt++) {
+      if (server.exitCode !== null || server.signalCode || attempt > 100) throw Error(`Test server did not start: ${serverLog}`);
+      await delay(50);
+    }
   }
+  await boot();
   if (seedStore) await seedStore(dir); // The fixture owns this isolated store; no browser has joined yet.
   const launch = () => chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM,
     args: ['--disable-background-networking', '--disable-component-update', '--dns-prefetch-disable', '--disable-quic',
@@ -63,7 +67,19 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
     await page.locator('#composer').waitFor();
     return page;
   }
-  return {page: await join(browser), peer: await join(secondBrowser || browser), errors, previewRequests, fixtureContext};
+  const page = await join(browser);
+  if (enrollOperator) {
+    // Exercise the real device join and explicit operator bootstrap. A first join alone grants no AI rights.
+    const id = await page.evaluate(async () => {
+      const res = await fetch('/api/v1/session', {headers:{Authorization:`Bearer ${localStorage.getItem('ferry_device_token')}`}});
+      if (!res.ok) throw Error(`Fixture session: ${res.status}`);
+      return (await res.json()).device.id;
+    });
+    assert.match(id, /^[0-9a-f]{32}$/);
+    server.kill(); await stopped; await boot(id);
+    await page.reload(); await page.locator('#composer').waitFor();
+  }
+  return {page, peer: await join(secondBrowser || browser), errors, previewRequests, fixtureContext};
 }
 
 async function sendText(page, value) {

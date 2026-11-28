@@ -61,6 +61,7 @@ const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
 const sharedAccess = createSharedAccessSettings();
 const integrations = createIntegrations({
+  bridgeBinding: () => localAI.bridgeBinding,
   session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
     deviceToken && deviceToken === readStoredToken() && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
@@ -160,14 +161,15 @@ const recovery = document.querySelector('#timeline-recovery'), drafts = document
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden),
-  busy: () => !!(sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved),
+  busy: () => !!(interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
     // The ACK is a count, not a set of IDs. A post-clear send can already be
     // on screen. Invalidate snapshots, then consume recalls from all four
     // existing cursors; don't let a read started before the ACK race this one.
+    if (!localAI.ordinary) { localAI.invalidate(); void localAI.refresh(); }
     historyError = ''; pager.cleared();
     batches.clearActions(); messageSearch.reset(); exportManager.reset();
     setRecallResult(`Cleared ${count} ${count === 1 ? 'message' : 'messages'}.`);
@@ -192,6 +194,44 @@ const historyMotion = createHistoryPrefetch({
     viewport: window.visualViewport?.height || window.innerHeight, extent: document.documentElement.scrollHeight},
   canLoad: () => pager.before && !pager.busy && !historyError && !document.hidden && !imageGallery && !document.querySelector('dialog[open]'),
   load: loadHistoryPage,
+});
+
+const serverNotice = document.getElementById('server-notice'), ordinaryNotice = serverNotice.textContent;
+let allowPreviews = true;
+const localAI = createLocalAI({
+  session: () => currentDevice && localGate.open && authController.signal,
+  device: () => currentDevice, room: () => timelines.id,
+  settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  openRoom(id, status) { if (timelines.openManaged(id, status)) selectView('timeline'); },
+  changed() {
+    serverNotice.textContent = localAI.managed ? 'Shared on Ferry. Submitted turns also reach local Pi and its model.' :
+      localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
+    if (allowPreviews !== localAI.ordinary) {
+      allowPreviews = localAI.ordinary;
+      syncLinkPreviews();
+      if (currentDevice) {
+        favorites.preferenceChanged('links'); messageSearch.preferenceChanged('links');
+        for (const {body, message} of rendered.values()) if (message.kind === 'text') renderPreviewText(body, message);
+      }
+    }
+    integrations.bindingChanged(); updateComposer();
+  },
+});
+const interactions = createTimelineInteractions({
+  context: () => ({room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
+    hint:'Message local AI', status:localAI.chatStatus(attachmentQueue.childElementCount),
+    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
+    blocked:!!(sendProgress || editor || selectingMessages), files:attachmentQueue.childElementCount, signal:authController.signal}),
+  input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
+  recheck() { localAI.invalidate(); void localAI.refresh(); },
+  request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
+  prefill(text) { textInput.value = text; resizeComposer(); updateComposer(); },
+  accepted(draft) {
+    if (draft !== undefined && textInput.value === draft) { textInput.value = ''; resizeComposer(); }
+    // Use the existing live poll/follow policy; a click in older history must not jump to the bottom.
+    void loadMessages();
+  },
 });
 
 function discardRecovery() {
@@ -240,7 +280,7 @@ function preserveUnsent() {
 
 function resetRoomContent() {
   authGeneration++; authController.abort(); authController = new AbortController();
-  activeWrites.clear();
+  activeWrites.clear(); interactions.reset(); localAI.invalidate();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
   resetTimeline(); setAttachmentMenuOpen(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = '';
@@ -407,12 +447,12 @@ function syncLinkPreviews() {
     else if (!searchPage.hidden) root = document.querySelector('#search-results');
     else if (!favoritesPage.hidden) root = document.querySelector('#favorites-results');
   }
-  FerryLinkPreview.setActiveView(preferences.links === 'card' ? root : null);
+  FerryLinkPreview.setActiveView(localAI.ordinary && preferences.links === 'card' ? root : null);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) imageGallery?.close();
-  else resumeUncoveredFigures();
-  syncLinkPreviews();
+  if (document.hidden) { localAI.invalidate(); interactions.closeMenu(); imageGallery?.close(); }
+  else { resumeUncoveredFigures(); if (currentDevice && (!localAI.ordinary || activeView === 'settings')) void localAI.refresh(); }
+  updateComposer(); syncLinkPreviews();
 });
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
@@ -435,7 +475,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
-  currentDevice = null;
+  currentDevice = null; interactions.reset(); localAI.reset(false);
   sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false);
@@ -531,8 +571,9 @@ function selectView(view) {
   else deviceButton.removeAttribute("aria-current");
   if (settingsActive) {
     localGate.settings();
-    void sharedAccess.load();
+    void sharedAccess.load(); void localAI.refresh();
   }
+  updateComposer();
   historyMotion.sync(); // A view switch can change the document's offset without a scroll gesture.
 }
 
@@ -559,6 +600,9 @@ async function showApp(device, headers) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
+  interactions.reset(); localAI.reset(headers.get('X-Ferry-Local-AI') === '1');
+  if (!localAI.ordinary) await localAI.refresh(); // Classify named drafts and links before opening history.
+  if (currentDevice !== device || !localGate.open) return;
   await timelines.connect(headers.get('X-Ferry-Timelines') === '1');
   if (currentDevice === device && localGate.open) {
     renderStatus(); await loadMessages();
@@ -711,6 +755,8 @@ function updateComposer() {
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   textInput.disabled = count > 0;
   sendButton.disabled = Boolean(sendProgress) || (!count && !textInput.value.trim());
+  conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
+  interactions.sync();
   updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
 }
 
@@ -747,7 +793,7 @@ function receiveEdit(message, creationCursor = Infinity) {
 // Shared by message rows and active result views. Pass the original message text,
 // not a truncated search snippet: the server authorizes the exact source token.
 function renderPreviewText(body, message) {
-  renderMessageLinks(body, message, preferences, async (url, signal) => {
+  renderMessageLinks(body, message, localAI.ordinary ? preferences : {links:'address'}, async (url, signal) => {
     const response = await authenticatedFetch(`/api/v1/messages/${encodeURIComponent(message.id)}/link-preview`, {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), cache: 'no-store', signal,
     });
@@ -761,9 +807,13 @@ function displayTextVersion(row, version) {
   const {article} = row;
   if (editVersion(row.message) < editVersion(version)) FerryLinkPreview.forget(row.message.id);
   messageSearch.invalidate(row.message.id, editVersion(version));
-  row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ""};
+  row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || "",
+    reply_markup:version.reply_markup};
   favorites.updateRow(row.message.id);
   paintTextMessage(article, row.message);
+  // Search and Favorites deliberately use only paintTextMessage. Only trusted
+  // assistant metadata is eligible; neither text nor the sender name is markup.
+  interactions.markup(row, row.message.agent === true ? row.message.reply_markup : null);
   article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
 }
 
@@ -805,6 +855,9 @@ function messageFrame(message) {
   time.dateTime = message.created_at;
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   time.title = new Date(message.created_at).toLocaleString();
+  if (message.agent === true) {
+    const label = document.createElement('span'); label.textContent = 'Agent'; head.append(label);
+  }
   head.append(sourceIcon, time);
   if (message.kind === 'text') {
     const text = document.createElement('p');
@@ -866,6 +919,7 @@ function renderMessage(message) {
 }
 
 function removeMessage(id) {
+  interactions.remove(id);
   FerryLinkPreview.forget(id);
   messageSearch.invalidate(id);
   retracted.add(id);
@@ -1058,6 +1112,7 @@ function checkedMessages() {
 }
 
 function renderRecallToolbar() {
+  updateComposer();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   if (selectingMessages) batches.syncSelection();
   const clear = document.querySelector('#clear-history');
@@ -1546,6 +1601,8 @@ function applyFeed(page, limit, more) {
   const follow = !conversationElement.hidden && !imageGallery && !selectingMessages && !editor &&
     !document.activeElement?.closest('article.message, .file-batch, #history-paging') &&
     window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
+  const restore = !follow && !conversationElement.hidden && (page.edited_messages || []).some(m =>
+    rendered.has(m.id) && (m.reply_markup || rendered.get(m.id).message.reply_markup)) ? resultAnchor(messagesElement) : null;
   timelineEdits.commit(page);
   for (const id of page.retracted_ids || []) removeMessage(id);
   for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
@@ -1553,6 +1610,7 @@ function applyFeed(page, limit, more) {
   timelineEdits.advanced(page.next_cursor);
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
+  if (restore) { restore(); historyMotion.sync(); }
   if (follow && page.messages.length) window.scrollTo({top: document.body.scrollHeight, behavior: page.messages.length === 1 ? 'smooth' : 'instant'});
   return moreStars;
 }
@@ -1735,6 +1793,7 @@ function pollServer() {
   if (currentDevice) {
     loadMessages();
     void timelines.refresh();
+    if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
   } else if (deviceToken) {
     loadSession();
   }
@@ -1993,7 +2052,8 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || !timelines.ready || sendProgress || (!total && !text.trim())) return;
+  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress || (!total && !text.trim())) return;
+  if (!total && !localAI.ordinary) { await interactions.sendDraft(); return; }
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";
   sendProgress = "Sending…";
@@ -2047,6 +2107,7 @@ composer.addEventListener("submit", async (event) => {
 });
 
 textInput.addEventListener("input", () => {
+  interactions.inputChanged();
   if (attachmentError || sendResult) setAttachmentError("");
   updateComposer();
   resizeComposer();
@@ -2069,6 +2130,7 @@ textInput.addEventListener("paste", (event) => {
 });
 
 textInput.addEventListener("keydown", (event) => {
+  if (interactions.keydown(event)) return;
   if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
       (preferences['enter-mode'] === 'enter' || event.ctrlKey || event.metaKey)) {
     event.preventDefault();

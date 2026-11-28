@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -124,6 +125,17 @@ func (s *Store) addTimeline(ctx context.Context, deviceID, name string) (timelin
 	if err := requireCatalogWriter(ctx, tx, deviceID); err != nil {
 		return entry, err
 	}
+	entry, err = insertCatalogTimeline(ctx, tx, name, false)
+	if err != nil {
+		return timelineEntry{}, err
+	}
+	return entry, tx.Commit()
+}
+
+// allocateSuffix is used only to allocate a new managed room; never adopt one
+// by its display name. Both catalog entrypoints hold SQLite's writer lock.
+func insertCatalogTimeline(ctx context.Context, tx *sql.Tx, name string, allocateSuffix bool) (timelineEntry, error) {
+	var entry timelineEntry
 	// SQLite NOCASE is ASCII-only. The catalog is bounded and small enough
 	// to check Unicode case folding without a second persisted name key.
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM timelines`)
@@ -131,33 +143,33 @@ func (s *Store) addTimeline(ctx context.Context, deviceID, name string) (timelin
 		return entry, err
 	}
 	defer rows.Close()
-	count := 0
+	var names []string
 	for rows.Next() {
 		var existing string
 		if err := rows.Scan(&existing); err != nil {
 			return entry, err
 		}
-		if strings.EqualFold(name, existing) {
-			return entry, errTimelineNameTaken
-		}
-		count++
+		names = append(names, existing)
 	}
 	if err := rows.Err(); err != nil {
 		return entry, err
 	}
-	if count >= maxTimelines {
+	entry.Name = name
+	for suffix := 2; slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, entry.Name) }); suffix++ {
+		if !allocateSuffix {
+			return entry, errTimelineNameTaken
+		}
+		entry.Name = fmt.Sprintf("%s (%d)", name, suffix)
+	}
+	if len(names) >= maxTimelines {
 		return entry, errTimelineLimit
 	}
-	entry.Name = name
 	entry.ID, err = newID()
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `INSERT INTO timelines(id,name,archive_id,revision)
-			VALUES (?,?,lower(hex(randomblob(16))),lower(hex(randomblob(16))))`, entry.ID, name)
+			VALUES (?,?,lower(hex(randomblob(16))),lower(hex(randomblob(16))))`, entry.ID, entry.Name)
 	}
-	if err != nil {
-		return timelineEntry{}, err
-	}
-	return entry, tx.Commit()
+	return entry, err
 }
 
 // Confirm and freeze the entire target set before touching any file. On
@@ -206,6 +218,13 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 	}
 	if inserted != count {
 		return 0, 0, fmt.Errorf("could not capture the complete scoped recall set")
+	}
+	// Fence the dispatcher in the destructive-intent transaction, not later
+	// during physical cleanup. This also covers a clear with no messages.
+	if _, err := tx.ExecContext(ctx, `UPDATE ai_binding SET generation=lower(hex(randomblob(16))), toggle_from=NULL,
+		enabled=CASE WHEN ? THEN 0 ELSE enabled END, timeline_id=CASE WHEN ? THEN NULL ELSE timeline_id END
+		WHERE timeline_id=?`, remove, remove, id); err != nil {
+		return 0, 0, err
 	}
 	var changed string
 	if remove {

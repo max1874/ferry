@@ -66,6 +66,8 @@ type Message struct {
 	EditedBy        string     `json:"edited_by,omitempty"`
 	Text            *string    `json:"text,omitempty"`
 	File            *FileInfo  `json:"file,omitempty"`
+	Agent           bool       `json:"agent,omitempty"`
+	ReplyMarkup     *aiMarkup  `json:"reply_markup,omitempty"`
 }
 
 type Device struct {

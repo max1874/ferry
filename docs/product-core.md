@@ -56,7 +56,7 @@ Opening a conversation must show the latest **50** messages without replaying ea
 - On desktop, toggling between the full sidebar and compact icons must keep the current view and timeline. Reopening Ferry in the same browser must restore the choice. At viewport widths of **640 px or less**, the compact sidebar must expand as a temporary overlay, without changing the saved desktop choice.
 - In the expanded sidebar, place the collapse toggle to the right of the profile name, separate from the avatar that opens Local profile. In compact mode, the expand toggle replaces the avatar. To reach the profile, expand first and select the avatar, or use **Settings → Local profile**.
 - In both layouts, all navigation destinations, the profile and timeline controls must remain reachable by keyboard and touch. Icon-only controls need accessible names; the toggle must indicate whether the sidebar is expanded.
-- In both layouts, leave a visible gap between the **Settings** navigation item and the server status below it. Do not show a permanent privacy footnote. Show “Your data stays on this Ferry server.” only when the user hovers over, focuses or taps **Local** (the server icon in compact mode). The tooltip must not cover the UI at rest.
+- In both layouts, leave a visible gap between the **Settings** navigation item and the server status below it. Do not show a permanent privacy footnote. In ordinary timelines, show “Your data stays on this Ferry server.” only when the user hovers over, focuses or taps **Local** (the server icon in compact mode). In the managed AI timeline, distinguish where history is stored from where submitted prompts are processed. The tooltip must not cover the UI at rest.
 
 ## Shared timelines (Web and Server)
 
@@ -74,12 +74,21 @@ Acceptance criteria:
 
 ## Integration tokens (Web and Server, current source)
 
-A tool can work with shared text and files without receiving a joined device’s credentials. Sends and edits are attributed to the issuing device; a token does not add a device. Acceptance criteria:
+A tool can work with shared text and files without receiving a joined device’s credentials. General-purpose token sends and edits are attributed to the issuing device; a token does not add a device. Acceptance criteria:
 
 - **Settings → Integrations** starts with no default token. A joined device can create, list, regenerate and revoke its own named tokens, not another device’s. The secret is shown only on creation or regeneration, after a fresh local password check if the Web app lock is set. The server authorizes management with the device bearer, not the local password.
 - On Default and named timelines, `read` (the default) and `read_write` can list timelines, read timeline details, read and search messages, fetch the export manifest and download files directly. Only `read_write` can also send text or files, edit text, change shared favorites or recall individual messages.
 - Neither scope grants device, session or security settings access, token management, timeline creation, clearing or removal, download-ticket issuance or status, or link previews. Existing clients keep their device tokens; join (with an optional shared password), health checks and already-issued ticket URLs are unchanged.
 - Tokens survive ordinary restarts. Regenerating or revoking a token immediately invalidates the old secret for new requests. Revoking the owning device invalidates all of its tokens.
+
+## Optional local AI (Web and Server, unreleased)
+
+An operator can deliberately send text to one local Pi session and share its answer across devices. This is not a private assistant or a way to process the rest of Ferry. [Setup and recovery](user-guide.md#local-ai).
+
+- A new or upgraded installation must start with AI off unless previously enabled. No device becomes an operator by joining first. Only explicitly allowlisted devices may enable AI, issue its separate `ai_bridge` token or submit work. Enabling creates or reuses one managed timeline by ID; never adopt an existing `Agent` by name. Disabling keeps its history.
+- With the connector online, send a prompt from one operator’s browser and read the attributed reply in another. `/status` must make no model call. Given a reply with two choices, racing clicks must admit only one follow-up to the same session. Return attributed final text, not tool events or reasoning. `/abort` targets only an owned active turn; `/stop` also cancels waiting turns. In Default and other ordinary timelines `/status` stays literal. Reading history, sending files, editing, starring and exporting never start a turn.
+- With the connector offline, stale permissions or no validated local provider, do not send prompts to another session, timeline or cloud service. Reconcile by request ID after a lost acknowledgement; never rerun an uncertain turn. Disable, clear, removal and credential revocation must reject stale results and buttons. Editing or recalling a source must not restore it through a late reply.
+- Ordinary history access still applies: peers and `read`/`read_write` tokens can read the managed timeline without gaining AI control. In the updated Web app, its links are address-only even in Search and Favorites; the server must not fetch previews there. Reading older pages must keep the reader’s place as replies arrive. Test these journeys on desktop and phone Web; they are acceptance criteria, not device-test results.
 
 ## First-run journey
 

@@ -48,7 +48,7 @@ In the Web app under **Settings → Authentication**, the two password controls 
 
 ## Connect an integration (Web, current source)
 
-On a joined device, open **Settings → Integrations → Manage tokens**. There is no default token. Choose **New token**, name it for the tool that will use it, and select a scope. Generate a separate token for each tool so you can replace or revoke it independently. Only the creating device can manage it. Text and files a tool sends, and edits it makes, are attributed to that device, not the token name.
+On a joined device, open **Settings → Integrations → Manage tokens**. There is no default token. Choose **New token**, name it for the tool that will use it, and select a scope. Generate a separate token for each tool so you can replace or revoke it independently. Only the creating device can manage it. With the general-purpose scopes below, text, files and edits are attributed to that device, not the token name. For a local AI connector, use the [separate bridge scope](#local-ai) instead.
 
 | Scope | What the tool can do in Default and named timelines |
 | --- | --- |
@@ -58,6 +58,28 @@ On a joined device, open **Settings → Integrations → Manage tokens**. There 
 Copy the token when you create or regenerate it. Later the list shows its name, scope and last four characters, never the full token. If a local app lock is configured, the Web app asks for the local password again before showing the new secret. No local password is required otherwise. Store the secret in your tool’s secret store and send it in the `Authorization: Bearer <integration-token>` header, never in a URL.
 
 If you lose the secret, **regenerate** it and update the tool: the old value stops working immediately for new requests. Revoke the token when you stop using the tool. Tokens survive an ordinary server restart; revoking the owning device invalidates all its integration tokens. Neither scope can manage devices, settings, tokens or timelines, access the device session, issue download tickets, check ticket status or request link previews. See the [API contract](../api/openapi.yaml) for the permitted routes.
+
+## Local AI
+
+**Optional, Web and Server, unreleased.** AI is off by default. The managed timeline is shared history: joined peers and tools with `read` or `read_write` can read prompts and replies, even if they cannot operate AI. Do not send secrets. Before starting a server version with this feature, [back up the stopped data volume](#update-and-back-up); the database changes even if you leave AI off.
+
+1. **Choose the operators.** In each intended browser, find **This device ID** under **Settings → AI integrations**. Set `FERRY_AI_OPERATOR_DEVICE_IDS` in the server environment (source Compose: `.env`, then `docker compose up -d`) to those IDs separated by commas. Use actual joined device IDs, not names, passwords or tokens. An empty or malformed list authorizes nobody.
+2. **Enable the timeline.** On an allowlisted device, open **Settings → AI integrations** and enable local AI. Open the timeline offered there; it may be named `Agent (2)` if `Agent` already exists. The switch does not issue a token, start Pi or load a model. For a phone on the LAN and a connector on the Docker host, see the [source Compose loopback override](docker-deployment.md).
+3. **Connect Pi separately.** In **Settings → Integrations → Manage tokens**, issue an **AI bridge** (`ai_bridge`) token for the enabled timeline. Give only this token to the connector, not your device or `read_write` token. Store it in an owner-only directory (0700) and file (0600 or 0400); never put the secret in chat, URLs or logs.
+
+From a prepared companion connector checkout with its Pi dependencies, start the standalone connector explicitly. Example (use your own absolute token-file path, ports and model ID):
+
+```sh
+node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817 \
+  --token-file /private/path/bridge.token \
+  --model-origin http://127.0.0.1:8081 --model-id your-local-model
+```
+
+Ferry and the OpenAI-compatible model service must both be reachable from the connector at literal `http://127.0.0.1` origins on different ports. This starts a dedicated in-memory Pi session, not a model service or a previously opened conversation. **Connector online** means Ferry received a heartbeat; it does not prove the model can answer.
+
+In that timeline, **Send** submits your text to Pi. `/` or **Commands** offers `/help`, `/status`, `/queue`, `/abort` and `/stop`. Selecting one fills the draft; press Send to submit it. `/status` checks the session without asking the model; choosing a reply button submits one follow-up. `/abort` interrupts only the connector’s own active turn; `/stop` also clears its waiting turns. Elsewhere slash text is ordinary text. Sharing a file, editing text or opening Search, Favorites or Export never sends that content to Pi. If offline, keep your draft; there is no automatic cloud fallback. If delivery is uncertain, use **Check receipt**, not a second Send. After a restart, clear or binding change, check outstanding receipts and explicitly start a fresh connector session; it does not replay the timeline.
+
+**To stop using AI**, disable it and disconnect the connector; revoke its token if no longer needed. Disabling preserves the timeline for a later re-enable. Removing it is different: the old credential cannot follow a new timeline with the same name. Recall and clear do not erase Pi’s own session or any exports or backups. For a binary downgrade, disconnect first and [restore the matching pre-upgrade backup](#update-and-back-up), never open the migrated database with the older binary.
 
 ## Navigate the Web app
 

@@ -26,7 +26,7 @@ Ferry is a chat for your own devices on a **trusted private network**. Send a li
 - **Make the chat yours.** Set a nickname and photo for this installation, choose a theme, and adjust text size and spacing. On Web, you can collapse the sidebar and choose whether Enter sends or starts a new line. An optional local password locks the chat screen on that device; it doesn’t encrypt files or replace the server’s join password.
 - **Keep a copy or restore your server.** [Export a conversation](docs/user-guide.md#export-the-full-conversation) as a readable transcript with its original files, update an export folder incrementally, or download a timeline or file group as a ZIP on Web. The [CLI](cmd/ferry-export/) exports Default; the [HTTP API](api/openapi.yaml) supports other tools. To restore history, files and device access together, use a [server backup](#upgrade-and-back-up), not an export.
 
-The [user guide](docs/user-guide.md) covers controls and platform limits. This overview describes the current source; for features in a published build, see its [release notes](https://github.com/max1874/ferry/releases).
+The [user guide](docs/user-guide.md) covers controls and platform limits, including [optional local AI in a shared Web timeline](docs/user-guide.md#local-ai), which is off by default. This overview describes the current source; for features in a published build, see its [release notes](https://github.com/max1874/ferry/releases).
 
 ## Quick start
 

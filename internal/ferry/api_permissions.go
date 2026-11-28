@@ -16,6 +16,7 @@ const (
 	deviceOnly integrationGrant = iota
 	readContent
 	writeContent
+	connectorOnly
 )
 
 func newProtectedAPI() *protectedAPI {
@@ -29,9 +30,16 @@ func (api *protectedAPI) route(pattern string, grant integrationGrant, handle ht
 	}
 }
 
+func (api *protectedAPI) allowsDevice(r *http.Request) bool {
+	_, pattern := api.Handler(r)
+	return api.grants[pattern] != connectorOnly
+}
+
 func (api *protectedAPI) allowsIntegration(r *http.Request, scope string) bool {
 	_, pattern := api.Handler(r)
 	switch api.grants[pattern] {
+	case connectorOnly:
+		return scope == aiBridgeScope
 	case readContent:
 		return scope == "read" || scope == "read_write"
 	case writeContent:

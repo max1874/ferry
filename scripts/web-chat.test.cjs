@@ -974,12 +974,16 @@ test('full-history search finds an old original and a filename without losing th
   await hits.filter({hasText: 'São Paulo.txt'}).waitFor();
   assert.equal(await hits.count(), 1);
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'history-search.png')});
+  const originalID = await hits.getAttribute('data-message-id');
   await hits.getByRole('button', {name: 'Go to message'}).click();
-  const target = row(page, 'São Paulo.txt'); await target.waitFor();
-  await page.waitForFunction(() => [...document.querySelectorAll('article.message')].some(el => {
-    if (!el.textContent.includes('São Paulo.txt')) return false;
-    const box = el.getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight && box.height > 0;
-  }));
+  // The search result and the original can coexist during navigation. Verify
+  // focus and viewport position on the original, never on its search copy.
+  const target = page.locator(`#messages article[data-message-id="${originalID}"]:focus`);
+  await target.waitFor(); assert.ok((await target.innerText()).includes('São Paulo.txt'));
+  await page.waitForFunction(id => {
+    const box = document.querySelector(`#messages article[data-message-id="${id}"]:focus`)?.getBoundingClientRect();
+    return box && box.top >= 0 && box.top < innerHeight && box.height > 0;
+  }, originalID);
   assert.equal(await page.locator('#text').inputValue(), 'keep draft');
   assert.deepEqual(errors, []);
 });

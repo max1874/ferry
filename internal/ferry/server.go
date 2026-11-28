@@ -72,6 +72,11 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := newProtectedAPI()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	s.registerTimelineRoutes(api)
+	api.HandleFunc("GET /api/v1/settings/local-ai", s.localAISettings)
+	api.HandleFunc("PUT /api/v1/settings/local-ai", s.updateLocalAISettings)
+	api.route("POST /api/v1/ai/claim", connectorOnly, s.aiClaim)
+	api.route("POST /api/v1/ai/result", connectorOnly, s.aiResult)
+	api.route("POST /api/v1/ai/menu", connectorOnly, s.aiMenu)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
@@ -237,14 +242,20 @@ func (s *server) requireBearer(api *protectedAPI) http.Handler {
 			s.unauthorized(w)
 			return
 		}
+		ctx := r.Context()
 		var device Device
 		var err error
 		if hash, valid := hashDeviceToken(token); valid {
-			device, err = s.store.AuthenticateDevice(r.Context(), hash)
+			device, err = s.store.AuthenticateDevice(ctx, hash)
+			if err == nil && !api.allowsDevice(r) {
+				writeError(w, http.StatusForbidden, "insufficient_scope", "this action requires a connector credential")
+				return
+			}
 		} else if strings.HasPrefix(token, integrationTokenPrefix) {
-			var scope string
-			device, scope, err = s.store.authenticateIntegration(r.Context(), token)
-			if err == nil && !api.allowsIntegration(r, scope) {
+			var credential integrationCredential
+			device, credential, err = s.store.integrationLogin(ctx, token)
+			ctx = context.WithValue(ctx, integrationContextKey{}, credential)
+			if err == nil && !api.allowsIntegration(r, credential.scope) {
 				writeError(w, http.StatusForbidden, "insufficient_scope", "this integration token cannot perform that action")
 				return
 			}
@@ -260,7 +271,7 @@ func (s *server) requireBearer(api *protectedAPI) http.Handler {
 			s.internalError(w, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), deviceContextKey{}, device)
+		ctx = context.WithValue(ctx, deviceContextKey{}, device)
 		api.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -290,6 +301,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-Timelines", "1")
 	w.Header().Set("X-Ferry-History", "1")
+	w.Header().Set("X-Ferry-Local-AI", "1")
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {

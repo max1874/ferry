@@ -59,8 +59,10 @@ CREATE TABLE IF NOT EXISTS access_settings (
 `
 
 type Store struct {
-	db       *sql.DB
-	blobsDir string
+	db          *sql.DB
+	blobsDir    string
+	aiOperators map[string]bool // immutable startup policy, never derived from joined devices
+	aiTokenKey  []byte          // keyed credential fingerprints, persisted across restarts
 }
 
 func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
@@ -81,7 +83,7 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	store := &Store{db: db, blobsDir: blobsDir}
+	store := &Store{db: db, blobsDir: blobsDir, aiOperators: parseAIOperators(os.Getenv("FERRY_AI_OPERATOR_DEVICE_IDS"))}
 	if err := store.initialize(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -113,7 +115,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema+integrationTokensSchema); err != nil {
+	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	columns := []struct {
@@ -140,9 +142,14 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 	if err := migrateTimelines(ctx, transaction); err != nil {
 		return err
 	}
+	key, err := migrateAISchema(ctx, transaction)
+	if err != nil {
+		return fmt.Errorf("initialize local AI: %w", err)
+	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}
+	s.aiTokenKey = key
 	return nil
 }
 
@@ -583,7 +590,7 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 
 const messageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')`
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn
 
 const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
 const messageFrom = ` FROM messages m` + messageJoins
@@ -803,6 +810,7 @@ func scanMessage(row rowScanner, extra ...any) (Message, string, error) {
 		&message.EditSequence,
 		&message.EditedBy,
 		&message.BatchID,
+		aiMarkupScanner{&message},
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err

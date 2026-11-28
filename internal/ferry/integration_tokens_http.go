@@ -28,23 +28,30 @@ func (s *server) createIntegration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 		return
 	}
-	var name strictString
+	var name, timeline strictString
 	scope := strictString("read")
 	if err == nil {
 		// decodeStrictObject requires every field in its schema. Accept just
-		// these two object shapes, with the same duplicate and Unicode checks.
+		// these object shapes, with the same duplicate and Unicode checks.
 		fields := map[string]func(*json.Decoder) error{"name": func(d *json.Decoder) error { return d.Decode(&name) }}
 		err = decodeStrictObject(bytes.NewReader(body), fields)
 		if err != nil {
 			fields["scope"] = func(d *json.Decoder) error { return d.Decode(&scope) }
 			err = decodeStrictObject(bytes.NewReader(body), fields)
 		}
+		if err != nil {
+			fields["timeline_id"] = func(d *json.Decoder) error { return d.Decode(&timeline) }
+			err = decodeStrictObject(bytes.NewReader(body), fields)
+			if err == nil && string(scope) != aiBridgeScope {
+				err = ErrInvalid
+			}
+		}
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "expected a name and optional scope as JSON strings")
+		writeError(w, http.StatusBadRequest, "invalid_request", "expected name, optional scope and a timeline_id only for ai_bridge")
 		return
 	}
-	issued, err := s.store.createIntegration(r.Context(), currentDevice(r).ID, string(name), string(scope))
+	issued, err := s.store.issueIntegration(r.Context(), currentDevice(r).ID, string(name), string(scope), string(timeline))
 	if err != nil {
 		s.integrationError(w, err)
 		return
@@ -93,7 +100,9 @@ func (s *server) integrationError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "integration token was not found")
 	case errors.Is(err, errIntegrationLimit):
 		writeError(w, http.StatusConflict, "integration_limit", errIntegrationLimit.Error())
+	case errors.Is(err, errBridgeExists):
+		writeError(w, http.StatusConflict, "ai_bridge_exists", errBridgeExists.Error())
 	default:
-		s.domainError(w, err)
+		s.aiGrantError(w, err)
 	}
 }
