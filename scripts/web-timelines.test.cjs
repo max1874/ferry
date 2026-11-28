@@ -189,7 +189,10 @@ async function layout(p, width, height, currentName) {
     await uncovered(chooser.locator('#timeline-select')); await uncovered(manage(p));
     assert.ok(right(profile) <= toggle.x && Math.abs((profile.y+profile.height/2)-(toggle.y+toggle.height/2)) <= 1, 'Toggle to the right of profile');
     assert.ok(Math.abs(select.x-photo.x) <= 1 && row.y >= bottom(profile)-1 && bottom(row) <= timeline.y+1, 'Chooser below avatar, before timeline views');
-    assert.ok(row.height < 40 && right(select) < action.x && right(action) <= right(row)+1 && Math.abs(action.y-select.y) <= 1, 'Fine pointer: one slim selector row, no stacked actions');
+    assert.equal(timeline.height, 40, 'Standard desktop sidebar control height');
+    assert.ok([row.height, select.height, action.height, action.width].every(size => size === timeline.height),
+      'Both controls match the navigation row height and the manager is square');
+    assert.ok(right(select) < action.x && right(action) <= right(row)+1 && Math.abs(action.y-select.y) <= 1, 'One selector row, no stacked actions');
     await screenshot(p, 'rail-desktop-review.png');
   } else {
     assert.ok(await rail.locator('#profile-button').isHidden());
