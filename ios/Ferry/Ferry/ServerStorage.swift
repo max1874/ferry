@@ -26,8 +26,8 @@ nonisolated struct StorageRGB: Equatable, Sendable {
     init(_ red: Int, _ green: Int, _ blue: Int) { self.red = red; self.green = green; self.blue = blue }
 
     private static let stops: [(Double, Self)] = [
-        (50, .init(33, 119, 222)), (60, .init(5, 158, 179)), (68, .init(32, 174, 70)),
-        (74, .init(160, 177, 37)), (80, .init(223, 170, 17)), (95, .init(220, 64, 81))
+        (50, .init(33, 119, 222)), (60, .init(166, 104, 196)), (68, .init(220, 168, 54)),
+        (74, .init(224, 174, 36)), (80, .init(223, 170, 17)), (95, .init(220, 64, 81))
     ]
 
     static func signal(percent: Double) -> Self {

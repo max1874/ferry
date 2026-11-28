@@ -1,6 +1,6 @@
 // The meter describes the server volume, not Ferry's own files or the current timeline.
-const storageStops = [[50,[33,119,222]], [60,[5,158,179]], [68,[32,174,70]],
-  [74,[160,177,37]], [80,[223,170,17]], [95,[220,64,81]]];
+const storageStops = [[50,[33,119,222]], [60,[166,104,196]], [68,[220,168,54]],
+  [74,[224,174,36]], [80,[223,170,17]], [95,[220,64,81]]];
 function storageColor(used) {
   const i = storageStops.findIndex(([at]) => used <= at);
   if (i <= 0) return `rgb(${storageStops[i === 0 ? 0 : storageStops.length - 1][1]})`;

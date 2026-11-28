@@ -11,8 +11,8 @@ data class ServerStorage(val availableBytes: Long, val totalBytes: Long) {
 
 private data class Stop(val percent: Int, val r: Int, val g: Int, val b: Int)
 private val stops = listOf(
-    Stop(50, 33, 119, 222), Stop(60, 5, 158, 179), Stop(68, 32, 174, 70),
-    Stop(74, 160, 177, 37), Stop(80, 223, 170, 17), Stop(95, 220, 64, 81),
+    Stop(50, 33, 119, 222), Stop(60, 166, 104, 196), Stop(68, 220, 168, 54),
+    Stop(74, 224, 174, 36), Stop(80, 223, 170, 17), Stop(95, 220, 64, 81),
 )
 
 /** Interpolate the RGB channels themselves (not hue or Compose's color-space lerp). */

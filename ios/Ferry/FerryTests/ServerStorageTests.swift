@@ -39,9 +39,9 @@ extension FerryTests {
 
     func testStorageSignalClampsAndInterpolatesEveryRGBInterval() {
         let cases: [(Double, StorageRGB)] = [
-            (0, .init(33,119,222)), (50, .init(33,119,222)), (55, .init(19,139,201)), (60, .init(5,158,179)),
-            (64, .init(19,166,125)), (68, .init(32,174,70)), (71, .init(96,176,54)), (74, .init(160,177,37)),
-            (77, .init(192,174,27)), (80, .init(223,170,17)), (87.5, .init(222,117,49)), (95, .init(220,64,81)), (100, .init(220,64,81))
+            (0, .init(33,119,222)), (50, .init(33,119,222)), (55, .init(100,112,209)), (60, .init(166,104,196)),
+            (64, .init(193,136,125)), (68, .init(220,168,54)), (70, .init(221,170,48)), (71, .init(222,171,45)), (74, .init(224,174,36)),
+            (77, .init(224,172,27)), (80, .init(223,170,17)), (87.5, .init(222,117,49)), (95, .init(220,64,81)), (100, .init(220,64,81))
         ]
         for (percent, rgb) in cases { XCTAssertEqual(StorageRGB.signal(percent: percent), rgb, "\(percent)%") }
     }

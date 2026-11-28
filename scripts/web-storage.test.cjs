@@ -7,8 +7,8 @@ const {startFixture} = require('./web-test-fixture.cjs');
 
 const endpoint = '/api/v1/server/storage', meter = '#storage-meter', box = '.server-popover';
 const notice = 'Your data stays on this Ferry server.';
-const sample = {available_bytes:320_000_000_000, total_bytes:1_000_000_000_000};
-const details = '320 GB free of 1 TB';
+const sample = {available_bytes:300_000_000_000, total_bytes:1_000_000_000_000};
+const details = '300 GB free of 1 TB';
 const waitSample = page => page.locator(meter + '[data-known]').waitFor();
 const closed = page => page.locator(box).waitFor({state:'hidden'});
 async function capture(page, name) {
@@ -73,8 +73,8 @@ async function checkGraphic(page, style) {
     return [parts.length === 9 && parts.slice(0,6).every(n => n > .99) && parts[6] > 0 && parts[6] < 1 && parts[7] === 0,
       parts.reduce((a,b) => a+b,0) * 100 / 9, getComputedStyle(ticks[0],'::before').backgroundColor];
   }, style);
-  assert.ok(graphic[0]); assert.ok(Math.abs(graphic[1] - 68) < .15, `${style}: ${graphic[1]}% occupied`);
-  assert.equal(graphic[2],'rgb(32, 174, 70)');
+  assert.ok(graphic[0]); assert.ok(Math.abs(graphic[1] - 70) < .15, `${style}: ${graphic[1]}% occupied`);
+  assert.equal(graphic[2],'rgb(221, 170, 48)');
 }
 
 test('the default ring stays blue through 50 percent occupied', async t => {
@@ -111,7 +111,7 @@ test('sidebar storage: used graphics, separate details, compact ring, preference
     if (value !== 'ring') { await control.hover(); await shows(page,details,false); await capture(page,`desktop-${value}`); }
     await page.locator('#sidebar-toggle').click(); await checkGraphic(page,value);
     await (value === 'ring' ? info : control).click(); await shows(page,details,value === 'ring');
-    assert.match(await page.locator(box).innerText(),/68% used/);
+    assert.match(await page.locator(box).innerText(),/70% used/);
     await page.locator('#settings-title').click(); await closed(page);
     await page.locator('#sidebar-toggle').click();
   }

@@ -57,7 +57,7 @@ The following requirements describe unreleased changes. The iOS source uses nati
 
 **Decided**: Web, Android and iOS show the available headroom on the server’s attachment volume, not the client’s disk or the size of the chat. In **Settings → Appearance**, each installation can hide the indicator without losing its selected style. The ring around the server icon is on by default; a continuous line and segments are alternatives.
 
-- Fill grows with the occupied fraction (`1 − available / total`). All styles keep the same continuous color scale: blue through 50% occupied, then through teal and green toward yellow at 80%, then toward red, reaching red at 95%.
+- Fill grows with the occupied fraction (`1 − available / total`). All styles keep the same continuous color scale: blue through 50% occupied, amber by 70%, and a gradual shift from yellow at 80% to red at 95%. Avoid green in the transition: it suggests there is plenty of space left.
 - At rest show no capacity text. Hovering, focusing or tapping the indicator reveals available space, total capacity and percentage used. The existing Web server privacy notice remains accessible.
 - Only a joined, unlocked, visible client with the feature enabled reads capacity. A missing, failed or invalid reading must not be presented as a full or empty disk.
 

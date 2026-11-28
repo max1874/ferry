@@ -8,13 +8,20 @@ const load = timers => vm.runInNewContext(source + '\n;({storageColor,storageSam
 const {storageColor, storageSample, storageSize} = load();
 
 test('used fraction, SI readout and the six approved piecewise-linear RGB stops', () => {
-  for (const [used, rgb] of [[0,[33,119,222]],[40,[33,119,222]],[50,[33,119,222]],[55,[19,139,201]],
-    [60,[5,158,179]],[64,[19,166,125]],[68,[32,174,70]],[71,[96,176,54]],[74,[160,177,37]],
-    [77,[192,174,27]],[80,[223,170,17]],[87.5,[222,117,49]],[95,[220,64,81]],[100,[220,64,81]]]) {
+  for (const [used, rgb] of [[0,[33,119,222]],[40,[33,119,222]],[50,[33,119,222]],[55,[100,112,209]],
+    [60,[166,104,196]],[64,[193,136,125]],[68,[220,168,54]],[70,[221,170,48]],[71,[222,171,45]],[74,[224,174,36]],
+    [77,[224,172,27]],[80,[223,170,17]],[87.5,[222,117,49]],[95,[220,64,81]],[100,[220,64,81]]]) {
     const s = storageSample({available_bytes:1000 - used * 10, total_bytes:1000});
     assert.equal(s.used, used); assert.equal(storageColor(s.used), `rgb(${rgb})`);
   }
   assert.deepEqual([0,999,1000,1.5e6,320e9,1e12].map(storageSize), ['0 B','999 B','1 KB','1.5 MB','320 GB','1 TB']);
+});
+
+test('the storage warning never passes through green or a gray midpoint', () => {
+  for (let step = 0; step <= 1000; step++) {
+    const [r,g,b] = storageColor(step / 10).match(/\d+/g).map(Number);
+    assert.ok(Math.max(r,b) > g && Math.max(r,g,b) - Math.min(r,g,b) >= 50, `${step / 10}%`);
+  }
 });
 
 test('malformed, impossible or imprecise counts are unknown, never zero or full', () => {
