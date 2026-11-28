@@ -66,7 +66,7 @@ func TestBatchIdentityIsPerExplicitSendAndDevice(t *testing.T) {
 	if err := store.RetractMessage(ctx, b.Device.ID, one.ID); err != nil {
 		t.Fatal(err)
 	}
-	found, err := store.search(ctx, searchQuery{kind: "file", limit: 10})
+	found, err := store.search(ctx, searchQuery{kinds: []string{"file"}, limit: 10})
 	if err != nil || len(found.Messages) != 4 || found.Messages[0].ID != retry.ID || found.Messages[0].BatchID != one.BatchID {
 		t.Fatal("removing one file disturbed the surviving member", err)
 	}

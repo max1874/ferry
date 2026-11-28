@@ -29,10 +29,10 @@ module.exports = ({enable, call, ok}) => {
     await quote(); await draft.fill('Line of a multiline reply\n'.repeat(12));
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('#conversation')).paddingBottom) >=
       document.querySelector('#composer-shell').offsetHeight + 8);
-    await draft.fill('/stop'); await page.locator('#timeline-filter').selectOption('link');
+    await draft.fill('/stop'); { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value="link"]').click(); await page.keyboard.press('Escape'); }
     await page.locator('#timeline-filter-status').filter({hasText:/No matching messages/}).waitFor();
     assert.ok(await page.locator('#composer').isHidden());
-    await page.locator('#timeline-filter').selectOption('all');
+    { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value=""]').click(); await page.keyboard.press('Escape'); }
     assert.equal(await draft.inputValue(),'/stop'); assert.equal(await panel.locator('blockquote').textContent(),'');
     assert.ok(await send.isDisabled()); await draft.press('Enter'); assert.deepEqual(posts,[]);
     await panel.getByRole('button',{name:'Cancel reply'}).click();

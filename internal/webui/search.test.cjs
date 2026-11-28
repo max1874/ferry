@@ -117,8 +117,10 @@ test('explicit local search: validate terms, render message bodies safely and pa
 test('Search offers the timeline filter categories and narrows a text query by any of them', async t => {
   const {page, state, searches} = await fixture(t);
   const options = sel => page.locator(`${sel} option`).evaluateAll(os => os.map(o => [o.value, o.textContent]));
-  const filter = await options('#timeline-filter');
+  await page.locator('#timeline-filter').click();
+  const filter = await page.locator('#timeline-filter-menu [role="menuitemcheckbox"]').evaluateAll(es => es.map(e => [e.dataset.value || 'all', e.textContent]));
   assert.deepEqual(filter.map(([value]) => value), ['all', 'media', 'document', 'link', 'music', 'voice', 'gif']);
+  await page.keyboard.press('Escape');
   // The bar shortcut opens Search and focuses the query; Timeline stays marked as its section.
   await page.getByRole('group', {name: 'Timeline controls'}).getByRole('button', {name: 'Search', exact: true}).click();
   await page.locator('#search-query:focus').waitFor();

@@ -63,7 +63,7 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   await page.locator('#file').setInputFiles({name:'local-only.txt',mimeType:'text/plain',buffer:Buffer.from('draft')});
   await page.locator('#text').fill('/stop');
   const response = page.waitForResponse(r=>new URL(r.url()).pathname===root+'/search' && new URL(r.url()).searchParams.get('kind')==='media');
-  await selector.selectOption('media'); await filtered.locator(tile).waitFor();
+  await selector.click(); await page.locator('#timeline-filter-menu [data-value="media"]').click(); await page.keyboard.press('Escape'); await filtered.locator(tile).waitFor();
   const hits = (await (await response).json()).messages;
   assert.deepEqual(hits.map(m=>m.id),[message_id]); assert.ok(!Object.hasOwn(hits[0],'reply_markup'));
   assert.equal(await filtered.locator('.reply-keyboard, .message-actions, .file-batch').count(),0);

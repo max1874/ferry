@@ -31,7 +31,7 @@
 
 /* Chat bar indicator, right after the filter while auto-cleanup is on. */
 #chat-auto-cleanup { flex: none; height: 38px; gap: 5px; padding: 0 11px 0 9px; color: var(--contrast); font-size: 13px; font-weight: 600; }
-.recall-toolbar.has-auto-cleanup :is(.timeline-filter-control, .timeline-tag-filter-control) { margin-inline-end: 0; }
+.recall-toolbar.has-auto-cleanup .timeline-filters { margin-inline-end: 0; }
 .recall-toolbar.has-auto-cleanup #chat-auto-cleanup { margin-inline-end: auto; }
 
 /* Duration dialogs: Ferry's timeline dialog with a radio list and custom fields. */

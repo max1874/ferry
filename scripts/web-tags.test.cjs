@@ -107,7 +107,13 @@ const tagFilterEntries = p => p.locator('#timeline-tag-filter-menu [role^="menui
 async function chooseTag(p, name) {
   const menu = p.locator('#timeline-tag-filter-menu');
   if (await menu.isHidden()) await p.locator('#timeline-tag-filter').click();
-  await menu.getByRole('menuitemradio', {name, exact: true}).click();
+  await menu.getByRole('menuitemcheckbox', {name, exact: true}).click();
+  await p.keyboard.press('Escape'); await menu.waitFor({state: 'hidden'});
+}
+async function chooseType(p, name) {
+  await p.locator('#timeline-filter').click();
+  await p.locator('#timeline-filter-menu').getByRole('menuitemcheckbox', {name, exact: true}).click();
+  await p.keyboard.press('Escape'); await p.locator('#timeline-filter-menu').waitFor({state: 'hidden'});
 }
 async function openTagMenu(p, target, group = false) {
   let actions;
@@ -463,13 +469,12 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
 
   // The tag filter beside the type filter lists the tags available in this timeline, with their colors.
   assert.equal(await page.locator('.timeline-filter-control + #timeline-tag-filter-control').count(), 1);
-  assert.deepEqual(await filter.locator('optgroup').count(), 0, 'The type filter lists types only');
   assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Local:false:green', 'Work:false:blue']);
   await chooseTag(page, 'Work');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Work');
   assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'All · Tag: Work');
-  assert.equal(await filter.inputValue(), 'all');
+  assert.equal(await filter.innerText(), 'All');
   assert.ok(await page.locator('#chat-favorites').isHidden() && await page.locator('#chat-search').isHidden());
   assert.deepEqual(await shownIn(results), [beta, alpha]);
   assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).get('tag'), work);
@@ -478,14 +483,14 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   assert.deepEqual(await messagePills(page, 'alpha note', results), [['Work', 'blue']]);
   await screenshot(page, 'tags-filter.png');
   // A type and a tag narrow the same results; dropping either keeps the other.
-  await filter.selectOption('link');
+  await chooseType(page, 'Links');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === 'No matching messages.');
   assert.deepEqual(lastSearch(), {kind: 'link', tag: work, limit: '50', before: '0'});
   assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'Links · Tag: Work');
   await chooseTag(page, 'All tags');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'Links');
   assert.equal(lastSearch().tag, undefined);
-  await chooseTag(page, 'Work'); await filter.selectOption('all');
+  await chooseTag(page, 'Work'); await chooseType(page, 'All');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   assert.deepEqual(lastSearch(), {kind: 'all', tag: work, limit: '50', before: '0'});
   // Clearing both restores the chat and its tools.
@@ -505,12 +510,27 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   await page.locator('#timeline-filter-refresh').click();
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   assert.deepEqual(await shownIn(results), [gamma, beta]);
-  // The filtered tag is deleted on another device: back to the whole timeline, without an error.
+  // Several tags: any of them.
   await chooseTag(page, 'Local');
-  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '1 shown, newest first.');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tags: Local or Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).getAll('tag'), [local, work]);
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), '2 tags');
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:false:', 'Local:true:green', 'Work:true:blue']);
+  // A chosen tag deleted on another device drops out; the rest stays applied, without an error.
   await ok(peer, `/api/v1/tags/${local}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tag: Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(await shownIn(results), [gamma, beta]);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:false:', 'Work:true:blue']);
+  // When the only chosen tag goes: back to the whole timeline.
+  const spare = (await newTag(peer, 'Spare', 'gray')).id;
+  await page.locator('#timeline-tag-filter-menu [role="menuitemcheckbox"]', {hasText: 'Spare'}).waitFor({state: 'attached'});
+  await chooseTag(page, 'Spare'); await chooseTag(page, 'Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === 'No matching messages.');
+  await ok(peer, `/api/v1/tags/${spare}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
   await page.locator('#messages').waitFor();
-  assert.equal(await filter.inputValue(), 'all');
+  assert.equal(await filter.innerText(), 'All');
   assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Tags');
   assert.ok(await page.locator('#timeline-filter-panel').isHidden());
   assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Work:false:blue']);

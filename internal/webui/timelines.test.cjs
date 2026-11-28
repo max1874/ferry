@@ -374,7 +374,7 @@ test('chat bar: Favorites, Search, then More options with Select messages, Auto-
   const menu = p.getByRole('menu',{name:'More options'}), focusedID = () => p.evaluate(() => document.activeElement?.id);
   const ids = () => bar.getByRole('button').evaluateAll(es => es.map(e => e.id));
   assert.deepEqual(await bar.getByRole('button').evaluateAll(es => es.map(e => [e.id, e.getAttribute('aria-label'), e.title, e.textContent.trim()])),
-    [['chat-favorites','Favorites','Favorites',''],['chat-search','Search','Search',''],['chat-more','More options','More options','']]);
+    [['timeline-filter','Filter by type: all','Filter by type: all','All'],['chat-favorites','Favorites','Favorites',''],['chat-search','Search','Search',''],['chat-more','More options','More options','']]);
   assert.equal(await p.locator('#sidebar #search-button, #sidebar #favorites-button').count(), 0, 'Search and Favorites live only in the chat bar');
   const x = await Promise.all(['#timeline-filter','#chat-favorites','#chat-search','#chat-more'].map(async s => (await p.locator(s).boundingBox()).x));
   assert.deepEqual([...x].sort((a,b) => a-b), x, 'Filter, then Favorites, Search and More options');
@@ -413,14 +413,14 @@ test('chat bar: Favorites, Search, then More options with Select messages, Auto-
   await clickChatAction(p,'#select-messages'); await menu.waitFor({state:'hidden'});
   assert.deepEqual(await ids(), ['cancel-selection','recall-selected']); assert.equal(await focusedID(),'cancel-selection');
   await p.keyboard.press('Escape'); assert.equal(await focusedID(),'chat-more');
-  assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
+  assert.deepEqual(await ids(), ['timeline-filter','chat-favorites','chat-search','chat-more']);
 
   // A category hides both items, so More options is not offered; Favorites and Search don't apply to its results.
   f.intercept = c => c.p.endsWith('/search') ? {json:{messages:[],favorite_changes:[],has_more:false,next_before:0}} : null;
-  await p.locator('#timeline-filter').selectOption('media'); await waitText(p,'#timeline-filter-status','No matching');
-  assert.deepEqual(await ids(), []);
-  await p.locator('#timeline-filter').selectOption('all'); await more.waitFor();
-  assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
+  { await p.locator('#timeline-filter').click(); await p.locator('#timeline-filter-menu [data-value="media"]').click(); await p.keyboard.press('Escape'); } await waitText(p,'#timeline-filter-status','No matching');
+  assert.deepEqual(await ids(), ['timeline-filter']);
+  { await p.locator('#timeline-filter').click(); await p.locator('#timeline-filter-menu [data-value=""]').click(); await p.keyboard.press('Escape'); } await more.waitFor();
+  assert.deepEqual(await ids(), ['timeline-filter','chat-favorites','chat-search','chat-more']);
   assert.deepEqual(mutations(f),[]);
 });
 

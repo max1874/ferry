@@ -8,6 +8,16 @@ const {startFixture} = require('./web-test-fixture.cjs');
 const selector = '#timeline-filter', panel = '#timeline-filter-panel', results = '#timeline-filter-results';
 const more = '#timeline-filter-more', refresh = '#timeline-filter-refresh', status = '#timeline-filter-status';
 const kinds = ['all','media','document','link','music','voice','gif'];
+// The type filter: check exactly `wanted` (none means All), then close it.
+async function setTypes(page, wanted) {
+  const menu = page.locator('#timeline-filter-menu'), item = v => menu.locator(`[data-value="${v}"]`);
+  if (await menu.isHidden()) await page.locator(selector).click();
+  if (!wanted.length) await item('').click();
+  for (const v of wanted) if (await item(v).getAttribute('aria-checked') !== 'true') await item(v).click();
+  for (const v of kinds.slice(1)) if (!wanted.includes(v) && await item(v).getAttribute('aria-checked') === 'true') await item(v).click();
+  await page.keyboard.press('Escape'); await menu.waitFor({state:'hidden'});
+}
+const typesOf = page => page.locator('#timeline-filter-menu [aria-checked="true"]').evaluateAll(es => es.map(e => e.dataset.value || 'all'));
 const ids = (page, root) => page.locator(`${root} article[data-message-id]`).evaluateAll(rows => rows.map(r => r.dataset.messageId));
 const file = (name, mimeType, buffer) => ({name, mimeType, buffer});
 // Same short, valid Ogg Opus recording: the recorder's filename, not the audio bytes, distinguishes Voice from Music.
@@ -44,8 +54,7 @@ async function seed(peer) {
 }
 
 async function reachable(page, id) {
-  const role = id === selector ? 'combobox' : 'button';
-  const control = page.getByRole(role, {name:/\S/}).and(page.locator(id));
+  const control = page.getByRole('button', {name:/\S/}).and(page.locator(id));
   await control.focus(); await control.click({trial:true});
   assert.ok(await control.evaluate(el => {
     const b = el.getBoundingClientRect();
@@ -83,7 +92,7 @@ test('compact filter matches action height and opens from its larger touch targe
   await page.locator('#text').fill('Meet on the upper deck.'); await page.locator('#send').click();
   const box = id => page.locator(id).boundingBox();
   await page.locator('#chat-more').waitFor();
-  const badge = await box('.timeline-filter-control > svg'), target = await box(selector);
+  const badge = await box(`${selector} > svg`), target = await box(selector);
   for (const id of ['#chat-favorites','#chat-search','#chat-more']) {
     const button = await box(id);
     assert.equal(badge.width, button.height); assert.equal(badge.height, button.height);
@@ -91,11 +100,17 @@ test('compact filter matches action height and opens from its larger touch targe
   }
   const x = target.x + 1, y = target.y + target.height/2;
   assert.ok(target.width >= 44 && target.height >= 44 && x < badge.x);
-  await page.touchscreen.tap(x, y); await page.locator(`${selector}:open`).waitFor();
+  await page.touchscreen.tap(x, y); await page.locator('#timeline-filter-menu').waitFor();
+  assert.equal(await page.locator(selector).getAttribute('aria-expanded'), 'true');
+  const menu = await box('#timeline-filter-menu');
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 320 && menu.y + menu.height <= 690, 'The popover stays on screen');
   await screenshot(page,'touch-picker');
-  await page.getByRole('option',{name:'GIFs', exact:true}).tap();
+  await page.getByRole('menuitemcheckbox',{name:'GIFs', exact:true}).tap();
   await page.locator(status).filter({hasText:/no matching/i}).waitFor();
-  assert.equal(await page.locator(selector).inputValue(),'gif'); assert.deepEqual(errors,[]);
+  assert.deepEqual(await typesOf(page),['gif']);
+  // A tap outside closes the popover; the choice stays.
+  await page.touchscreen.tap(160, 620); await page.locator('#timeline-filter-menu').waitFor({state:'hidden'});
+  assert.equal(await page.locator(selector).innerText(), 'GIFs'); assert.deepEqual(errors,[]);
 });
 
 test('timeline filters browse scoped history read-only and restore the normal chat', async t => {
@@ -106,20 +121,22 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   });
   await installResponseGate(page,endpoint);
   await page.bringToFront(); await page.goto(new URL(`/?timeline=${f.id}`, page.url()).href);
-  const normal = '#messages', select = page.locator(selector), choose = kind => select.selectOption(kind);
+  const normal = '#messages', choose = kind => setTypes(page, kind === 'all' ? [] : [kind]);
   await page.locator(`${normal} article`).nth(49).waitFor();
   const latest = f.links.slice(0,50).reverse(); assert.deepEqual(await ids(page, normal), latest);
   const draft = 'Check the tide before sending'; await page.locator('#text').fill(draft);
   await page.locator('#file').setInputFiles(file('unsent.txt','text/plain',Buffer.from(draft)));
   const queued = page.locator('#attachment-queue .file-name'); await queued.waitFor();
-  assert.deepEqual(await select.locator('option').evaluateAll(opts => opts.map(o => o.value)), kinds);
-  assert.equal(await select.inputValue(), 'all');
+  await page.locator(selector).click();
+  assert.deepEqual(await page.locator('#timeline-filter-menu [role="menuitemcheckbox"]').evaluateAll(es => es.map(e => e.dataset.value || 'all')), kinds);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await typesOf(page), ['all']);
 
   const writes = [], searches = [];
   page.on('request', req => {
     const u = new URL(req.url());
     if (u.pathname.startsWith('/api/') && !['GET','HEAD'].includes(req.method())) writes.push(`${req.method()} ${u.pathname}`);
-    if (u.pathname.endsWith('/search')) searches.push({path:u.pathname, kind:u.searchParams.get('kind'), before:u.searchParams.get('before')});
+    if (u.pathname.endsWith('/search')) searches.push({path:u.pathname, kind:u.searchParams.get('kind'), kinds:u.searchParams.getAll('kind').join(), before:u.searchParams.get('before')});
   });
   for (const width of [1280,320]) {
     await page.setViewportSize({width,height:width === 320 ? 640 : 840});
@@ -145,7 +162,21 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   await choose('gif'); await shown(page,f.gif);
   await page.evaluate(() => dispatchEvent(new Event('release-filter')));
   await page.locator('body[data-filter-held]').waitFor({state:'detached'});
-  assert.equal(await select.inputValue(), 'gif'); await shown(page,f.gif);
+  assert.deepEqual(await typesOf(page), ['gif']); await shown(page,f.gif);
+  // Several types: any of them, newest first; the button stays short and the heading names them.
+  await setTypes(page, ['media','gif']); await shown(page,[...f.gif, ...f.media]);
+  assert.equal(await page.locator(selector).innerText(), 'Media +1');
+  assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'Media or GIFs');
+  assert.equal(searches.at(-1).kinds, 'media,gif');
+  // Keyboard: Enter opens on a checked entry, arrows move, Space and Enter toggle, Escape returns focus.
+  await page.locator(selector).focus(); await page.keyboard.press('Enter');
+  await page.locator('#timeline-filter-menu [data-value="media"]:focus').waitFor();
+  await page.keyboard.press('Space'); await page.keyboard.press('ArrowDown');
+  await page.locator('#timeline-filter-menu [data-value="document"]:focus').waitFor();
+  await page.keyboard.press('Enter'); await page.keyboard.press('Escape');
+  await page.locator(`${selector}:focus`).waitFor();
+  assert.deepEqual(await typesOf(page), ['document','gif']); await shown(page,[...f.gif, ...f.document]);
+  assert.equal(searches.at(-1).kinds, 'document,gif');
   await choose('all'); await page.locator('#composer').waitFor(); assert.ok(await page.locator(panel).isHidden());
   for (const id of ['#chat-favorites','#chat-search']) await reachable(page,id); // back with the normal chat
   assert.deepEqual(await ids(page, normal), latest); assert.equal(await page.locator('#text').inputValue(), draft);
@@ -166,7 +197,7 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   await choose('document'); await shown(page,f.document);
   await page.locator(results).getByRole('button',{name:'Go to message'}).click();
   await page.locator(`${normal} article[data-message-id="${f.document[0]}"]:focus`).waitFor();
-  assert.equal(await select.inputValue(), 'all'); assert.equal(await page.locator('#text').inputValue(),draft);
+  assert.deepEqual(await typesOf(page), ['all']); assert.equal(await page.locator('#text').inputValue(),draft);
   assert.equal(new URL(page.url()).searchParams.get('timeline'), f.id);
   assert.deepEqual([...new Set(searches.map(r => r.kind))].sort(), kinds.slice(1).sort());
   assert.ok(searches.every(r => r.path === endpoint), 'No filter search may fall back to Default');

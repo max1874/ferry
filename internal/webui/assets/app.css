@@ -259,17 +259,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 #chat-more-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 #chat-more-menu .action-icon { flex: none; }
 @media (pointer: coarse) { #chat-more-menu button { min-height: 44px; } }
-.timeline-filter-control { position: relative; flex: none; margin-inline-end: auto; }
-.timeline-filter-control > svg { position: absolute; z-index: 1; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; color: var(--contrast); }
-#timeline-filter { width: 9.5rem; min-height: 38px; padding: 4px 10px 4px 38px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); color: var(--contrast); font: inherit; font-weight: 550; cursor: pointer; }
-#timeline-filter::picker(select) { width: max-content; min-width: 9.5rem; }
-#timeline-filter:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
-#timeline-filter:disabled { cursor: default; opacity: .55; }
+.timeline-filters { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-end: auto; }
 #timeline-filter-panel { width: min(704px, 100%); margin-inline: auto; }
-/* The tag filter sits right after the type filter; the bar's free space moves after it. */
-.timeline-filter-control:has(+ .filter-menu:not([hidden])) { margin-inline-end: 0; }
 .filter-menu { position: relative; flex: none; }
-.timeline-tag-filter-control { margin-inline-end: auto; }
 .filter-menu-button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; max-width: 10rem; padding: 4px 12px 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); color: var(--contrast); font: inherit; font-weight: 550; white-space: nowrap; cursor: pointer; }
 .filter-menu-button .action-icon { flex: none; }
 .filter-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -286,9 +278,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .timeline-filter-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 16px; }
 #timeline-filter-status { margin: 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 #timeline-filter-more { margin-top: 16px; }
-#recall-result:empty, .recall-toolbar.is-selecting :is(.timeline-filter-control, .filter-menu) { display: none; }
+#recall-result:empty, .recall-toolbar.is-selecting .timeline-filters { display: none; }
 @media (pointer: coarse) {
-  #timeline-filter, .filter-menu-button, .filter-menu-list button, #timeline-filter-panel button { min-height: 44px; }
+  .filter-menu-button, .filter-menu-list button, #timeline-filter-panel button { min-height: 44px; }
 }
 #recall-result { min-width: 0; max-height: 100%; overflow: auto; flex: 1; }
 .recall-failure { display: none; }
@@ -796,15 +788,13 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 
 @media (max-width: 480px) {
   .recall-toolbar { gap: 4px; }
-  /* Match the adjacent 38px buttons visually; the native picker still owns the full 44px touch target. */
-  .recall-toolbar:not(.is-filtered) .timeline-filter-control > svg { left: 50%; transform: translate(-50%, -50%); width: 38px; height: 38px; padding: 9px; border: 1px solid var(--border); border-radius: 50%; background: var(--raised); }
-  .recall-toolbar:not(.is-filtered) #timeline-filter { width: 44px; height: 44px; overflow: hidden; color: transparent; border-color: transparent; background: transparent; padding: 0; outline-offset: -1px; -webkit-tap-highlight-color: transparent; }
-  .recall-toolbar:not(.is-filtered) #timeline-filter::picker-icon { visibility: hidden; }
-  #timeline-filter option { color: var(--contrast); }
   /* An empty filter shows only its icon; its accessible name still states it. */
   .filter-menu.is-empty .filter-menu-label { display: none; }
-  .filter-menu.is-empty .filter-menu-button { justify-content: center; width: 38px; padding: 0; }
+  /* Match the adjacent 38px buttons visually; the transparent button keeps the full 44px touch target. */
+  .filter-menu.is-empty .filter-menu-button { justify-content: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-color: transparent; background: transparent; -webkit-tap-highlight-color: transparent; }
+  .filter-menu.is-empty .filter-menu-button > svg { width: 38px; height: 38px; padding: 9px; border: 1px solid var(--border); border-radius: 50%; background: var(--raised); }
   .filter-menu-button { max-width: 7.5rem; }
+  .timeline-filters { gap: 4px; }
 }
 
 @media (max-height: 360px) {

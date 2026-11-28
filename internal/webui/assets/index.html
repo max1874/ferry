@@ -267,18 +267,19 @@
         </div>
       </section>
       <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Timeline controls" hidden>
-        <label class="timeline-filter-control" title="Filter timeline">
-          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg>
-          <select id="timeline-filter" aria-label="Filter timeline" aria-controls="timeline-filter-panel messages">
-            <option value="all">All</option><option value="media">Media</option><option value="document">Files</option>
-            <option value="link">Links</option><option value="music">Music</option><option value="voice">Voice</option><option value="gif">GIFs</option>
-          </select>
-        </label>
+        <div class="timeline-filters">
+        <div class="filter-menu timeline-filter-control" id="timeline-filter-control">
+          <button class="filter-menu-button" id="timeline-filter" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-filter-menu" aria-label="Filter by type: all" title="Filter by type: all">
+            <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg><span class="filter-menu-label">All</span>
+          </button>
+          <div class="filter-menu-list" id="timeline-filter-menu" role="menu" aria-label="Filter by type" hidden></div>
+        </div>
         <div class="filter-menu timeline-tag-filter-control" id="timeline-tag-filter-control" hidden>
           <button class="filter-menu-button" id="timeline-tag-filter" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-tag-filter-menu" aria-label="Filter by tag: all tags" title="Filter by tag: all tags">
             <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6v5.2a2 2 0 0 0 .6 1.4l7.7 7.7a2.4 2.4 0 0 0 3.4 0l5.6-5.6a2.4 2.4 0 0 0 0-3.4L12.6 3.6A2 2 0 0 0 11.2 3H6a3 3 0 0 0-3 3z"></path><path d="M8.5 7.5a1 1 0 1 1-2 0a1 1 0 1 1 2 0"></path></svg><span class="filter-menu-label">Tags</span>
           </button>
           <div class="filter-menu-list" id="timeline-tag-filter-menu" role="menu" aria-label="Filter by tag" hidden></div>
+        </div>
         </div>
         <button class="secondary" id="chat-auto-cleanup" type="button" aria-haspopup="dialog" aria-controls="auto-cleanup-dialog" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 9v4l2 2M10 3h4"></path></svg><span id="chat-auto-cleanup-value" aria-hidden="true"></span></button>
         <span id="recall-result" role="status"></span>

@@ -137,6 +137,7 @@ function createFilterMenu({root, button, menu, multiple, allLabel, onToggle, onC
   }
   function open() {
     if (button.disabled || root.hidden || !menu.hidden) return;
+    if (!menu.children.length) paint();
     menu.hidden = false; button.setAttribute('aria-expanded', 'true'); fit();
     (items().find(i => i.getAttribute('aria-checked') === 'true') || items()[0]).focus({preventScroll: true});
     document.addEventListener('pointerdown', outside, true);

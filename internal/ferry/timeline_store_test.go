@@ -108,7 +108,7 @@ func TestTimelineStoreIsolation(t *testing.T) {
 				t.Fatalf("recall feed: %v %v", gone, err)
 			}
 			for pageNum, before := range []int64{0, files[i].Sequence} {
-				page, err := s.search(ctx, searchQuery{kind: "all", text: "target", before: before, limit: 1})
+				page, err := s.search(ctx, searchQuery{text: "target", before: before, limit: 1})
 				wantID := []string{files[i].ID, texts[i].ID}[pageNum]
 				if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != wantID || page.HasMore != (pageNum == 0) {
 					t.Fatalf("search page %d: %#v %v", pageNum, page, err)

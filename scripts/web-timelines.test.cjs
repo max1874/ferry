@@ -207,7 +207,8 @@ async function layout(p, width, height, currentName) {
     await screenshot(p, 'rail-desktop-review.png');
   } else {
     assert.ok(await rail.locator('#profile-button').isHidden());
-    assert.deepEqual(await p.getByRole('combobox').evaluateAll(es => es.map(e => e.id)), ['timeline-filter'], 'Compact chat offers a content filter, not a second room switcher');
+    assert.deepEqual(await p.getByRole('combobox').evaluateAll(es => es.map(e => e.id)), [], 'Compact chat offers no second room switcher');
+    assert.equal(await p.getByRole('button', {name: /^Filter by type/}).count(), 1, 'Compact chat offers a content filter');
     assert.ok(more.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
   }
   const menu = await manager(p, mobile ? currentName : null, 'keyboard'); await inside(menu);

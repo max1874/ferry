@@ -1,6 +1,6 @@
 const messagesElement = document.querySelector("#messages");
 const recallToolbar = document.querySelector("#recall-toolbar");
-const filterSelect = document.querySelector('#timeline-filter');
+const typeFilterButton = document.querySelector('#timeline-filter');
 const TYPE_FILTERS = Object.freeze({media: 'Media', document: 'Files', link: 'Links', music: 'Music', voice: 'Voice', gif: 'GIFs'});
 let restoreChatPosition = null;
 const selectMessagesButton = document.querySelector("#select-messages");
@@ -203,16 +203,29 @@ function fetchSearchPage(params, signal) {
 }
 const timelineFilter = createTimelineFilter({
   isActive: () => currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
-  fetchPage: ({kinds, tags, ...params}, signal) => fetchSearchPage({kind: kinds[0] || 'all', ...(tags.length ? {tag: tags[0]} : {}), ...params}, signal),
+  // Repeated kind and tag: any listed type AND any listed tag. One value reads as before.
+  fetchPage: ({kinds, tags, ...params}, signal) => fetchSearchPage([...(kinds.length ? kinds : ['all']).map(kind => ['kind', kind]),
+    ...tags.map(tag => ['tag', tag]), ...Object.entries(params)], signal),
   hydrate: hydrateSearchPage, isStale: staleSearchHit, reveal: openTimelineOriginal,
   describe: ({kinds, tags}) => [kinds.length ? kinds.map(kind => TYPE_FILTERS[kind]).join(' or ') : 'All',
-    ...(tags.length ? [`Tag: ${tags.map(id => messageTags.tagName(id)).join(' or ')}`] : [])].join(' · '),
-  focusTarget: () => filterSelect,
+    ...(tags.length ? [`${tags.length > 1 ? 'Tags' : 'Tag'}: ${tags.map(id => messageTags.tagName(id)).join(' or ')}`] : [])].join(' · '),
+  focusTarget: () => typeFilterButton,
+});
+// Checking an entry adds it to that filter's alternatives; the list keeps the menu's order.
+function toggled(chosen, value, order) {
+  const next = chosen.includes(value) ? chosen.filter(v => v !== value) : [...chosen, value];
+  return order.filter(v => next.includes(v));
+}
+const typeFilter = createFilterMenu({
+  root: document.querySelector('#timeline-filter-control'), button: typeFilterButton,
+  menu: document.querySelector('#timeline-filter-menu'), multiple: true, allLabel: 'All',
+  onToggle: kind => changeFilter({kinds: toggled(timelineFilter.kinds, kind, Object.keys(TYPE_FILTERS)), tags: timelineFilter.tags}),
+  onClear: () => changeFilter({kinds: [], tags: timelineFilter.tags}),
 });
 const tagFilter = createFilterMenu({
   root: document.querySelector('#timeline-tag-filter-control'), button: document.querySelector('#timeline-tag-filter'),
-  menu: document.querySelector('#timeline-tag-filter-menu'), multiple: false, allLabel: 'All tags',
-  onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: [id]}),
+  menu: document.querySelector('#timeline-tag-filter-menu'), multiple: true, allLabel: 'All tags',
+  onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: toggled(timelineFilter.tags, id, messageTags.filterTags().map(entry => entry.value))}),
   onClear: () => changeFilter({kinds: timelineFilter.kinds, tags: []}),
 });
 const messageSearch = createMessageSearch({
@@ -688,14 +701,16 @@ function resetTimelineFilter() {
 // The controls only paint the filter's applied query; the visit owns it.
 function syncFilterControls() {
   const {kinds, tags} = timelineFilter, entries = messageTags.filterTags();
-  filterSelect.value = kinds[0] || 'all';
+  const types = kinds.map(kind => TYPE_FILTERS[kind]), disabled = !canChangeFilter();
+  typeFilter.render({entries: Object.entries(TYPE_FILTERS).map(([value, label]) => ({value, label})), chosen: kinds, disabled,
+    text: !types.length ? 'All' : types.length === 1 ? types[0] : `${types[0]} +${types.length - 1}`,
+    name: `Filter by type: ${types.length ? types.join(', ') : 'all'}`});
   const names = tags.map(id => entries.find(entry => entry.value === id)?.label || 'Tag');
-  tagFilter.render({entries, chosen: tags, hidden: !entries.length, disabled: !canChangeFilter(),
-    text: names.length ? names[0] : 'Tags', name: `Filter by tag: ${names.length ? names.join(', ') : 'all tags'}`});
+  tagFilter.render({entries, chosen: tags, hidden: !entries.length, disabled,
+    text: !names.length ? 'Tags' : names.length === 1 ? names[0] : `${names.length} tags`, name: `Filter by tag: ${names.length ? names.join(', ') : 'all tags'}`});
 }
 function syncFilterDisabled() {
-  filterSelect.disabled = !canChangeFilter();
-  if (document.querySelector('#timeline-tag-filter').disabled !== filterSelect.disabled) syncFilterControls();
+  if (typeFilterButton.disabled === canChangeFilter() || !document.querySelector('#timeline-filter-menu').children.length) syncFilterControls();
 }
 
 // The tag catalog changed. A chosen tag that was deleted or left this timeline
@@ -742,10 +757,6 @@ function changeFilter({kinds, tags}) {
   if (empty) { restoreChatPosition?.(); restoreChatPosition = null; }
   historyMotion.sync();
 }
-filterSelect.addEventListener('change', () => {
-  const kind = filterSelect.value;
-  changeFilter({kinds: kind === 'all' ? [] : [kind], tags: timelineFilter.tags});
-});
 
 function selectView(view) {
   if (!localGate.open) return;

@@ -208,7 +208,7 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   await openChatView(page, 'favorites');
   await article(page, 'needle expiring', '#favorites-results').locator('.expiry-badge').waitFor();
   await page.locator('#favorites-page .back-to-chat').click();
-  await page.locator('#timeline-filter').selectOption('document');
+  { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value="document"]').click(); await page.keyboard.press('Escape'); }
   const filtered = article(page, 'needle.txt', '#timeline-filter-results').locator('.expiry-badge'), left = filtered.locator('.expiry-left');
   await filtered.waitFor();
   assert.match(await filtered.getAttribute('title'), /^Expires at /);
@@ -225,7 +225,7 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   assert.equal((await page.evaluate(() => window.__intervals)).filter(ms => ms === 60000).length, 1);
 
   // At 320px the set timer keeps its duration as a corner badge and the field stays usable.
-  await page.locator('#timeline-filter').selectOption('all');
+  { await page.locator('#timeline-filter').click(); await page.locator('#timeline-filter-menu [data-value=""]').click(); await page.keyboard.press('Escape'); }
   await choose(page, '1 week');
   await page.setViewportSize({width: 320, height: 640});
   await page.locator('#sidebar-toggle[aria-expanded="false"]').waitFor();

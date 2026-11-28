@@ -780,7 +780,7 @@ paths:
   /api/v1/search:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
-      description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Only the five listed parameters are accepted, each at most once. q, kind and tag combine (all must match). Subsequent pages reflect the current history, not a snapshot.
+      description: Search current message text or original filenames across the full timeline. Matching is a literal Unicode case-insensitive substring; no file contents or recalled items are included. Results use descending creation sequence. Only the five listed parameters are accepted. q, before and limit appear at most once; kind and tag may repeat (explode form, e.g. kind=media&kind=link&tag=A&tag=B) without repeating a value. Repeated values of one parameter are alternatives (any may match); q, the kinds and the tags combine (all must match). A single kind or tag behaves exactly as before. Subsequent pages reflect the current history, not a snapshot.
       parameters:
         - name: q
           in: query
@@ -788,8 +788,10 @@ paths:
           schema: { type: string }
         - name: tag
           in: query
-          description: Only messages carrying this tag. The tag must exist (404 not_found otherwise); it need not be available in this timeline, in which case there are no results.
-          schema: { $ref: '#/components/schemas/TagID' }
+          description: Only messages carrying this tag, or any of the repeated tags (at most 64). Each tag must exist (404 not_found otherwise); a tag that is not available in this timeline adds no results.
+          style: form
+          explode: true
+          schema: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: '#/components/schemas/TagID' } }
         - name: kind
           in: query
           description: |
@@ -810,7 +812,11 @@ paths:
             This is not a provenance or speech signal. The Web recorder's picker fallback uploads the
             original name: renamed or picked audio without a matching name is music; an unrelated file
             with matching metadata is indistinguishable from a Ferry take.
-          schema: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif], default: all }
+
+            Repeat kind to match any of several kinds. all stands alone: it cannot be combined with another kind.
+          style: form
+          explode: true
+          schema: { type: array, uniqueItems: true, maxItems: 9, items: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif] }, default: [all] }
         - name: before
           in: query
           description: Exclusive result sequence; zero starts with the newest.

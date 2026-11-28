@@ -130,7 +130,7 @@ test('More options lists only available items, hides when none is, and opens and
   const bar = page.getByRole('group', {name: 'Timeline controls'}), more = bar.getByRole('button', {name: 'More options', exact: true});
   const menu = page.getByRole('menu', {name: 'More options'}), focused = loc => loc.evaluate(el => el === document.activeElement);
   const barButtons = () => bar.getByRole('button').evaluateAll(es => es.map(e => e.id));
-  assert.deepEqual(await barButtons(), ['chat-favorites', 'chat-search', 'chat-more']);
+  assert.deepEqual(await barButtons(), ['timeline-filter', 'chat-favorites', 'chat-search', 'chat-more']);
   await more.tap(); await menu.waitFor();
   // This server has no shared timelines to clear, so only Select messages is offered.
   assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(es => es.map(e => e.id)), ['select-messages']);
@@ -145,13 +145,13 @@ test('More options lists only available items, hides when none is, and opens and
   assert.deepEqual(await barButtons(), ['cancel-selection', 'recall-selected']);
   assert.ok(await focused(page.locator('#cancel-selection')));
   await page.getByRole('button', {name: 'Cancel'}).tap();
-  assert.deepEqual(await barButtons(), ['chat-favorites', 'chat-search', 'chat-more']); assert.ok(await focused(more));
+  assert.deepEqual(await barButtons(), ['timeline-filter', 'chat-favorites', 'chat-search', 'chat-more']); assert.ok(await focused(more));
   // A peer recalls everything while the menu is open: with nothing to select or clear, it closes and is not offered.
   await more.tap(); await menu.waitFor();
   feed.messages = []; feed.retracted_ids = ['a', 'b', 'c'];
   await row(page, 'c').waitFor({state: 'detached'}); await more.waitFor({state: 'hidden'});
   assert.ok(await page.locator('#chat-more-menu').isHidden()); assert.equal(await page.locator('#chat-more').getAttribute('aria-expanded'), 'false');
-  assert.deepEqual(await barButtons(), ['chat-favorites', 'chat-search']);
+  assert.deepEqual(await barButtons(), ['timeline-filter', 'chat-favorites', 'chat-search']);
 });
 
 test('a touch hold opens individual actions without activating them on release; dragging scrolls instead', async t => {
