@@ -115,7 +115,6 @@ struct TimelineView: View {
     @State private var filter: HistoryFilter?
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
-    @State private var confirmingChangeServer = false
     @State private var galleryID: String?
     @State private var awayFromNewest = false
 
@@ -128,7 +127,7 @@ struct TimelineView: View {
 
     private var timelineUncovered: Bool {
         path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
-            && filter == nil && galleryID == nil && !showingMenu && !confirmingChangeServer && model.clear == nil
+            && filter == nil && galleryID == nil && !showingMenu && model.clear == nil
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
             && model.timelineEditor == nil && model.devices == nil
     }
@@ -325,10 +324,6 @@ struct TimelineView: View {
         } message: { next in
             Text(verbatim: "Leave “\(model.timeline.name)” for “\(next.name)” and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.")
         }
-        .alert("Change server?", isPresented: $confirmingChangeServer) {
-            Button("Change", role: .destructive) { model.disconnect() }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
         .onChange(of: media) { consumePicks() }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
         .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
@@ -408,7 +403,8 @@ struct TimelineView: View {
         case .export: closeFilter(); tool = .export
         case .settings: path.append(.settings)
         case .changeServer:
-            if !model.draft.isEmpty || model.hasUnsentWork || prep.busy { confirmingChangeServer = true } else { model.disconnect() }
+            // A cancellable form over this session; it confirms unsent work only before connecting.
+            model.beginServerChange()
         }
     }
 
@@ -599,7 +595,7 @@ struct TimelineView: View {
         if let error = model.sendError { Label(error, systemImage: "arrow.up.circle").font(.footnote).foregroundStyle(.red) }
         if model.phase == .offline {
             if model.needsHistoryUpgrade { Button("Retry history") { model.retryAfterUpgrade() }.buttonStyle(.glass) }
-            Button("Change Server", systemImage: "network") { model.disconnect() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
+            Button("Change Server", systemImage: "network") { model.beginServerChange() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
         }
     }
 

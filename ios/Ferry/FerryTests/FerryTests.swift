@@ -448,6 +448,26 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testChangeServerCanBeCancelledWithoutLeavingTheSession() async throws {
+        let credentials = MemoryCredentials()
+        let service = FailedSendService(error: URLError(.cannotConnectToHost))
+        let model = makeModel(client: service, credentials: credentials)
+        await model.connect()
+        model.draft = "keep me"
+        let phase = model.phase
+        model.beginServerChange()
+        XCTAssertTrue(model.changingServer)
+        model.serverAddress = "http://10.0.0.9:8080" // Typing over a live session doesn't end it.
+        XCTAssertEqual(model.phase, phase)
+        await model.cancelServerChange()
+        XCTAssertFalse(model.changingServer)
+        XCTAssertEqual(model.phase, phase)
+        XCTAssertEqual(model.serverAddress, "http://127.0.0.1:8080")
+        XCTAssertEqual(model.draft, "keep me")
+        XCTAssertEqual(credentials.token, "token")
+        model.setActive(false)
+    }
+
     func testOfflineUserCanDisconnectAndReturnToSetup() async throws {
         let credentials = MemoryCredentials()
         let service = FailedSendService(error: URLError(.cannotConnectToHost))

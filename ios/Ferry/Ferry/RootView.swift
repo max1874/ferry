@@ -9,11 +9,19 @@ struct RootView: View {
             LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
                            startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
             if model.localLock.locked { UnlockView(model: model) }
-            else if model.phase == .setup || model.phase == .connecting {
+            else if model.changingServer || model.phase == .setup || model.phase == .connecting {
                 NavigationStack {
                     AccessView(model: model)
                         .settingsDestination(model: model)
-                        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsLink() } }
+                        .toolbar {
+                            if model.changingServer {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Cancel") { Task { await model.cancelServerChange() } }
+                                        .accessibilityIdentifier("cancel-change-server")
+                                }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) { SettingsLink() }
+                        }
                 }
             } else { TimelineView(model: model) }
         }
@@ -39,6 +47,7 @@ struct SettingsLink: View {
 private struct AccessView: View {
     @Bindable var model: AppModel
     @FocusState private var focused: Field?
+    @State private var confirmingChange = false
     private enum Field { case server, name, password }
 
     var body: some View {
@@ -68,7 +77,12 @@ private struct AccessView: View {
                             Text(message).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("access-error")
                         }
-                        Button { focused = nil; Task { await model.connect() } } label: {
+                        Button {
+                            focused = nil
+                            // Connecting elsewhere replaces this session and its unsent work; only then ask.
+                            if model.changingServer && model.hasUnsentWork { confirmingChange = true }
+                            else { Task { await model.connect() } }
+                        } label: {
                             HStack { if model.phase == .connecting { ProgressView() }; Text("Connect").frame(maxWidth: .infinity) }
                         }
                         .buttonStyle(.glassProminent).controlSize(.large)
@@ -82,5 +96,9 @@ private struct AccessView: View {
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
         }
+        .alert("Change server?", isPresented: $confirmingChange) {
+            Button("Change", role: .destructive) { Task { await model.connect() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
     }
 }

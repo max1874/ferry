@@ -26,6 +26,8 @@ final class AppModel {
     var accessPassword = ""
     var draft = "" { didSet { draftRevision &+= 1 } }
     private(set) var phase: Phase = .setup
+    /// The join form is open over a session that Cancel can return to. Nothing is left until Connect succeeds.
+    private(set) var changingServer = false
     private(set) var currentDevice: Device?
     // A search, favorite or edit may supply a newer payload without loading the
     // original into chat. Only chat pages, sends, creations and explicit jumps add IDs.
@@ -139,6 +141,8 @@ final class AppModel {
         guard isActive, !localLock.locked else { return }
         let current: UUID
         let endpoint: ServerEndpoint
+        // The saved server stays saved until the new join succeeds, so a failed attempt can be cancelled.
+        let previous = defaults.string(forKey: Self.serverKey)
         do {
             endpoint = try ServerEndpoint(serverAddress)
             current = resetSession(endpoint: endpoint, token: nil)
@@ -152,9 +156,17 @@ final class AppModel {
             currentDevice = claim.device
             defaults.set(endpoint.origin, forKey: Self.serverKey)
             serverAddress = endpoint.origin
+            // Leaving a server forgets its credential, as Change server always did.
+            var leftWarning: String?
+            if let previous, previous != endpoint.origin {
+                do { try credentials.removeToken(for: previous) }
+                catch { leftWarning = "The previous server’s saved credential could not be removed: \(error.localizedDescription)" }
+            }
             do { try credentials.save(token: claim.token, for: endpoint.origin) }
             catch { credentialWarning = error.localizedDescription }
+            if let leftWarning { credentialWarning = [credentialWarning, leftWarning].compactMap { $0 }.joined(separator: " ") }
             accessPassword = ""
+            changingServer = false
             phase = .connected
             await beginHistory(generation: current)
         } catch { handle(error, generation: current) }
@@ -337,6 +349,32 @@ final class AppModel {
     func clearSelectedFile() { if let first = files.first { removeFile(first.id) } }
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
+
+    /// Show the join form over the current chat. The session, draft and queue stay until a new join succeeds.
+    func beginServerChange() {
+        guard isActive, !localLock.locked, !changingServer, phase == .connected || phase == .offline else { return }
+        accessPassword = ""
+        statusMessage = nil
+        changingServer = true
+    }
+
+    /// Return to the server in use. After a failed or abandoned join, reopen the saved session instead.
+    func cancelServerChange() async {
+        guard changingServer, isActive, !localLock.locked else { return }
+        if let endpoint, token != nil, currentDevice != nil, phase != .connecting {
+            changingServer = false
+            serverAddress = endpoint.origin
+            accessPassword = ""; statusMessage = nil
+            return
+        }
+        changingServer = false
+        accessPassword = ""; statusMessage = nil
+        // Abandon an in-flight join: a new generation drops its late reply.
+        generation = UUID(); endpoint = nil; token = nil; currentDevice = nil
+        phase = .setup
+        serverAddress = defaults.string(forKey: Self.serverKey) ?? ""
+        await start()
+    }
 
     func disconnect() {
         guard let endpoint else { phase = .setup; return }
