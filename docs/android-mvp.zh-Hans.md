@@ -2,7 +2,7 @@
 
 > [English](android-mvp.md) | 简体中文
 
-> **早期 MVP 记录。** 下文的 SDK 35 构建环境和真机结果对应最初的 Android MVP，而非 [Ferry v1.0.5](releases/1.0.5.zh-Hans.md) 附带的签名 FerryDrop 1.0.1 (3) APK。要试用尚未发布的 Android 改动，请按[用户指南](user-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从源码构建。当前源码的版本字段仍为 FerryDrop 1.0.1 (3)，最低 API 26，编译 API 37，目标 API 35；版本字段相同不意味着 APK 相同。应用只使用 Default（默认）时间线，先读取最近 50 条消息，再轮询更新。旧服务器若不提供这类快照，就不支持当前客户端的历史读取流程。
+> **早期 MVP 记录。** 下文的 SDK 35 构建环境和真机结果对应最初的 Android MVP，而非 [Ferry v1.0.5](releases/1.0.5.zh-Hans.md) 附带的签名 FerryDrop 1.0.1 (3) APK。要试用尚未发布的 Android 改动，请按[用户指南](user-guide.zh-Hans.md)用 JDK 17、SDK 37 和 Build Tools 37.0.0 从源码构建。当前源码的版本字段仍为 FerryDrop 1.0.1 (3)，最低 API 26，编译 API 37，目标 API 35；版本字段相同不意味着 APK 相同。应用只使用 Default（默认）时间线，先读取最近 50 条消息，再轮询更新。旧服务器若不提供这类快照，就不支持当前客户端的历史读取流程。当前源码还加入了本机[通知](user-guide.zh-Hans.md#接收通知)：清单新增 `POST_NOTIFICATIONS`、`FOREGROUND_SERVICE` 和 `FOREGROUND_SERVICE_DATA_SYNC`，并包含一个 `dataSync` 前台服务（跟进未完成的 Agent 轮次，最长 30 分钟）和一个检查新消息的 JobScheduler 任务。下文“仅 INTERNET”权限、“后台传输”和“推送通知”等条目描述的是 MVP；现在仍不使用推送服务。
 
 ## S0 — Confirmed scope
 

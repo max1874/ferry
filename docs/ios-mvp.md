@@ -4,7 +4,7 @@
 
 > The pairing flow below was replaced on 2026-08-30 by [direct connection with an optional shared password](password-access.md).
 
-The simulator results below are for the first iOS MVP. The [v1.0.5 release notes](releases/1.0.5.md) separately record FerryDrop 1.0.1 (2) for existing internal TestFlight testers. Neither record verifies the unreleased iOS changes in the current source: those have source review, not an Apple build, simulator run or device acceptance. See the [user guide](user-guide.md) for build instructions.
+The simulator results below are for the first iOS MVP. The [v1.0.5 release notes](releases/1.0.5.md) separately record FerryDrop 1.0.1 (2) for existing internal TestFlight testers. Neither record verifies the unreleased iOS changes in the current source: those have source review, not an Apple build, simulator run or device acceptance. See the [user guide](user-guide.md) for build instructions. The current source also declares the `fetch` background mode and one `BGTaskScheduler` identifier for [notification checks](user-guide.md#get-notified); the “background tasks” and “push notifications” entries below describe the MVP scope. A submission to App Review has to justify that background mode.
 
 The `d268b7a` scope record attributes `go` and the iOS 26/Liquid Glass requirement to Max. The project settings and SwiftUI controls confirm what was implemented; the conversation itself is not in the repository.
 

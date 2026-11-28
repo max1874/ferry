@@ -4,7 +4,7 @@
 
 > 下文的配对流程已于 2026-08-30 改为[直接连接，可选共享密码](password-access.zh-Hans.md)。
 
-下文的模拟器结果属于最初的 iOS MVP。[v1.0.5 发布说明](releases/1.0.5.zh-Hans.md)另行记录了向已有内部 TestFlight 测试员提供的 FerryDrop 1.0.1 (2)。两份记录都不能验证当前源码中尚未发布的 iOS 改动：这些改动仅做过源码审查，没有 Apple 平台的构建、模拟器运行或真机验收记录。构建方法见[用户指南](user-guide.zh-Hans.md)。
+下文的模拟器结果属于最初的 iOS MVP。[v1.0.5 发布说明](releases/1.0.5.zh-Hans.md)另行记录了向已有内部 TestFlight 测试员提供的 FerryDrop 1.0.1 (2)。两份记录都不能验证当前源码中尚未发布的 iOS 改动：这些改动仅做过源码审查，没有 Apple 平台的构建、模拟器运行或真机验收记录。构建方法见[用户指南](user-guide.zh-Hans.md)。当前源码还为[通知检查](user-guide.zh-Hans.md#接收通知)声明了 `fetch` 后台模式和一个 `BGTaskScheduler` 标识符；下文“后台任务”和“推送通知”等条目描述的是 MVP 范围。提交 App Review 时需要说明使用该后台模式的理由。
 
 `d268b7a` 的范围记录写明 Max 回复 `go`，并要求最低 iOS 26、默认使用 Liquid Glass。工程设置和 SwiftUI 控件可核对实现；仓库不包含当时的对话。
 

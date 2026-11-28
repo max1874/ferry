@@ -68,7 +68,7 @@ flowchart LR
 | History survives a Server restart | SQLite and blobs both live in an explicit data directory | Restart with the same data dir: messages and downloads are still readable |
 | An unauthenticated service stays on loopback and accepts neither cross-site writes nor DNS-rebinding Hosts | Startup configuration rejects non-loopback listeners; every Host is limited to localhost/loopback; write requests carrying an Origin must be same-origin | `-listen 0.0.0.0:8080` fails to start; `Host: evil.example` returns 421; a cross-site POST returns 403 |
 
-A crash between the blob finishing its write and close and the SQLite insert can leave an unreachable orphan blob; the first slice does not promise crash atomicity. Current startup cleanup handles recorded recalls and AI artifacts; it is not a general orphan-blob sweep. For a direct launch the data root defaults to `./ferry-data`; Compose mounts the `ferry-data` volume at `/data`. Both layouts keep `ferry.db` and `blobs/<id>.blob` under that root. An exported transcript and its attachments are not a backup of the database.
+A crash between the blob finishing its write and close and the SQLite insert can leave an unreachable orphan blob; the first slice does not promise crash atomicity. Current startup cleanup handles recorded recalls and AI artifacts, and a periodic sweeper recalls expired messages and those past a timeline’s auto-cleanup age (see [Message recall](message-recall.md)); neither is a general orphan-blob sweep. For a direct launch the data root defaults to `./ferry-data`; Compose mounts the `ferry-data` volume at `/data`. Both layouts keep `ferry.db` and `blobs/<id>.blob` under that root. An exported transcript and its attachments are not a backup of the database.
 
 ## API contract
 

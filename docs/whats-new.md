@@ -2,7 +2,7 @@
 
 [简体中文](whats-new.zh-Hans.md) · [README](../README.md) · [Setup and backup](user-guide.md)
 
-These ten examples show what’s in the current Ferry source beyond the published [v1.0.5 release](releases/1.0.5.md). Select an image to see it at full size. The screenshots use fictional messages and files in the English Web app; the Docker and API illustrations are reference guides, not installation screenshots.
+These eleven sections show what’s in the current Ferry source beyond the published [v1.0.5 release](releases/1.0.5.md). Select an image to see it at full size. The screenshots use fictional messages and files in the English Web app; the Docker and API illustrations are reference guides, not installation screenshots.
 
 ## 1. Send files
 
@@ -105,3 +105,12 @@ Use the clone URL from this repository’s **Code** menu and check out the revis
 In the managed timeline with a media-capable connector online, one **Send** submits the selected originals and optional caption as one turn. A local demonstration connector returned the result file; it is not output from a real model.
 
 **Managing history:** [switch timelines in the sidebar](images/features/timeline-picker.png). In unfiltered chat, [review the timeline name and full count](images/features/clear-history.png) and type `Delete all` to clear its history. To remove an ordinary named timeline itself, choose **Remove timeline** in the manager and type `Delete timeline` instead. Default and the managed AI timeline can be cleared, but not removed or renamed.
+
+## 11. Expire, clean up, tag and get notified
+
+These four additions have no screenshots yet; the [user guide](user-guide.md#send-a-message-that-expires) has the details for Web, Android and iOS.
+
+- **Expiring messages:** the timer beside **+** gives your next send an expiry, from 1 minute to 365 days. When the time is up, the server deletes the message, with its file, for every device.
+- **Auto-cleanup:** in a timeline’s ⋮ menu, choose an age and confirm the count shown. The server then deletes every message in that timeline that reaches the age, for all devices, including starred and tagged ones.
+- **Tags:** label messages and file groups from their menus, then find them through the filter or Search. A tag is shared with all timelines or belongs to one; **Copy tags…** carries names and colors to another timeline. Deleting a tag keeps the messages.
+- **Notifications:** off except **Agent replies**, and silent until you grant permission. There is no push service: a browser notifies only while a Ferry tab is open, and the phones check in the background only as often as Android and iOS allow. Message previews are off by default.
