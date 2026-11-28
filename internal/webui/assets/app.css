@@ -375,6 +375,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 #jump-to-bottom:hover { background: var(--soft); }
 .composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
 .composer.has-attachment { border-radius: 32px; }
+.has-reply-quote .composer { border-radius: 32px; }
+#reply-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; margin: 0 4px 6px; padding: 6px 10px; border-inline-start: 3px solid var(--focus-border); font-size: 13px; overflow-wrap: anywhere; }
+#reply-quote blockquote, #reply-note { grid-column: 1 / -1; }
+#reply-excerpt { margin: 0; max-height: min(5em, 12vh); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; }
+#reply-remove { min-height: 44px; }
+#reply-note { color: var(--muted); }
+.conversation.interactive-chat.has-reply-quote { --chat-end-space: calc(24rem + env(safe-area-inset-bottom)); }
 #composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
 #attachment-queue { display: flex; flex-wrap: wrap; align-items: center; max-height: min(192px, 30vh); overflow-y: auto; margin: 0; padding: 6px 3px 0; list-style: none; }
 .composer:focus-within { border-color: var(--focus-border); }
@@ -640,6 +647,8 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .file-batch .batch-files > .message + .message { border-top: 1px solid var(--border); }
 .file-batch .batch-files .message-body { flex: 1 1 10rem; padding-inline-end: 32px; }
 .file-batch .batch-files .file-card { width: 100%; }
+.file-batch .batch-files .reply-keyboard { flex-basis: 100%; }
+.message > .reply-keyboard { max-width: 100%; }
 .file-batch .batch-files .preview-image { margin-top: 4px; }
 .file-batch :is(.favorite-error, .recall-failure) { min-width: 0; overflow-wrap: anywhere; }
 .message-image img { max-width: min(320px, calc(100vw - 116px)); }

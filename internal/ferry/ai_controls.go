@@ -9,7 +9,7 @@ import (
 	"unicode"
 )
 
-// Public transport grammar, not a Pi command interpreter. Membership, ticket
+// Ferry validates the negotiated wire grammar, not backend commands. Membership, ticket
 // expiry, confirmation, model availability and session ownership stay on the
 // exclusive worker. In particular, never discover sessions on Ferry's host.
 var aiCommands = []aiCommand{
@@ -83,7 +83,7 @@ func parseAIControl(text string, registered bool) (aiControl, error) {
 			return aiControl{}, bad
 		}
 	case "/queue":
-		if hasArg && arg != "clear" {
+		if hasArg && arg != "clear" && !(registered && aiQueueCallback(text)) {
 			return aiControl{}, bad
 		}
 	case "/name":
@@ -127,6 +127,9 @@ func migrateAIControls(ctx context.Context, tx *sql.Tx) error {
 				}
 			}
 		}
+	}
+	if err := migrateAIQueueControls(ctx, tx); err != nil {
+		return err
 	}
 	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS ai_claimed_boundaries ON ai_jobs(client) WHERE lane='boundary';
 	 CREATE TRIGGER IF NOT EXISTS ai_job_keeps_kind BEFORE UPDATE OF kind,lane ON ai_jobs

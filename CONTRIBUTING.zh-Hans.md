@@ -23,8 +23,9 @@ Ferry 通过[带版本号的 Release](https://github.com/max1874/ferry/releases)
 
 运行与改动相关的检查，参见 [CI 工作流](.github/workflows/ci.yml)。至少要运行 `scripts/check-repo.sh`、`git diff --check`，以及每个被改动组件的测试和构建。关于真机的结论必须有真机证据，拿不到证据时必须明确标注为未验证。
 
-- **本地 AI 往返测试：**将 `FERRY_BIN`（刚构建的服务端）和 `FERRY_AGENT_CLI`（配套连接器的 `ferry/connect.mjs`）设为绝对路径并导出，然后运行 `node --test scripts/local-ai/real-connector.test.mjs`。测试使用临时 Pi 会话和回环地址上的模拟模型服务，不接入个人会话或真实模型服务。将 `FERRY_BROWSER_DRIVER` 指向已安装的兼容 Playwright 的模块，即可加入两个独立的浏览器配置；可用 `FERRY_CHROMIUM` 指定浏览器可执行文件。
-- **Web 和存储回归测试：**备好 Chromium 和驱动后，运行 `node --test scripts/web-local-ai.test.cjs` 测试服务端内嵌的 Web 界面。用支持命名时间线和集成令牌、尚无本地 AI 功能的旧版程序运行 `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"`，在临时数据上演练迁移和回退。
+- **独立文本连接器：**将 `FERRY_BIN` 设为本机 Ferry 可执行文件，运行 `node --test scripts/local-ai/protocol-client.test.mjs`（需 Node 22+ 和 Python 3）。测试直接运行入门文档中的 Python 代码，核对两个语言版本的代码相同，并在没有 Pi 或模型的情况下验证纯文本连接器。
+- **AI 连接器往返测试（以 pi-ferry 为例）：**此测试使用一种 [Ferry 连接器协议](docs/ai-connector-protocol.zh-Hans.md)实现。将 `FERRY_BIN`（刚构建的服务端）和 `FERRY_AGENT_CLI`（pi-ferry 的 `ferry/connect.mjs`）设为绝对路径并导出，然后运行 `node --test scripts/local-ai/real-connector.test.mjs`。测试使用临时 Pi 会话和回环地址上的模拟模型服务，不接入个人会话或真实模型服务。将 `FERRY_BROWSER_DRIVER` 指向已安装的兼容 Playwright 的模块，即可加入两个独立的浏览器配置；可用 `FERRY_CHROMIUM` 指定浏览器可执行文件。
+- **Web 和存储回归测试：**备好 Chromium 和驱动后，运行 `node --test scripts/web-local-ai.test.cjs` 测试服务端内嵌的 Web 界面。用支持命名时间线和集成令牌、尚无 AI 兼容功能的旧版程序运行 `python3 scripts/local-ai/upgrade-rehearsal.py /path/to/pre-ai-ferry "$FERRY_BIN"`，在临时数据上演练迁移和回退。
 
 ## 改动与评审
 

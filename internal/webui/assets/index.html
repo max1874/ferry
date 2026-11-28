@@ -9,10 +9,13 @@
     <link rel="icon" type="image/png" sizes="64x64" href="/ferry-icon-64.png">
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
     <link rel="stylesheet" href="/app.css">
+    <link rel="stylesheet" href="/agent-rich.css">
     <link rel="stylesheet" href="/timeline-example.css">
+    <link rel="stylesheet" href="/turn-activity.css">
     <link rel="stylesheet" href="/settings.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/link-preview.js" defer></script>
+    <script src="/agent-rich.js" defer></script>
     <script src="/site-preview.js" defer></script>
     <script src="/file-limit.js" defer></script>
     <script src="/export.js" defer></script>
@@ -30,6 +33,8 @@
     <script src="/local-gate.js" defer></script>
     <script src="/integrations.js" defer></script>
     <script src="/local-ai.js" defer></script>
+    <script src="/turn-activity.js" defer></script>
+    <script src="/reply-quote.js" defer></script>
     <script src="/timeline-interactions.js" defer></script>
     <script src="/group-actions.js" defer></script>
     <script src="/file-batches.js" defer></script>
@@ -275,6 +280,11 @@
           <button class="secondary" type="button" id="interaction-commands" aria-controls="interaction-menu" aria-expanded="false" hidden>Commands</button>
           <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
           <span id="interaction-feedback" role="status"></span>
+          <div id="turn-activity" role="group" aria-label="Your admitted turns in this tab" hidden>
+            <select id="turn-picker" aria-label="Receipt to follow" hidden></select>
+            <span id="turn-status" role="status"></span>
+            <button class="secondary" type="button" id="turn-check">Check last receipt</button>
+          </div>
           <button class="secondary" type="button" id="interaction-check" hidden>Check receipt</button>
           <button class="secondary" type="button" id="interaction-new" hidden>Start a new turn</button>
         </div>
@@ -291,6 +301,12 @@
             </li>
           </template>
           <fieldset id="composer-controls" aria-label="Message draft">
+            <section id="reply-quote" aria-labelledby="reply-source" hidden>
+              <strong id="reply-source"></strong>
+              <button type="button" id="reply-remove" class="secondary">Remove quote</button>
+              <blockquote id="reply-excerpt" tabindex="0" aria-label="Quoted text"></blockquote>
+              <small id="reply-note" role="status"></small>
+            </section>
             <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
             <audio id="voice-preview" aria-label="Preview unsent voice message" controls preload="metadata" hidden></audio>
             <div id="voice-controls" role="group" aria-label="Voice recording" hidden>

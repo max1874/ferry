@@ -138,6 +138,19 @@ test('overlapped unseen edit: re-read the same page once, never drop a stale mem
   assert.equal(simultaneous.messages[0].text,'Edit 12');
 });
 
+test('agent file menu deltas fence stale pages without changing file identity or granting a keyboard to another file', () => {
+  const index = editIndex(version, () => null, new Set());
+  const original = {id:'artifact',sequence:10,kind:'file',agent:true,file:{name:'original'},batch_id:'batch',reply_markup:{inline_keyboard:[[{text:'Old'}]]}};
+  const replacement = {...original,edit_sequence:1,file:{name:'other'},batch_id:'other',reply_markup:{inline_keyboard:[[{text:'New'}]]}};
+  const merge = row => {const page={messages:[row]}; index.commit(page); return page.messages[0];};
+  index.observe(replacement,9); const updated = merge(original);
+  assert.equal(updated.reply_markup,replacement.reply_markup); assert.equal(updated.file,original.file); assert.equal(updated.batch_id,'batch');
+  assert.equal(merge({...original,agent:false,reply_markup:undefined}).reply_markup,undefined);
+  index.observe({...replacement,edit_sequence:2,reply_markup:undefined},9);
+  assert.equal(merge(updated).reply_markup,undefined); index.advanced(10);
+  assert.throws(()=>merge(original),/Retry/, 'an evicted delta is a version floor, not permission to resurrect an old menu');
+});
+
 test('cancelled stale read cannot refetch into the next session', async () => {
   const owner = new AbortController(), index = editIndex(version, () => null, new Set()); let count = 0, finish;
   const task=index.read(() => {count++; return new Promise(done => finish=done);},owner.signal);

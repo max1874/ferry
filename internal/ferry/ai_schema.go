@@ -67,10 +67,13 @@ func migrateAISchema(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, aiSchema+aiJobsSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, aiSchema+aiJobsSchema+aiArtifactSchema); err != nil {
 		return nil, err
 	}
 	if err := migrateAIControls(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := migrateAIMedia(ctx, tx); err != nil {
 		return nil, err
 	}
 	// The keyed hash is for bridge credentials only. Preserve the key on

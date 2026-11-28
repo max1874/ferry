@@ -1,0 +1,10 @@
+ferry-agent-text { display: block; }
+.agent-rich > * { margin: 0; }
+.agent-rich > * + * { margin-block-start: .55em; }
+.agent-rich :is(h1, h2) { font-size: 1.15em; line-height: 1.35; }
+.agent-rich :is(h3, h4, h5, h6) { font-size: 1em; }
+.agent-rich :is(ul, ol) { padding-inline-start: 2em; }
+.agent-rich blockquote { border-inline-start: 3px solid var(--focus-border); padding-inline-start: .75em; }
+.agent-rich code { font-family: ui-monospace, monospace; font-size: .93em; }
+.agent-rich :not(pre) > code { background: var(--hover); border-radius: .25em; padding-inline: .2em; }
+.agent-rich pre { padding: .55em .75em; background: var(--raised); border: 1px solid var(--border); border-radius: .5em; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }

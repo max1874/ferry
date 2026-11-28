@@ -129,6 +129,7 @@ type localAIStatus struct {
 	Revision     string      `json:"revision"`
 	CanOperate   bool        `json:"can_operate"`
 	Online       bool        `json:"online"`
+	MediaVersion int         `json:"media_version,omitempty"`
 	Commands     []aiCommand `json:"commands"`
 }
 
@@ -139,10 +140,10 @@ type aiRowReader interface {
 func (s *Store) readAIStatus(ctx context.Context, db aiRowReader) (localAIStatus, string, error) {
 	var status localAIStatus
 	var previous string
-	var version int
-	err := db.QueryRowContext(ctx, `SELECT b.enabled,coalesce(t.id,''),coalesce(t.name,''),b.generation,coalesce(b.toggle_from,''),coalesce(c.controls_version,0)
+	var version, media int
+	err := db.QueryRowContext(ctx, `SELECT b.enabled,coalesce(t.id,''),coalesce(t.name,''),b.generation,coalesce(b.toggle_from,''),coalesce(c.controls_version,0),coalesce(c.media_version,0)
 		FROM ai_binding b LEFT JOIN timelines t ON t.id=b.timeline_id
-		LEFT JOIN ai_clients c ON c.generation=b.generation AND `+aiFresh+` WHERE b.singleton=1`).Scan(&status.Enabled, &status.TimelineID, &status.TimelineName, &status.Revision, &previous, &version)
+		LEFT JOIN ai_clients c ON c.generation=b.generation AND `+aiFresh+` WHERE b.singleton=1`).Scan(&status.Enabled, &status.TimelineID, &status.TimelineName, &status.Revision, &previous, &version, &media)
 	device, _ := ctx.Value(deviceContextKey{}).(Device)
 	status.CanOperate = ctx.Value(integrationContextKey{}) == nil && s.aiOperators.allows(device.ID)
 	status.Commands = []aiCommand{}
@@ -151,6 +152,7 @@ func (s *Store) readAIStatus(ctx context.Context, db aiRowReader) (localAIStatus
 		status.Commands = aiLegacyCommands
 		if version == 2 {
 			status.Commands = aiCommands
+			status.MediaVersion = media
 		}
 	}
 	return status, previous, err

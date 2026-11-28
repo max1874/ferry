@@ -82,6 +82,6 @@
 
 [API 速查图](images/features/api-field-guide.png) · [OpenAPI 规范](../api/openapi.yaml)。对于单个下载，`sent` 表示服务器已写完响应，**不代表**浏览器已将文件保存到磁盘。
 
-**连接工具有两种方式：**在 **Settings → Integrations** 中，通过 **Manage API tokens** 为工具签发只读或读写 API 令牌。要连接 pi-ferry，请勾选 **AI compatibility**（默认关闭），点 **Generate AI token**，将令牌存为[供连接器使用的私有文件](user-guide.zh-Hans.md#本地-ai)。需要更换或撤销时，请在签发设备上使用 **Manage AI token**。
+**连接工具有两种方式：**在 **Settings → Integrations** 中，通过 **Manage API tokens** 为工具签发只读或读写 API 令牌。要让可信连接器领取共享 AI 时间线中的任务，请勾选默认关闭的 [**AI compatibility**（AI 兼容）](user-guide.zh-Hans.md#ai-兼容)，点 **Generate AI token**。任何实现 [Ferry 协议](ai-connector-protocol.zh-Hans.md)的连接器均可使用此受限令牌，pi-ferry 只是其中一例。需要更换或撤销时，请在签发设备上使用 **Manage AI token**。
 
-**Web 侧栏还可以：**[切换时间线](images/features/timeline-picker.png)，或[查看清空记录的确认框](images/features/clear-history.png)。清空历史须输入 `Delete all`，移除普通命名时间线本身须输入 `Delete timeline`。Default 和托管的 Agent 时间线可以清空，但不能移除或重命名。
+**Web 侧栏还可以：**[切换时间线](images/features/timeline-picker.png)，或[查看清空记录的确认框](images/features/clear-history.png)。清空历史须输入 `Delete all`，移除普通命名时间线本身须输入 `Delete timeline`。Default 和托管的 AI 时间线可以清空，但不能移除或重命名。

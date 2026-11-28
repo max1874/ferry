@@ -88,6 +88,10 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := store.cleanupAIArtifacts(ctx, ""); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := store.cleanupRetractions(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -743,41 +747,50 @@ func (s *Store) OpenFile(ctx context.Context, id string) (Message, *os.File, err
 	if message.Kind != KindFile {
 		return Message{}, nil, ErrNotFound
 	}
-	if blobName != id+".blob" {
-		return Message{}, nil, fmt.Errorf("stored file metadata is inconsistent")
+	file, err := s.openStoredBlob(id, blobName, message.File.Size)
+	if err != nil {
+		return Message{}, nil, err
+	}
+	return message, file, nil
+}
+
+// Caller has authorized this exact row. Never interpret stored metadata as a path.
+func (s *Store) openStoredBlob(id, blobName string, size int64) (*os.File, error) {
+	if !validID(id) || blobName != id+".blob" {
+		return nil, fmt.Errorf("stored file metadata is inconsistent")
 	}
 	path := filepath.Join(s.blobsDir, blobName)
 	original, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Message{}, nil, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
-		return Message{}, nil, fmt.Errorf("inspect blob: %w", err)
+		return nil, fmt.Errorf("inspect blob: %w", err)
 	}
 	if !original.Mode().IsRegular() {
-		return Message{}, nil, fmt.Errorf("stored blob is not a regular file")
+		return nil, fmt.Errorf("stored blob is not a regular file")
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Message{}, nil, ErrNotFound
+		return nil, ErrNotFound
 	}
 	if err != nil {
-		return Message{}, nil, fmt.Errorf("open blob: %w", err)
+		return nil, fmt.Errorf("open blob: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		file.Close()
-		return Message{}, nil, fmt.Errorf("stat blob: %w", err)
+		return nil, fmt.Errorf("stat blob: %w", err)
 	}
 	if !os.SameFile(original, info) {
 		file.Close()
-		return Message{}, nil, fmt.Errorf("stored blob was replaced")
+		return nil, fmt.Errorf("stored blob was replaced")
 	}
-	if info.Size() != message.File.Size {
+	if info.Size() != size {
 		file.Close()
-		return Message{}, nil, fmt.Errorf("stored blob size does not match metadata")
+		return nil, fmt.Errorf("stored blob size does not match metadata")
 	}
-	return message, file, nil
+	return file, nil
 }
 
 type rowScanner interface {
@@ -879,7 +892,10 @@ func validateStoredMessage(message Message, blobName string) error {
 	}
 	if message.EditSequence != 0 || message.EditedBy != "" {
 		editor, err := normalizeSenderName(message.EditedBy)
-		if message.Kind != KindText || message.EditSequence <= 0 || err != nil || editor != message.EditedBy {
+		// File content remains immutable. Only an attributed agent file may host
+		// an agent menu, whose changes use the same edit cursor as text menus.
+		menuEdit := message.Kind == KindFile && message.Agent && message.EditedBy == "Agent"
+		if (message.Kind != KindText && !menuEdit) || message.EditSequence <= 0 || err != nil || editor != message.EditedBy {
 			return fmt.Errorf("stored edit metadata is invalid")
 		}
 	}

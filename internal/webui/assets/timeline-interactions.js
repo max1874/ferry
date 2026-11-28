@@ -1,10 +1,11 @@
 // The descriptor enables this layer for one active chat. Only explicit sends
 // call POST. History, rendering, draft completion and receipt checks never do.
-function createTimelineInteractions({context, input, send, prefill, accepted, currentRow, changed, request, lostSession, recheck}) {
+function createTimelineInteractions({context, input, send, prefill, accepted, captureFiles, upload, recalled, currentRow, changed, request, lostSession, recheck}) {
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
   const normalHint = input.placeholder;
   let abandonReview = 0, pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
+  const activity = createTurnActivity({context, request, lostSession, pending:() => !!pending});
   const menus = new Map(); // Only mounted chat rows that actually offered actions.
   // /pick belongs only to an opaque reply button, never to the composer.
   const catalogue = c => c.cap?.commands.filter(e => e.command !== '/pick') || [];
@@ -27,7 +28,13 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     default: return false; // /settings and other bare commands use server menus.
     }
   }
-  const canSend = c => c.active && !c.blocked && !c.files && c.cap?.can_operate && c.cap.online && !document.hidden && !pending;
+  const canOperate = c => c.active && !c.blocked && c.cap?.can_operate && c.cap.online && !document.hidden;
+  const canSend = c => canOperate(c) && !c.files && !pending;
+  const quote = createReplyQuote({context, currentRow, input, changed, available:c => canSend(c) && !composing});
+  const mediaReady = c => !quote.state && canOperate(c) && c.files && c.cap.media_version === 1 && c.cap.timeline_id === c.room && /^[a-f0-9]{32}$/.test(c.room);
+  const canSendMedia = c => mediaReady(c) && (!pending || pending.media && !pending.busy && !pending.unknown && !pending.uploadUnknown &&
+    current(pending) && pending.revision === c.cap.revision && pending.media.current() && !pending.ids.some(recalled));
+  const newID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
   function closeMenu(focus = false) {
     const restore = focus || menu.contains(document.activeElement);
     menu.hidden = true; menu.replaceChildren(); lastMenu = '';
@@ -42,7 +49,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     const value = input.value;
     // Completion is not a second composer. Never discard a sentence, a multiline
     // draft, or queued files to make room for a command.
-    return canSend(c) && (!value || /^\/[a-z0-9_]*$/.test(value)) ? catalogue(c).filter(e => e.command.startsWith(value)) : [];
+    return !quote.state && canSend(c) && (!value || /^\/[a-z0-9_]*$/.test(value)) ? catalogue(c).filter(e => e.command.startsWith(value)) : [];
   }
   function openMenu(focus = false) {
     const c = context(), entries = matches(c);
@@ -85,20 +92,24 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     if (!entry) return;
     if (c.cap && !entry.revision) entry.revision = c.cap.revision;
     const hide = !c.active || !c.cap?.can_operate || c.cap.revision !== entry.revision;
-    const disable = entry.used || !canSend(c) || !!input.value;
+    const disable = entry.used || !canSend(c) || !!input.value || !!quote.state;
     if ((hide || disable) && c.active && !document.hidden && entry.group.contains(document.activeElement)) row.article.focus({preventScroll:true});
     if (hide) { entry.group.remove(); return; }
     entry.group.disabled = disable;
-    if (entry.group.parentElement !== row.body) row.body.append(entry.group);
+    // Repainting an image preview replaces the entire file body. Keep the
+    // original buttons on the same article, including inside a batch tile.
+    const host = row.message.kind === 'file' ? row.article : row.body;
+    if (entry.group.parentElement !== host) host.append(entry.group);
   }
   function remove(id) {
+    quote.sourceChanged(id);
     const entry = menus.get(id);
     if (entry?.group.contains(document.activeElement)) entry.row.article.focus({preventScroll:true});
     entry?.group.remove(); menus.delete(id);
   }
-  function markup(row, markup) {
+  function markup(row) {
     const m = row.message, c = context(); remove(m.id);
-    const rows = markup?.inline_keyboard;
+    const rows = m.agent === true && m.reply_markup?.inline_keyboard;
     if (c.ordinary || !Array.isArray(rows) || rows.length === 0 || rows.length > 8) return;
     const group = document.createElement('fieldset'); group.className = 'reply-keyboard'; group.setAttribute('aria-label', 'Reply options');
     group.onkeydown = e => navigateButtons(e, group, () => row.article.focus({preventScroll:true}));
@@ -113,8 +124,9 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
         const b = button(choice.text); line.append(b);
         b.onclick = () => {
           const now = context();
-          if (entry.used || composing || document.querySelector('dialog[open]') || !b.isConnected || group.disabled || !canSend(now) || input.value ||
-              now.cap.revision !== entry.revision || currentRow(m.id) !== row || row.message !== m || menus.get(m.id) !== entry) return;
+          if (entry.used || composing || quote.state || document.querySelector('dialog[open]') || !b.isConnected || group.disabled || !canSend(now) || input.value ||
+              (m.kind === 'file' && b.closest('details:not([open])')) || now.cap.revision !== entry.revision ||
+              currentRow(m.id) !== row || row.message !== m || menus.get(m.id) !== entry) return;
           // All siblings refer to this one choice. Fence the whole row even
           // before its edit delta arrives. A new version has fresh callback IDs.
           entry.used = true; row.article.focus({preventScroll:true});
@@ -126,22 +138,31 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     menus.set(m.id, entry); updateGroup(row, c);
   }
   function sync() {
-    const c = context(), ready = canSend(c), literal = input.value.startsWith('/') && !isCommandDraft(c, input.value);
+    const c = context(), ready = canSend(c), validQuote = quote.sync(c, !!pending);
+    const literal = !!quote.state || input.value.startsWith('/') && !isCommandDraft(c, input.value);
     if (!c.active || document.hidden || pending?.busy) ++abandonReview;
     bar.hidden = c.ordinary || !c.active;
-    input.placeholder = c.cap ? c.hint : normalHint;
+    activity.sync(c);
+    input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
+    if (pending?.uploading && !sameSend(pending, c)) pending.uploading.stopped = true;
     const label = !c.files && c.cap && literal ? 'Send as text' : 'Send';
     send.setAttribute('aria-label', label); send.title = label;
     send.classList.toggle('literal-send', label === 'Send as text');
-    if (!c.ordinary && !c.files && !ready) send.disabled = true;
-    const text = c.ordinary ? '' : c.status + (ready && literal ? ' · Send as text submits a literal prompt.' : '');
+    if (!validQuote || !c.ordinary && !(c.files ? canSendMedia(c) : ready)) send.disabled = true;
+    const staleBatch = pending?.media && c.cap && pending.revision !== c.cap.revision;
+    const text = c.ordinary ? '' : pending?.media && pending.ids.some(recalled) ? 'An uploaded file was recalled. This set cannot be submitted.' :
+      staleBatch ? 'The connector binding changed. This file draft cannot be submitted.' :
+      c.status + (ready && literal ? ' · Send as text submits a literal prompt.' : '');
     if ($('state').textContent !== text) $('state').textContent = text;
     if ($('feedback').textContent !== feedback) $('feedback').textContent = feedback;
-    check.hidden = fresh.hidden = !pending?.unknown; check.disabled = fresh.disabled = !!pending?.busy;
+    check.hidden = !pending?.unknown;
+    fresh.hidden = !pending?.unknown && !(pending?.media && !pending.busy);
+    fresh.textContent = pending?.media ? 'Discard file draft' : 'Start a new turn';
+    check.disabled = fresh.disabled = !!pending?.busy;
     opener.hidden = !c.cap?.can_operate || !catalogue(c).length;
     opener.disabled = !matches(c).length;
     if (!menu.hidden) { if (opener.disabled) closeMenu(); else openMenu(); }
-    const next = JSON.stringify([c.active, !!c.cap, c.cap?.can_operate, c.cap?.revision, !!ready, !!input.value]);
+    const next = JSON.stringify([c.active, !!c.cap, c.cap?.can_operate, c.cap?.revision, !!ready, !!input.value, !!quote.state]);
     if (groupState !== next) { groupState = next; for (const {row} of menus.values()) updateGroup(row, c); }
   }
   const path = p => `/api/v1/timelines/${p.room}/interactions`;
@@ -161,7 +182,8 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
           if (post && error.code && response.status >= 400 && response.status < 500 && response.status !== 408) {
             // A busy session rejected admission without consuming the choice.
             if (response.status === 429 || error.code === 'ai_offline' || error.code === 'ai_session_busy') p.releaseChoice?.();
-            pending = null; feedback = `Not submitted: ${error.message}`; recheck(); return;
+            if (!p.media) pending = null; // A rejected file turn still owns all its upload ACKs.
+            feedback = `Not submitted: ${error.message}`; recheck(); return;
           }
           throw error;
         }
@@ -170,7 +192,10 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
         feedback = ack.state === 'unknown' ? 'Outcome unknown. Do not repeat this turn.' : !post ? `Receipt: ${ack.state}.` :
           body.kind === 'action' ? 'Choice submitted.' : body.kind === 'command' ? 'Command submitted.' : 'Turn submitted.';
         pending = null;
+        p.media?.clear();
+        quote.clear(p.quoteKey);
         accepted(p.draft); // Only the identical submitted draft may be cleared.
+        activity.remember(p, ack.state);
       });
     } catch (e) {
       if (current(p)) { p.unknown = true; feedback = `Outcome unknown: ${e.message} Check the receipt before starting another turn.`; }
@@ -181,10 +206,59 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
   function submit(payload, draft, releaseChoice) {
     const c = context();
     if (!canSend(c) || document.querySelector('dialog[open]') || !/^[a-f0-9]{32}$/.test(c.room) || c.cap.timeline_id !== c.room || c.signal?.aborted || !c.signal || composing) return;
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
-    const p = pending = {room:c.room, signal:c.signal, id, draft, releaseChoice, busy:true, unknown:false};
+    const id = newID();
+    const p = pending = {room:c.room, signal:c.signal, id, draft, releaseChoice, quoteKey:quote.state?.key, busy:true, unknown:false};
     feedback = 'Submitting…'; closeMenu(); changed();
     return exchange(p, {id, revision:c.cap.revision, ...payload});
+  }
+  // Each explicit Send owns its scope through the *last* byte ACK. A later
+  // visit/heartbeat may enable a fresh user decision, never resume this one.
+  function sameSend(p, c) {
+    return current(p) && mediaReady(c) && p.revision === c.cap.revision && p.uploading.visit === c.visit &&
+      p.draft === input.value && p.media.current() && !p.ids.some(recalled) && !composing && !document.querySelector('dialog[open]');
+  }
+  async function sendMedia() {
+    const c = context(), draft = input.value;
+    if (!canSendMedia(c) || composing || document.querySelector('dialog[open]') || !c.signal || c.signal.aborted) return;
+    const media = pending?.media || captureFiles(), {files} = media;
+    if (!files.length || files.length > 16 || files.some(f => f.size > 50 * 1024 ** 2) || files.reduce((n,f) => n + f.size, 0) > 64 * 1024 ** 2) {
+      feedback = 'Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted.'; changed(); return;
+    }
+    if (draft && !draft.trim()) { feedback = 'Enter a caption or leave it empty.'; changed(); return; }
+    if (new Blob([draft]).size > 65536) { feedback = 'Caption exceeds 64 KiB. Shorten it before sending.'; changed(); return; }
+    const p = pending ||= {media, room:c.room, revision:c.cap.revision, signal:c.signal, ids:[], batch:files.length > 1 ? newID() : ''};
+    p.busy = true; p.draft = draft; p.uploading = {visit:c.visit}; closeMenu();
+    const eligible = () => !p.uploading.stopped && sameSend(p, context());
+    let inFlight = false;
+    try {
+      while (p.ids.length < files.length && eligible()) {
+        const file = files[p.ids.length];
+        feedback = `Uploading ${p.ids.length + 1} of ${files.length}: ${file.name}…`; changed();
+        inFlight = true;
+        const ack = await upload(file, p.batch, p.signal);
+        if (!current(p)) return;
+        // Ferry qualifies the grouping key by device; it is not an echo of
+        // our header. Check consistency, but submit only individual file IDs.
+        if (p.ids.includes(ack.id) || (p.ids.length && p.serverBatch !== ack.batch_id)) throw new Error('Inconsistent upload receipt.');
+        p.serverBatch = ack.batch_id;
+        p.ids.push(ack.id); // Keep even if the view or grant changed while awaiting this ACK.
+        inFlight = false;
+      }
+      if (!eligible()) throw new Error('Send interrupted. Review the draft before sending.');
+    } catch (error) {
+      if (current(p)) {
+        p.busy = false;
+        feedback = `${p.ids.length} of ${files.length} uploads confirmed. No turn submitted. ` + error.message;
+        if (!error.rejected && inFlight) {
+          p.uploadUnknown = true;
+          feedback += ` Upload outcome unknown for “${files[p.ids.length].name}”. Check the timeline; this set cannot be resent.`;
+        }
+        changed();
+      }
+      return;
+    } finally { p.uploading = null; }
+    p.id = newID(); feedback = 'Submitting…'; changed();
+    return exchange(p, {id:p.id, revision:p.revision, kind:'prompt', text:draft, file_ids:p.ids});
   }
   check.onclick = () => {
     const p = pending;
@@ -193,18 +267,23 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
   };
   fresh.onclick = async () => {
     const p = pending, draft = input.value, review = ++abandonReview;
-    const eligible = () => p?.unknown && !p.busy && current(p) && context().active && !document.hidden;
+    const eligible = () => (p?.unknown || p?.media) && !p.busy && current(p) && context().active && !document.hidden;
     if (!eligible()) return;
-    const accepted = await requestConfirmation({title: 'Start a new draft?',
-      message: 'The previous turn may already have run. Leave it unresolved and start a new draft? Nothing will be resent.',
-      action: 'Start new draft', destructive: true});
+    const accepted = await requestConfirmation({title: p.media ? 'Discard file draft?' : 'Start a new draft?',
+      message: (p.unknown ? 'The previous turn may already have run. ' : '') + (p.media ?
+        'Discard this file set and its submitted caption? Files already shared on Ferry will remain. Nothing will be resent.' :
+        'Leave it unresolved and start a new draft? Nothing will be resent.'),
+      action: p.media ? 'Discard file draft' : 'Start new draft', destructive: true});
     if (accepted !== true || review !== abandonReview || !eligible() || input.value !== draft) return;
-    pending = null; feedback = 'Previous outcome unknown. Nothing was resent.';
+    pending = null; p.media?.clear(); quote.clear(p.quoteKey);
+    feedback = p.media ? 'File draft discarded. Nothing was resent.' : 'Previous outcome unknown. Nothing was resent.';
     if (p.draft !== undefined && input.value === p.draft) prefill('');
     changed(); input.focus({preventScroll:true});
   };
-  return {sync, markup, remove, closeMenu,
-    reset() { pending = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },
+  return {sync, markup, remove, closeMenu, sendMedia,
+    quoteAction:quote.action, get quoteDraft() { return quote.state; },
+    get attachmentsLocked() { return !!pending || !!quote.state; },
+    reset() { quote.reset(); activity.reset(); pending = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },
     inputChanged() { if (!composing && input.value.startsWith('/')) openMenu(); else closeMenu(); },
     keydown(e) {
       if (e.defaultPrevented || e.isComposing || composing || e.keyCode === 229) return false;
@@ -215,10 +294,12 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
       return false;
     },
     sendDraft() {
-      const c = context(), text = input.value;
-      if (!text.trim() || !canSend(c) || composing) return;
+      const c = context(), draft = input.value;
+      if (!quote.sync(c, !!pending)) { changed(); return; }
+      if (!draft.trim() || !canSend(c) || composing) return;
+      const text = quote.state ? quote.compose(draft) : draft;
       if (new Blob([text]).size > 65536) { feedback = 'Text exceeds 64 KiB. Shorten the message.'; changed(); return; }
-      return submit({kind:isCommandDraft(c,text) ? 'command' : 'prompt', text}, text);
+      return submit({kind:!quote.state && isCommandDraft(c,text) ? 'command' : 'prompt', text}, draft);
     },
     get busy() { return !!pending?.busy; }, get unresolved() { return pending?.unknown ? pending.id : null; },
   };

@@ -110,8 +110,10 @@ function createLocalAI({session, room, settingsOpen, request, lostSession, liste
     get bridgeRevision() { return descriptor?.revision || ''; },
     get bridgeBinding() { return descriptor?.enabled && descriptor.can_operate ? descriptor.timeline_id : ''; },
     chatStatus(files) {
-      if (files) return bindingStatus() + ' · Files are shared in Ferry, not sent to the connector.';
       if (managed && descriptor && descriptor.timeline_id !== room()) return 'This timeline is no longer connected to an AI connector.';
+      if (files && descriptor?.enabled && descriptor.online && descriptor.can_operate) return descriptor.media_version === 1 ?
+        'Send shares the selected files on Ferry and submits them together with the optional caption to the connector.' :
+        'This connector does not support file turns. Files are not sent to the connector or uploaded to Ferry.';
       return bindingStatus() + (descriptor?.enabled && !descriptor.can_operate ? ' · This device cannot submit turns.' :
         descriptor?.enabled && !descriptor.online ? ' · Start your connector to send.' : '');
     },

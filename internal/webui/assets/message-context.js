@@ -1,7 +1,7 @@
 // Keyboard, pointer and touch share one target. Articles keep their own action
 // buttons; a group snapshots this list's members when its popup opens.
-function messageContext(timeline, canOpen, groupMenu) {
-  let popup = null, owner, anchorOffset, hold, heldPointer;
+function messageContext(timeline, canOpen, groupMenu, articleAction) {
+  let popup = null, owner, extraAction, anchorOffset, hold, heldPointer;
   function surface(target) {
     if (target.closest('.message-actions, .message-editor, .reply-keyboard, .media-player, .recall-choice, .batch-choice')) return null;
     const article = target.closest('article.message');
@@ -18,6 +18,7 @@ function messageContext(timeline, canOpen, groupMenu) {
     if (!popup) return;
     const trigger = owner.matches('details') ? owner.firstElementChild : owner;
     if (owner.matches('details')) popup.remove(); else popup.hidden = true;
+    extraAction?.remove(); extraAction = null;
     owner.classList.remove('context-target');
     owner = popup = null;
     if (restoreFocus && trigger.isConnected) trigger.focus({preventScroll: true});
@@ -40,6 +41,8 @@ function messageContext(timeline, canOpen, groupMenu) {
     popup = group ? groupMenu(target) : target.querySelector('.message-actions');
     if (!popup) return false;
     owner = target;
+    extraAction = !group && articleAction ? articleAction(target) : null;
+    if (extraAction) popup.append(extraAction);
     if (group) {
       // Outside details so a collapsed header can still offer its actions.
       timeline.after(popup);

@@ -8,14 +8,14 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
 const source = name => readFileSync(join(__dirname,'assets',name),'utf8');
-const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','timeline-interactions','app'].map(f=>source(f+'.js')).join('\n');
+const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','turn-activity','reply-quote','timeline-interactions','app'].map(f=>source(f+'.js')).join('\n');
 const A = 'a'.repeat(32), B = 'b'.repeat(32), base = '/api/v1', root = `${base}/timelines/${A}`, settings = base+'/settings/local-ai';
 const descriptor = (fields = {}) => ({timeline_id:A,timeline_name:'Agent (2)',revision:'binding-01',enabled:true,online:true,can_operate:true,
   commands:[{command:'help',description:'Help'},{command:'status',description:'Status'}],...fields});
 const turn = () => new Promise(resolve=>setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(r=>resolve=r); return {promise,resolve}; };
 const noop = () => {};
-function fixture({room=A, capability=true} = {}) {
+function fixture({room=A, capability=true, timers={}} = {}) {
   let focused;
   class Element {
     constructor(tag = 'div', id = '') {
@@ -56,9 +56,9 @@ function fixture({room=A, capability=true} = {}) {
   const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,prompts:[],get,document,
     rooms:[{id:'default',name:'Default'},{id:B,name:'Agent'},{id:A,name:'Agent (2)'}]};
   const storage=new Map([['ferry_device_token','test-device']]);
-  const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,navigator:{},
+  const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,FormData,navigator:{},
     requestConfirmation:async options=>{f.prompts.push(options); return f.confirm;},cancelConfirmation:noop,
-    devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},ResizeObserver:class{observe(){}},localStorage:{getItem:k=>storage.get(k)??null},
+    devicePixelRatio:1,setTimeout,clearTimeout,...timers,queueMicrotask,Option,IntersectionObserver:class{},ResizeObserver:class{observe(){}},localStorage:{getItem:k=>storage.get(k)??null},
     FerryMedia:{check:noop,kind:()=>null},FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
@@ -66,11 +66,11 @@ function fixture({room=A, capability=true} = {}) {
     createTimelineFilter:()=>({...idle,kind:'all',feedChanged:noop}),
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{
-      const p=new URL(url).pathname, body=o.body?JSON.parse(o.body):undefined;
+      const p=new URL(url).pathname, body=o.body instanceof FormData ? o.body : o.body ? JSON.parse(o.body) : undefined;
       const r={p,method:o.method||'GET',body}; f.requests.push(r);
       assert.equal(new URL(url).origin,location.origin); assert.equal(o.headers.get('Authorization'),'Bearer test-device');
       assert.equal(o.mode,'same-origin'); assert.equal(o.redirect,'error');
-      if(f.handle) {const res=await f.handle(r); if(res) return res;}
+      if(f.handle) {const res=await f.handle(r,o); if(res) return res;}
       if(p===settings) return Response.json(f.state);
       if(p===base+'/settings/integrations' && r.method==='GET') return Response.json({tokens:f.tokens || []});
       if(p===base+'/timelines') return Response.json({timelines:f.rooms});
@@ -92,6 +92,8 @@ function message(fields={}) {return {id:'m',sequence:1,kind:'text',sender_name:'
   reply_markup:{inline_keyboard:[[{text:'Details',callback_data:'opaque-1'},{text:'Shorter',callback_data:'opaque-2'}]]},...fields};}
 
 require('./local-ai-command-cases.cjs')({fixture, post, root, message, deferred, turn});
+require('./reply-quote-cases.cjs')({fixture, post, root, message, turn});
+require('./turn-activity-cases.cjs')({fixture, post, root, message, deferred, turn});
 
 test('ID, not name: ordinary named and Default sends stay literal, including older servers',async()=>{
   for(const opts of [{room:B},{room:'default'},{capability:false}]) {
@@ -352,6 +354,59 @@ test('late status after suspension or lock does not restore permissions or run a
   const unlockRace=deferred();f.handle=r=>r.p===settings?unlockRace.promise:null;const read=f.status();
   f.run('localGate.open=false; showAccess()');unlockRace.resolve(Response.json(descriptor()));await read;
   assert.equal(f.get('text').value,'');assert.equal(f.run('localAI.capability'),null);assert.equal(f.get('interaction-bar').hidden,true);
+});
+
+// Small local blobs stand in for boundary sizes. Browser journeys exercise the
+// real chooser, drops, wire IDs and file bytes in scripts/web-local-ai.test.cjs.
+function queueSizes(f,sizes) {
+  f.run(`for (const size of ${JSON.stringify(sizes)}) {
+    const chip=document.createElement('li'), file=new Blob(['x']);
+    Object.defineProperties(file,{name:{value:'small.bin'},size:{value:size}});
+    queuedFiles.set(chip,file); attachmentQueue.append(chip);
+  } updateComposer()`);
+}
+test('media preflight rejects an entire over-limit set or caption before uploading anything',async()=>{
+  const MiB=1024**2;
+  for(const [sizes,text] of [[Array(17).fill(1),''],[[50*MiB+1,1],''],[[40*MiB,24*MiB+1],''],[[1],'é'.repeat(32769)]]) {
+    const f=fixture(); f.state.media_version=1; await f.open(); queueSizes(f,sizes); await f.type(text); await f.send();
+    assert.deepEqual(post(f),[]); assert.match(f.get('interaction-feedback').textContent,/Choose 1–16|Caption exceeds/);
+    assert.equal(f.get('attachment-queue').childElementCount,sizes.length); assert.equal(f.get('text').value,text);
+  }
+});
+test('only distinct, owned file receipts from the same qualified batch can complete a media turn',async()=>{
+  for(const fault of ['duplicate','other batch','other device','agent','text','size','file path','proxy error']) {
+    const f=fixture(); f.state.media_version=1; await f.open(); queueSizes(f,[1,1]);
+    let count=0; f.handle=r=>{
+      if(r.p!==root+'/messages/file') return;
+      const second=++count===2, id=second && fault!=='duplicate'?B:A;
+      if(second && fault==='proxy error') return Response.json({error:{code:'gateway_timeout',message:'No upstream receipt'}},{status:400});
+      return Response.json({id,kind:second && fault==='text'?'text':'file',agent:second && fault==='agent',
+        is_current_device:!(second && fault==='other device'),batch_id:second && fault==='other batch'?B:A,
+        file:{size:second && fault==='size'?2:1,download_url:'/api/v1/files/'+(second && fault==='file path'?A:id)}},{status:201});
+    };
+    await f.send(); await f.send(); assert.equal(post(f).length,2,fault); assert.equal(count,2);
+    assert.match(f.get('interaction-feedback').textContent,/1 of 2 uploads confirmed.+Upload outcome unknown/);
+    assert.ok(f.get('send').disabled); assert.equal(f.get('attachment-queue').childElementCount,2);
+  }
+});
+test('held upload ACK never submits after scope, grant, revision, draft or identity changed',async()=>{
+  for(const boundary of ['view','permission','revision','offline','media','caption','lock']) {
+    const f=fixture(), ack=deferred(); f.state.media_version=1; await f.open(); queueSizes(f,[1,1]); await f.type('exact caption');
+    f.handle=r=>r.p===root+'/messages/file'?ack.promise:null;
+    const sending=f.send(); await turn(); const [upload]=post(f); assert.equal(upload.p,root+'/messages/file');
+    if(boundary==='view') f.run(`selectView('devices'); selectView('timeline')`);
+    if(boundary==='permission' || boundary==='offline' || boundary==='media') {
+      const key={permission:'can_operate',offline:'online',media:'media_version'}[boundary], initial=f.state[key];
+      f.state[key]=false; await f.status(); f.state[key]=initial; await f.status();
+    }
+    if(boundary==='revision') {f.state.revision='changed'; await f.status();}
+    if(boundary==='caption') await f.type('replacement');
+    if(boundary==='lock') {f.run('showAccess()'); await f.open(); await f.type('new session');}
+    ack.resolve(Response.json({id:B,kind:'file',is_current_device:true,batch_id:A,file:{size:1,download_url:'/api/v1/files/'+B}},{status:201}));
+    await sending; assert.equal(post(f).length,1,boundary); assert.equal(f.get('attachment-queue').childElementCount,boundary==='lock'?0:2);
+    assert.equal(f.get('text').value,{caption:'replacement',lock:'new session'}[boundary]||'exact caption');
+    if(boundary==='revision') {await f.send(); assert.ok(f.get('send').disabled); assert.equal(post(f).length,1);}
+  }
 });
 
 test('a definite capacity rejection can be followed by a fresh user click, never a scheduled retry',async()=>{
