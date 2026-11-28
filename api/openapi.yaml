@@ -51,11 +51,15 @@ info:
     messages are included. A message is never removed before its time, and normally within
     about 10 seconds after it.
 
-    Tags are server-wide labels. Each tag is shared with all timelines or only a listed set. A
-    message's tags are the IDs in its tags field; resolve names and colors from GET /api/v1/tags.
-    Assignments live only while the message is live and the tag is shared with its timeline: a
-    recall, clear, expiry, auto-cleanup or timeline removal removes the message's tags when the
-    recall is recorded, and narrowing or deleting a tag removes the affected assignments.
+    Tags are labels in one server-wide catalog. A tag is global (scope all: available in every
+    timeline) or local to one timeline (scope timeline with timeline_id: available only there).
+    In timeline T, the available tags are the global ones and those local to T; only those can be
+    applied there. A message's tags are the IDs in its tags field; resolve names and colors from
+    GET /api/v1/tags. Assignments live only while the message is live and the tag is available in
+    its timeline: a recall, clear, expiry, auto-cleanup or timeline removal removes the message's
+    tags when the recall is recorded, turning a tag's sharing off removes it from messages of
+    every other timeline, and deleting a tag removes all its assignments. Removing a timeline
+    deletes its local tags.
 
     AI compatibility is off by default. Under the standard policy a joined device can
     check AI compatibility in Settings → Integrations and choose Generate AI token
@@ -475,7 +479,7 @@ paths:
         "415": { $ref: '#/components/responses/Error' }
     delete:
       summary: Recall all content and remove an ordinary named timeline
-      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Neither Default nor the managed timeline can be removed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry. The timeline's auto-cleanup setting goes with it, and it leaves every tag's timeline list; a list-scoped tag that loses its last timeline remains with an empty list. When any tag list changes, tags_revision changes.
+      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Neither Default nor the managed timeline can be removed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry. The timeline's auto-cleanup setting goes with it, and so do the tags local to it (with their assignments); global tags only lose this timeline's assignments. When local tags are deleted, tags_revision changes.
       requestBody: { $ref: '#/components/requestBodies/TimelineRemovalConfirmation' }
       responses:
         "200": { $ref: '#/components/responses/TimelineCleared' }
@@ -563,7 +567,7 @@ paths:
       summary: List the server-wide tag catalog
       responses:
         "200":
-          description: All tags sorted by name under simple case folding, with the catalog revision. Refresh when a feed or history page reports a different tags_revision, or a message carries an unknown tag ID.
+          description: All tags, global and local to any timeline, sorted by name under simple case folding, with the catalog revision. In timeline T, offer the tags with scope all or timeline_id T. Refresh when a feed or history page reports a different tags_revision, or a message carries an unknown tag ID.
           content:
             application/json:
               schema:
@@ -579,49 +583,52 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
     post:
-      summary: Create a tag as a joined device
-      description: Integration tokens get 403. Replaces the catalog revision. At most 64 tags.
+      summary: Create a global or local tag as a joined device
+      description: Integration tokens get 403. Replaces the catalog revision. At most 64 tags in total, global and local together.
       requestBody:
         required: true
-        description: One JSON object, at most 4096 bytes. No extra or duplicate fields. timelines is required, possibly empty, exactly when scope is list.
+        description: One JSON object, at most 4096 bytes. No extra or duplicate fields. timeline_id is required exactly when scope is timeline.
         content:
           application/json:
             schema:
               type: object
               required: [name, color, scope]
               additionalProperties: false
-              if: { properties: { scope: { const: list } } }
-              then: { required: [timelines] }
-              else: { not: { required: [timelines] } }
+              if: { properties: { scope: { const: timeline } } }
+              then: { required: [timeline_id] }
+              else: { not: { required: [timeline_id] } }
               properties:
                 name: { $ref: '#/components/schemas/TagName' }
                 color: { $ref: '#/components/schemas/TagColor' }
                 scope: { $ref: '#/components/schemas/TagScope' }
-                timelines: { $ref: '#/components/schemas/TagTimelines' }
+                timeline_id: { $ref: '#/components/schemas/TimelineID', description: 'The timeline a local tag belongs to (Default, named or the managed timeline).' }
       responses:
         "201":
           description: The new tag, with count 0.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Tag' }
-        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON, an invalid name, color or scope, or timelines present or absent against the scope rule.' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON, an invalid name, color, scope or timeline ID, or timeline_id present or absent against the scope rule.' }
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
-        "404": { $ref: '#/components/responses/TimelineNotFound', description: 'timeline_not_found — a listed timeline does not exist.' }
-        "409": { $ref: '#/components/responses/Error', description: 'tag_name_taken — another tag has the same name under simple case folding; tag_limit — 64 tags exist.' }
+        "404": { $ref: '#/components/responses/TimelineNotFound', description: 'timeline_not_found — timeline_id does not exist.' }
+        "409": { $ref: '#/components/responses/Error', description: 'tag_name_taken — the name clashes under simple case folding (see TagName); tag_limit — 64 tags exist.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
   /api/v1/tags/{tag_id}:
     parameters: [{ $ref: '#/components/parameters/TagID' }]
     patch:
-      summary: Rename, recolor or change which timelines a tag is shared with
+      summary: Rename, recolor or turn a tag's sharing with all timelines off or on
       description: |
-        Joined devices only; integration tokens get 403. Omitted fields keep their value. Changing
-        scope to list requires timelines; timelines is accepted only when the resulting scope is
-        list. Narrowing (all to list, or dropping timelines from the list) removes the tag from
-        every live message in a timeline it no longer covers and records one tag change per
-        affected message; use GET usage first to confirm the exact count. Widening restores
-        nothing. Any change replaces the catalog revision; a request that changes nothing keeps it.
+        Joined devices only; integration tokens get 403. Omitted fields keep their value.
+        Changing scope from all to timeline (turning sharing off in that timeline) requires
+        timeline_id; it removes the tag from every live message of every other timeline and
+        records one tag change per affected message, reported as removed. Use GET usage first to
+        confirm the exact count. Changing scope from timeline to all (turning sharing on) removes
+        nothing, but fails with tag_name_taken when any other tag anywhere has the name. A local
+        tag cannot move: timeline_id is accepted only when the resulting scope is timeline and, for
+        a tag that is already local, only with its own timeline ID. Any change replaces the catalog
+        revision; a request that changes nothing keeps it.
       requestBody:
         required: true
         description: One JSON object, at most 4096 bytes. No extra or duplicate fields.
@@ -636,10 +643,10 @@ paths:
                 name: { $ref: '#/components/schemas/TagName' }
                 color: { $ref: '#/components/schemas/TagColor' }
                 scope: { $ref: '#/components/schemas/TagScope' }
-                timelines: { $ref: '#/components/schemas/TagTimelines' }
+                timeline_id: { $ref: '#/components/schemas/TimelineID', description: 'Required when changing scope from all to timeline: the timeline that keeps the tag.' }
       responses:
         "200":
-          description: The updated tag and the number of assignments removed by narrowing.
+          description: The updated tag and the number of messages it was removed from by turning sharing off (otherwise 0).
           content:
             application/json:
               schema:
@@ -649,11 +656,11 @@ paths:
                 properties:
                   tag: { $ref: '#/components/schemas/Tag' }
                   removed: { type: integer, format: int64, minimum: 0 }
-        "400": { $ref: '#/components/responses/Error' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or fields, scope timeline without timeline_id for a global tag, timeline_id with scope all, or a different timeline_id for a local tag.' }
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
-        "404": { $ref: '#/components/responses/Error', description: 'not_found — no such tag; timeline_not_found — a listed timeline does not exist.' }
-        "409": { $ref: '#/components/responses/Error', description: 'tags_changed — the catalog revision changed; reload before confirming again. tag_name_taken — another tag has the name.' }
+        "404": { $ref: '#/components/responses/Error', description: 'not_found — no such tag; timeline_not_found — timeline_id does not exist.' }
+        "409": { $ref: '#/components/responses/Error', description: 'tags_changed — the catalog revision changed; reload before confirming again. tag_name_taken — the new name, or the name of a tag being shared with all timelines, clashes (see TagName).' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
     delete:
@@ -688,6 +695,64 @@ paths:
         "409": { $ref: '#/components/responses/Error', description: 'tags_changed — the catalog revision changed; reload before confirming again.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
+  /api/v1/tags/copy:
+    post:
+      summary: Copy local tag definitions from one timeline to another
+      description: |
+        Joined devices only; integration tokens get 403. Creates, in to_timeline, a new local tag
+        with the name and color of each listed tag; assignments are never copied. Every listed ID
+        must be a tag local to from_timeline. A tag whose name is already available in to_timeline
+        (a global tag or one of its local tags, under simple case folding) is skipped. All or
+        nothing: on any error nothing is created. Replaces the catalog revision once when anything
+        was created; a copy that skips everything keeps it.
+      requestBody:
+        required: true
+        description: One JSON object, at most 4096 bytes. Exactly these four fields; from_timeline and to_timeline must differ.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_revision, from_timeline, to_timeline, tag_ids]
+              additionalProperties: false
+              properties:
+                expected_revision: { $ref: '#/components/schemas/TagsRevision' }
+                from_timeline: { $ref: '#/components/schemas/TimelineID' }
+                to_timeline: { $ref: '#/components/schemas/TimelineID' }
+                tag_ids:
+                  type: array
+                  uniqueItems: true
+                  minItems: 1
+                  maxItems: 64
+                  items: { $ref: '#/components/schemas/TagID' }
+      responses:
+        "200":
+          description: The new tags in request order (count 0), and the listed tags skipped because their name is already available in to_timeline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created, skipped]
+                additionalProperties: false
+                properties:
+                  created:
+                    type: array
+                    items: { $ref: '#/components/schemas/Tag' }
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      additionalProperties: false
+                      properties:
+                        id: { $ref: '#/components/schemas/TagID', description: The source tag. }
+                        name: { type: string }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or IDs, an empty, duplicate or oversized tag_ids, or the same timeline twice.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound', description: 'timeline_not_found — from_timeline or to_timeline does not exist.' }
+        "409": { $ref: '#/components/responses/Error', description: 'tags_changed — the catalog revision changed; tag_not_allowed — a listed ID is not a tag local to from_timeline; tag_limit — the copies would exceed 64 tags.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
   /api/v1/tags/{tag_id}/usage:
     parameters: [{ $ref: '#/components/parameters/TagID' }]
     get:
@@ -695,7 +760,7 @@ paths:
       summary: Count the live messages carrying a tag, per timeline
       responses:
         "200":
-          description: Exact counts for confirming a narrowing or deletion. Timelines without tagged live messages are omitted.
+          description: Exact counts for confirming turning sharing off (messages outside the timeline that keeps the tag) or a deletion. Timelines without tagged live messages are omitted.
           content:
             application/json:
               schema:
@@ -722,7 +787,7 @@ paths:
           schema: { type: string }
         - name: tag
           in: query
-          description: Only messages carrying this tag. The tag must exist (404 not_found otherwise); it need not be shared with this timeline, in which case there are no results.
+          description: Only messages carrying this tag. The tag must exist (404 not_found otherwise); it need not be available in this timeline, in which case there are no results.
           schema: { $ref: '#/components/schemas/TagID' }
         - name: kind
           in: query
@@ -1184,7 +1249,8 @@ paths:
       summary: Add or remove tags on messages of this timeline in one atomic change
       description: |
         Every listed message must be live in this timeline (404 not_found) and every added tag must
-        exist and be shared with this timeline (409 tag_not_allowed); otherwise nothing changes.
+        exist and be available in this timeline, that is global or local to it (409
+        tag_not_allowed); otherwise nothing changes.
         Removing a tag a message does not have, including an unknown tag ID, is a no-op. Each
         message whose set changed gets a new tag sequence; an unchanged message keeps its sequence
         (0 if it was never tagged). Do not use the acknowledgement to advance the after_tag cursor.
@@ -1223,7 +1289,7 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/Error', description: 'not_found — a listed message is not live in this timeline; timeline_not_found — no such timeline.' }
-        "409": { $ref: '#/components/responses/Error', description: 'tag_not_allowed — an added tag does not exist or is not shared with this timeline.' }
+        "409": { $ref: '#/components/responses/Error', description: 'tag_not_allowed — an added tag does not exist or is local to another timeline.' }
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
   /api/v1/files/{message_id}:
@@ -2213,39 +2279,33 @@ components:
     TagsRevision:
       type: string
       pattern: '^[0-9a-f]{32}$'
-      description: Opaque server-wide catalog revision, replaced by every catalog change (including a timeline removal that changes a tag list). Not a cursor.
+      description: Opaque server-wide catalog revision, replaced by every catalog change (including a timeline removal that deletes local tags). Not a cursor.
     TagName:
       type: string
       minLength: 1
       not: { pattern: '[\u0000-\u001F\u007F-\u009F]|ferry_int_[A-Za-z0-9_-]{43}' }
-      description: After trimming, 1–32 Unicode characters. Control characters and integration token-shaped strings are rejected. Unique under simple Unicode case folding.
+      description: After trimming, 1–32 Unicode characters. Control characters and integration token-shaped strings are rejected. Compared under simple Unicode case folding, names are unique among the tags available in each timeline. A local name may not equal a global name or another local name of the same timeline (local tags of different timelines may share a name); a global name may not equal any other tag's name anywhere.
     TagColor:
       type: string
       enum: [gray, red, orange, yellow, green, teal, blue, purple, pink]
     TagScope:
       type: string
-      enum: [all, list]
-      description: all shares the tag with every timeline; list only with the listed timelines.
-    TagTimelines:
-      type: array
-      uniqueItems: true
-      maxItems: 64
-      items: { $ref: '#/components/schemas/TimelineID' }
-      description: Existing timeline IDs (Default, named or the managed timeline); may be empty.
+      enum: [all, timeline]
+      description: all — global, available in every timeline; timeline — local to the timeline in timeline_id.
     Tag:
       type: object
       required: [id, name, color, scope, count]
       additionalProperties: false
-      if: { properties: { scope: { const: list } } }
-      then: { required: [timelines] }
-      else: { not: { required: [timelines] } }
+      if: { properties: { scope: { const: timeline } } }
+      then: { required: [timeline_id] }
+      else: { not: { required: [timeline_id] } }
       properties:
         id: { $ref: '#/components/schemas/TagID' }
         name: { type: string }
         color: { $ref: '#/components/schemas/TagColor' }
         scope: { $ref: '#/components/schemas/TagScope' }
-        timelines: { $ref: '#/components/schemas/TagTimelines', description: 'Present, possibly empty, only for scope list, in ascending ID order. A list tag keeps an empty list when its last timeline is removed.' }
-        count: { type: integer, format: int64, minimum: 0, description: Live messages carrying the tag across the timelines it is shared with. }
+        timeline_id: { $ref: '#/components/schemas/TimelineID', description: 'Present only for scope timeline: the only timeline where the tag is listed, applied and managed.' }
+        count: { type: integer, format: int64, minimum: 0, description: Live messages carrying the tag. }
     TagChange:
       type: object
       required: [id, tags, sequence]

@@ -28,7 +28,7 @@ var (
 	errTagsChanged   = errors.New("the tag catalog changed; review it again before saving")
 	errTagNameTaken  = errors.New("a tag with that name already exists")
 	errTagLimit      = errors.New("the tag limit has been reached")
-	errTagNotAllowed = errors.New("a tag is not shared with this timeline")
+	errTagNotAllowed = errors.New("a tag is not available in this timeline")
 	errTagNotFound   = errors.New("tag was not found")
 )
 
@@ -68,12 +68,12 @@ func scanTagList(src any) ([]string, error) {
 }
 
 type tagEntry struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Color     string    `json:"color"`
-	Scope     string    `json:"scope"`
-	Timelines *[]string `json:"timelines,omitempty"` // present, possibly empty, only for scope list
-	Count     int64     `json:"count"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Color      string `json:"color"`
+	Scope      string `json:"scope"`                 // all, or timeline for a local tag
+	TimelineID string `json:"timeline_id,omitempty"` // only for scope timeline
+	Count      int64  `json:"count"`
 }
 
 type tagChange struct {
@@ -87,8 +87,7 @@ type tagUsage struct {
 	Timelines map[string]int64 `json:"timelines"`
 }
 
-// Names fold like timeline names (Unicode simple case folding); the key is
-// stored so uniqueness is enforced by the database, not by a scan.
+// Names fold like timeline names (Unicode simple case folding).
 func normalizeTagName(name string) (string, string, error) {
 	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
 		return "", "", fmt.Errorf("%w: tag name contains invalid characters", ErrInvalid)
@@ -103,18 +102,8 @@ func normalizeTagName(name string) (string, string, error) {
 	return name, searchFold(name), nil
 }
 
-func validTagTimelines(list []string) error {
-	if len(list) > maxTimelines {
-		return fmt.Errorf("%w: too many timelines", ErrInvalid)
-	}
-	seen := map[string]bool{}
-	for _, id := range list {
-		if id != defaultTimelineID && !validID(id) || seen[id] {
-			return fmt.Errorf("%w: timelines must be distinct timeline IDs", ErrInvalid)
-		}
-		seen[id] = true
-	}
-	return nil
+func validTimelineRef(id string) bool {
+	return id == defaultTimelineID || validID(id)
 }
 
 func validIDSet(list []string, maximum int) bool {
@@ -131,11 +120,11 @@ func validIDSet(list []string, maximum int) bool {
 	return true
 }
 
-const tagColumns = `SELECT g.id,g.name,g.color,g.scope,
+// Turning sharing off removes every assignment outside the local timeline, so a
+// count over all live messages is the count where the tag is available.
+const tagColumns = `SELECT g.id,g.name,g.color,g.timeline_id,
  (SELECT COUNT(*) FROM message_tags mt JOIN messages m ON m.id=mt.message_id JOIN timelines t ON t.id=m.timeline_id
-  WHERE mt.tag_id=g.id AND m.history_starred IS NOT NULL
-  AND (g.scope='all' OR EXISTS(SELECT 1 FROM tag_timelines tt WHERE tt.tag_id=g.id AND tt.timeline_id=m.timeline_id))),
- (SELECT group_concat(timeline_id) FROM tag_timelines WHERE tag_id=g.id)
+  WHERE mt.tag_id=g.id AND m.history_starred IS NOT NULL)
  FROM tags g `
 
 func readTags(ctx context.Context, db pageReader, where string, args ...any) ([]tagEntry, error) {
@@ -147,17 +136,13 @@ func readTags(ctx context.Context, db pageReader, where string, args ...any) ([]
 	tags := []tagEntry{}
 	for rows.Next() {
 		var tag tagEntry
-		var timelines sql.NullString
-		if err := rows.Scan(&tag.ID, &tag.Name, &tag.Color, &tag.Scope, &tag.Count, &timelines); err != nil {
+		var timeline sql.NullString
+		if err := rows.Scan(&tag.ID, &tag.Name, &tag.Color, &timeline, &tag.Count); err != nil {
 			return nil, err
 		}
-		if tag.Scope == "list" {
-			list := []string{}
-			if timelines.Valid {
-				list = strings.Split(timelines.String, ",")
-				slices.Sort(list)
-			}
-			tag.Timelines = &list
+		tag.Scope = "all"
+		if timeline.Valid {
+			tag.Scope, tag.TimelineID = "timeline", timeline.String
 		}
 		tags = append(tags, tag)
 	}
@@ -230,29 +215,34 @@ func bumpTagsRevision(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func requireTimelines(ctx context.Context, tx *sql.Tx, list []string) error {
-	for _, id := range list {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=?)`, id).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return ErrTimelineNotFound
-		}
+func requireTimeline(ctx context.Context, tx *sql.Tx, id string) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=?)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrTimelineNotFound
 	}
 	return nil
 }
 
-func replaceTagTimelines(ctx context.Context, tx *sql.Tx, id string, list []string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM tag_timelines WHERE tag_id=?`, id); err != nil {
-		return err
+// A global name must be unused everywhere; a local name must differ from
+// every global name and every other local name of its timeline.
+func tagNameTaken(ctx context.Context, tx *sql.Tx, key, exceptID, timeline string) (bool, error) {
+	var taken bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tags WHERE name_key=? AND id<>?
+		AND (?='' OR timeline_id IS NULL OR timeline_id=?))`, key, exceptID, timeline, timeline).Scan(&taken)
+	return taken, err
+}
+
+func insertTag(ctx context.Context, tx *sql.Tx, name, key, color, timeline string) (string, error) {
+	id, err := newID()
+	if err != nil {
+		return "", err
 	}
-	for _, timeline := range list {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO tag_timelines(tag_id,timeline_id) VALUES (?,?)`, id, timeline); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err = tx.ExecContext(ctx, `INSERT INTO tags(id,name,name_key,color,timeline_id,created_at) VALUES (?,?,?,?,NULLIF(?,''),?)`,
+		id, name, key, color, timeline, time.Now().UTC().Format(time.RFC3339Nano))
+	return id, err
 }
 
 // A new state row allocates the next stream sequence for this message.
@@ -262,8 +252,7 @@ func touchTagState(ctx context.Context, tx *sql.Tx, messageID, timeline string) 
 }
 
 type tagFields struct {
-	name, color, scope *string
-	timelines          *[]string
+	name, color, scope, timeline *string
 }
 
 func (f tagFields) validate() (name, key string, err error) {
@@ -275,13 +264,11 @@ func (f tagFields) validate() (name, key string, err error) {
 	if f.color != nil && !slices.Contains(tagColors, *f.color) {
 		return "", "", fmt.Errorf("%w: unknown tag color", ErrInvalid)
 	}
-	if f.scope != nil && *f.scope != "all" && *f.scope != "list" {
-		return "", "", fmt.Errorf("%w: scope must be all or list", ErrInvalid)
+	if f.scope != nil && *f.scope != "all" && *f.scope != "timeline" {
+		return "", "", fmt.Errorf("%w: scope must be all or timeline", ErrInvalid)
 	}
-	if f.timelines != nil {
-		if err := validTagTimelines(*f.timelines); err != nil {
-			return "", "", err
-		}
+	if f.timeline != nil && !validTimelineRef(*f.timeline) {
+		return "", "", fmt.Errorf("%w: timeline_id must be a timeline ID", ErrInvalid)
 	}
 	return name, key, nil
 }
@@ -291,41 +278,39 @@ func (s *Store) createTag(ctx context.Context, deviceID string, f tagFields) (ta
 	if err != nil {
 		return tagEntry{}, err
 	}
-	if f.name == nil || f.color == nil || f.scope == nil || (*f.scope == "list") != (f.timelines != nil) {
-		return tagEntry{}, fmt.Errorf("%w: timelines is required exactly when scope is list", ErrInvalid)
+	if f.name == nil || f.color == nil || f.scope == nil || (*f.scope == "timeline") != (f.timeline != nil) {
+		return tagEntry{}, fmt.Errorf("%w: timeline_id is required exactly when scope is timeline", ErrInvalid)
+	}
+	var timeline string
+	if f.timeline != nil {
+		timeline = *f.timeline
 	}
 	tx, err := s.beginTagWrite(ctx, deviceID, "")
 	if err != nil {
 		return tagEntry{}, err
 	}
 	defer tx.Rollback()
-	var taken bool
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tags WHERE name_key=?), (SELECT COUNT(*) FROM tags)`, key).Scan(&taken, &count); err != nil {
+	if timeline != "" {
+		if err := requireTimeline(ctx, tx, timeline); err != nil {
+			return tagEntry{}, err
+		}
+	}
+	taken, err := tagNameTaken(ctx, tx, key, "", timeline)
+	if err != nil {
 		return tagEntry{}, err
 	}
 	if taken {
 		return tagEntry{}, errTagNameTaken
 	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tags`).Scan(&count); err != nil {
+		return tagEntry{}, err
+	}
 	if count >= maxTags {
 		return tagEntry{}, errTagLimit
 	}
-	var list []string
-	if f.timelines != nil {
-		list = *f.timelines
-	}
-	if err := requireTimelines(ctx, tx, list); err != nil {
-		return tagEntry{}, err
-	}
-	id, err := newID()
+	id, err := insertTag(ctx, tx, name, key, *f.color, timeline)
 	if err != nil {
-		return tagEntry{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO tags(id,name,name_key,color,scope,created_at) VALUES (?,?,?,?,?,?)`,
-		id, name, key, *f.color, *f.scope, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return tagEntry{}, err
-	}
-	if err := replaceTagTimelines(ctx, tx, id, list); err != nil {
 		return tagEntry{}, err
 	}
 	if err := bumpTagsRevision(ctx, tx); err != nil {
@@ -338,9 +323,10 @@ func (s *Store) createTag(ctx context.Context, deviceID string, f tagFields) (ta
 	return tag, tx.Commit()
 }
 
-// Narrowing removes the tag from every live message in a timeline it no
-// longer covers, recording one state change per message. Widening and
-// renaming change no assignment. An unchanged tag keeps the revision.
+// Turning sharing off (all to timeline T) removes the tag from every message
+// outside T, recording one state change per message. Turning it on, renaming
+// and recoloring change no assignment. A local tag cannot move to another
+// timeline. An unchanged tag keeps the revision.
 func (s *Store) patchTag(ctx context.Context, deviceID, id, expected string, f tagFields) (tagEntry, int64, error) {
 	name, key, err := f.validate()
 	if err != nil {
@@ -362,45 +348,51 @@ func (s *Store) patchTag(ctx context.Context, deviceID, id, expected string, f t
 		return tagEntry{}, 0, err
 	}
 	next := current
-	if f.name != nil && name != current.Name {
-		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tags WHERE name_key=? AND id<>?)`, key, id).Scan(&taken); err != nil {
+	if f.scope != nil {
+		next.Scope = *f.scope
+	}
+	switch {
+	case next.Scope == "all" && f.timeline != nil:
+		return tagEntry{}, 0, fmt.Errorf("%w: timeline_id applies only to scope timeline", ErrInvalid)
+	case next.Scope == "all":
+		next.TimelineID = ""
+	case current.Scope == "timeline":
+		if f.timeline != nil && *f.timeline != current.TimelineID {
+			return tagEntry{}, 0, fmt.Errorf("%w: a local tag cannot move to another timeline", ErrInvalid)
+		}
+	case f.timeline == nil:
+		return tagEntry{}, 0, fmt.Errorf("%w: turning sharing off requires timeline_id", ErrInvalid)
+	default:
+		if err := requireTimeline(ctx, tx, *f.timeline); err != nil {
+			return tagEntry{}, 0, err
+		}
+		next.TimelineID = *f.timeline
+	}
+	nameChanged := f.name != nil && name != current.Name
+	if nameChanged {
+		next.Name = name
+	} else if err := tx.QueryRowContext(ctx, `SELECT name_key FROM tags WHERE id=?`, id).Scan(&key); err != nil {
+		return tagEntry{}, 0, err
+	}
+	if f.color != nil {
+		next.Color = *f.color
+	}
+	scopeChanged := next.TimelineID != current.TimelineID
+	if !scopeChanged && !nameChanged && next.Color == current.Color {
+		return current, 0, tx.Commit()
+	}
+	if nameChanged || scopeChanged {
+		taken, err := tagNameTaken(ctx, tx, key, id, next.TimelineID)
+		if err != nil {
 			return tagEntry{}, 0, err
 		}
 		if taken {
 			return tagEntry{}, 0, errTagNameTaken
 		}
-		next.Name = name
-	}
-	if f.color != nil {
-		next.Color = *f.color
-	}
-	if f.scope != nil {
-		next.Scope = *f.scope
-	}
-	switch {
-	case next.Scope == "all" && f.timelines != nil:
-		return tagEntry{}, 0, fmt.Errorf("%w: timelines applies only to scope list", ErrInvalid)
-	case next.Scope == "all":
-		next.Timelines = nil
-	case f.timelines != nil:
-		list := slices.Clone(*f.timelines)
-		slices.Sort(list)
-		next.Timelines = &list
-	case current.Scope != "list":
-		return tagEntry{}, 0, fmt.Errorf("%w: changing scope to list requires timelines", ErrInvalid)
-	}
-	listChanged := next.Scope != current.Scope ||
-		next.Scope == "list" && !slices.Equal(*next.Timelines, *current.Timelines)
-	if !listChanged && next.Name == current.Name && next.Color == current.Color {
-		return current, 0, tx.Commit()
 	}
 	var removed int64
-	if next.Scope == "list" {
-		if err := requireTimelines(ctx, tx, *next.Timelines); err != nil {
-			return tagEntry{}, 0, err
-		}
-		allowed, err := json.Marshal(*next.Timelines)
+	if current.Scope == "all" && next.Scope == "timeline" {
+		allowed, err := json.Marshal([]string{next.TimelineID})
 		if err != nil {
 			return tagEntry{}, 0, err
 		}
@@ -408,16 +400,8 @@ func (s *Store) patchTag(ctx context.Context, deviceID, id, expected string, f t
 			return tagEntry{}, 0, err
 		}
 	}
-	// Keep the stored key unless the name changes.
-	newKey := sql.NullString{String: key, Valid: next.Name != current.Name}
-	if _, err := tx.ExecContext(ctx, `UPDATE tags SET name=?,name_key=COALESCE(?,name_key),color=?,scope=? WHERE id=?`, next.Name, newKey, next.Color, next.Scope, id); err != nil {
-		return tagEntry{}, 0, err
-	}
-	var list []string
-	if next.Timelines != nil {
-		list = *next.Timelines
-	}
-	if err := replaceTagTimelines(ctx, tx, id, list); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tags SET name=?,name_key=?,color=?,timeline_id=NULLIF(?,'') WHERE id=?`,
+		next.Name, key, next.Color, next.TimelineID, id); err != nil {
 		return tagEntry{}, 0, err
 	}
 	if err := bumpTagsRevision(ctx, tx); err != nil {
@@ -490,6 +474,78 @@ func (s *Store) deleteTag(ctx context.Context, deviceID, id, expected string) (i
 	return removed, tx.Commit()
 }
 
+type tagSkip struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Copy definitions only: each new local tag in to gets the source's name and
+// color and no assignments. A name already available in to is skipped. The
+// whole copy is one catalog change, or none when everything was skipped.
+func (s *Store) copyTags(ctx context.Context, deviceID, expected, from, to string, ids []string) ([]tagEntry, []tagSkip, error) {
+	if !validID(expected) || !validTimelineRef(from) || !validTimelineRef(to) || from == to || len(ids) == 0 || !validIDSet(ids, maxTags) {
+		return nil, nil, fmt.Errorf("%w: expected a revision, two different timelines and 1 to %d distinct tag IDs", ErrInvalid, maxTags)
+	}
+	tx, err := s.beginTagWrite(ctx, deviceID, expected)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	for _, timeline := range []string{from, to} {
+		if err := requireTimeline(ctx, tx, timeline); err != nil {
+			return nil, nil, err
+		}
+	}
+	type source struct{ id, name, key, color string }
+	sources := make([]source, 0, len(ids))
+	for _, id := range ids {
+		var src source
+		err := tx.QueryRowContext(ctx, `SELECT id,name,name_key,color FROM tags WHERE id=? AND timeline_id=?`, id, from).
+			Scan(&src.id, &src.name, &src.key, &src.color)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, errTagNotAllowed
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		sources = append(sources, src)
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tags`).Scan(&count); err != nil {
+		return nil, nil, err
+	}
+	created, skipped := []tagEntry{}, []tagSkip{}
+	for _, src := range sources {
+		taken, err := tagNameTaken(ctx, tx, src.key, "", to)
+		if err != nil {
+			return nil, nil, err
+		}
+		if taken {
+			skipped = append(skipped, tagSkip{ID: src.id, Name: src.name})
+			continue
+		}
+		if count >= maxTags {
+			return nil, nil, errTagLimit
+		}
+		id, err := insertTag(ctx, tx, src.name, src.key, src.color, to)
+		if err != nil {
+			return nil, nil, err
+		}
+		count++
+		tag, err := readTag(ctx, tx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		created = append(created, tag)
+	}
+	if len(created) > 0 {
+		if err := bumpTagsRevision(ctx, tx); err != nil {
+			return nil, nil, err
+		}
+	}
+	return created, skipped, tx.Commit()
+}
+
 func (s *Store) tagUsage(ctx context.Context, id string) (tagUsage, error) {
 	usage := tagUsage{Timelines: map[string]int64{}}
 	if !validID(id) {
@@ -525,7 +581,7 @@ func (s *Store) tagUsage(ctx context.Context, id string) (tagUsage, error) {
 }
 
 // All or nothing: every message must be live here and every added tag
-// allowed here. Only a message whose set changed gets a new sequence.
+// available here (global, or local to this timeline). Only a message whose set changed gets a new sequence.
 func (s *Store) assignTags(ctx context.Context, deviceID string, messageIDs, add, remove []string) ([]tagChange, error) {
 	if len(messageIDs) == 0 || !validIDSet(messageIDs, maxTaggedMessages) || !validIDSet(add, maxTags) || !validIDSet(remove, maxTags) ||
 		len(add)+len(remove) == 0 || slices.ContainsFunc(add, func(id string) bool { return slices.Contains(remove, id) }) {
@@ -560,8 +616,7 @@ func (s *Store) assignTags(ctx context.Context, deviceID string, messageIDs, add
 	}
 	for _, tag := range add {
 		var allowed bool
-		err := tx.QueryRowContext(ctx, `SELECT g.scope='all' OR EXISTS(SELECT 1 FROM tag_timelines tt WHERE tt.tag_id=g.id AND tt.timeline_id=?)
-			FROM tags g WHERE g.id=?`, scope, tag).Scan(&allowed)
+		err := tx.QueryRowContext(ctx, `SELECT g.timeline_id IS NULL OR g.timeline_id=? FROM tags g WHERE g.id=?`, scope, tag).Scan(&allowed)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && !allowed {
 			return nil, errTagNotAllowed
 		}
@@ -754,17 +809,17 @@ func (s *server) listTags(w http.ResponseWriter, r *http.Request) {
 
 func tagFieldDecoders(f *tagFields) map[string]func(*json.Decoder) error {
 	return map[string]func(*json.Decoder) error{
-		"name":      decodeStringField(&f.name),
-		"color":     decodeStringField(&f.color),
-		"scope":     decodeStringField(&f.scope),
-		"timelines": decodeStringArray(&f.timelines),
+		"name":        decodeStringField(&f.name),
+		"color":       decodeStringField(&f.color),
+		"scope":       decodeStringField(&f.scope),
+		"timeline_id": decodeStringField(&f.timeline),
 	}
 }
 
 func (s *server) createTag(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var f tagFields
-	if !readTagRequest(w, r, tagCatalogBodyBytes, tagFieldDecoders(&f), map[string]bool{"timelines": true}) {
+	if !readTagRequest(w, r, tagCatalogBodyBytes, tagFieldDecoders(&f), map[string]bool{"timeline_id": true}) {
 		return
 	}
 	tag, err := s.store.createTag(r.Context(), currentDevice(r).ID, f)
@@ -781,7 +836,7 @@ func (s *server) updateTag(w http.ResponseWriter, r *http.Request) {
 	var expected strictString
 	fields := tagFieldDecoders(&f)
 	fields["expected_revision"] = func(d *json.Decoder) error { return d.Decode(&expected) }
-	if !readTagRequest(w, r, tagCatalogBodyBytes, fields, map[string]bool{"name": true, "color": true, "scope": true, "timelines": true}) {
+	if !readTagRequest(w, r, tagCatalogBodyBytes, fields, map[string]bool{"name": true, "color": true, "scope": true, "timeline_id": true}) {
 		return
 	}
 	tag, removed, err := s.store.patchTag(r.Context(), currentDevice(r).ID, r.PathValue("tag_id"), string(expected), f)
@@ -806,6 +861,26 @@ func (s *server) deleteTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"removed": removed})
+}
+
+func (s *server) copyTags(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var expected, from, to strictString
+	var ids *[]string
+	if !readTagRequest(w, r, tagCatalogBodyBytes, map[string]func(*json.Decoder) error{
+		"expected_revision": func(d *json.Decoder) error { return d.Decode(&expected) },
+		"from_timeline":     func(d *json.Decoder) error { return d.Decode(&from) },
+		"to_timeline":       func(d *json.Decoder) error { return d.Decode(&to) },
+		"tag_ids":           decodeStringArray(&ids),
+	}, nil) {
+		return
+	}
+	created, skipped, err := s.store.copyTags(r.Context(), currentDevice(r).ID, string(expected), string(from), string(to), *ids)
+	if err != nil {
+		s.tagError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"created": created, "skipped": skipped})
 }
 
 func (s *server) getTagUsage(w http.ResponseWriter, r *http.Request) {
@@ -842,12 +917,13 @@ func (s *server) assignTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]tagChange{"changes": changes})
 }
 
-// The catalog is server-wide like the timeline catalog: content tokens may
-// read it, only joined devices may change it.
+// The catalog (global and local tags) is server-wide like the timeline
+// catalog: content tokens may read it, only joined devices may change it.
 func (s *server) registerTagRoutes(api *protectedAPI) {
 	api.route("GET /api/v1/tags", readContent, s.listTags)
 	api.HandleFunc("POST /api/v1/tags", s.createTag)
 	api.HandleFunc("PATCH /api/v1/tags/{tag_id}", s.updateTag)
 	api.HandleFunc("DELETE /api/v1/tags/{tag_id}", s.deleteTag)
+	api.HandleFunc("POST /api/v1/tags/copy", s.copyTags)
 	api.route("GET /api/v1/tags/{tag_id}/usage", readContent, s.getTagUsage)
 }

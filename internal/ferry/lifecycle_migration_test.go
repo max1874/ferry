@@ -17,7 +17,6 @@ DROP TRIGGER tag_recall_intent;
 DROP TRIGGER tag_timeline_removed;
 DROP TABLE message_tag_states;
 DROP TABLE message_tags;
-DROP TABLE tag_timelines;
 DROP TABLE tags;
 DROP TABLE tag_catalog;
 DROP INDEX messages_live_expiry;
@@ -27,7 +26,7 @@ ALTER TABLE timelines DROP COLUMN retention_seconds;
 ALTER TABLE timelines DROP COLUMN tag_cursor;`
 
 var lifecycleObjects = []string{"tag_state_cursor", "tag_recall_intent", "tag_timeline_removed", "message_tag_states", "message_tags",
-	"tag_timelines", "tags", "tag_catalog", "messages_live_expiry", "messages_live_created"}
+	"tags_name", "tags", "tag_catalog", "messages_live_expiry", "messages_live_created"}
 
 func lifecycleSchemaState(t *testing.T, s *Store) (objects int, columns int) {
 	t.Helper()
@@ -120,6 +119,17 @@ func TestLifecycleSchemaUpgradesPreviousDatabaseInPlace(t *testing.T) {
 	a.call("PUT", "/api/v1/timelines/"+named.ID+"/retention", `{"seconds":3600,"expected_seconds":0}`, 200)
 	expiring := a.send("/api/v1", `{"text":"expires after upgrade","expires_in":60}`)
 	assertExpiry(t, expiring, 60)
+	gone := catalogCreate(t, a.h, a.dev.Token, "Gone")
+	local := a.createTag(localTagBody("Gone only", "red", gone.ID))
+	a.tag(scopeBase(gone.ID), []string{a.send(scopeBase(gone.ID), `{"text":"gone"}`).ID}, []string{local.ID}, nil)
+	revision := a.catalog().Revision
+	info := catalogGet(t, a.h, a.dev.Token, gone.ID)
+	a.call("DELETE", catalogPath+"/"+gone.ID, catalogPhrase("Delete timeline", info.Revision), 200)
+	a.count(0, `SELECT COUNT(*) FROM tags WHERE id=?`, local.ID)
+	a.count(0, `SELECT COUNT(*) FROM message_tags WHERE tag_id=?`, local.ID)
+	if a.catalog().Revision == revision {
+		t.Fatal("removing a timeline with local tags kept tags_revision after upgrade")
+	}
 }
 
 func TestLifecycleSchemaFromSingletonArchive(t *testing.T) {
