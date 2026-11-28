@@ -54,7 +54,7 @@ internal fun DevicesScreen(state: FerryUiState, model: FerryViewModel) {
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Devices", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            TextButton(model::closeDevices) { Text("Back to chat") }
+            TextButton(model::closeDevices) { Text("Back to timeline") }
         }
         state.currentDevice?.let {
             Text("Current device: ${it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

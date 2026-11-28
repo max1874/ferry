@@ -46,7 +46,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
     Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = model::closeSearch) { Text("Close") }
+            TextButton(onClick = model::closeSearch) { Text("Back to timeline") }
         }
         state.group?.takeIf { it.surface == PreviewSurface.Search }?.let { GroupFeedback(it, model) }
         CompositionLocalProvider(LocalGallery provides { id: String -> gallery = id }) {

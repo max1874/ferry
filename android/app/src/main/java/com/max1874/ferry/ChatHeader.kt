@@ -107,13 +107,14 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     }
                 }
             }
-            // From a filtered view, leave the filter first: Favorites replaces the chat, not the results.
-            IconButton({ if (filter != null) model.closeSearch(); model.openFavorites() },
-                Modifier.semantics { contentDescription = "Favorites" }, enabled = canBrowse && state.bulkRecall == null) {
-                StrokeIcon(starIconPaths, LocalContentColor.current, size = 20.dp)
-            }
-            IconButton(model::openSearch, Modifier.semantics { contentDescription = "Search history" }, enabled = canBrowse && state.bulkRecall == null) {
-                StrokeIcon(searchIconPaths, LocalContentColor.current, size = 20.dp)
+            // Favorites and Search don't apply to a filter's results; they return with All messages.
+            if (filter == null) {
+                IconButton(model::openFavorites, Modifier.semantics { contentDescription = "Favorites" }, enabled = canBrowse && state.bulkRecall == null) {
+                    StrokeIcon(starIconPaths, LocalContentColor.current, size = 20.dp)
+                }
+                IconButton(model::openSearch, Modifier.semantics { contentDescription = "Search history" }, enabled = canBrowse && state.bulkRecall == null) {
+                    StrokeIcon(searchIconPaths, LocalContentColor.current, size = 20.dp)
+                }
             }
             Box {
                 IconButton({ menu = true }, Modifier.semantics { contentDescription = "More options" }) {

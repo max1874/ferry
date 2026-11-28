@@ -93,7 +93,7 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, open: (
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Favorites", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = model::closeFavorites) { Text("Back to chat") }
+            TextButton(onClick = model::closeFavorites) { Text("Back to timeline") }
         }
         Text("Shared across this Ferry server. Removing a favorite keeps the original message.", style = MaterialTheme.typography.bodySmall)
         lookupError?.let { ErrorText(it) }
