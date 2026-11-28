@@ -112,6 +112,18 @@ async function fixture(t, {insecure = false, redeem} = {}) {
   });
   await page.goto(origin);
   await page.locator('#export-button').click();
+  // Back to timeline leaves Export like the other pages, and returns focus to what opened it.
+  const back = page.locator('#export-page .page-bar .back-to-chat');
+  assert.equal((await back.innerText()).trim(), 'Back to timeline');
+  assert.equal(await page.evaluate(() => {
+    const box = s => document.querySelector(s).getBoundingClientRect(), b = box('#export-page .back-to-chat');
+    return ['#export-page .devices-head p', '#export-page .devices-head h1'].some(s => {
+      const t = box(s); return b.left < t.right && t.left < b.right && b.top < t.bottom && t.top < b.bottom;
+    });
+  }), false, 'Back to timeline must not cover the Export heading');
+  await back.click(); await page.locator('#export-page').waitFor({state: 'hidden'});
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'export-button');
+  await page.locator('#export-button').click(); await page.locator('#export-page').waitFor();
   assert.deepEqual(queries, []); assert.deepEqual(requests, []);
   return {page, state, requests, queries, context, origin};
 }
