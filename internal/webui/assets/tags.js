@@ -41,7 +41,7 @@ function attachTagPills(head, message) {
   messageTags.paint(pills);
 }
 
-function createTags({session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterGone}) {
+function createTags({session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterChanged}) {
   const $ = id => document.getElementById(id);
   const page = $('tags-page'), button = $('tags-button'), subtitle = $('tags-subtitle'), pageStatus = $('tags-status');
   const retry = $('tags-retry'), empty = $('tags-empty'), addButton = $('tag-add'), copyButton = $('tag-copy'), copyNote = $('tag-copy-note');
@@ -51,7 +51,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
   const keepStep = $('tag-keep'), keepMessage = $('tag-keep-message'), saveButton = $('tag-save');
   const copyDialog = $('tag-copy-dialog'), copyForm = $('tag-copy-form'), copyTarget = $('tag-copy-target');
   const copyList = $('tag-copy-list'), copyStatus = $('tag-copy-status'), copySubmit = $('tag-copy-submit');
-  const searchField = $('search-tag-field'), searchSelect = $('search-tag'), filterSelect = $('timeline-filter');
+  const searchField = $('search-tag-field'), searchSelect = $('search-tag');
   const states = new Map(), pending = new Set(), asked = new Set(), unknown = new Set(), menus = new Set();
   let waiters = []; // Page writes waiting for a catalog read begun after them.
   let supported = null, catalog = null, cursor = null, catalogRead = null, readAgain = false, askedRevision = null;
@@ -242,28 +242,14 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     return changes.length === limit;
   }
 
-  // Search's Tag picker and the chat filter's Tags section list the tags available here.
+  // Search's Tag picker and the chat's tag filter list the tags available here.
   function renderOptions() {
     const tags = supported === true ? availableTags() : [];
     const chosen = searchSelect.value;
     searchSelect.replaceChildren(new Option('Any tag', ''), ...tags.map(tag => new Option(tag.name, tag.id)));
     searchSelect.value = tags.some(tag => tag.id === chosen) ? chosen : '';
-    const current = filterSelect.value;
-    let group = filterSelect.querySelector('#timeline-filter-tags');
-    const options = tags.map(tag => new Option(tag.name, `tag:${tag.id}`));
-    const gone = current.startsWith('tag:') && !tags.some(tag => `tag:${tag.id}` === current);
-    if (!options.length) group?.remove();
-    else {
-      if (!group) {
-        group = document.createElement('optgroup'); group.id = 'timeline-filter-tags'; group.label = 'Tags';
-        filterSelect.append(group);
-      }
-      group.replaceChildren(...options);
-    }
-    filterSelect.value = gone ? 'all' : current;
-    // The tag behind the open filter was deleted or now belongs to another timeline:
-    // its results cannot be read again. A reset leaves the filter to its caller.
-    if (gone && catalog) filterGone();
+    // Without a catalog (a reset) nothing is known to be gone: a reset leaves the filter to its caller.
+    filterChanged(catalog !== null);
   }
 
   function catalogChanged() {
@@ -692,7 +678,8 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     paint, paintGroup, menuItem, seedHistory, readPage, reset, pageChanged,
     query: () => supported === true && cursor !== null ? `&after_tag=${cursor}` : '',
     forget(id) { states.delete(id); pending.delete(id); },
-    filterTag: value => typeof value === 'string' && value.startsWith('tag:') && availableTags().some(tag => tag.id === value.slice(4)),
+    filterTag: id => availableTags().some(tag => tag.id === id),
+    filterTags: () => (supported === true ? availableTags() : []).map(tag => ({value: tag.id, label: tagPillName(tag.name), title: tag.name, color: tag.color})),
     tagName: id => availableTags().find(tag => tag.id === id)?.name || '',
     timelinesChanged() { renderOptions(); renderPage(); if (copying) { renderCopyTargets(); syncCopy(); } },
     get supported() { return supported === true; },

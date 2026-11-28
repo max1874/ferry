@@ -98,6 +98,14 @@ const waitPills = (p, text, expected, root = '#messages') => p.waitForFunction((
   return !!c && JSON.stringify(c.hidden ? [] : [...c.querySelectorAll('.tag-pill')].map(p => p.textContent)) === JSON.stringify(expected);
 }, {text, expected, root});
 // Open Tags ▸ of a message (or of a group header) by keyboard.
+// The chat's tag filter: entries as name:checked:color, chosen by clicking.
+const tagFilterEntries = p => p.locator('#timeline-tag-filter-menu [role^="menuitem"]').evaluateAll(es =>
+  es.map(e => `${e.textContent}:${e.getAttribute('aria-checked')}:${e.querySelector('.tag-dot')?.className.match(/tag-color-(\w+)/)[1] || ''}`));
+async function chooseTag(p, name) {
+  const menu = p.locator('#timeline-tag-filter-menu');
+  if (await menu.isHidden()) await p.locator('#timeline-tag-filter').click();
+  await menu.getByRole('menuitemradio', {name, exact: true}).click();
+}
 async function openTagMenu(p, target, group = false) {
   let actions;
   if (group) {
@@ -448,17 +456,41 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   const calls = record(page);
   const filter = page.locator('#timeline-filter'), results = '#timeline-filter-results';
   const shownIn = root => page.locator(`${root} article.message`).evaluateAll(es => es.map(e => e.dataset.messageId));
+  const lastSearch = () => Object.fromEntries(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query));
 
-  // The filter lists the tags available in this timeline in their own section.
-  assert.deepEqual(await filter.locator('optgroup').evaluateAll(gs => gs.map(g => [g.label, [...g.children].map(o => o.textContent)])), [['Tags', ['Local', 'Work']]]);
-  await filter.selectOption({label: 'Work'});
+  // The tag filter beside the type filter lists the tags available in this timeline, with their colors.
+  assert.equal(await page.locator('.timeline-filter-control + #timeline-tag-filter-control').count(), 1);
+  assert.deepEqual(await filter.locator('optgroup').count(), 0, 'The type filter lists types only');
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Local:false:green', 'Work:false:blue']);
+  await chooseTag(page, 'Work');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Work');
+  assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'All · Tag: Work');
+  assert.equal(await filter.inputValue(), 'all');
+  assert.ok(await page.locator('#chat-favorites').isHidden() && await page.locator('#chat-search').isHidden());
   assert.deepEqual(await shownIn(results), [beta, alpha]);
   assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).get('tag'), work);
   assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).get('kind'), 'all');
   assert.deepEqual(await messagePills(page, 'beta note', results), [['Local', 'green'], ['Work', 'blue']]);
   assert.deepEqual(await messagePills(page, 'alpha note', results), [['Work', 'blue']]);
   await screenshot(page, 'tags-filter.png');
+  // A type and a tag narrow the same results; dropping either keeps the other.
+  await filter.selectOption('link');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === 'No matching messages.');
+  assert.deepEqual(lastSearch(), {kind: 'link', tag: work, limit: '50', before: '0'});
+  assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'Links · Tag: Work');
+  await chooseTag(page, 'All tags');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'Links');
+  assert.equal(lastSearch().tag, undefined);
+  await chooseTag(page, 'Work'); await filter.selectOption('all');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(lastSearch(), {kind: 'all', tag: work, limit: '50', before: '0'});
+  // Clearing both restores the chat and its tools.
+  await chooseTag(page, 'All tags');
+  await page.locator('#messages').waitFor();
+  assert.ok(await page.locator('#timeline-filter-panel').isHidden() && await page.locator('#chat-favorites').isVisible() && await page.locator('#composer').isVisible());
+  await chooseTag(page, 'Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   // Membership belongs to the server: a hit that loses the tag leaves; a message that gains it is announced.
   await assign(peer, 'default', [alpha], [], [work]);
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '1 shown, newest first. The timeline changed. Refresh to check for matches.');
@@ -471,13 +503,14 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   assert.deepEqual(await shownIn(results), [gamma, beta]);
   // The filtered tag is deleted on another device: back to the whole timeline, without an error.
-  await filter.selectOption({label: 'Local'});
+  await chooseTag(page, 'Local');
   await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '1 shown, newest first.');
   await ok(peer, `/api/v1/tags/${local}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
   await page.locator('#messages').waitFor();
   assert.equal(await filter.inputValue(), 'all');
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Tags');
   assert.ok(await page.locator('#timeline-filter-panel').isHidden());
-  assert.deepEqual(await filter.locator('optgroup option').evaluateAll(os => os.map(o => o.textContent)), ['Work']);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Work:false:blue']);
   await waitPills(page, 'beta note', ['Work']);
   assert.ok(await page.locator('#composer').isVisible());
 
@@ -526,16 +559,16 @@ test('sync and resets: catalog changes from another device, one read for an unkn
   // No tags yet: the item is offered, the filter has no Tags section, and nothing re-reads the catalog.
   await polls(2);
   assert.equal(catalogReads(), 0);
-  assert.equal(await page.locator('#timeline-filter optgroup').count(), 0);
+  assert.ok(await page.locator('#timeline-tag-filter-control').isHidden());
 
   // A tag created and applied on another device arrives with one catalog read, not one per signal.
   const work = (await newTag(peer, 'Work', 'blue')).id;
   await assign(peer, 'default', [first], [work]);
   await waitPills(page, 'first note', ['Work']);
-  await page.locator('#timeline-filter optgroup option').waitFor({state: 'attached'});
+  await page.locator('#timeline-tag-filter-control').waitFor();
   await polls(2);
   assert.equal(catalogReads(), 1);
-  assert.deepEqual(await page.locator('#timeline-filter optgroup option').evaluateAll(os => os.map(o => o.textContent)), ['Work']);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Work:false:blue']);
   // A rename and recolor on another device repaint the pill in place.
   await ok(peer, `/api/v1/tags/${work}`, 'PATCH', {expected_revision: (await ok(peer, '/api/v1/tags')).revision, name: 'Office', color: 'purple'});
   await waitPills(page, 'first note', ['Office']);
@@ -567,7 +600,7 @@ test('sync and resets: catalog changes from another device, one read for an unkn
   await openRoom(page, harbor);
   await sendText(page, 'harbor note');
   const second = await messageID(page, 'harbor note');
-  assert.deepEqual(await page.locator('#timeline-filter optgroup option').evaluateAll(os => os.map(o => o.textContent)), ['Office', 'Only harbor']);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Office:false:purple', 'Only harbor:false:teal']);
   {
     const {actions, menu} = await openTagMenu(page, article(page, 'harbor note'));
     assert.deepEqual(await menuState(menu), ['Office:false:purple', 'Only harbor:false:teal']);
@@ -587,8 +620,8 @@ test('sync and resets: catalog changes from another device, one read for an unkn
   await page.locator('#tags-page .back-to-chat').click(); await article(page, 'harbor note').waitFor();
   await ok(peer, `/api/v1/tags/${work}`, 'PATCH', {expected_revision: (await ok(peer, '/api/v1/tags')).revision, scope: 'timeline', timeline_id: 'default'});
   await waitPills(page, 'harbor note', ['Only harbor']);
-  await page.waitForFunction(() => document.querySelectorAll('#timeline-filter optgroup option').length === 1); // The catalog follows the changes.
-  assert.deepEqual(await page.locator('#timeline-filter optgroup option').evaluateAll(os => os.map(o => o.textContent)), ['Only harbor']);
+  await page.waitForFunction(() => document.querySelectorAll('#timeline-tag-filter-menu [role^="menuitem"]').length === 2); // The catalog follows the changes.
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Only harbor:false:teal']);
 
   // The open timeline is removed on another device while its Tags page, with the editor open, is on screen.
   await openTags(page);
@@ -609,7 +642,7 @@ test('sync and resets: catalog changes from another device, one read for an unkn
   await page.route(u => /\/messages$/.test(u.pathname) && u.searchParams.has('after_tag'), route => route.fulfill({status: 401, json: {}}), {times: 1});
   await page.getByText('This device is no longer connected.').waitFor();
   assert.ok(await page.locator('#tags-page').isHidden());
-  assert.equal(await page.locator('#tags-page .tag-row').count() + await page.locator('#timeline-filter optgroup').count(), 0, 'Nothing of the old session stays mounted');
+  assert.equal(await page.locator('#tags-page .tag-row').count() + await page.locator('#timeline-tag-filter-menu [data-value]:not([data-value=""])').count(), 0, 'Nothing of the old session stays mounted');
   await page.getByRole('button', {name: 'Enter Ferry'}).click(); await page.locator('#composer').waitFor();
   await waitPills(page, 'first note', ['Office', 'Only default']);
   await openTags(page);
