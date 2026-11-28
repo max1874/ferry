@@ -78,6 +78,8 @@ final class AppModel {
     private var catalogTicket: UUID?
     let groups = GroupActions()
     let integrations = IntegrationsPanel()
+    /// The open timeline's tags: catalog, message tag sets, the tag stream and the Tags screen.
+    let tags = TagStore()
 
     private let client: any FerryServicing
     private let credentials: CredentialStoring
@@ -281,6 +283,7 @@ final class AppModel {
             images.removeValue(forKey: id)
             favorites.removeValue(forKey: id)
         }
+        tags.forget(removed)
     }
 
     func stopQueueAfterCurrent() { stoppingQueue = true }
@@ -419,7 +422,7 @@ final class AppModel {
             playback.stop()
             foregroundJobs.values.forEach { $0() }
             pendingTimeline = nil
-            groups.leaveConfirmation(); leaveManagement(background: false)
+            groups.leaveConfirmation(); tags.leaveConfirmation(); leaveManagement(background: false)
             // A shown secret never survives leaving the foreground; a review survives a system
             // prompt (such as password AutoFill), but not backgrounding.
             integrations.closeIfRevealing()
@@ -570,7 +573,7 @@ final class AppModel {
         credentialWarning = nil
         timeline = .defaultTimeline; timelines = []; timelineError = nil; timelineNotice = nil; pendingTimeline = nil
         clear = nil; catalogTicket = nil; downloads = []; exporting = false
-        groups.reset(); integrations.reset(); resetManagement()
+        groups.reset(); integrations.reset(); resetManagement(); tags.reset()
         resetAgent()
         resetExpiry(); resetAutoCleanup()
         return generation
@@ -633,12 +636,16 @@ final class AppModel {
                 retractionCursor = snapshot.next_retraction_cursor
                 editCursor = snapshot.next_edit_cursor
                 favoriteCursor = snapshot.next_favorite_cursor
+                tags.noteSnapshot(snapshot, initial: true, model: self)
             } else {
+                let tagAfter = tags.cursor
                 let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor,
-                                                     afterEdit: editCursor, afterFavorite: favoriteCursor, limit: HistoryResults.limit)
+                                                     afterEdit: editCursor, afterFavorite: favoriteCursor, afterTag: tagAfter,
+                                                     limit: HistoryResults.limit)
                 guard refreshTicket == ticket, current == generation, !Task.isCancelled else { return false }
                 guard page.hasChangeStreams else { throw FerryClient.ClientError.pagedHistoryUnavailable }
                 pollImmediately = page.hasBacklog(after: cursor, retraction: retractionCursor, edit: editCursor, favorite: favoriteCursor)
+                    || page.hasTagBacklog(after: tagAfter ?? 0)
                 removeMessages(page.retractedIDs)
                 mergeTimeline(page.messages)
                 page.edits.forEach(mergeEdit)
@@ -651,6 +658,7 @@ final class AppModel {
                 retractionCursor = max(retractionCursor, page.nextRetractionCursor)
                 editCursor = max(editCursor, page.nextEditCursor)
                 favoriteCursor = max(favoriteCursor, page.nextFavoriteCursor)
+                tags.notePage(page, model: self)
             }
             phase = .connected
             statusMessage = nil
@@ -725,6 +733,7 @@ final class AppModel {
         willPrepend()
         mergeTimeline(snapshot.results.messages)
         snapshot.results.favorite_changes.forEach(mergeFavorite)
+        tags.noteSnapshot(snapshot, initial: false, model: self)
         timelineBefore = snapshot.results.next_before
         return true
     }
@@ -746,14 +755,16 @@ final class AppModel {
         return result
     }
 
-    func search(_ term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+    /// `tag` narrows to one tag available in the open timeline.
+    func search(_ term: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
         let current = generation
         guard timelineBefore != nil else { throw TransferIssue("Load the timeline before searching.") }
         let read = beginPageRead(); defer { endPageRead(read) }
-        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, tag: tag, before: before) }
         guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
         result.messages.forEach(mergeRecord)
         result.favorite_changes.forEach(mergeFavorite)
+        tags.absorb(result.messages, mark: 0, model: self) // Search pages carry no tag mark.
         return result
     }
 
@@ -765,6 +776,7 @@ final class AppModel {
         guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
         snapshot.results.messages.forEach(mergeRecord)
         snapshot.results.favorite_changes.forEach(mergeFavorite)
+        tags.noteSnapshot(snapshot, initial: false, model: self)
         return snapshot
     }
 
@@ -799,6 +811,7 @@ final class AppModel {
             throw TransferIssue("That message is no longer available. Refresh the results.")
         }
         append(original) // Never advance the independent background poll cursors for a jump.
+        tags.absorb([original], mark: 0, model: self)
         guard let currentOriginal = records[hit.id] else { throw TransferIssue("That message changed. Refresh the results.") }
         return currentOriginal
     }
@@ -1013,7 +1026,7 @@ final class AppModel {
         foregroundJobs.values.forEach { $0() }
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); sendTask = nil
-        groups.reset()
+        groups.reset(); tags.reset()
         generation = UUID()
         timeline = target; pendingTimeline = nil; timelineError = nil; timelineNotice = nil
         clear = nil; catalogTicket = nil; exporting = false; downloads = []
@@ -1448,6 +1461,7 @@ final class AppModel {
         editorJob?.cancel(); editorJob = nil
         timelineEditor = nil; addedTimeline = nil
         closeDevices()
+        tags.dropPanel()
     }
 
     // ---- Devices ---------------------------------------------------------------------------------

@@ -5,6 +5,8 @@ import SwiftUI
 struct FilteredTimeline: View {
     let model: AppModel
     let kind: HistoryFilter
+    /// One tag available in the open timeline, from the filter's `Tags` section. `kind` is then All messages.
+    var tag: String? = nil
     let close: () -> Void
     let jump: (MessagePayload) -> Void
     var prefs = LocalPreferences()
@@ -20,6 +22,7 @@ struct FilteredTimeline: View {
     @State private var selection = MessageSelection() // Never activated here.
 
     private var rows: [MessagePayload] { hits.filter { model.isCurrentHit($0) } }
+    private var title: String { tag.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? kind.filterLabel }
     private var changed: Bool { rows.count != hits.count }
 
     private var status: String {
@@ -36,7 +39,7 @@ struct FilteredTimeline: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
                 HStack {
-                    Text(kind.filterLabel).font(.headline)
+                    Text(verbatim: title).font(.headline)
                     Spacer()
                     Button("All messages", action: close).buttonStyle(.borderless)
                 }
@@ -61,7 +64,7 @@ struct FilteredTimeline: View {
         .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
             ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID)
         }
-        .onChange(of: kind, initial: true) { load(more: false) }
+        .onChange(of: [kind.rawValue, tag ?? ""], initial: true) { load(more: false) }
         .onChange(of: model.sessionID) { close() }
         .onDisappear {
             job?.cancel(); job = nil; locating?.cancel(); locating = nil
@@ -79,11 +82,11 @@ struct FilteredTimeline: View {
             model.releaseHistoryRows()
         }
         issue = nil
-        let cursor = more ? before : 0, session = model.sessionID, current = revision, filter = kind
+        let cursor = more ? before : 0, session = model.sessionID, current = revision, filter = kind, label = tag
         job = Task {
             defer { if revision == current { job = nil } }
             do {
-                let page = try await model.search("", kind: filter, before: cursor)
+                let page = try await model.search("", kind: filter, tag: label, before: cursor)
                 guard !Task.isCancelled, revision == current, session == model.sessionID else { return }
                 var known = Set(hits.map(\.id))
                 hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })

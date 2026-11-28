@@ -818,6 +818,37 @@ extension ScriptedServiceAPI {
     func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws {
         throw FerryClient.ClientError.invalidResponse
     }
+    // Tags. The opt-in reads fall back to the doubles' existing ones; the catalog is absent (an older server).
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?,
+                  afterTag: Int64?, limit: Int) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction,
+                           afterEdit: afterEdit, afterFavorite: afterFavorite, limit: limit)
+    }
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
+        guard tag == nil else { throw FerryClient.ClientError.invalidResponse }
+        return try await search(endpoint: endpoint, token: token, term: term, kind: kind, before: before)
+    }
+    func tags(endpoint: ServerEndpoint, token: String) async throws -> TagCatalog {
+        throw FerryAPIError(status: 404, code: "not_found", message: "Not found")
+    }
+    func createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft) async throws -> TagInfo {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func updateTag(endpoint: ServerEndpoint, token: String, id: String, update: TagUpdate, expectedRevision: String) async throws -> TagSaved {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String) async throws -> Int64 {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func tagUsage(endpoint: ServerEndpoint, token: String, id: String) async throws -> TagUsage {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func setMessageTags(endpoint: ServerEndpoint, token: String, ids: [String], add: [String], remove: [String]) async throws -> [TagChange] {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func copyTags(endpoint: ServerEndpoint, token: String, expectedRevision: String, from: String, to: String, ids: [String]) async throws -> TagCopyResult {
+        throw FerryClient.ClientError.invalidResponse
+    }
 }
 
 @MainActor

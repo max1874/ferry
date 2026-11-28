@@ -33,6 +33,10 @@ struct MessageRow: View {
     var playerActive: Bool?
     /// The chat's one-shot reply buttons under a live connector menu; nil elsewhere.
     var reply: ReplyMenu?
+    /// Tags available in the open timeline that this message carries, in catalog order.
+    var tagPills: [TagInfo] = []
+    /// The chat menu's `Tags` submenu; nil in Search, Favorites and the filter, or without tags on the server.
+    var tagMenu: TagMenuContext?
     var prefs = LocalPreferences()
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
@@ -61,7 +65,10 @@ struct MessageRow: View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
             if !inBatch {
                 HStack(spacing: 5) {
+                    // Pills sit on the inner side of the time, toward the middle of the chat.
+                    if mine { TagPills(tags: tagPills) }
                     MessageMetadata(message: message)
+                    if !mine { TagPills(tags: tagPills) }
                     checkmark.opacity(selection.active ? 1 : 0)
                 }.accessibilityElement(children: .combine).accessibilityActions { actions }
             }
@@ -91,11 +98,15 @@ struct MessageRow: View {
             if copied { Text("Copied").font(.caption) }
             if saving.busy { ProgressView("Downloading…").font(.caption) }
             if let error = selection.failures[message.id] { Text(error).font(.caption).foregroundStyle(.red) }
+            if let tagMenu {
+                if tagMenu.pending { Text("Updating tags…").font(.caption) }
+                if let failure = tagMenu.failure { Text(failure).font(.caption).foregroundStyle(.red) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .background(highlighted ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         .contentShape(.rect)
-        .contextMenu { if !selection.active { actions } }
+        .contextMenu { if !selection.active && history == nil { timelineActions(tags: true) } }
         .accessibilityElement(children: .contain)
         .accessibilityActions { if !selection.active { actions } }
         .allowsHitTesting(!selection.active).accessibilityHidden(selection.active)
@@ -204,10 +215,11 @@ struct MessageRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if history == nil { timelineActions }
+        if history == nil { timelineActions(tags: false) }
     }
 
-    @ViewBuilder private var timelineActions: some View {
+    /// `tags`: the context menu's `Tags` submenu, which accessibility actions leave out.
+    @ViewBuilder private func timelineActions(tags: Bool) -> some View {
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
             Button("Edit", systemImage: "pencil") { editing = message }.accessibilityIdentifier("edit-message")
@@ -228,6 +240,7 @@ struct MessageRow: View {
             starring = true
             Task { await setFavorite(true); starring = false }
         }.disabled(starring).accessibilityIdentifier("favorite-message")
+        if tags, let tagMenu { TagsSubmenu(context: tagMenu) }
         Button(recalling ? "Deleting…" : "Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
             .disabled(recalling).accessibilityIdentifier("recall-message")
     }
@@ -268,7 +281,9 @@ extension MessageRow {
                   edit: { try await model.edit($0, text: $1) },
                   selection: selection, history: history, inBatch: inBatch, highlighted: highlighted,
                   linkPreviews: !model.timeline.protected, playerActive: playable.map { $0 && foreground },
-                  reply: history == nil ? model.replyMenu(for: message) : nil)
+                  reply: history == nil ? model.replyMenu(for: message) : nil,
+                  tagPills: model.tags.shown(message, in: model.timeline.id),
+                  tagMenu: history == nil ? TagMenuContext(model: model, members: [message], key: message.id) : nil)
     }
 }
 

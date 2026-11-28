@@ -117,8 +117,9 @@ nonisolated struct FerryAPIError: LocalizedError, Equatable, Sendable {
 nonisolated enum SmallJSON {
     static let limit = 64 << 10
 
+    // `limit` bounds the body; only replies that can list many tags pass a larger one.
     @concurrent static func exchange(_ request: URLRequest, session: URLSession, expecting status: Int,
-                                     orAlso alternate: Int? = nil) async throws -> Data {
+                                     orAlso alternate: Int? = nil, limit: Int = SmallJSON.limit) async throws -> Data {
         try Task.checkCancellation()
         let config = session.configuration
         guard config.identifier == nil else { throw TransferIssue("Only foreground transfers are supported.") }

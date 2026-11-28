@@ -50,10 +50,13 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let replyMarkup: [[ReplyChoice]]?
     /// When the server recalls this message; nil when it does not expire. Edits never change it.
     let expiresAt: Date?
+    /// Tag IDs as this row was read, sorted. Absent means none. Shown tags come from `TagStore`, never from here.
+    let tags: [String]
 
     // Read only; kept out of `CodingKeys` so encoding stays unchanged.
     private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
     private enum ExpiryKeys: String, CodingKey { case expiresAt = "expires_at" }
+    private enum TagKeys: String, CodingKey { case tags }
     private nonisolated struct WireMarkup: Decodable {
         nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
         let inline_keyboard: [[Choice]]
@@ -113,6 +116,11 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         replyMarkup = agent ? (try? marks.decode(WireMarkup.self, forKey: .replyMarkup)).flatMap(Self.validMarkup) : nil
         let expiry = try decoder.container(keyedBy: ExpiryKeys.self)
         expiresAt = MessageExpiry.instant(try? expiry.decodeIfPresent(String.self, forKey: .expiresAt))
+        let labels = try decoder.container(keyedBy: TagKeys.self)
+        tags = try labels.decodeIfPresent([String].self, forKey: .tags) ?? []
+        guard TagJSON.validList(tags) else {
+            throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list")
+        }
     }
 }
 
@@ -131,6 +139,11 @@ struct MessagesPage: Decodable, Sendable {
     let nextCursor: Int64
     let retractedIDs: [String]
     let nextRetractionCursor: Int64
+    /// The tag stream, only when asked for with `after_tag`: all three keys or none (an older server).
+    let tagChanges: [TagChange]
+    let nextTagCursor: Int64
+    let tagsRevision: String?
+    var hasTagStream: Bool { tagsRevision != nil }
     enum CodingKeys: String, CodingKey {
         case messages
         case edits = "edited_messages", favorites = "favorite_changes"
@@ -138,6 +151,7 @@ struct MessagesPage: Decodable, Sendable {
         case nextCursor = "next_cursor"
         case retractedIDs = "retracted_ids"
         case nextRetractionCursor = "next_retraction_cursor"
+        case tagChanges = "tag_changes", nextTagCursor = "next_tag_cursor", tagsRevision = "tags_revision"
     }
 
     // Each stream has its own limit and exclusive cursor. A short page in one
@@ -158,6 +172,7 @@ struct MessagesPage: Decodable, Sendable {
         self.nextCursor = nextCursor
         self.retractedIDs = retractedIDs
         self.nextRetractionCursor = nextRetractionCursor
+        self.tagChanges = []; self.nextTagCursor = 0; self.tagsRevision = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -176,6 +191,24 @@ struct MessagesPage: Decodable, Sendable {
         nextCursor = try values.decode(Int64.self, forKey: .nextCursor)
         retractedIDs = try values.decodeIfPresent([String].self, forKey: .retractedIDs) ?? []
         nextRetractionCursor = try values.decodeIfPresent(Int64.self, forKey: .nextRetractionCursor) ?? 0
+        let tagKeys: [CodingKeys] = [.tagChanges, .nextTagCursor, .tagsRevision]
+        if tagKeys.contains(where: values.contains) {
+            // Last state per message in ascending sequence; a partial or reordered stream is a protocol error.
+            tagChanges = try values.decode([TagChange].self, forKey: .tagChanges)
+            nextTagCursor = try values.decode(Int64.self, forKey: .nextTagCursor)
+            let revision = try values.decode(String.self, forKey: .tagsRevision)
+            guard TimelineJSON.hex(revision), TagJSON.validStream(tagChanges, next: nextTagCursor) else {
+                throw DecodingError.dataCorruptedError(forKey: .tagChanges, in: values, debugDescription: "Invalid tag stream")
+            }
+            tagsRevision = revision
+        } else {
+            tagChanges = []; nextTagCursor = 0; tagsRevision = nil
+        }
+    }
+
+    /// The tag stream's own limit and cursor, like the others in `hasBacklog`.
+    func hasTagBacklog(after tag: Int64) -> Bool {
+        hasTagStream && tagChanges.count == HistoryResults.limit && nextTagCursor > tag
     }
 }
 

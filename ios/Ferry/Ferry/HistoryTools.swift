@@ -105,6 +105,7 @@ struct HistoryBrowser: View {
     @State private var readingBlock: String?
     @State private var term = ""
     @State private var kind = HistoryFilter.all
+    @State private var tagChoice: String?
     @State private var hits: [MessagePayload] = []
     @State private var favoriteWindow = FavoriteWindow()
     @State private var searchBefore: Int64 = 0
@@ -121,7 +122,7 @@ struct HistoryBrowser: View {
     private var blocks: [TimelineBlock] { TimelineBlock.collect(rows, grouped: prefs.groupFiles) }
     private var valid: Bool {
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        return q.utf8.count <= 256 && (!q.isEmpty || kind != .all)
+        return q.utf8.count <= 256 && (!q.isEmpty || kind != .all || tagChoice != nil)
     }
     private var rows: [MessagePayload] {
         if favoritesOnly { return favoriteWindow.rows(in: model) }
@@ -135,7 +136,8 @@ struct HistoryBrowser: View {
                     ForEach(blocks) { block in
                         // Group actions see only the matched or starred members this view lists.
                         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
-                                          group: GroupMenuContext(model: model, surface: surface, shown: { rows })) { member, grouped in
+                                          group: GroupMenuContext(model: model, surface: surface, shown: { rows },
+                                                                  manageTags: { model.tags.open(model: model); dismiss() })) { member, grouped in
                             MessageRow(model: model, message: member, visible: !covered && galleryID == nil, selection: selection, inBatch: grouped,
                                        history: HistoryRowActions(busy: job != nil, locate: { locate(member) },
                                                                   removeFavorite: favoritesOnly ? { unstar(member, $0) } : nil))
@@ -171,7 +173,7 @@ struct HistoryBrowser: View {
                 // under the reader while waiting for an unknown star's payload.
                 if favoritesOnly { loadPage(more: false) }
             }
-            .onChange(of: term) { reset() }.onChange(of: kind) { reset() }
+            .onChange(of: term) { reset() }.onChange(of: kind) { reset() }.onChange(of: tagChoice) { reset() }
             .onDisappear { reset(); model.groups.leave(surface) }
         }
     }
@@ -192,6 +194,7 @@ struct HistoryBrowser: View {
                     Picker("Filter", selection: $kind) { ForEach(HistoryFilter.search, id: \.self) { Text($0.filterLabel).tag($0) } }
                     Button("Search", systemImage: "magnifyingglass") { loadPage(more: false) }.disabled(!valid || job != nil)
                 }
+                tagPicker
                 if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
             }
             if rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
@@ -200,6 +203,22 @@ struct HistoryBrowser: View {
         if model.phase == .offline { Text(model.statusMessage ?? "Server offline").foregroundStyle(.orange) }
         if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
         if job != nil { ProgressView("Loading…") }
+    }
+
+    /// Any tag, or one tag available in the open timeline. Combines with the text and the type.
+    @ViewBuilder private var tagPicker: some View {
+        let available = model.tags.available(in: model.timeline.id)
+        if !available.isEmpty || tagChoice != nil {
+            LabeledContent("Tag") {
+                Picker("Tag", selection: $tagChoice) {
+                    Text("Any tag").tag(String?.none)
+                    ForEach(available) { tag in Text(verbatim: tag.name).tag(Optional(tag.id)) }
+                    if let chosen = tagChoice, !available.contains(where: { $0.id == chosen }) {
+                        Text("Deleted tag").tag(Optional(chosen))
+                    }
+                }.labelsHidden()
+            }
+        }
     }
 
     private func unstar(_ row: MessagePayload, _ removal: FavoriteRemoval) {
@@ -232,7 +251,7 @@ struct HistoryBrowser: View {
         if more { guard before > 0, moreJob == nil, job == nil else { return } }
         else if refresh { listRevision = UUID(); moreJob?.cancel(); moreJob = nil }
         else { reset() }
-        let cursor = more ? before : 0, q = term, filter = kind, session = model.sessionID, revision = listRevision
+        let cursor = more ? before : 0, q = term, filter = kind, label = tagChoice, session = model.sessionID, revision = listRevision
         let fetch: @MainActor () async throws -> Void = {
             try Task.checkCancellation()
             guard session == model.sessionID else { throw CancellationError() }
@@ -241,7 +260,7 @@ struct HistoryBrowser: View {
                 guard !Task.isCancelled, revision == listRevision, session == model.sessionID else { throw CancellationError() }
                 favoriteWindow.apply(page, requestedBefore: cursor, model: model)
             } else {
-                let page = try await model.search(q, kind: filter, before: cursor)
+                let page = try await model.search(q, kind: filter, tag: label, before: cursor)
                 guard !Task.isCancelled, revision == listRevision, session == model.sessionID else { throw CancellationError() }
                 var known = Set(hits.map(\.id))
                 hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })

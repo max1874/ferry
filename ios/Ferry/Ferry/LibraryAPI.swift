@@ -51,8 +51,14 @@ nonisolated enum HistorySource: String, Sendable { case timeline, favorites }
 nonisolated struct HistorySnapshot: Decodable, Sendable {
     let results: HistoryResults
     let next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor: Int64
+    /// The tag stream's high-water mark and the catalog revision of this snapshot. Both or neither:
+    /// a server without tags sends neither, and its rows carry no tags.
+    let next_tag_cursor: Int64?
+    let tags_revision: String?
 
-    private enum CodingKeys: String, CodingKey { case next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor }
+    private enum CodingKeys: String, CodingKey {
+        case next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor, next_tag_cursor, tags_revision
+    }
     init(from decoder: Decoder) throws {
         results = try HistoryResults(from: decoder)
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,6 +66,12 @@ nonisolated struct HistorySnapshot: Decodable, Sendable {
         next_retraction_cursor = try keys.decode(Int64.self, forKey: .next_retraction_cursor)
         next_edit_cursor = try keys.decode(Int64.self, forKey: .next_edit_cursor)
         next_favorite_cursor = try keys.decode(Int64.self, forKey: .next_favorite_cursor)
+        next_tag_cursor = try keys.decodeIfPresent(Int64.self, forKey: .next_tag_cursor)
+        tags_revision = try keys.decodeIfPresent(String.self, forKey: .tags_revision)
+        guard (next_tag_cursor == nil) == (tags_revision == nil), (next_tag_cursor ?? 0) >= 0,
+              tags_revision.map(TimelineJSON.hex) ?? true else {
+            throw DecodingError.dataCorruptedError(forKey: .next_tag_cursor, in: keys, debugDescription: "Invalid tag marks")
+        }
     }
 }
 
@@ -159,11 +171,17 @@ struct LibraryAPI {
         return page
     }
 
-    func search(_ input: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+    /// `tag` narrows to one tag's messages (AND with the text and type); with it the text is optional.
+    func search(_ input: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard term.utf8.count <= 256, !term.isEmpty || kind != .all, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
-        let result = try await historyPage("/api/v1/search", [.init(name: "q", value: term), .init(name: "kind", value: kind.rawValue),
-            .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))], as: HistoryResults.self)
+        guard term.utf8.count <= 256, !term.isEmpty || kind != .all || tag != nil, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
+        guard tag.map(TimelineJSON.hex) ?? true else { throw FerryClient.ClientError.invalidResponse }
+        // With a tag the text is optional even for all kinds; an empty text is then left out.
+        var query: [URLQueryItem] = term.isEmpty && tag != nil ? [] : [.init(name: "q", value: term)]
+        query += [.init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)),
+                  .init(name: "limit", value: String(HistoryResults.limit))]
+        if let tag { query.append(.init(name: "tag", value: tag)) }
+        let result = try await historyPage("/api/v1/search", query, as: HistoryResults.self)
         try result.validate(before: before)
         return result
     }

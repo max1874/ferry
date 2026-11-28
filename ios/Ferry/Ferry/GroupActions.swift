@@ -191,6 +191,8 @@ struct GroupMenuContext {
     let model: AppModel
     let surface: GroupSurface
     let shown: @MainActor () -> [MessagePayload]
+    /// `Manage tags…` where the Tags screen cannot open over this view; nil opens it directly.
+    var manageTags: (@MainActor () -> Void)? = nil
 }
 
 /// Items of a group's own menu, distinct from a member file's menu.
@@ -210,6 +212,10 @@ struct GroupMenuItems: View {
             Button(all ? "Unfavorite group" : "Favorite group", systemImage: all ? "star.slash" : "star") {
                 groups.start(all ? .unfavorite : .favorite, members: files, surface: context.surface, shown: context.shown, model: model)
             }.disabled(!idle)
+        }
+        // The same key as the group block, so its header shows this group's tag feedback.
+        if let tags = TagMenuContext(model: model, members: files, key: "batch:" + (files.first?.batchID ?? ""), manage: context.manageTags) {
+            TagsSubmenu(context: tags)
         }
         Button("Delete group", systemImage: "trash", role: .destructive) {
             groups.start(.delete, members: files, surface: context.surface, shown: context.shown, model: model)

@@ -42,11 +42,18 @@ struct TimelineBlockView<Member: View>: View {
                     } label: {
                         HStack {
                             Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
-                            Spacer(); MessageMetadata(message: first, members: block.members)
+                            Spacer()
+                            // The union of the listed members' tags.
+                            if let group { TagPills(tags: group.model.tags.union(block.members, in: group.model.timeline.id)) }
+                            MessageMetadata(message: first, members: block.members)
                         }
                     }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
                         .disabled(selection.active && block.members.contains { selection.selected.contains($0.id) })
                         .modifier(GroupMenuModifier(members: block.members, context: selection.active ? nil : group))
+                    if let tags = group?.model.tags {
+                        if block.members.contains(where: { tags.pending.contains($0.id) }) { Text("Updating tags…").font(.caption) }
+                        if let failure = tags.failures[block.id] { Text(failure).font(.caption).foregroundStyle(.red) }
+                    }
                 }
                 if !grouped || open {
                     BatchLayout {
@@ -113,6 +120,8 @@ struct TimelineView: View {
     @State private var pendingFiles: [URL] = []
     @State private var pickerSession: UUID?
     @State private var filter: HistoryFilter?
+    /// A tag filter shows with `filter` set to All messages.
+    @State private var tagFilter: String?
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
     @State private var galleryID: String?
@@ -130,7 +139,7 @@ struct TimelineView: View {
         path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
             && filter == nil && galleryID == nil && !showingMenu && model.clear == nil
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
-            && model.timelineEditor == nil && model.devices == nil
+            && model.timelineEditor == nil && model.devices == nil && model.tags.panel == nil
             && expirySheet == nil && model.autoCleanup == nil
     }
     // Where a tap may start a player: not under what replaces or takes over the chat. The navigation menu,
@@ -140,6 +149,7 @@ struct TimelineView: View {
         path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
             && model.clear == nil && model.groups.document == nil && model.devices == nil && model.timelineEditor == nil
             && model.autoCleanup == nil
+            && model.tags.panel == nil
     }
     // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
@@ -170,6 +180,10 @@ struct TimelineView: View {
     private var showingDevices: Binding<Bool> { Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } }) }
     private var reviewingAutoCleanup: Binding<Bool> {
         Binding(get: { model.autoCleanup != nil }, set: { if !$0 { model.closeAutoCleanup() } })
+    }
+    // `Manage tags…` from Search or Favorites opens once that sheet has gone.
+    private var showingTags: Binding<Bool> {
+        Binding(get: { model.tags.panel != nil && tool == nil }, set: { if !$0 { model.tags.closePanel() } })
     }
 
     var body: some View {
@@ -235,7 +249,7 @@ struct TimelineView: View {
                 .accessibilityHidden(filter != nil)
                 .overlay {
                     if let filter {
-                        FilteredTimeline(model: model, kind: filter, close: closeFilter) { target in
+                        FilteredTimeline(model: model, kind: filter, tag: tagFilter, close: closeFilter) { target in
                             closeFilter(); reveal(target, proxy: proxy)
                         }
                     }
@@ -343,6 +357,7 @@ struct TimelineView: View {
                 ExpiryDefaultSheet(initial: model.expiryDefault) { model.setExpiryDefault($0) }
             }
         }
+        .sheet(isPresented: showingTags) { TagsView(model: model) }
         .alert("Leave this timeline?", isPresented: leavingTimeline, presenting: model.pendingTimeline) { _ in
             Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: prep.busy) }
             Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
@@ -354,7 +369,7 @@ struct TimelineView: View {
         .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
         .onChange(of: model.sessionID) {
             // A new timeline or session: nothing view-owned from the previous one carries over.
-            earlierJob?.cancel(); earlierIssue = nil; selection.close(); filter = nil; galleryID = nil
+            earlierJob?.cancel(); earlierIssue = nil; selection.close(); filter = nil; tagFilter = nil; galleryID = nil
             collapsed = []; readingID = nil; memberJump = nil; keepMemberVisible = nil; pendingJump = nil
             visibleBatchMembers = []; pickerSession = nil; prep.stop()
             expirySheet = nil
@@ -370,14 +385,16 @@ struct TimelineView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             // Changes what is shown, not which timeline is open.
             Menu {
-                Picker("Filter timeline", selection: Binding(get: { filter ?? .all }, set: { openFilter($0) })) {
-                    ForEach(HistoryFilter.chatFilters, id: \.self) { kind in Text(kind.filterLabel).tag(kind) }
+                Picker("Filter timeline", selection: Binding<HistoryFilter?>(get: { tagFilter == nil ? filter ?? .all : nil },
+                                                                             set: { if let kind = $0 { openFilter(kind) } })) {
+                    ForEach(HistoryFilter.chatFilters, id: \.self) { kind in Text(kind.filterLabel).tag(Optional(kind)) }
                 }.pickerStyle(.inline)
+                tagFilterSection
             } label: {
                 Label("Filter timeline", systemImage: filter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
             .disabled(model.timelineBefore == nil)
-            .accessibilityValue(filter?.filterLabel ?? HistoryFilter.all.filterLabel)
+            .accessibilityValue(tagFilter.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? filter?.filterLabel ?? HistoryFilter.all.filterLabel)
             .accessibilityIdentifier("timeline-filter")
             // Favorites and Search don't apply to a filter's results; they return with All messages.
             if filter == nil {
@@ -405,12 +422,34 @@ struct TimelineView: View {
         guard kind != .all else { closeFilter(); return }
         guard model.timelineBefore != nil, !selection.active, filter != kind else { return }
         composerFocused = false
+        tagFilter = nil
         filter = kind
+    }
+
+    /// The filter's `Tags` section: the tags available in the open timeline.
+    @ViewBuilder private var tagFilterSection: some View {
+        let available = model.tags.available(in: model.timeline.id)
+        if !available.isEmpty {
+            Section("Tags") {
+                ForEach(available) { tag in
+                    Toggle(isOn: Binding(get: { tagFilter == tag.id }, set: { on in if on { openTagFilter(tag.id) } else { closeFilter() } })) {
+                        Label { Text(verbatim: tag.name) } icon: { tag.color.menuImage() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func openTagFilter(_ id: String) {
+        guard model.timelineBefore != nil, !selection.active, tagFilter != id else { return }
+        composerFocused = false
+        tagFilter = id
+        filter = .all
     }
 
     private func closeFilter() {
         guard filter != nil else { return }
-        filter = nil
+        filter = nil; tagFilter = nil
         model.releaseHistoryRows()
     }
 
@@ -454,6 +493,7 @@ struct TimelineView: View {
         switch choice {
         case .timeline(let target): model.requestTimeline(target, preparing: prep.busy)
         case .manage(let mode): model.openTimelineEditor(mode, preparing: prep.busy)
+        case .tags: model.tags.open(model: model)
         case .devices: model.openDevices()
         case .export: closeFilter(); tool = .export
         case .settings: path.append(.settings)

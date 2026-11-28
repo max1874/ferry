@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MenuChoice: Equatable {
-    case timeline(TimelineInfo), manage(TimelineEdit), devices, export, settings, changeServer
+    case timeline(TimelineInfo), manage(TimelineEdit), tags, devices, export, settings, changeServer
 }
 
 /// Timeline selector first, then the destinations that used to live in Conversation tools.
@@ -50,6 +50,7 @@ struct NavigationMenu: View {
                     }
                 }
                 Section {
+                    Button("Tags", systemImage: "tag") { choose(.tags) }.disabled(model.currentDevice == nil)
                     Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
                     Button("Export chat", systemImage: "square.and.arrow.down") { choose(.export) }
                     Button("Settings", systemImage: "slider.horizontal.3") { choose(.settings) }
