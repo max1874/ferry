@@ -2090,6 +2090,18 @@ accessForm.addEventListener("submit", async (event) => {
   }
 });
 
+// The listed devices' meta lines and their last-seen ages, kept to tick between lists.
+let deviceListing = null, devicesTimer = 0, devicesRefreshError = false;
+function renderDeviceTimes() {
+  if (!deviceListing) return;
+  const elapsed = performance.now() - deviceListing.received;
+  for (const {meta, device, age} of deviceListing.rows) {
+    const presence = FerryPresence.presenceText(age, elapsed);
+    meta.textContent = device.id === currentDevice?.id ? "This device" :
+      `Connected ${new Date(device.created_at).toLocaleDateString()}${presence ? ` · ${presence}` : ''}`;
+  }
+}
+
 async function loadDevices() {
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/devices", { cache: "no-store", signal: authController.signal });
@@ -2101,8 +2113,19 @@ async function loadDevices() {
   if (!response.ok) throw new Error(await readError(response));
   const payload = await response.json();
   if (generation !== authGeneration) return;
+  const received = performance.now(), serverTime = Date.parse(payload.server_time);
+  const ids = payload.devices.map(device => device.id).join();
+  const ages = payload.devices.map(device => FerryPresence.ageAt(device, serverTime));
+  // The same devices: update their times in place, so a focused Revoke button keeps focus.
+  if (deviceListing?.ids === ids && deviceListing.rows.every(row => row.meta.isConnected)) {
+    deviceListing.rows.forEach((row, i) => { row.age = ages[i]; });
+    deviceListing.received = received;
+    renderDeviceTimes();
+    return;
+  }
+  deviceListing = {ids, received, rows: []};
   deviceList.replaceChildren();
-  for (const device of payload.devices) {
+  for (const [index, device] of payload.devices.entries()) {
     const row = document.createElement("div");
     row.className = "device-row";
     const copy = document.createElement("div");
@@ -2111,7 +2134,7 @@ async function loadDevices() {
     name.textContent = device.name;
     const meta = document.createElement("div");
     meta.className = "device-meta";
-    meta.textContent = device.id === currentDevice.id ? "This device" : `Connected ${new Date(device.created_at).toLocaleDateString()}`;
+    deviceListing.rows.push({meta, device, age: ages[index]});
     copy.append(name, meta);
     const identity = document.createElement("div");
     identity.className = "device-identity";
@@ -2147,6 +2170,7 @@ async function loadDevices() {
     }
     deviceList.append(row);
   }
+  renderDeviceTimes();
 }
 
 timelineButton.addEventListener("click", () => selectView("timeline"));
@@ -2182,8 +2206,29 @@ async function openDevices() {
   selectView("devices");
   const status = document.querySelector('#devices-status');
   const signal = authController.signal;
-  status.textContent = '';
+  status.textContent = ''; devicesRefreshError = false;
+  watchDevices();
   try { await loadDevices(); } catch (error) { if (!signal.aborted) status.textContent = error.message; }
+}
+
+// While Devices is shown: tick the last-seen times every second and read the list again every ten,
+// so a device in use doesn't look idle. Leaving the page, hiding the tab or locking stops it.
+function watchDevices() {
+  clearInterval(devicesTimer);
+  let ticks = 0, reading = false;
+  devicesTimer = setInterval(async () => {
+    if (devicesPage.hidden || !localGate.open || !currentDevice) { clearInterval(devicesTimer); return; }
+    renderDeviceTimes();
+    if (++ticks % 10 || document.hidden || reading) return;
+    const status = document.querySelector('#devices-status'), signal = authController.signal;
+    reading = true;
+    try {
+      await loadDevices();
+      if (devicesRefreshError) { devicesRefreshError = false; status.textContent = ''; }
+    } catch (error) {
+      if (!signal.aborted) { devicesRefreshError = true; status.textContent = `Could not refresh the device list: ${error.message}`; }
+    } finally { reading = false; }
+  }, 1000);
 }
 
 settingsButton.addEventListener('click', event => {
