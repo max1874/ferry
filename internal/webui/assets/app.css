@@ -601,6 +601,9 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 [data-theme="dark"] :is(#recall-result.error, .recall-failure) { color: #ff7167; }
 [data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
 
+/* The Agent connector's state in Settings: a soft dot beside the text, which still says online or offline. */
+#ai-status[data-connector]::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; vertical-align: 1px; background: #6fcf97; }
+#ai-status[data-connector="offline"]::before { background: #f28b82; }
 .settings-buttons, .settings-checks { display: flex; flex-wrap: wrap; gap: .75rem; }
 .settings-checks label { display: flex; align-items: center; gap: .5em; min-height: 32px; }
 .settings-checks input { flex: none; margin: 0; width: 1.2rem; min-height: 0; height: 1.2rem; accent-color: var(--contrast); }

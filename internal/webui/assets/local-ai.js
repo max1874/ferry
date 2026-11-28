@@ -38,6 +38,9 @@ function createLocalAI({session, room, settingsOpen, request, lostSession, liste
     status.textContent = operation?.method === 'PUT' ? 'Updating…' : !descriptor ? bindingStatus() :
       (descriptor.enabled ? `${descriptor.timeline_name} · Connector ${descriptor.online ? 'online' : 'offline'}` : 'Off') +
       (descriptor.can_operate ? '' : ' · Use an authorized device to change this setting.');
+    // A soft green or red dot beside a confirmed online/offline connector; none while off, checking or updating.
+    if (operation?.method !== 'PUT' && descriptor?.enabled) status.dataset.connector = descriptor.online ? 'online' : 'offline';
+    else delete status.dataset.connector;
     $('refresh').hidden = !supported;
     $('refresh').disabled = operation?.method === 'PUT';
     syncOpen();

@@ -457,10 +457,14 @@ test('abandoning an unknown receipt cannot clear a new draft, a reconciled recei
 test('switch PUT is explicit, losing its ACK never replays, and Open uses the existing dirty/busy guard',async()=>{
   const f=fixture({room:'default'});f.state=descriptor({enabled:false,online:false,timeline_id:'',timeline_name:''});await f.open();
   f.run(`activeView='settings';settingsPage.hidden=false`);await f.status();assert.equal(f.get('ai-status').textContent,'Off');
+  assert.equal(f.get('ai-status').dataset.connector,undefined,'No dot while off');
   assert.equal(f.get('ai-token').hidden,true); assert.equal(f.get('ai-refresh').hidden,false);
   f.handle=r=>{if(r.method==='PUT'){f.state=descriptor({online:false});throw Error('lost switch ACK');}};
   f.get('ai-enabled').checked=true;await f.get('ai-enabled').fire('change');await turn();assert.equal(f.get('ai-open').hidden,true);
   await f.status();assert.equal(f.get('ai-enabled').checked,true);assert.equal(f.get('ai-open').textContent,'Open Agent');
+  assert.match(f.get('ai-status').textContent,/Connector offline/);assert.equal(f.get('ai-status').dataset.connector,'offline');
+  f.state=descriptor({online:true});await f.status();
+  assert.match(f.get('ai-status').textContent,/Connector online/);assert.equal(f.get('ai-status').dataset.connector,'online');
   await f.type('unsent');await f.get('ai-open').fire('click');assert.deepEqual(f.navigation,[]);assert.equal(f.get('text').value,'unsent');
   f.confirm=true;await f.get('ai-open').fire('click');await turn();assert.deepEqual(f.navigation,['/?timeline='+A]);
   assert.deepEqual(f.requests.filter(r=>r.method==='PUT'),[{p:settings,method:'PUT',body:{enabled:true,revision:'binding-01'}}]);
