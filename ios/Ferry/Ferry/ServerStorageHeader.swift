@@ -42,7 +42,7 @@ struct ServerStorageHeader: ViewModifier {
                                     Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     Text(verbatim: timelineName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                                .frame(minHeight: 44).frame(maxWidth: 148, alignment: .leading).contentShape(.rect)
+                                .frame(minHeight: 44).frame(maxWidth: 112, alignment: .leading).contentShape(.rect)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))

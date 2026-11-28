@@ -136,13 +136,13 @@ struct TimelineView: View {
     // the storage popover and confirmation dialogs are transient; a row's own sheet stops the player itself.
     private var playbackUncovered: Bool {
         path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
-            && model.clear == nil && model.groups.document == nil && model.devices == nil
+            && model.clear == nil && model.groups.document == nil && model.devices == nil && model.timelineEditor == nil
     }
     // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
     // In the managed timeline only a media v1 connector takes files, and only between turns.
-    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit || !model.agentFilesAllowed }
+    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.queueRoom <= 0 || !model.agentFilesAllowed }
 
     private var profileName: String {
         let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -207,7 +207,7 @@ struct TimelineView: View {
                     return prep.drop(providers, model: model)
                 }
                 .overlay(alignment: .top) {
-                    if hovering { Label("Drop files to queue — Send publishes", systemImage: "plus.circle").padding().background(.regularMaterial, in: .capsule).allowsHitTesting(false) }
+                    if hovering && model.agentFilesAllowed { Label("Drop files to queue — Send publishes", systemImage: "plus.circle").padding().background(.regularMaterial, in: .capsule).allowsHitTesting(false) }
                 }
                 .onScrollPhaseChange { _, phase in
                     userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
@@ -308,7 +308,7 @@ struct TimelineView: View {
             }
         }
         .photosPicker(isPresented: $pickingMedia, selection: $media,
-                      maxSelectionCount: max(1, TransferIO.queueLimit - model.files.count), selectionBehavior: .ordered,
+                      maxSelectionCount: max(1, model.queueRoom), selectionBehavior: .ordered,
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .fullScreenCover(item: cameraPresentation) { request in
             SystemCameraPicker(request: request, model: model).ignoresSafeArea().interactiveDismissDisabled()
@@ -408,7 +408,7 @@ struct TimelineView: View {
         case .export: closeFilter(); tool = .export
         case .settings: path.append(.settings)
         case .changeServer:
-            if !model.draft.isEmpty || !model.files.isEmpty || prep.busy { confirmingChangeServer = true } else { model.disconnect() }
+            if !model.draft.isEmpty || model.hasUnsentWork || prep.busy { confirmingChangeServer = true } else { model.disconnect() }
         }
     }
 
@@ -646,7 +646,7 @@ struct TimelineView: View {
                 HStack(alignment: .bottom, spacing: 6) {
                     attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil,
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile && model.agentFilesAllowed ? handlePaste : nil,
                                  hint: model.agentHint)
                     cameraButton
                     microphoneButton

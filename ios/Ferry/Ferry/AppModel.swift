@@ -162,7 +162,7 @@ final class AppModel {
 
     func send() async {
         guard isActive, !localLock.locked, let endpoint = content, let token, canSend else { return }
-        if timeline.protected { await sendAgent()?.value; return }
+        if timeline.protected { sendError = nil; await sendAgent()?.value; return }
         if files.isEmpty && draft.utf8.count > 65536 {
             sendError = "Text exceeds 65,536 UTF-8 bytes. Shorten it or queue it as a .txt file."
             return
@@ -265,10 +265,15 @@ final class AppModel {
 
     func stopQueueAfterCurrent() { stoppingQueue = true }
 
+    /// Files that may still be queued. An Agent file set counts uploads it already confirmed.
+    var queueRoom: Int {
+        TransferIO.queueLimit - files.count - (timeline.protected ? agent.media?.ids.count ?? 0 : 0)
+    }
+
     func canQueue(_ count: Int) -> Bool {
         guard isActive, !localLock.locked else { return false }
         if let refusal = agentFileRefusal { sendError = refusal; return false }
-        guard count > 0, count <= TransferIO.queueLimit - files.count else {
+        guard count > 0, count <= queueRoom else {
             sendError = "Queue up to 16 files. No files added."; return false
         }
         return true
@@ -895,6 +900,7 @@ final class AppModel {
     /// Unsent work that a timeline switch would discard.
     var hasUnsentWork: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || agent.media != nil
+            || agent.pending?.unknown == true // An unresolved turn is dropped by a switch; ask first.
     }
 
     /// Read the shared catalog. A server without named timelines leaves the app on Default only.
@@ -1337,8 +1343,10 @@ final class AppModel {
             do {
                 let status = try await foreground { try await $0.localAI(endpoint: $1, token: $2, enabled: nil, revision: nil) }
                 guard agentStatusTicket == ticket, current == generation, timeline.id == id else { return }
-                agent.status = status
-                agent.statusError = status.timelineID == id ? nil : "This timeline is no longer connected to an AI connector."
+                // Unchanged polls must not invalidate every view that reads the binding.
+                if agent.status != status { agent.status = status }
+                let problem: String? = status.timelineID == id ? nil : "This timeline is no longer connected to an AI connector."
+                if agent.statusError != problem { agent.statusError = problem }
                 for row in messages { noteMenu(row) }
             } catch {
                 guard agentStatusTicket == ticket, current == generation, timeline.id == id, !Self.cancelled(error) else { return }
