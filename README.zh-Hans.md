@@ -25,8 +25,9 @@ Ferry 是自己设备之间的聊天工具，运行在**可信私网**中。从�
 - **查找和整理记录。** 搜索消息正文、链接或文件名，按类型筛选，跳到原消息，或加星收藏以便在其他设备上找到。在 Web 版中，不同项目可以使用不同的[时间线](docs/user-guide.zh-Hans.md#使用共享时间线web)。所有时间线共用同一批已加入的设备，不是私密房间。原生应用使用 **Default**。
 - **调整聊天界面。** 为本机设置昵称和头像，选择主题，调整字号与间距。Web 版可以收起侧栏，也可以选择用 Enter 发送还是换行。可选的本机解锁密码只锁定这台设备上的聊天界面，不加密文件，也不代替服务器的加入密码。
 - **留存副本或还原服务器。** [导出对话](docs/user-guide.zh-Hans.md#导出整个会话)可得到可读文字记录和原文件；以后可以增量更新目录，也可以在 Web 版将一条时间线或一组文件下载为 ZIP。[命令行工具](cmd/ferry-export/)可导出 Default；其他工具可通过 [HTTP API](api/openapi.yaml) 接入。要一起还原记录、文件和设备访问权，应使用[服务端备份](#升级与备份)，而不是导出副本。
+- **连接工具。** 在 Web 的 **Settings → Integrations** 中，通过 **Manage API tokens** 签发只读或读写 API 令牌。[本地 AI](docs/user-guide.zh-Hans.md#本地-ai)单独设置，默认关闭：勾选 **AI compatibility**，点 **Generate AI token**，将令牌存为私有文件供 pi-ferry 使用。提示词和回复会出现在共享时间线中。
 
-[使用指南](docs/user-guide.zh-Hans.md)介绍具体操作和各平台限制，包括如何在 Web 的共享时间线中使用[可选的本地 AI](docs/user-guide.zh-Hans.md#本地-ai)（默认关闭）。以上介绍的是当前源码；要了解某个正式版包含的功能，请查看其[发布说明](https://github.com/max1874/ferry/releases)。
+[使用指南](docs/user-guide.zh-Hans.md)介绍具体操作和各平台限制。以上介绍的是当前源码；要了解某个正式版包含的功能，请查看其[发布说明](https://github.com/max1874/ferry/releases)。
 
 ## 快速开始
 

@@ -82,4 +82,6 @@ In the source checkout, Compose builds the server and Web app from the files in 
 
 [API field guide](images/features/api-field-guide.png) · [OpenAPI specification](../api/openapi.yaml). For an individual download, `sent` means the server wrote the response; it does **not** certify that the browser saved it.
 
+**Two ways to connect tools:** In **Settings → Integrations**, use **Manage API tokens** for read-only or read-and-write tools. For pi-ferry, check **AI compatibility** (off by default) and choose **Generate AI token**. Save it in a [private token file for the connector](user-guide.md#local-ai). To replace or revoke it later, use **Manage AI token** on the issuing device.
+
 **Also in the Web sidebar:** [switch timelines](images/features/timeline-picker.png) or [review a clear-history confirmation](images/features/clear-history.png). Type `Delete all` to clear the history, or `Delete timeline` to remove an ordinary named timeline. Default and the managed Agent timeline can be cleared, but not removed or renamed.

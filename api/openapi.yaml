@@ -25,9 +25,11 @@ info:
     selects the source timeline. Single-file ticket status is also unprefixed
     but requires the issuing device's bearer.
 
-    Integration tokens are optional, named bearers owned by the joined device
-    that creates them. General-purpose token sends and edits are attributed to
-    that device, not a separate integration device. There is no default token.
+    API tokens (read or read_write) and the dedicated AI token (ai_bridge) are
+    optional bearers owned by the joined device that issues them. In Settings →
+    Integrations, Manage API tokens is for read-only or read-and-write tools.
+    Their sends and edits are attributed to the issuing device. There is no
+    default token. Existing token values and wire scopes are unchanged.
     Send `Authorization: Bearer <integration-token>`, never the token in a URL.
     Both `read` and `read_write` can list timelines, read timeline details and GET messages, search
     results, export manifests and direct files in Default or named timelines.
@@ -37,9 +39,12 @@ info:
     ticket issuance/status or link previews. Existing device bearers, access/join
     (with an optional shared password), health and issued ticket URLs are unchanged.
 
-    Local AI is off by default. Only explicitly allowlisted joined devices may
-    configure it, issue its separate ai_bridge token or invoke interactions.
-    Its managed timeline is shared history: the two ordinary content scopes
+    Local AI is off by default. Under the standard policy a joined device can
+    check AI compatibility in Settings → Integrations and choose Generate AI token
+    for pi-ferry. Manage AI token is on the issuing device. Use can_operate to
+    check the device’s permission to configure AI, issue the token or submit work;
+    enabled and online are separate states.
+    The managed timeline is shared history: the two ordinary content scopes
     retain their permissions there, but neither can invoke AI. Only ai_bridge
     can claim, publish results and update its own menus for its bound timeline
     ID. It is not a read or read_write token. Ordinary text and file writes,
@@ -200,7 +205,7 @@ paths:
         "415": { $ref: '#/components/responses/Error' }
   /api/v1/settings/integrations:
     get:
-      summary: List the authenticated device’s integration tokens without their secrets
+      summary: List the authenticated device’s API and AI tokens without their secrets
       responses:
         "200":
           description: Only this device’s tokens; an empty list if none exist.
@@ -218,8 +223,8 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
     post:
-      summary: Generate a named integration token owned by the authenticated device
-      description: Only an allowlisted device may issue ai_bridge, with the ID of the currently enabled managed timeline. At most one bridge token per managed ID; never adopt or retarget a credential by timeline name.
+      summary: Generate an API token or a dedicated AI token owned by the authenticated device
+      description: For an API token use read or read_write. Issuing an AI token (ai_bridge) requires can_operate and the ID of the currently enabled managed timeline. At most one AI token per managed ID; never adopt or retarget a credential by timeline name.
       requestBody:
         required: true
         description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
@@ -250,8 +255,8 @@ paths:
   /api/v1/settings/integrations/{integration_id}/regenerate:
     parameters: [{ $ref: '#/components/parameters/IntegrationID' }]
     post:
-      summary: Replace the secret of an owned integration token
-      description: Send an empty POST. The old secret is invalid immediately for new requests. Regenerating ai_bridge requires its allowlisted owner and the same enabled managed timeline, and invalidates active leases and menus.
+      summary: Replace the secret of an API or AI token on its issuing device
+      description: Send an empty POST. The old secret is invalid immediately for new requests. Regenerating an AI token requires its owner to have AI permission and the same managed timeline to be enabled; it invalidates active leases and menus.
       responses:
         "200": { $ref: '#/components/responses/IntegrationIssued' }
         "400": { $ref: '#/components/responses/Error' }
@@ -262,8 +267,8 @@ paths:
   /api/v1/settings/integrations/{integration_id}:
     parameters: [{ $ref: '#/components/parameters/IntegrationID' }]
     delete:
-      summary: Revoke an owned integration token
-      description: Send an empty DELETE. An allowlisted owner may revoke an obsolete bridge credential even after local AI has been disabled.
+      summary: Revoke an API or AI token on its issuing device
+      description: Send an empty DELETE. The issuing device with AI permission may revoke its AI token even after local AI has been disabled.
       responses:
         "204": { description: Revoked. New requests cannot use this token. }
         "400": { $ref: '#/components/responses/Error', description: Request body was not empty. }
@@ -1201,15 +1206,15 @@ components:
     deviceBearer:
       type: http
       scheme: bearer
-      description: Device token issued at join. Required for token management. The ai_operator role additionally requires this device ID in FERRY_AI_OPERATOR_DEVICE_IDS.
+      description: Device token issued at join. Required to manage the device’s own API or AI tokens. The ai_operator role is available to joined devices by default (FERRY_AI_OPERATOR_DEVICE_IDS absent or blank). An existing nonempty policy restricts AI operations to the listed joined devices; malformed nonempty policies deny all AI operators.
     integrationBearer:
       type: http
       scheme: bearer
-      description: General-purpose token only. read and read_write satisfy an empty role list; a read_write requirement excludes read tokens. ai_bridge satisfies neither.
+      description: API token only. read and read_write satisfy an empty role list; a read_write requirement excludes read tokens. ai_bridge satisfies neither.
     aiBridgeBearer:
       type: http
       scheme: bearer
-      description: An integration token with scope ai_bridge, issued by an allowlisted device and bound to the current managed timeline ID. No device or general-purpose integration bearer qualifies.
+      description: Dedicated AI token for pi-ferry (scope ai_bridge), bound to the current managed timeline ID. No device or API token qualifies.
   schemas:
     AIID:
       type: string
@@ -1226,7 +1231,7 @@ components:
         timeline_id: { type: string, pattern: '^([0-9a-f]{32})?$' }
         timeline_name: { type: string, description: 'Empty if not yet bound; otherwise the current display name of the bound ID, not necessarily Agent.' }
         revision: { $ref: '#/components/schemas/AIGeneration' }
-        can_operate: { type: boolean, description: Whether this joined device is allowlisted. }
+        can_operate: { type: boolean, description: Whether this joined device may operate AI under the effective device policy. }
         online: { type: boolean, description: Presence of a fresh connector heartbeat for the active binding; not proof of model success. }
         commands:
           type: array
@@ -1332,7 +1337,7 @@ components:
       if: { required: [error], properties: { error: { const: true } } }
       then: { properties: { inline_keyboard: { maxItems: 0 } } }
     BridgeScopeBinding:
-      description: Only ai_bridge has an immutable bound timeline_id; ordinary content scopes never do.
+      description: Only an AI token (ai_bridge) has an immutable bound timeline_id; API tokens (read or read_write) never do.
       if: { required: [scope], properties: { scope: { const: ai_bridge } } }
       then: { required: [timeline_id] }
       else: { not: { required: [timeline_id] } }

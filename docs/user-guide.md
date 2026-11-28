@@ -48,7 +48,7 @@ In the Web app under **Settings → Authentication**, the two password controls 
 
 ## Connect an integration (Web, current source)
 
-On a joined device, open **Settings → Integrations → Manage tokens**. There is no default token. Choose **New token**, name it for the tool that will use it, and select a scope. Generate a separate token for each tool so you can replace or revoke it independently. Only the creating device can manage it. With the general-purpose scopes below, text, files and edits are attributed to that device, not the token name. For a local AI connector, use the [separate bridge scope](#local-ai) instead.
+On a joined device, open **Settings → Integrations → Manage API tokens**. Create an **API token** for each tool, name it and choose **Read only** or **Read and write**. There is no default token. Existing API tokens keep their values and permissions. Only the issuing device can manage them; text, files and edits are attributed to that device, not the token name. For pi-ferry, generate the [dedicated AI token](#local-ai) instead.
 
 | Scope | What the tool can do in Default and named timelines |
 | --- | --- |
@@ -57,15 +57,15 @@ On a joined device, open **Settings → Integrations → Manage tokens**. There 
 
 Copy the token when you create or regenerate it. Later the list shows its name, scope and last four characters, never the full token. If a local app lock is configured, the Web app asks for the local password again before showing the new secret. No local password is required otherwise. Store the secret in your tool’s secret store and send it in the `Authorization: Bearer <integration-token>` header, never in a URL.
 
-If you lose the secret, **regenerate** it and update the tool: the old value stops working immediately for new requests. Revoke the token when you stop using the tool. Tokens survive an ordinary server restart; revoking the owning device invalidates all its integration tokens. Neither scope can manage devices, settings, tokens or timelines, access the device session, issue download tickets, check ticket status or request link previews. See the [API contract](../api/openapi.yaml) for the permitted routes.
+If you lose the secret, **regenerate** it and update the tool: the old value stops working immediately for new requests. Revoke the token when you stop using the tool. Tokens survive an ordinary server restart; revoking the owning device invalidates all API and AI tokens it issued. Neither scope can manage devices, settings, tokens or timelines, access the device session, issue download tickets, check ticket status or request link previews. See the [API contract](../api/openapi.yaml) for the permitted routes.
 
 ## Local AI
 
-**Optional, Web and Server, unreleased.** AI is off by default. The managed timeline is shared history: joined peers and tools with `read` or `read_write` can read prompts and replies, even if they cannot operate AI. Do not send secrets. Before starting a server version with this feature, [back up the stopped data volume](#update-and-back-up); the database changes even if you leave AI off.
+**Optional, Web and Server, unreleased.** AI is off by default. The managed timeline is shared history: joined peers and tools with `read` or `read_write` can read prompts and replies, even if they cannot operate AI. Do not send secrets. If upgrading from a server without this feature, [back up the stopped data volume](#update-and-back-up) before the upgrade; the database changes even if you leave AI off.
 
-1. **Choose the operators.** In each intended browser, find **This device ID** under **Settings → AI integrations**. Set `FERRY_AI_OPERATOR_DEVICE_IDS` in the server environment (source Compose: `.env`, then `docker compose up -d`) to those IDs separated by commas. Use actual joined device IDs, not names, passwords or tokens. An empty or malformed list authorizes nobody.
-2. **Enable the timeline.** On an allowlisted device, open **Settings → AI integrations** and enable local AI. Open the timeline offered there; it may be named `Agent (2)` if `Agent` already exists. The switch does not issue a token, start Pi or load a model. For a phone on the LAN and a connector on the Docker host, see the [source Compose loopback override](docker-deployment.md).
-3. **Connect Pi separately.** In **Settings → Integrations → Manage tokens**, issue an **AI bridge** (`ai_bridge`) token for the enabled timeline. Give only this token to the connector, not your device or `read_write` token. Store it in an owner-only directory (0700) and file (0600 or 0400); never put the secret in chat, URLs or logs.
+1. On a joined device, open **Settings → Integrations** and check **AI compatibility**. This enables the shared managed timeline (it may be called `Agent (2)` if `Agent` already exists). It does not issue a token or start a model. No device ID, environment change or server restart is needed.
+2. Select **Generate AI token**. If a local app lock is set, confirm with the local password. Copy the secret now; it is shown only on issuance or regeneration. The managed timeline can have only one **AI token** (`ai_bridge`). If one already exists, use it with pi-ferry; only the issuing device can replace or revoke it via **Manage AI token**. Neither a device token nor an API token will work in the connector.
+3. On the connector host, save just the token on one line in a private file outside the checkout (for example, `$HOME/.ferry-pi-private/bridge.token`). Use an owner-only directory (`0700`) and a regular file (`0600` or `0400`) owned by the account that runs pi-ferry. Use an absolute path without symlinks; keep the secret out of command lines, chat, URLs and logs.
 
 **Try the local fixture first.** Use a Ferry Server/Web revision with V2 controls and a matching [pi-ferry checkout](https://github.com/xalalau/pi-ferry) on the host. No Telegram account, bot, Pi TUI or existing Pi Web session is needed. From the checkout root with Node ≥22.19.0, run `npm ci --ignore-scripts --no-audit --no-fund` if its locked dependencies aren't installed. Start `node ferry/test/model-fixture.mjs` in one terminal. This disposable test service prints its own loopback origin and returns canned answers; it does not load model weights. In another terminal in the same checkout, start one foreground connector (replace `PORT` with the printed port and use your actual Ferry port and token-file path):
 
@@ -93,7 +93,7 @@ For real inference, replace the fixture origin and ID with those of an already r
 
 Sharing a file, editing text or opening Search, Favorites or Export never sends that content to Pi. If offline, keep your draft; there is no automatic cloud fallback. If delivery is uncertain, use **Check receipt**, not a second Send. After a restart, a clear, or turning AI off and on, check outstanding receipts and explicitly start a fresh connector session; it does not replay the timeline.
 
-**To stop using AI**, disable it and disconnect the connector; revoke its token if no longer needed. Only the managed timeline disappears from the timeline list and selector, and its Open button is hidden in **Settings → AI integrations**. Disabling does not delete history or change who can read it by timeline ID. Re-enable AI to see the same timeline and history again.
+**To stop using AI**, uncheck **AI compatibility** and disconnect pi-ferry. If the token is no longer needed, revoke it on the issuing device. Only the managed timeline disappears from the timeline list and selector, and its Open button is hidden in **Settings → Integrations**. Disabling does not delete history or change who can read it by timeline ID. Re-enable AI to see the same timeline and history again.
 
 To erase its Ferry history instead, use **Clear history** and [confirm the timeline and count](#work-in-a-shared-timeline-web). Recall and clear do not erase Pi’s own session or any exports or backups. For a binary downgrade, disconnect first and [restore the matching pre-upgrade backup](#update-and-back-up), never open the migrated database with the older binary.
 
@@ -162,7 +162,7 @@ go build -o ferry-export ./cmd/ferry-export
 ./ferry-export -server http://192.168.1.20:42817 -dest ./MyExports
 ```
 
-By default it joins as **Ferry Export** and stores its token in your user config directory. If needed, supply the join password via `FERRY_ACCESS_PASSWORD`, not a command-line argument. To export **Default** without joining as a new device, supply a `read` integration token through `FERRY_DEVICE_TOKEN` instead.
+By default it joins as **Ferry Export** and stores its token in your user config directory. If needed, supply the join password via `FERRY_ACCESS_PASSWORD`, not a command-line argument. To export **Default** without joining as a new device, supply a read-only API token (`read`) through `FERRY_DEVICE_TOKEN` instead.
 
 ## Other ways to run
 

@@ -1,6 +1,6 @@
 # Optional source override: the base mapping uses one specific private LAN IP
 # for browsers. Add a host-loopback Ferry endpoint for the co-located worker.
-# Does not expose the model, start a worker or grant an operator permission.
+# Network mapping only: it does not enable AI compatibility or expose the model.
 services:
   ferry:
     ports:

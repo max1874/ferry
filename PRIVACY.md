@@ -37,7 +37,7 @@ In addition to the optional AI data described below, the Server stores:
 - the shared favorite state for marked or previously unmarked messages and its synchronization version. Favorites are visible to all joined devices, not private to the device that set them;
 - for each joined device, its name, its kind, when it joined, and a hash of its token;
 - a verifier for the optional shared access password;
-- for each integration token, its name, ID, scope, owner, hash and last four characters, plus the bound timeline ID for a bridge token. The server does not store the full secret.
+- for each API token or AI token, its name, ID, scope, issuing device, hash and last four characters. For the dedicated AI token, Ferry also stores the bound timeline ID. The server does not store the full secret.
 
 This data lives in the Server's data directory on the machine that runs it. The Server's log records startup settings and errors; it does not log message contents. Whoever runs the Server controls this data, including backups and deletion. Revoking a device in the Web app invalidates its token.
 
@@ -45,7 +45,7 @@ On Web, **Save group** requests only the original file IDs represented in that g
 
 ## Optional local AI (Web and Server)
 
-Local AI is off by default. When an allowlisted device deliberately submits text, a command or a reply choice in the managed timeline, the connector receives that input for a dedicated Pi session. Prompts and final replies are **shared Ferry messages**, readable by other joined devices and general-purpose tokens with read access. The connector does not scan files, the clipboard or Ferry history. The dedicated Pi session can use its earlier turns as context for the local model. The updated Web app shows links there without previews, including in Search and Favorites; the server refuses preview requests for that timeline. Older clients may still request thumbnails independently.
+Local AI is off by default. Checking **AI compatibility** in **Settings → Integrations** does not send history to a model. When an authorized joined device deliberately submits text, a command or a reply choice in the managed timeline, pi-ferry receives that input for a dedicated Pi session using its AI token. Prompts and final replies are **shared Ferry messages**, readable by other joined devices and tools with read-only or read-and-write API tokens. The connector does not scan files, the clipboard or Ferry history. The dedicated Pi session can use its earlier turns as context for the local model. The updated Web app shows links there without previews, including in Search and Favorites; the server refuses preview requests for that timeline. Older clients may still request thumbnails independently.
 
 Ferry stores the binding, interaction receipts, queued input and any active reply choices; public messages expose button labels and opaque IDs, not the hidden follow-up prompts. The local model service processes submitted turns separately from Ferry. Use a backend you trust: a local address alone does not establish what it logs or where it forwards data.
 
