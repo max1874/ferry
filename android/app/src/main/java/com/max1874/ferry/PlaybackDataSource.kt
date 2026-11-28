@@ -6,15 +6,24 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Give Android random-access bytes, not a capability URL it could log or redirect. One
- * bounded block amortizes the extractor's small reads; no full-file staging or disk cache. */
+/** Give Android random-access bytes, not a capability URL it could log or redirect.
+ *
+ * The extractor never reads a file in one sweep. For an MPEG-4 recording it reads the sample
+ * tables in `moov` (usually at the end) before every sample, and it reads audio about a second
+ * ahead of video in the interleaved `mdat`. A single cached block therefore thrashed: each switch
+ * between those regions re-downloaded a whole block on the extractor's thread, and a
+ * non-streaming MediaPlayer source has no buffering state to absorb that, so playback stalled.
+ * Keep a small least-recently-used set of blocks instead: bounded memory, no disk cache and no
+ * full-file staging. */
 internal class PlaybackDataSource(
     private val url: String,
     private val length: Long,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : MediaDataSource() {
-    private val block = ByteArray(minOf(BLOCK_SIZE.toLong(), length).toInt())
-    private var blockStart = -1L
+    // Access-ordered: the eldest entry is the least recently read block.
+    private val blocks = object : LinkedHashMap<Long, ByteArray>(CACHED_BLOCKS + 1, 1f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>) = size > CACHED_BLOCKS
+    }
     private val guard = Any()
     @Volatile private var closed = false
     private var pending: HttpURLConnection? = null
@@ -32,7 +41,7 @@ internal class PlaybackDataSource(
             val pos = position + written
             val start = pos - pos % BLOCK_SIZE
             val end = minOf(length, start + BLOCK_SIZE)
-            if (start != blockStart) fetch(start, end)
+            val block = blocks[start] ?: fetch(start, end).also { blocks[start] = it }
             if (closed) throw IOException("Playback closed")
             val from = (pos - start).toInt()
             val n = minOf((end - pos).toInt(), count - written)
@@ -42,12 +51,12 @@ internal class PlaybackDataSource(
         return count
     }
 
-    private fun fetch(start: Long, end: Long) {
-        blockStart = -1 // Don't reuse a partial block after failure.
+    private fun fetch(start: Long, end: Long): ByteArray {
         // Transport exceptions (including from URL.openConnection) may contain the URL.
         // Never forward one to the media framework.
         try {
             val connection = open(URL(url))
+            var reusable = false
             try {
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
@@ -60,11 +69,15 @@ internal class PlaybackDataSource(
                 }
                 if (connection.responseCode != 206 || connection.getHeaderField("Content-Range") != "bytes $start-${end - 1}/$length" ||
                     connection.contentLengthLong != end - start) throw IOException("Invalid playback range")
-                DataInputStream(connection.inputStream).use { it.readFully(block, 0, (end - start).toInt()) }
-                blockStart = start
+                val block = ByteArray((end - start).toInt())
+                DataInputStream(connection.inputStream).use { it.readFully(block) }
+                // A fully read and closed body returns its socket to the pool, so the next
+                // range skips a new TCP handshake. Only a failed exchange is torn down.
+                reusable = true
+                return block
             } finally {
                 synchronized(guard) { pending = null }
-                connection.disconnect()
+                if (!reusable || closed) connection.disconnect()
             }
         } catch (_: IOException) { throw IOException("Could not read playback range") }
     }
@@ -75,5 +88,9 @@ internal class PlaybackDataSource(
         connection?.disconnect()
     }
 
-    companion object { const val BLOCK_SIZE = 256 * 1024 }
+    companion object {
+        const val BLOCK_SIZE = 256 * 1024
+        /** 2 MiB per open player: the sample tables, the audio and video read positions and recent seeks. */
+        const val CACHED_BLOCKS = 8
+    }
 }

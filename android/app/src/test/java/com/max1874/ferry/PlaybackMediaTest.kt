@@ -43,7 +43,7 @@ class PlaybackMediaTest {
         override fun usingProxy() = false
     }
 
-    @Test fun nativeReaderSeeksBothWaysReusesNearbyBytesAndNeverSendsABearerOrFollowsRedirects() {
+    @Test fun nativeReaderSeeksBothWaysReusesCachedBlocksAndNeverSendsABearerOrFollowsRedirects() {
         val calls = mutableListOf<RangeConnection>()
         val reader = PlaybackDataSource(url.toString(), length.toLong()) { assertEquals(url.toString(), it.toString()); RangeConnection().also(calls::add) }
         assertTrue(calls.isEmpty()); assertEquals(length.toLong(), reader.size)
@@ -53,12 +53,14 @@ class PlaybackMediaTest {
             assertEquals(n, reader.readAt(p.toLong(), buffer, 1, 7)); assertArrayEquals(ByteArray(n) { byteAt(p + it) }, buffer.copyOfRange(1, 1 + n))
         }
         assertEquals(0, reader.readAt(length.toLong(), buffer, 0, 0)); assertEquals(-1, reader.readAt(length.toLong(), buffer, 0, 1))
-        assertEquals(listOf(0, PlaybackDataSource.BLOCK_SIZE, 0), calls.map { it.start })
+        // Seeking back to the first block reuses it instead of downloading it again.
+        assertEquals(listOf(0, PlaybackDataSource.BLOCK_SIZE), calls.map { it.start })
         for (c in calls) {
             assertEquals("GET", c.requestMethod); assertNull(c.getRequestProperty("Authorization")); assertEquals("identity", c.getRequestProperty("Accept-Encoding"))
-            assertFalse(c.instanceFollowRedirects); assertFalse(c.useCaches); assertTrue(c.disconnected)
+            // A completed body keeps its pooled connection; only failures are torn down.
+            assertFalse(c.instanceFollowRedirects); assertFalse(c.useCaches); assertFalse(c.disconnected)
         }
-        reader.close(); assertThrows(IOException::class.java) { reader.readAt(0, buffer, 0, 1) }; assertEquals(3, calls.size)
+        reader.close(); assertThrows(IOException::class.java) { reader.readAt(0, buffer, 0, 1) }; assertEquals(2, calls.size)
     }
 
     @Test fun invalidOrExpiredRangeNeverSuppliesMediaBytesOrExposesTheTicketInTheError() {
