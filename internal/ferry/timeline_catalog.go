@@ -18,7 +18,7 @@ const (
 	maxTimelineNameBytes = 64
 	maxTimelines         = 64 // including Default
 	timelineRecallBatch  = 128
-	timelineConfirmation = "Deletar tudo"
+	timelineConfirmation = "Delete all"
 )
 
 var (

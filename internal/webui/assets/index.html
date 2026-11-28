@@ -53,7 +53,9 @@
           </button>
         </div>
         <div id="timeline-chooser" role="group" aria-label="Shared timelines" hidden>
-          <select id="timeline-select" aria-label="Timeline" disabled></select>
+          <select id="timeline-select" aria-label="Timeline" disabled>
+            <button type="button"><selectedcontent></selectedcontent></button>
+          </select>
           <div class="timeline-stepper">
             <button type="button" id="timeline-new" aria-label="Add timeline" title="Add timeline" aria-haspopup="dialog" aria-controls="timeline-picker" disabled>+</button>
             <button type="button" id="timeline-remove" aria-label="Remove timeline" title="Remove timeline" aria-haspopup="dialog" aria-controls="timeline-confirm-dialog" disabled>−</button>
@@ -129,7 +131,7 @@
       <h2 id="timeline-confirm-title"></h2>
       <p id="timeline-confirm-summary" role="status"></p>
       <p>Copies, downloads and backups outside Ferry will remain.</p>
-      <label for="timeline-confirmation">Type <strong lang="pt" translate="no">Deletar tudo</strong> exactly to confirm.</label>
+      <label for="timeline-confirmation">Type <strong id="timeline-confirm-phrase" translate="no">Delete all</strong> exactly to confirm.</label>
       <input id="timeline-confirmation" autocomplete="off" spellcheck="false" autocapitalize="off" disabled>
       <p id="timeline-confirm-status" role="status"></p>
       <div class="timeline-buttons">

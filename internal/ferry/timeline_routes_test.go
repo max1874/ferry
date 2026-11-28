@@ -1,7 +1,6 @@
 package ferry
 
 import (
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -128,7 +127,7 @@ func TestTimelineDeletionWhileUploadingDoesNotPublishElsewhere(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("upload did not start")
 	}
-	removed := authenticatedRequest(t, h, "DELETE", path, fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, entry.Revision), device.Token)
+	removed := authenticatedRequest(t, h, "DELETE", path, catalogPhrase(entry.Revision), device.Token)
 	assertStatus(t, removed, 200)
 	close(pause.release)
 	released = true

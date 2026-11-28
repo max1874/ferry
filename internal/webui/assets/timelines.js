@@ -11,6 +11,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const chooser = $('timeline-chooser'), picker = $('timeline-picker'), select = $('timeline-select');
   const switcher = $('timeline-switcher'), menu = $('timeline-menu');
   const confirm = $('timeline-confirm-dialog'), field = $('timeline-confirmation'), apply = $('timeline-confirm');
+  const confirmationPhrase = $('timeline-confirm-phrase').textContent;
   const summary = $('timeline-confirm-summary'), feedback = $('timeline-confirm-status');
   const pickerStatus = $('timeline-picker-status'), switchStatus = $('timeline-switch-status'), problem = $('timeline-problem-status');
   const addButton = $('timeline-new'), removeButton = $('timeline-remove');
@@ -44,7 +45,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   function disconnect() {
     close(); supported = ready = leaving = false; showChooser(false); label('');
     rooms = []; refreshing = null; lastCheck = 0; switchStatus.textContent = '';
-    select.replaceChildren(); syncControls();
+    select.options.length = 0; syncControls();
     problem.textContent = ''; $('timeline-problem').hidden = true;
   }
   function unavailable(reason) {
@@ -154,7 +155,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       const placeholder = new Option('Choose timeline…', '');
       placeholder.disabled = true; options.unshift(placeholder);
     }
-    select.replaceChildren(...options);
+    select.options.length = 0; // Preserve the native select's selectedcontent button.
+    select.append(...options);
     select.value = ready ? id : ''; syncControls();
   }
   // The native list is usable immediately. Refresh it after peer changes without
@@ -206,7 +208,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   };
   $('timeline-picker-close').onclick = () => { if (!writing) close(); };
 
-  function updateConfirm() { apply.disabled = !proof || writing || field.value !== 'Deletar tudo'; }
+  function updateConfirm() { apply.disabled = !proof || writing || field.value !== confirmationPhrase; }
   field.oninput = updateConfirm;
   async function review(remove) {
     if (!ready || !supported || !session() || leaving || writing || confirm.open || (remove && (id === 'default' || select.value !== id))) return;
@@ -237,7 +239,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   $('timeline-remove').onclick = () => review(true);
   confirm.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target !== $('timeline-cancel')) event.preventDefault(); });
   apply.onclick = async () => {
-    if (!ready || !supported || !session() || !confirm.open || !proof || !visit || field.value !== 'Deletar tudo' || writing || busy() || document.hidden) return;
+    if (!ready || !supported || !session() || !confirm.open || !proof || !visit || field.value !== confirmationPhrase || writing || busy() || document.hidden) return;
     const {remove, revision} = proof, confirmation = field.value, signal = visit.signal;
     if (remove && (id === 'default' || dirty())) return;
     proof = null; writing = true; removing = remove;

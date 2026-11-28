@@ -6,7 +6,7 @@ const path = require('node:path');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
 const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
 
-const name = 'Harbor trip', phrase = 'Deletar tudo';
+const name = 'Harbor trip', phrase = 'Delete all';
 const catalog = '/api/v1/timelines', selector = '#sidebar #timeline-chooser select#timeline-select';
 const click = (p, id) => p.locator(id).click();
 const origin = p => new URL(p.url()).origin;
@@ -246,7 +246,7 @@ async function confirmation(p, button, count, label = name) {
   assert.ok(summary.includes(label), summary); assert.match(summary, new RegExp(`\\b${count}\\b`));
   const box = await dialog.boundingBox(), vp = p.viewportSize();
   assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= vp.width+1 && box.y+box.height <= vp.height+1, 'Whole confirmation fits the viewport');
-  assert.ok((await dialog.innerText()).includes(phrase)); assert.equal(await p.locator('#timeline-confirmation').inputValue(), '');
+  assert.equal(await dialog.locator('label[for="timeline-confirmation"] strong').innerText(), phrase); assert.equal(await p.locator('#timeline-confirmation').inputValue(), '');
   assert.ok(await p.locator('#timeline-confirm').isDisabled()); assert.ok(!await p.locator('#timeline-confirm').evaluate(e=>e===document.activeElement));
 }
 async function confirm(p, endpoint, method, status) {
@@ -271,7 +271,7 @@ test('clear requires exact current confirmation and affects only one timeline; a
   const input = page.locator('#timeline-confirmation'), dialog = page.locator('#timeline-confirm-dialog');
   await confirmation(page, '#clear-history', 2);
   if (process.env.FERRY_SCREENSHOTS) await dialog.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, 'clear-history.png'), animations:'disabled'});
-  for (const wrong of ['deletar tudo','Deletar tudo ',' Deletar tudo']) {
+  for (const wrong of ['delete all','Delete all ',' Delete all']) {
     await input.fill(wrong); assert.ok(await page.locator('#timeline-confirm').isDisabled()); await input.press('Enter'); assert.ok(await dialog.isVisible());
     // Even an independently joined client submitting the right revision cannot bypass this check.
     assert.equal((await api(peer, clear, 'POST', {confirmation:wrong, revision:snapshot.revision})).status, 400);

@@ -46,7 +46,7 @@ func catalogGet(t *testing.T, h http.Handler, token, id string) timelineInfo {
 }
 
 func catalogPhrase(revision string) string {
-	return fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, revision)
+	return fmt.Sprintf(`{"confirmation":"Delete all","revision":%q}`, revision)
 }
 
 func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
@@ -78,11 +78,13 @@ func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
 	raw := catalogPhrase(detail.Revision)
 	for _, op := range []struct{ method, suffix string }{{"DELETE", ""}, {"POST", "/clear"}} {
 		url := catalogPath + "/" + named.ID + op.suffix
+		for _, wrong := range []string{"delete all", "Delete  all", " Delete all", "Delete all "} {
+			assertStatus(t, do(op.method, url, strings.Replace(raw, "Delete all", wrong, 1)), 400)
+		}
 		for _, body := range []string{
-			strings.Replace(raw, "Deletar tudo", "deletar tudo", 1), strings.Replace(raw, "Deletar tudo", "Deletar tudo ", 1),
 			strings.Replace(raw, "confirmation", "Confirmation", 1), strings.Replace(raw, detail.Revision, "", 1),
-			`{"confirmation":"Deletar tudo"}`, strings.Replace(raw, "}", `,"extra":true}`, 1),
-			strings.Replace(raw, "}", `,"confirmation":"Deletar tudo"}`, 1), raw + "{}",
+			`{"confirmation":"Delete all"}`, strings.Replace(raw, "}", `,"extra":true}`, 1),
+			strings.Replace(raw, "}", `,"confirmation":"Delete all"}`, 1), raw + "{}",
 		} {
 			assertStatus(t, do(op.method, url, body), 400)
 		}

@@ -62,7 +62,8 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
 }
 const poll = p => p.evaluate(() => dispatchEvent(new Event('test-poll')));
 const waitText = (p, sel, s) => p.locator(sel).filter({hasText:s}).waitFor();
-const fillProof = (p,s) => p.locator('#timeline-confirmation').fill(s);
+const phrase = 'Delete all';
+const fillProof = (p,s = phrase) => p.locator('#timeline-confirmation').fill(s);
 const mutations = f => f.calls.filter(c => c.p.endsWith('/clear') || c.method === 'DELETE');
 const select = p => p.locator('#sidebar #timeline-chooser select#timeline-select');
 const choose = (p,id) => select(p).selectOption(id);
@@ -129,7 +130,7 @@ test('compact rail moves the same controls into a modal; cancelling returns keyb
   await picker.waitFor({state:'hidden'}); await focused(add); assert.equal(await p.locator('#timeline-name').inputValue(),'');
   await p.keyboard.press('Tab'); await focused(remove); await p.keyboard.press('Space');
   await waitText(p,'#timeline-confirm-summary','“Work” — 82 messages');
-  await fillProof(p,'Deletar tudo'); assert.ok(await p.locator('#timeline-confirm').isEnabled());
+  await fillProof(p); assert.ok(await p.locator('#timeline-confirm').isEnabled());
   await p.locator('#timeline-cancel').press('Enter'); await focused(remove);
   assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   await p.keyboard.press('Tab');
@@ -224,15 +225,16 @@ test('clear reviews full server count, exact case and spacing, no Enter submissi
   assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); assert.equal(await confirm.isDisabled(),true);
   f.intercept = null; await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages');
   assert.match(await p.locator('#timeline-confirm-summary').innerText(), /Work.+timeline itself stays/);
-  for (const bad of ['deletar tudo','Deletar Tudo',' Deletar tudo','Deletar tudo ']) { await fillProof(p,bad); assert.ok(await confirm.isDisabled()); await p.keyboard.press('Enter'); }
-  await fillProof(p,'Deletar tudo'); assert.equal(await confirm.isEnabled(),true); await p.keyboard.press('Enter'); await confirm.press('Enter');
+  assert.equal(await p.locator('label[for="timeline-confirmation"] strong').innerText(), phrase);
+  for (const bad of ['delete all','Delete All',' Delete all','Delete all ','Delete  all']) { await fillProof(p,bad); assert.ok(await confirm.isDisabled()); await p.keyboard.press('Enter'); }
+  await fillProof(p); assert.equal(await confirm.isEnabled(),true); await p.keyboard.press('Enter'); await confirm.press('Enter');
   await p.keyboard.press('Escape'); assert.deepEqual(mutations(f),[]);
   await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   f.intercept = c => c.p.endsWith('/clear') ? {status:409,json:{error:{message:'Revision changed'}}} : null;
-  await fillProof(p,'Deletar tudo'); await confirm.click(); await waitText(p,'#timeline-confirm-status','Revision changed'); assert.ok(await confirm.isDisabled());
-  assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A+'/clear','POST',{confirmation:'Deletar tudo',revision:rev}]]);
+  await fillProof(p); await confirm.click(); await waitText(p,'#timeline-confirm-status','Revision changed'); assert.ok(await confirm.isDisabled());
+  assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A+'/clear','POST',{confirmation:phrase,revision:rev}]]);
   await p.locator('#timeline-cancel').click(); f.intercept = null;
-  await p.locator('#text').fill('unsent stays here'); await clear.click(); await fillProof(p,'Deletar tudo'); await confirm.click();
+  await p.locator('#text').fill('unsent stays here'); await clear.click(); await fillProof(p); await confirm.click();
   await waitText(p,'#recall-result','Cleared 82'); await p.locator('#messages article').waitFor({state:'detached'});
   assert.equal(await p.locator('#text').inputValue(),'unsent stays here');
   assert.equal(mutations(f).length,2); assert.deepEqual(await selected(p),[A,'Work']);
@@ -245,7 +247,7 @@ test('peer clear leaves an unpublished edit available for local copy only, separ
   await clickMessageAction(row,'Edit'); await row.locator('.edit-text').fill('my unpublished\ncorrection');
 
   const peer = await f.open(`?timeline=${A}`); await waitText(peer,'#messages','Only Work');
-  await peer.locator('#clear-history').click(); await fillProof(peer,'Deletar tudo'); await peer.locator('#timeline-confirm').click();
+  await peer.locator('#clear-history').click(); await fillProof(peer); await peer.locator('#timeline-confirm').click();
   await waitText(peer,'#recall-result','Cleared 82');
   await p.bringToFront(); await poll(p); await row.waitFor({state:'detached'});
   const recovery = p.getByLabel('Unsent edit of a recalled message'); await recovery.waitFor();
@@ -299,7 +301,7 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
     return page(33,407,10,16,{messages:[localSend]});
   };
   await poll(p); await waitText(p,'#messages','before clear'); await p.locator('#text').fill('send this only on click');
-  await p.locator('#clear-history').click(); await fillProof(p,'Deletar tudo'); await p.locator('#timeline-confirm').click();
+  await p.locator('#clear-history').click(); await fillProof(p); await p.locator('#timeline-confirm').click();
   // A peer published AFTER the server committed the clear, BEFORE this ACK.
   // Hold the next feed request: the ACK must neither wait for it nor rewind it.
   await poll(p); await reading.promise; await waitText(p,'#messages',newRow.text);
@@ -319,13 +321,13 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
 test('the inline minus reviews the active room with fresh detail on every attempt and stays visible but disabled on Default', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   const minus = p.locator('#sidebar #timeline-chooser #timeline-remove'); await minus.click();
-  await waitText(p,'#timeline-confirm-summary','82 messages'); await fillProof(p,'Deletar tudo'); await p.locator('#timeline-cancel').click();
+  await waitText(p,'#timeline-confirm-summary','82 messages'); await fillProof(p); await p.locator('#timeline-cancel').click();
   assert.deepEqual(mutations(f),[]); assert.deepEqual(await selected(p),[A,'Work']);
   const revision = 'd'.repeat(32);
   f.intercept = c => c.method === 'GET' && c.p === catalog+'/'+A ? {json:{id:A,name:'Work',revision,message_count:83}} : null;
   await minus.click(); await waitText(p,'#timeline-confirm-summary','83 messages'); await waitText(p,'#timeline-confirm-summary','permanently removes');
-  assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p,'Deletar tudo'); await p.locator('#timeline-confirm').click();
-  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:'Deletar tudo',revision}]]);
+  assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p); await p.locator('#timeline-confirm').click();
+  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:phrase,revision}]]);
   assert.deepEqual(await selected(p),['default','Default']); assert.ok(await minus.isVisible()); assert.ok(await minus.isDisabled());
 });
 
@@ -349,7 +351,7 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
 
 test('locking closes the confirmation, erases the phrase and does not submit', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work'); await p.locator('#clear-history').click();
-  await fillProof(p,'Deletar tudo'); await p.evaluate(() => {
+  await fillProof(p); await p.evaluate(() => {
     const key = 'ferry.local-lock.v1'; localStorage.setItem(key,'bad-record'); dispatchEvent(new StorageEvent('storage',{storageArea:localStorage,key}));
   });
   await p.locator('#local-gate').waitFor(); assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); assert.equal(await p.locator('#timeline-confirm-dialog').getAttribute('open'),null);
@@ -370,7 +372,7 @@ test('malformed detail never arms a deletion; losing the device session disarms 
   f.intercept = c => c.p === catalog+'/'+A ? {json:{id:A,name:'Work',message_count:82,revision:[rev]}} : null;
   await p.locator('#clear-history').click(); await waitText(p,'#timeline-confirm-status','Invalid timeline detail');
   assert.ok(await p.locator('#timeline-confirmation').isDisabled()); await p.locator('#timeline-cancel').click();
-  f.intercept = null; await p.locator('#clear-history').click(); await fillProof(p,'Deletar tudo');
+  f.intercept = null; await p.locator('#clear-history').click(); await fillProof(p);
   f.intercept = c => c.p === scope(A)+'messages' ? {status:401,json:{}} : null;
   await poll(p); await waitText(p,'#access-error','no longer connected'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   assert.ok(await p.locator('#timeline-confirm-dialog').isHidden()); assert.deepEqual(mutations(f),[]);

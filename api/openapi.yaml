@@ -836,7 +836,7 @@ components:
             required: [confirmation, revision]
             additionalProperties: false
             properties:
-              confirmation: { type: string, const: 'Deletar tudo', description: 'Exact case and spacing. No trimming or translation.' }
+              confirmation: { type: string, const: 'Delete all', description: 'Exact case and spacing. No trimming or translation.' }
               revision: { $ref: '#/components/schemas/TimelineRevision' }
   securitySchemes:
     deviceBearer:

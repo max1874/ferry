@@ -65,7 +65,9 @@ function createSidebar(sidebar) {
   info.onclick = () => { pinned = !pinned; tip.hidden = !pinned; };
   document.addEventListener('pointerdown', e => { if (!anchor.contains(e.target)) hideTip(); });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    // The first Escape belongs to an open timeline list, not the drawer behind it.
+    if (CSS.supports('selector(select:open)') && sidebar.querySelector('select:open')) return;
     if (!tip.hidden) hideTip(); else if (drawer) closeDrawer(); else return;
     e.preventDefault();
   });

@@ -189,7 +189,7 @@ func TestActiveScopedZIPSurvivesSiblingEdit(t *testing.T) {
 	// if the bytes and central directory have already been written.
 	partial := httptest.NewRecorder()
 	hook = &zipTestWriter{ResponseWriter: partial, onFlush: func() error {
-		r := authenticatedRequest(t, d, "DELETE", "/api/v1/timelines/"+a, fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, page.Revision), d.owner.Token)
+		r := authenticatedRequest(t, d, "DELETE", "/api/v1/timelines/"+a, catalogPhrase(page.Revision), d.owner.Token)
 		assertStatus(t, r, 200)
 		return nil
 	}}

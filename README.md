@@ -62,7 +62,7 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 ### Empty one timeline (Web)
 
 - To start fresh but keep the timeline, choose **Clear history** beside **Select messages**. This recalls **all** its messages, attachments and stars for everyone, not just what you can see. To remove a named timeline as well as its contents, use **−** beside its name instead. Default can be cleared but not removed.
-- For either action, [check the timeline name and message count](docs/images/fork/clear-history.png). Type `Deletar tudo` exactly, then confirm. If the contents changed, close the dialog and review the timeline again. Other timelines and copies already downloaded or backed up are unaffected.
+- For either action, [check the timeline name and message count](docs/images/fork/clear-history.png). Type `Delete all` exactly, then confirm. If the contents changed, close the dialog and review the timeline again. Other timelines and copies already downloaded or backed up are unaffected.
 
 ### Find things again
 

@@ -206,7 +206,7 @@ func TestGroupZIPRejectsSiblingFileEvenWithSameBatch(t *testing.T) {
 		t.Fatalf("wrong scoped group ZIP: %v", err)
 	}
 	page := getExportAt(t, d, d.phone.Token, "/api/v1/timelines/"+a+"/export", "")
-	assertStatus(t, authenticatedRequest(t, d, "POST", "/api/v1/timelines/"+a+"/clear", fmt.Sprintf(`{"confirmation":"Deletar tudo","revision":%q}`, page.Revision), d.phone.Token), 200)
+	assertStatus(t, authenticatedRequest(t, d, "POST", "/api/v1/timelines/"+a+"/clear", catalogPhrase(page.Revision), d.phone.Token), 200)
 	assertStatus(t, authenticatedRequest(t, d, "GET", url, "", ""), 404)
 }
 

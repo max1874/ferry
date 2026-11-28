@@ -148,7 +148,11 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
   await page.locator('#timeline-switcher').tap();
   await page.locator('#timeline-menu:modal #timeline-menu-close').tap(); await drawer(false);
   await toggle.tap(); await drawer(true); await toggle.tap(); await drawer(false);
-  await toggle.tap(); await drawer(true); await page.keyboard.press('Escape'); await drawer(false);
+  await toggle.tap(); await drawer(true);
+  const select = page.getByRole('combobox', {name:'Timeline', exact:true});
+  await select.tap(); await select.getByRole('option', {name:'Default', exact:true}).waitFor();
+  await page.keyboard.press('Escape'); await drawer(true); // Dismiss the options, not the whole sidebar.
+  await page.keyboard.press('Escape'); await drawer(false);
   await toggle.tap(); await drawer(true);
   const b = await shade.boundingBox(); // The center of a full-width shade is behind the drawer at 320px.
   await shade.tap({position:{x:b.width - 3, y:b.height / 2}}); await drawer(false);
