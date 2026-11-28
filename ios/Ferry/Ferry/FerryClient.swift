@@ -30,6 +30,9 @@ protocol FerryServicing: Sendable {
     func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken
     func revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws
     func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus
+    // The managed timeline's interaction routes: one POST per explicit turn, and receipt reads that never dispatch.
+    func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt
+    func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt
 }
 
 struct FerryClient: FerryServicing {
@@ -134,6 +137,11 @@ struct FerryClient: FerryServicing {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: NoTransferRedirect())
+        // A refusal keeps its status, so a caller can tell a definite rejection from an unknown outcome.
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode), http.statusCode != 401,
+           let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) {
+            throw FerryAPIError(status: http.statusCode, code: envelope.error.code, message: envelope.error.message)
+        }
         let message: MessagePayload = try decode(data, response, authenticated: true)
         guard message.file?.size == file.size else { throw ClientError.invalidResponse }; return message
     }

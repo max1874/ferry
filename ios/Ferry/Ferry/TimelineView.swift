@@ -138,9 +138,10 @@ struct TimelineView: View {
             && model.clear == nil && model.groups.document == nil
     }
     // A camera is allowed over its own composer, but not over another tool.
-    private var composerUncovered: Bool { timelineUncovered && !selection.active && !model.timeline.protected }
+    private var composerUncovered: Bool { timelineUncovered && !selection.active }
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
-    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit || model.timeline.protected }
+    // In the managed timeline only a media v1 connector takes files, and only between turns.
+    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit || !model.agentFilesAllowed }
 
     private var profileName: String {
         let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -545,7 +546,7 @@ struct TimelineView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18)).accessibilityIdentifier("selected-file")
     }
 
-    /// Status lines and group feedback are shared; the managed timeline replaces the composer itself.
+    /// Status lines and group feedback are shared; the managed timeline adds its Agent bar to the composer.
     private var bottomBar: some View {
         VStack(spacing: 8) {
             GroupFeedback(model: model, surface: .timeline)
@@ -557,10 +558,7 @@ struct TimelineView: View {
                     Button("Dismiss") { model.dismissTimelineNotice() }.buttonStyle(.borderless)
                 }.font(.footnote)
             }
-            if model.timeline.protected {
-                statusLines
-                ProtectedNotice()
-            } else { composer }
+            composer
         }
         .frame(maxWidth: 760).padding(.horizontal, 12).padding(.bottom, 6).frame(maxWidth: .infinity)
     }
@@ -598,10 +596,13 @@ struct TimelineView: View {
             }
             if !model.files.isEmpty {
                 HStack {
-                    Text("\(model.files.count) queued · Send publishes").font(.caption)
+                    Text(model.timeline.protected ? "\(model.files.count) queued" : "\(model.files.count) queued · Send publishes").font(.caption)
                     Spacer()
                     if model.isSending {
-                        Button(model.stoppingQueue ? "Stopping…" : "Stop after current file") { model.stopQueueAfterCurrent() }.disabled(model.stoppingQueue)
+                        // A file turn is one submission; it cannot stop between its originals.
+                        if !model.timeline.protected {
+                            Button(model.stoppingQueue ? "Stopping…" : "Stop after current file") { model.stopQueueAfterCurrent() }.disabled(model.stoppingQueue)
+                        }
                     } else {
                         Button("Clear queue") { for file in model.files { model.removeFile(file.id) } }.disabled(prep.busy)
                     }
@@ -613,8 +614,9 @@ struct TimelineView: View {
                         }
                     }
                 }
-                if !model.draft.isEmpty { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
+                if !model.draft.isEmpty && !model.timeline.protected { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
             }
+            if model.timeline.protected { AgentBar(model: model) }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 6) {
                     Button("Attach file", systemImage: "plus") { pickerSession = model.sessionID; importingFile = true }
@@ -622,10 +624,11 @@ struct TimelineView: View {
                         .disabled(addingDisabled)
                         .accessibilityIdentifier("attach-file")
                     MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil,
+                                 hint: model.agentHint)
                     cameraButton
                     microphoneButton
-                    Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }
+                    Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : model.agentLiteralSend ? "Send as text" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend || prep.busy).accessibilityIdentifier("send-message")
                 }

@@ -112,7 +112,8 @@ nonisolated struct FerryAPIError: LocalizedError, Equatable, Sendable {
 nonisolated enum SmallJSON {
     static let limit = 64 << 10
 
-    @concurrent static func exchange(_ request: URLRequest, session: URLSession, expecting status: Int) async throws -> Data {
+    @concurrent static func exchange(_ request: URLRequest, session: URLSession, expecting status: Int,
+                                     orAlso alternate: Int? = nil) async throws -> Data {
         try Task.checkCancellation()
         let config = session.configuration
         guard config.identifier == nil else { throw TransferIssue("Only foreground transfers are supported.") }
@@ -128,7 +129,7 @@ nonisolated enum SmallJSON {
             guard data.count < limit else { throw FerryClient.ClientError.invalidResponse }
             data.append(byte)
         }
-        guard http.statusCode == status else {
+        guard http.statusCode == status || http.statusCode == alternate else {
             if http.statusCode == 401 { throw FerryClient.ClientError.unauthorized }
             if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data) {
                 throw FerryAPIError(status: http.statusCode, code: envelope.error.code, message: envelope.error.message)

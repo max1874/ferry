@@ -48,6 +48,8 @@ struct MessageInput: UIViewRepresentable {
     var maximumLines = 5
     var onPasteImage: (PastedImage) -> Void
     var onLongPaste: ((LongTextPaste) -> Void)?
+    /// The placeholder: the prompt or caption hint in the managed Agent timeline.
+    var hint = "Message Ferry"
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
@@ -61,7 +63,7 @@ struct MessageInput: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "message-input"
         view.accessibilityLabel = "Message"
-        view.placeholder.text = "Message Ferry"
+        view.placeholder.text = hint
         return view
     }
 
@@ -69,6 +71,7 @@ struct MessageInput: UIViewRepresentable {
         context.coordinator.parent = self
         view.onPasteImage = onPasteImage
         view.onLongPaste = onLongPaste
+        if view.placeholder.text != hint { view.placeholder.text = hint }
         if view.text != text { view.text = text }
         // Touched only on a change: restyling every update would rewrite the
         // attributes of text still being composed by a CJK input method.

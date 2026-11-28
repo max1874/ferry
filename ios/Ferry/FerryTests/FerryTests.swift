@@ -766,6 +766,12 @@ extension ScriptedServiceAPI {
     func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus {
         throw FerryClient.ClientError.invalidResponse
     }
+    func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt {
+        throw FerryClient.ClientError.invalidResponse
+    }
 }
 
 @MainActor

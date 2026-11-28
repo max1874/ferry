@@ -51,12 +51,16 @@ nonisolated struct LocalAIStatus: Decodable, Equatable, Sendable {
     let revision: String
     let canOperate: Bool
     let online: Bool
+    /// What the live connector advertises, each name with its slash. Choosing one only fills the draft.
+    let commands: [AICommand]
+    /// 1 only while the live connector negotiated media v1; online alone is not enough for file turns.
+    let mediaVersion: Int?
 
     private enum CodingKeys: String, CodingKey {
         case enabled, revision, online, commands
-        case timelineID = "timeline_id", timelineName = "timeline_name", canOperate = "can_operate"
+        case timelineID = "timeline_id", timelineName = "timeline_name", canOperate = "can_operate", mediaVersion = "media_version"
     }
-    private struct Command: Decodable { let command: String }
+    private struct Command: Decodable { let command: String; let description: String }
 
     init(from decoder: Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,7 +70,20 @@ nonisolated struct LocalAIStatus: Decodable, Equatable, Sendable {
         revision = try keys.decode(String.self, forKey: .revision)
         canOperate = try keys.decode(Bool.self, forKey: .canOperate)
         online = try keys.decode(Bool.self, forKey: .online)
-        _ = try keys.decode([Command].self, forKey: .commands)
+        var seen = Set<String>()
+        commands = try keys.decode([Command].self, forKey: .commands).map { entry in
+            let name = "/" + (entry.command.hasPrefix("/") ? String(entry.command.dropFirst()) : entry.command)
+            guard entry.command.wholeMatch(of: /\/?[a-z][a-z0-9_]*/) != nil, seen.insert(name).inserted else {
+                throw DecodingError.dataCorruptedError(forKey: .commands, in: keys, debugDescription: "Invalid command list")
+            }
+            return AICommand(command: name, description: entry.description)
+        }
+        if keys.contains(.mediaVersion) {
+            guard try keys.decode(Int.self, forKey: .mediaVersion) == 1 else {
+                throw DecodingError.dataCorruptedError(forKey: .mediaVersion, in: keys, debugDescription: "Invalid media version")
+            }
+            mediaVersion = 1
+        } else { mediaVersion = nil }
         let bound = timelineID.isEmpty ? !enabled
             : TimelineJSON.hex(timelineID) && !timelineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard !revision.isEmpty, bound else {
@@ -74,6 +91,21 @@ nonisolated struct LocalAIStatus: Decodable, Equatable, Sendable {
         }
     }
 }
+
+/// A command the live connector advertises, e.g. `/status`. Only Send submits it.
+nonisolated struct AICommand: Equatable, Hashable, Sendable {
+    let command: String
+    let description: String
+}
+
+/// A turn's server state. Only the issuing device can read its receipt.
+nonisolated struct AIReceipt: Equatable, Sendable {
+    let id: String
+    let state: String
+}
+
+/// A literal prompt (even with a leading slash), an advertised command, or a reply button's opaque choice.
+nonisolated enum AIKind: String, Sendable { case prompt, command, action }
 
 nonisolated enum IntegrationJSON {
     static func redact(_ name: String) -> String {
@@ -128,6 +160,32 @@ nonisolated enum IntegrationJSON {
     static func aiBody(enabled: Bool, revision: String) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["enabled": enabled, "revision": revision] as [String: Any])
     }
+
+    static let receiptStates: Set<String> = ["queued", "claimed", "completed", "failed", "cancelled", "unknown"]
+
+    /// A receipt must name the submission it answers, in a known state. Anything else is not an outcome.
+    static func receipt(_ data: Data, expected: String) throws -> AIReceipt {
+        struct Wire: Decodable { let id: String; let state: String }
+        guard let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.id == expected, receiptStates.contains(wire.state) else {
+            throw TransferIssue("Invalid interaction receipt.")
+        }
+        return AIReceipt(id: wire.id, state: wire.state)
+    }
+
+    /// One explicit turn. An action carries only its opaque choice; a file prompt names the acknowledged uploads in order.
+    static func interactionBody(id: String, revision: String, kind: AIKind, text: String?, callback: String?,
+                                files: [String] = []) throws -> Data {
+        guard TimelineJSON.hex(id), (kind == .action) == (callback != nil), (text == nil) == (callback != nil),
+              callback.map(TimelineJSON.hex) ?? true, files.isEmpty || kind == .prompt, files.count <= 16,
+              Set(files).count == files.count, files.allSatisfy(TimelineJSON.hex) else {
+            throw TransferIssue("Invalid interaction.")
+        }
+        var body: [String: Any] = ["id": id, "revision": revision, "kind": kind.rawValue]
+        if let text { body["text"] = text }
+        if let callback { body["callback_data"] = callback }
+        if !files.isEmpty { body["file_ids"] = files }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
 }
 
 extension FerryClient {
@@ -163,5 +221,20 @@ extension FerryClient {
             request = SmallJSON.request(url, method: "PUT", token: token, body: try IntegrationJSON.aiBody(enabled: enabled, revision: revision))
         } else { request = SmallJSON.request(url, method: "GET", token: token) }
         return try IntegrationJSON.ai(try await SmallJSON.exchange(request, session: session, expecting: 200))
+    }
+
+    /// Submits one deliberate turn to the managed timeline: 201 admits it, 200 returns the existing receipt of an
+    /// identical submission. The caller reconciles an uncertain outcome by receipt and never resends.
+    func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt {
+        guard TimelineJSON.hex(timeline), TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(timeline)/interactions"), method: "POST", token: token, body: body)
+        return try IntegrationJSON.receipt(try await SmallJSON.exchange(request, session: session, expecting: 201, orAlso: 200), expected: id)
+    }
+
+    /// Reads this device's own interaction by ID. It never dispatches the turn again.
+    func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt {
+        guard TimelineJSON.hex(timeline), TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(timeline)/interactions/\(id)"), method: "GET", token: token)
+        return try IntegrationJSON.receipt(try await SmallJSON.exchange(request, session: session, expecting: 200), expected: id)
     }
 }

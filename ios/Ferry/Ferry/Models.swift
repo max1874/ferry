@@ -22,6 +22,12 @@ nonisolated struct FileInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// One one-shot choice on a connector reply. callback_data is opaque: never a prompt, command or URL.
+nonisolated struct ReplyChoice: Equatable, Hashable, Sendable {
+    let text: String
+    let callbackData: String
+}
+
 nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case text, file }
 
@@ -35,8 +41,35 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let text: String?
     let file: FileInfo?
     let batchID: String?
+    /// Text edits, or a connector's menu change on an agent file result. Zero when never edited.
     let editSequence: Int64
     let editedBy: String?
+    /// Ferry recorded this as a connector result. Only such rows may carry a reply menu.
+    let agent: Bool
+    /// The validated one-shot menu of a connector result. A malformed menu is nil: plain output, never partial buttons.
+    let replyMarkup: [[ReplyChoice]]?
+
+    // Read only; kept out of `CodingKeys` so encoding stays unchanged.
+    private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
+    private nonisolated struct WireMarkup: Decodable {
+        nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
+        let inline_keyboard: [[Choice]]
+    }
+
+    /// At most 8 rows of 1–4 choices, 16 in total, each nonblank with a unique opaque ID.
+    private static func validMarkup(_ wire: WireMarkup) -> [[ReplyChoice]]? {
+        let rows = wire.inline_keyboard
+        guard (1...8).contains(rows.count) else { return nil }
+        var seen = Set<String>()
+        for row in rows {
+            guard (1...4).contains(row.count), seen.count + row.count <= 16 else { return nil }
+            for choice in row {
+                guard !choice.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, TimelineJSON.hex(choice.callback_data),
+                      seen.insert(choice.callback_data).inserted else { return nil }
+            }
+        }
+        return rows.map { $0.map { ReplyChoice(text: $0.text, callbackData: $0.callback_data) } }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
@@ -63,6 +96,18 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
             throw DecodingError.dataCorrupted(.init(codingPath: values.codingPath, debugDescription: "Message payload does not match kind"))
         }
+        let marks = try decoder.container(keyedBy: AgentKeys.self)
+        // Present only as `true`. A menu without the server's agent marker is a protocol error.
+        if marks.contains(.agent) {
+            guard try marks.decode(Bool.self, forKey: .agent) else {
+                throw DecodingError.dataCorruptedError(forKey: .agent, in: marks, debugDescription: "Invalid agent marker")
+            }
+            agent = true
+        } else { agent = false }
+        guard agent || !marks.contains(.replyMarkup) else {
+            throw DecodingError.dataCorruptedError(forKey: .replyMarkup, in: marks, debugDescription: "Reply menu without an agent result")
+        }
+        replyMarkup = agent ? (try? marks.decode(WireMarkup.self, forKey: .replyMarkup)).flatMap(Self.validMarkup) : nil
     }
 }
 
@@ -115,6 +160,10 @@ struct MessagesPage: Decodable, Sendable {
         let streams: [CodingKeys] = [.nextFavoriteCursor, .favorites, .nextEditCursor, .edits, .nextRetractionCursor, .retractedIDs]
         hasChangeStreams = streams.allSatisfy(values.contains)
         edits = try values.decodeIfPresent([MessagePayload].self, forKey: .edits) ?? []
+        // A connector can change the menu on the representative file of a file-only result.
+        guard edits.allSatisfy({ $0.kind == .text || $0.agent }) else {
+            throw DecodingError.dataCorruptedError(forKey: .edits, in: values, debugDescription: "Edit stream contains a non-text message")
+        }
         favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
         nextEditCursor = try values.decodeIfPresent(Int64.self, forKey: .nextEditCursor) ?? 0
         nextFavoriteCursor = try values.decodeIfPresent(Int64.self, forKey: .nextFavoriteCursor) ?? 0

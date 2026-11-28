@@ -59,13 +59,3 @@ struct ClearHistoryView: View {
         .onDisappear { phrase = "" }
     }
 }
-
-/// Shown instead of the composer in the managed Agent timeline.
-struct ProtectedNotice: View {
-    var body: some View {
-        Text("This is the managed Agent timeline. Send prompts from the Ferry Web app; this app only reads it.")
-            .font(.callout).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20))
-            .accessibilityIdentifier("protected-notice")
-    }
-}

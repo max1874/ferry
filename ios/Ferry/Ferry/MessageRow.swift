@@ -31,6 +31,8 @@ struct MessageRow: View {
     /// The player's own gate when it differs from `active`: transient in-app chrome over the list
     /// (menus, the navigation menu, popovers, confirmation dialogs) doesn't end playback.
     var playerActive: Bool?
+    /// The chat's one-shot reply buttons under a live connector menu; nil elsewhere.
+    var reply: ReplyMenu?
     var prefs = LocalPreferences()
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
@@ -74,6 +76,7 @@ struct MessageRow: View {
             }
             .font(prefs.textSize.font)
             .padding(mine ? .leading : .trailing, mine && !inBatch ? 56 : 0)
+            if let reply { ReplyKeyboard(menu: reply) }
             if let history {
                 HStack {
                     if favorite && history.removeFavorite == nil { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
@@ -263,7 +266,8 @@ extension MessageRow {
                   },
                   edit: { try await model.edit($0, text: $1) },
                   selection: selection, history: history, inBatch: inBatch, highlighted: highlighted,
-                  linkPreviews: !model.timeline.protected, playerActive: playable.map { $0 && foreground })
+                  linkPreviews: !model.timeline.protected, playerActive: playable.map { $0 && foreground },
+                  reply: history == nil ? model.replyMenu(for: message) : nil)
     }
 }
 
