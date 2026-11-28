@@ -480,48 +480,45 @@
             <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
           </form>
         </section>
-        <section class="access-settings" id="ai-integrations" aria-labelledby="ai-title">
-          <div class="panel-copy">
-            <h2 id="ai-title">AI integrations</h2>
-            <p>Send text to a local Pi session in a shared Agent timeline. Files stay in Ferry. Disabling keeps history; deleting from Ferry does not erase Pi’s transcript.</p>
-          </div>
-          <div class="settings-checks"><label><input type="checkbox" role="switch" id="ai-enabled" disabled>Enable local AI</label></div>
-          <output id="ai-status" role="status"></output>
-          <p id="ai-setup"></p>
-          <div class="settings-buttons">
-            <button class="secondary" id="ai-open" type="button" hidden>Open Agent timeline</button>
-            <button class="secondary" id="ai-refresh" type="button" hidden>Check status</button>
-          </div>
-        </section>
         <section class="access-settings" aria-labelledby="integrations-title">
+          <h2 id="integrations-title">Integrations</h2>
           <div class="panel-copy">
-            <h2 id="integrations-title">Integrations</h2>
-            <p>Give each script or app its own token. Only this device can manage the tokens it creates.</p>
+            <h3 id="api-tokens-title">API tokens</h3>
+            <p>Give scripts and apps read or write access. Manage tokens on the device that generated them.</p>
+            <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage API tokens</button>
           </div>
-          <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage tokens</button>
+          <div class="panel-copy" id="ai-settings">
+            <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
+            <p id="ai-description">Connect an AI connector to the Agent timeline.</p>
+            <output id="ai-status" role="status"></output>
+            <div class="settings-buttons">
+              <button class="secondary" id="ai-token" type="button" aria-haspopup="dialog" aria-controls="integration-dialog" hidden>Generate AI token</button>
+              <button class="secondary" id="ai-open" type="button" hidden>Open Agent</button>
+              <button class="secondary" id="ai-refresh" type="button" hidden>Refresh status</button>
+            </div>
+          </div>
           <output id="integrations-notice" role="status"></output>
           <dialog class="timeline-dialog" id="integration-dialog" aria-labelledby="integration-heading">
             <header>
-              <h2 id="integration-heading" tabindex="-1">Integration tokens</h2>
+              <h2 id="integration-heading" tabindex="-1">Manage API tokens</h2>
               <button class="secondary" id="integration-close" type="button" autofocus>Close</button>
             </header>
             <div id="integration-scopes" class="panel-copy">
               <p><strong>Read only</strong> can read and search messages across all shared timelines and read files and export manifests directly.</p>
               <p><strong>Read and write</strong> can also post text and files, edit text, add or remove shared favorites, and recall individual messages.</p>
               <p>Neither scope can manage devices, settings or timelines, or issue download tickets.</p>
-              <p id="integration-ai-hint" hidden><strong>AI bridge</strong> can receive explicit turns and publish replies only for the enabled Agent timeline. Configure the token in the local connector, not in chat.</p>
             </div>
             <div id="integration-catalog" hidden>
               <ul id="integration-list" aria-label="Named tokens"></ul>
               <div class="settings-buttons">
-                <button class="secondary" id="integration-new" type="button">New token</button>
+                <button class="secondary" id="integration-new" type="button">Generate API token</button>
                 <button class="secondary" id="integration-refresh" type="button">Refresh list</button>
               </div>
             </div>
             <form id="integration-form" autocomplete="off" aria-labelledby="integration-heading" hidden>
               <div id="integration-fields" class="panel-copy">
                 <label>Token name<input id="integration-name" maxlength="64" placeholder="e.g. Reading list" required></label>
-                <label>Access scope<select id="integration-scope" aria-describedby="integration-scopes"><option value="read">Read only</option><option value="read_write">Read and write</option><option value="ai_bridge" id="integration-ai-option" disabled hidden>AI bridge</option></select></label>
+                <label>Access scope<select id="integration-scope" aria-describedby="integration-scopes"><option value="read">Read only</option><option value="read_write">Read and write</option></select></label>
               </div>
               <p id="integration-review"></p>
               <div id="integration-proof" class="panel-copy" hidden>
@@ -530,13 +527,14 @@
               </div>
               <div class="settings-buttons">
                 <button class="secondary" id="integration-cancel" type="button">Cancel</button>
-                <button class="secondary" id="integration-apply" type="submit" aria-describedby="integration-review">Generate token</button>
+                <button class="secondary" id="integration-apply" type="submit" aria-describedby="integration-review">Generate API token</button>
               </div>
             </form>
             <div id="integration-reveal" hidden>
               <label>New token<input id="integration-secret" readonly autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="integration-reveal-hint"></label>
               <p id="integration-reveal-hint">Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.</p>
               <div class="settings-buttons">
+                <button class="secondary" id="integration-show" type="button" aria-controls="integration-secret" hidden>Show token</button>
                 <button class="secondary" id="integration-copy" type="button">Copy token</button>
                 <button class="secondary" id="integration-done" type="button">Done</button>
               </div>

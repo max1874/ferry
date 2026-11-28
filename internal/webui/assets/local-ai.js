@@ -1,6 +1,6 @@
 // The capability header only negotiates the endpoint. The descriptor, not the
 // room name, catalog, existence of a token or a chat message, owns readiness.
-function createLocalAI({session, device, room, settingsOpen, request, lostSession, listed, openRoom, bindingChanged, changed}) {
+function createLocalAI({session, room, settingsOpen, request, lostSession, listed, openRoom, bindingChanged, changed, refreshTokens}) {
   const $ = id => document.getElementById('ai-' + id);
   const toggle = $('enabled'), status = $('status'), open = $('open');
   const path = '/api/v1/settings/local-ai';
@@ -10,7 +10,7 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     if (typeof d?.enabled !== 'boolean' || typeof d.can_operate !== 'boolean' || typeof d.online !== 'boolean' ||
         typeof d.revision !== 'string' || !d.revision || typeof d.timeline_id !== 'string' || typeof d.timeline_name !== 'string' ||
         (d.timeline_id ? !/^[a-f0-9]{32}$/.test(d.timeline_id) || !d.timeline_name.trim() : d.enabled) ||
-        !Array.isArray(d.commands)) throw new Error('Invalid local AI settings.');
+        !Array.isArray(d.commands)) throw new Error('Invalid AI compatibility settings.');
     const seen = new Set();
     const commands = d.commands.map(c => {
       if (typeof c?.command !== 'string' || !/^\/?[a-z][a-z0-9_]*$/.test(c.command) || typeof c.description !== 'string') throw new Error('Invalid command list.');
@@ -21,28 +21,26 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     return {...d, commands};
   }
   function bindingStatus() {
-    if (!supported) return 'Local AI is not available on this server.';
-    if (!descriptor) return failure || 'Checking local AI settings…';
-    if (!descriptor.enabled) return 'Local AI is disabled.';
+    if (!supported) return 'AI compatibility is not available on this server.';
+    if (!descriptor) return failure || 'Checking AI compatibility…';
+    if (!descriptor.enabled) return 'AI compatibility is off.';
     return `${descriptor.timeline_name} timeline ready · Connector ${descriptor.online ? 'online' : 'offline'}`;
   }
   function canOpen() { return descriptor?.enabled && listed(descriptor.timeline_id); }
   function syncOpen() { open.hidden = !canOpen(); }
   function render() {
-    const id = device()?.id;
-    const key = JSON.stringify([id, supported, binding, managed, descriptor, failure, operation?.method === 'PUT' ? operation.enabled : null]);
+    const key = JSON.stringify([supported, binding, managed, descriptor, failure, operation?.method === 'PUT' ? operation.enabled : null]);
     if (key === published) return;
     published = key;
     toggle.checked = operation?.method === 'PUT' ? operation.enabled : descriptor?.enabled === true;
     toggle.disabled = !descriptor?.can_operate || operation?.method === 'PUT';
     toggle.indeterminate = supported && !descriptor && operation?.method !== 'PUT';
-    status.textContent = operation?.method === 'PUT' ? 'Changing local AI settings…' : bindingStatus();
-    $('refresh').hidden = !supported || !failure;
+    status.textContent = operation?.method === 'PUT' ? 'Updating…' : !descriptor ? bindingStatus() :
+      (descriptor.enabled ? `${descriptor.timeline_name} · Connector ${descriptor.online ? 'online' : 'offline'}` : 'Off') +
+      (descriptor.can_operate ? '' : ' · Use an authorized device to change this setting.');
+    $('refresh').hidden = !supported;
+    $('refresh').disabled = operation?.method === 'PUT';
     syncOpen();
-    open.textContent = descriptor?.timeline_name ? `Open ${descriptor.timeline_name} timeline` : 'Open Agent timeline';
-    $('setup').textContent = !supported || !id ? '' : `This device ID: ${id}. ` + (descriptor?.can_operate ?
-      'Enable local AI, then use Integrations → Manage tokens to issue an AI bridge token for the connector.' :
-      'To authorize this device, the server operator must add its ID to FERRY_AI_OPERATOR_DEVICE_IDS.');
     changed();
   }
   function reset(capable) {
@@ -79,8 +77,8 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
       // managed conversation (or its draft/links) to ordinary text on failure.
       managed ||= !!d.timeline_id && d.timeline_id === room();
       failure = '';
-    } catch (error) {
-      if (current()) { descriptor = null; failure = `Local AI status not confirmed: ${error.message}`; }
+    } catch {
+      if (current()) { descriptor = null; failure = 'Status not confirmed. Refresh to check.'; }
     } finally {
       if (current()) {
         operation = null; render();
@@ -93,7 +91,10 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     toggle.checked = descriptor?.enabled === true; // No binding or navigation until the ACK.
     void exchange('PUT', desired);
   };
-  $('refresh').onclick = () => void exchange('GET');
+  $('refresh').onclick = async () => {
+    if (!settingsOpen() || document.hidden) return;
+    await exchange('GET'); await refreshTokens();
+  };
   open.onclick = () => { if (settingsOpen() && !document.hidden && canOpen()) openRoom(descriptor.timeline_id, status); };
   return {reset, syncOpen, refresh: () => exchange('GET'),
     get disabledRoom() { return binding && !binding.enabled ? binding.id : ''; },
@@ -105,12 +106,14 @@ function createLocalAI({session, device, room, settingsOpen, request, lostSessio
     },
     get managed() { return managed; },
     get capability() { return managed && descriptor?.timeline_id === room() && descriptor.enabled ? descriptor : null; },
+    get bridgeTimeline() { return descriptor?.timeline_id || ''; },
+    get bridgeRevision() { return descriptor?.revision || ''; },
     get bridgeBinding() { return descriptor?.enabled && descriptor.can_operate ? descriptor.timeline_id : ''; },
     chatStatus(files) {
-      if (files) return bindingStatus() + ' · Files are shared in Ferry, not sent to Pi.';
-      if (managed && descriptor && descriptor.timeline_id !== room()) return 'This timeline is no longer bound to local AI.';
+      if (files) return bindingStatus() + ' · Files are shared in Ferry, not sent to the connector.';
+      if (managed && descriptor && descriptor.timeline_id !== room()) return 'This timeline is no longer connected to an AI connector.';
       return bindingStatus() + (descriptor?.enabled && !descriptor.can_operate ? ' · This device cannot submit turns.' :
-        descriptor?.enabled && !descriptor.online ? ' · Connect Pi to send.' : '');
+        descriptor?.enabled && !descriptor.online ? ' · Start your connector to send.' : '');
     },
     get ordinary() { return !supported || room() === 'default' || !!binding && !managed; },
   };

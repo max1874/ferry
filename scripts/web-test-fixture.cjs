@@ -23,9 +23,11 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
   const address = `127.0.0.1:${probe.address().port}`;
   await new Promise(resolve => probe.close(resolve));
   const url = `http://${address}`;
-  async function boot(operatorID = '') {
+  async function boot(operatorID) {
+    const env = {...process.env}; delete env.FERRY_AI_OPERATOR_DEVICE_IDS;
+    if (operatorID) env.FERRY_AI_OPERATOR_DEVICE_IDS = operatorID;
     server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {
-      env: {...process.env, FERRY_AI_OPERATOR_DEVICE_IDS: operatorID}, stdio: ['ignore', 'inherit', 'pipe']});
+      env, stdio: ['ignore', 'inherit', 'pipe']});
     let serverLog = '';
     server.stderr.on('data', chunk => { serverLog = (serverLog + chunk).slice(-4096); });
     await once(server, 'spawn');
@@ -69,7 +71,7 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
   }
   const page = await join(browser);
   if (enrollOperator) {
-    // Exercise the real device join and explicit operator bootstrap. A first join alone grants no AI rights.
+    // Optional legacy deployment with a restrictive allowlist: the peer must not gain operator rights.
     const id = await page.evaluate(async () => {
       const res = await fetch('/api/v1/session', {headers:{Authorization:`Bearer ${localStorage.getItem('ferry_device_token')}`}});
       if (!res.ok) throw Error(`Fixture session: ${res.status}`);

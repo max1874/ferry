@@ -145,7 +145,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 #timeline-drafts label { display: grid; gap: 6px; }
 #timeline-drafts a { display: block; width: fit-content; max-width: 100%; overflow-wrap: anywhere; color: inherit; }
 #composer-timeline { display: none; }
-#ai-setup { overflow-wrap: anywhere; }
 #interaction-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; width: min(752px, 100%); margin: 0 auto 6px; padding: 3px 6px; color: var(--muted); background: var(--base); font-size: 12px; overflow-wrap: anywhere; }
 #interaction-feedback:empty { display: none; }
 #interaction-menu { position: absolute; z-index: 2; inset: auto 0 100%; width: min(24rem, 100%); max-height: 38vh; max-height: 38dvh; overflow: auto; overscroll-behavior: contain; margin: 0 auto 4px; padding: 4px; list-style: none; background: var(--raised); border: 1px solid var(--focus-border); border-radius: 12px; }
@@ -506,7 +505,10 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 }
 #authentication-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #authentication-settings form + form { padding-top: 16px; border-top: 1px solid var(--focus-border); }
-#authentication-settings h3 { margin: 0; font-size: 15px; }
+#authentication-settings h3, #api-tokens-title { margin: 0; font-size: 15px; }
+#ai-settings { border-top: 1px solid var(--border); padding-top: 10px; }
+#ai-settings label { min-height: 40px; font-size: 15px; }
+#ai-description, #ai-status { color: var(--contrast); overflow-wrap: anywhere; }
 #integration-dialog { width: min(34rem, calc(100vw - 24px)); }
 #integration-dialog[open], #integration-catalog, #integration-form, #integration-reveal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 #integration-dialog header, #integration-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

@@ -38,7 +38,7 @@ async function fixture(t, site = 'http://localhost', before) {
   await page.goto(site); await page.locator('#settings-button').click();
   t.after(() => assert.deepEqual(errors, []));
   const el = suffix => page.locator('#integration-' + suffix);
-  const open = () => page.getByRole('button', {name:'Manage tokens'}).click();
+  const open = () => page.getByRole('button', {name:'Manage API tokens', exact:true}).click();
   return {page, el, open, state, writes};
 }
 

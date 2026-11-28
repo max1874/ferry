@@ -61,7 +61,8 @@ const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
 const sharedAccess = createSharedAccessSettings();
 const integrations = createIntegrations({
-  bridgeBinding: () => localAI.bridgeBinding,
+  bridgeBinding: () => localAI.bridgeBinding, bridgeTimeline: () => localAI.bridgeTimeline,
+  bridgeRevision: () => localAI.bridgeRevision,
   session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
     deviceToken && deviceToken === readStoredToken() && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
@@ -202,13 +203,13 @@ const serverNotice = document.getElementById('server-notice'), ordinaryNotice = 
 let allowPreviews = true;
 const localAI = createLocalAI({
   session: () => currentDevice && localGate.open && authController.signal,
-  device: () => currentDevice, room: () => timelines.id,
+  room: () => timelines.id, refreshTokens: () => integrations.refreshSummary(true),
   settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   listed: timelines.listed, bindingChanged: timelines.bindingChanged,
   openRoom(id, status) { if (timelines.openManaged(id, status)) selectView('timeline'); },
   changed() {
-    serverNotice.textContent = localAI.managed ? 'Shared on Ferry. Submitted turns also reach local Pi and its model.' :
+    serverNotice.textContent = localAI.managed ? 'Shared on Ferry. The AI connector receives submitted turns and may forward them to a connected service.' :
       localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
     if (allowPreviews !== localAI.ordinary) {
       allowPreviews = localAI.ordinary;
@@ -223,7 +224,7 @@ const localAI = createLocalAI({
 });
 const interactions = createTimelineInteractions({
   context: () => ({room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
-    hint:'Message local AI', status:localAI.chatStatus(attachmentQueue.childElementCount),
+    hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
     active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
     blocked:!!(sendProgress || editor || selectingMessages), files:attachmentQueue.childElementCount, signal:authController.signal}),
   input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
@@ -537,6 +538,7 @@ function selectView(view) {
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === 'settings';
   settingsPage.hidden = !settingsActive;
+  integrations.refreshSummary();
   settingsButton.classList.toggle('is-active', settingsActive);
   if (settingsActive) settingsButton.setAttribute('aria-current', 'page');
   else settingsButton.removeAttribute('aria-current');

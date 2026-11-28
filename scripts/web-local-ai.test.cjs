@@ -21,19 +21,56 @@ function ok(reply, ...expected) {
 const bearer = p => p.evaluate(() => localStorage.getItem('ferry_device_token'));
 const row = (p, text) => p.locator('#messages article').filter({hasText:text});
 
+test('Integrations: distinguish existing API tokens and provision, regenerate and revoke a generic AI token without server setup',async t=>{
+  const {page,peer,errors}=await startFixture(t,null,null,{contextOptions:{reducedMotion:'reduce',colorScheme:'dark'}});
+  const origin=page.url(), device=await bearer(page);
+  const existing=ok(await call(origin,device,'/api/v1/settings/integrations','POST',{name:'Existing read API',scope:'read'}),201);
+  const poll=(token)=>call(origin,token,'/api/v1/ai/claim','POST',{client_id:ID(),busy:false});
+  await page.locator('#settings-button').click();
+  const section=page.getByRole('region',{name:'Integrations',exact:true}); await section.waitFor();
+  assert.ok(!(await section.innerText()).includes('FERRY_AI_OPERATOR_DEVICE_IDS'));
+  assert.doesNotMatch(await section.innerText(),/This device ID|\bpi-ferry\b|\bTelegram\b|\bPi\b/i);
+  assert.ok(await section.getByText('API tokens',{exact:true}).isVisible());
+  const toggle=section.getByLabel('AI compatibility',{exact:true}); assert.equal(await toggle.isChecked(),false);
+  const apiManager=section.getByRole('button',{name:'Manage API tokens',exact:true}); await apiManager.click();
+  const dialog=page.locator('#integration-dialog'); await dialog.getByText('Existing read API',{exact:true}).waitFor();
+  await page.locator('#integration-close').click(); await toggle.check();
+  const generate=section.getByRole('button',{name:'Generate AI token',exact:true}); await generate.waitFor();
+  if(process.env.FERRY_SCREENSHOTS) {
+    await section.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,'settings-integrations-desktop.png')});
+    await page.setViewportSize({width:390,height:780}); await section.scrollIntoViewIfNeeded();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await section.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,'settings-integrations-phone.png')});
+  }
+  await generate.click(); await page.locator('#integration-apply').click(); const input=page.locator('#integration-secret');
+  await input.waitFor(); const issued=await input.inputValue(); assert.ok(/^ferry_int_[A-Za-z0-9_-]{43}$/.test(issued));
+  assert.equal((await poll(existing.token)).status,403); assert.equal((await poll(issued)).status,200);
+  const mine=ok(await call(origin,device,'/api/v1/settings/integrations'),200).tokens;
+  const bridge=mine.find(r=>r.scope==='ai_bridge'); assert.ok(bridge?.timeline_id); assert.equal(bridge.name,'AI connector');
+  assert.ok(!JSON.stringify(mine).includes(issued));
+  assert.equal((await call(origin,await bearer(peer),`/api/v1/settings/integrations/${bridge.id}/regenerate`,'POST')).status,404);
+  await page.locator('#integration-done').click();
+  const rotate=dialog.getByRole('button',{name:/^Regenerate /}); await rotate.click(); await page.locator('#integration-apply').click();
+  await input.waitFor(); const replacement=await input.inputValue(); assert.ok(replacement!==issued);
+  assert.equal((await poll(issued)).status,401); assert.equal((await poll(replacement)).status,200);
+  await page.locator('#integration-done').click(); await dialog.getByRole('button',{name:/^Revoke /}).click();
+  await page.locator('#integration-apply').click(); await dialog.getByText(/Token revoked/i).waitFor();
+  assert.equal((await poll(replacement)).status,401); assert.equal((await call(origin,existing.token,'/api/v1/timelines')).status,200);
+  assert.deepEqual(errors,[]);
+});
+
 async function enable(t) {
   const f = await startFixture(t, null, null, {enrollOperator:true, contextOptions:{hasTouch:true, reducedMotion:'reduce'}});
   const {page, peer} = f, origin = page.url(), device = await bearer(page), other = await bearer(peer);
   const state = () => call(origin, device, settingsPath).then(r => ok(r,200));
   assert.equal((await state()).enabled, false);
   await page.locator('#settings-button').click();
-  await page.getByRole('switch', {name:'Enable local AI'}).check();
+  await page.getByLabel('AI compatibility',{exact:true}).check();
   await page.locator('#ai-open').waitFor();
   const {timeline_id:id, revision} = await state();
   assert.match(id, /^[0-9a-f]{32}$/);
-  await page.locator('#manage-integrations').click(); await page.locator('#integration-new').click();
-  await page.locator('#integration-name').fill('Disposable connector');
-  await page.locator('#integration-scope').selectOption('ai_bridge'); await page.locator('#integration-apply').click();
+  await page.getByRole('button',{name:'Generate AI token',exact:true}).click();
+  await page.locator('#integration-apply').click();
   await page.locator('#integration-secret').waitFor(); const bridge = await page.locator('#integration-secret').inputValue();
   // Never include a bearer in a test failure or screenshot.
   assert.ok(/^ferry_int_[A-Za-z0-9_-]{43}$/.test(bridge));
@@ -67,7 +104,7 @@ test('Manage timelines protects Default and the bound Agent; disabling hides onl
   }
   await checkActions(page,false,true);
   const ordinary = ok(await api(catalog,'POST',{name:'Agent'}),201);
-  await page.locator('#settings-button').click(); const toggle=page.getByRole('switch',{name:'Enable local AI'});
+  await page.locator('#settings-button').click(); const toggle=page.getByLabel('AI compatibility',{exact:true});
   async function setEnabled(value) {
     const ack = page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname===settingsPath);
     await toggle.setChecked(value); assert.ok((await ack).ok());

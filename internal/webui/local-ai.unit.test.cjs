@@ -3,7 +3,7 @@
 // real device credential, build, or second polling clock is needed here.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {readFileSync} = require('node:fs');
+const {readFileSync,readdirSync} = require('node:fs');
 const {join} = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
@@ -34,7 +34,7 @@ function fixture({room=A, capability=true} = {}) {
     remove() { if (this.parentElement) {const a=this.parentElement.children; a.splice(a.indexOf(this),1); this.parentElement=null;} }
     before(el) { this.parentElement?.append(el); } after(el) { this.parentElement?.append(el); }
     descendants() { return this.children.flatMap(el=>[el,...el.descendants()]); }
-    querySelectorAll(s) { return this.descendants().filter(el=>el.tag===s || el.className===s.slice(1) && s.startsWith('.')); }
+    querySelectorAll(s) { return this.descendants().filter(el=>el.tag===s || (s==='[data-ai-binding]' && el.dataset.aiBinding) || el.className===s.slice(1) && s.startsWith('.')); }
     querySelector(s) { return s.startsWith('#') ? get(s.slice(1)) : this.querySelectorAll(s)[0] || (s==='output' ? new Element(s) : null); }
   }
   const ids=new Map();
@@ -43,7 +43,7 @@ function fixture({room=A, capability=true} = {}) {
   get('timeline-select').options = get('timeline-select').children;
   get('timeline-confirm-phrase').textContent = 'Delete all';
   class Option extends Element { constructor(name,value) { super('option'); this.textContent=name; this.value=value; } }
-  get('server-notice').textContent = source('index.html').match(/id="server-notice"[^>]*>([^<]*)</)[1];
+  for (const id of ['server-notice','ai-open','integration-reveal-hint']) get(id).textContent = source('index.html').match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))[1];
   get('text').placeholder="What's on your mind?"; get('interaction-menu').hidden=true; get('timeline-recovery').hidden=true;
   const document=Object.assign(new Element(),{hidden:false,body:get('body'),documentElement:get('html'),createElement:tag=>new Element(tag),
     createElementNS:(_,tag)=>new Element(tag),getElementById:get,querySelector:s=>s.startsWith('#')?get(s.slice(1)):null,querySelectorAll:()=>[]});
@@ -57,7 +57,7 @@ function fixture({room=A, capability=true} = {}) {
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,navigator:{},
     devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},localStorage:{getItem:k=>storage.get(k)??null},
-    FerryLocalLock:{key:'fixture-lock'},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
+    FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
     createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMessageSearch:()=>idle,createFavorites:()=>idle,
@@ -69,6 +69,7 @@ function fixture({room=A, capability=true} = {}) {
       assert.equal(o.mode,'same-origin'); assert.equal(o.redirect,'error');
       if(f.handle) {const res=await f.handle(r); if(res) return res;}
       if(p===settings) return Response.json(f.state);
+      if(p===base+'/settings/integrations' && r.method==='GET') return Response.json({tokens:f.tokens || []});
       if(p===base+'/timelines') return Response.json({timelines:f.rooms});
       if(p.endsWith('/interactions')) return Response.json({id:body.id,state:'queued'},{status:201});
       if(p.endsWith('/messages/text')) return Response.json({},{status:201});
@@ -82,7 +83,7 @@ function fixture({room=A, capability=true} = {}) {
   });
 }
 const post = f=>f.requests.filter(r=>r.method==='POST');
-function message(fields={}) {return {id:'m',sequence:1,kind:'text',sender_name:'Pi',text:'https://youtu.be/dQw4w9WgXcQ',agent:true,
+function message(fields={}) {return {id:'m',sequence:1,kind:'text',sender_name:'AI connector',text:'https://youtu.be/dQw4w9WgXcQ',agent:true,
   reply_markup:{inline_keyboard:[[{text:'Details',callback_data:'opaque-1'},{text:'Shorter',callback_data:'opaque-2'}]]},...fields};}
 
 require('./local-ai-command-cases.cjs')({fixture, post, root, message, deferred, turn});
@@ -241,7 +242,9 @@ test('a newer edit without markup wins over a held page, leaving no old choice t
 
 test('a double click on one choice, a sibling after ACK and a detached/stale button cannot dispatch a second turn',async()=>{
   const f=fixture();await f.open();const m=message(),row=f.row(m), [a,b]=row.querySelectorAll('button').filter(b=>['Details','Shorter'].includes(b.textContent));
-  assert.match(f.get('server-notice').textContent,/Shared on Ferry\. Submitted turns also reach local Pi and its model\./);
+  assert.match(f.get('server-notice').textContent,/AI connector receives submitted turns and may forward them to a connected service/);
+  assert.equal(f.get('text').placeholder,'Message the AI connector');
+  assert.match(f.run('localAI.chatStatus(true)'),/not sent to the connector/);
   const held=deferred();f.handle=r=>r.method==='POST'?held.promise:null;
   await a.fire('click');await a.fire('click');await b.fire('click');assert.equal(post(f).length,1);
   const first=post(f)[0];assert.deepEqual(first,{method:'POST',p:root+'/interactions',body:{id:first.body.id,revision:'binding-01',kind:'action',callback_data:'opaque-1'}});
@@ -293,24 +296,141 @@ test('a missing receipt is still ambiguous; only deliberate abandonment allows a
 
 test('switch PUT is explicit, losing its ACK never replays, and Open uses the existing dirty/busy guard',async()=>{
   const f=fixture({room:'default'});f.state=descriptor({enabled:false,online:false,timeline_id:'',timeline_name:''});await f.open();
-  f.run(`activeView='settings';settingsPage.hidden=false`);await f.status();assert.match(f.get('ai-setup').textContent,/operator-42/);
+  f.run(`activeView='settings';settingsPage.hidden=false`);await f.status();assert.equal(f.get('ai-status').textContent,'Off');
+  assert.equal(f.get('ai-token').hidden,true); assert.equal(f.get('ai-refresh').hidden,false);
   f.handle=r=>{if(r.method==='PUT'){f.state=descriptor({online:false});throw Error('lost switch ACK');}};
   f.get('ai-enabled').checked=true;await f.get('ai-enabled').fire('change');await turn();assert.equal(f.get('ai-open').hidden,true);
-  await f.status();assert.equal(f.get('ai-enabled').checked,true);assert.equal(f.get('ai-open').textContent,'Open Agent (2) timeline');
+  await f.status();assert.equal(f.get('ai-enabled').checked,true);assert.equal(f.get('ai-open').textContent,'Open Agent');
   await f.type('unsent');await f.get('ai-open').fire('click');assert.deepEqual(f.navigation,[]);assert.equal(f.get('text').value,'unsent');
   f.confirm=true;await f.get('ai-open').fire('click');assert.deepEqual(f.navigation,['/?timeline='+A]);
   assert.deepEqual(f.requests.filter(r=>r.method==='PUT'),[{p:settings,method:'PUT',body:{enabled:true,revision:'binding-01'}}]);
 });
 
-test('the existing token dialog issues ai_bridge only for the reviewed enabled ID, never storing the secret',async()=>{
-  const f=fixture({room:'default'});await f.open();f.run(`activeView='settings'; settingsPage.hidden=false`);await f.status();
-  const token='ferry_int_'+'x'.repeat(43), issued=[];
-  f.handle=r=>{if(r.p===base+'/settings/integrations') {if(r.method==='GET') return Response.json({tokens:[]});issued.push(r.body);return Response.json({...r.body,id:B,last4:'xxxx',token},{status:201});}};
-  await f.get('manage-integrations').fire('click');await turn();await f.get('integration-new').fire('click');
-  f.get('integration-name').value='Pi';f.get('integration-scope').value='ai_bridge';f.state=descriptor({timeline_id:B});await f.status();
-  await f.get('integration-form').fire('submit');assert.deepEqual(issued,[]);assert.ok(f.get('integration-ai-option').disabled);
-  f.state=descriptor({can_operate:false});await f.status();assert.ok(f.get('integration-ai-option').hidden);
-  f.state=descriptor();await f.status();await f.get('integration-form').fire('submit');assert.deepEqual(issued,[{name:'Pi',scope:'ai_bridge',timeline_id:A}]);
-  assert.equal(f.get('integration-secret').value,token);await f.get('integration-done').fire('click');assert.equal(f.get('integration-secret').value,'');
-  assert.deepEqual([...f.storage],[['ferry_device_token','test-device']]);assert.ok(f.requests.every(r=>!JSON.stringify(r).includes(token)));
+const tokenPath=base+'/settings/integrations';
+const apiToken={id:A,name:'Reader',scope:'read',last4:'read'};
+const aiToken={id:B,name:'AI connector',scope:'ai_bridge',timeline_id:A,last4:'1234'};
+async function tokenFixture(tokens=[], fields={}) {
+  const f=fixture({room:'default'}); f.tokens=[...tokens]; f.state=descriptor(fields);
+  await f.open(); f.run(`activeView='settings'; settingsPage.hidden=false`); await f.status(); await turn();
+  const el=id=>f.get('integration-'+id), click=async id=>{await f.get(id).fire('click'); await turn();};
+  return Object.assign(f,{el,click,submit:()=>el('form').fire('submit'), rows:()=>el('list').querySelectorAll('strong').map(b=>b.textContent),
+    action:kind=>el('list').querySelectorAll('button').find(b=>b.textContent===kind)});
+}
+
+test('Settings embeds a native AI compatibility checkbox alongside, not inside, API token controls',()=>{
+  const html=source('index.html'); const section=html.match(/<section[^>]+aria-labelledby="integrations-title"[\s\S]*?<\/section>/)[0];
+  assert.match(section,/<h3[^>]*>API tokens<\/h3>/); assert.match(section,/>Manage API tokens<\/button>/);
+  assert.match(section,/<label><input type="checkbox" id="ai-enabled"[^>]*>AI compatibility<\/label>/);
+  assert.match(section,/>Generate AI token<\/button>/); assert.match(section,/>Refresh status<\/button>/);
+  assert.doesNotMatch(html,/This device ID|FERRY_AI_OPERATOR_DEVICE_IDS|AI integrations|<option value="ai_bridge"/i);
+});
+
+test('shipped UI copy is connector-neutral, including setup, composer and status',()=>{
+  for (const file of readdirSync(join(__dirname,'assets')).filter(f=>/\.(?:html|js|css)$/.test(f))) {
+    assert.ok(!/\b(?:pi(?:-ferry)?|telegram|openai|anthropic|chatgpt|claude|gemini)\b/i.test(source(file).replace(/\bMath\.PI\b/g,'')), `Provider-specific text in ${file}`);
+  }
+  assert.match(source('index.html'),/>Connect an AI connector to the Agent timeline\.<\/p>/);
+});
+
+test('AI setup confirms fixed connector scope and binding; masked show-once, explicit copy, then filtered management',async()=>{
+  const f=await tokenFixture([apiToken]), token='ferry_int_'+'x'.repeat(39)+aiToken.last4;
+  let copies=0; f.document.execCommand=cmd=>{assert.equal(cmd,'copy');copies++;return true;};
+  f.handle=r=>{if(r.p===tokenPath && r.method==='POST') {f.tokens.push(aiToken);return Response.json({...aiToken,token},{status:201});}};
+  assert.equal(f.get('ai-token').textContent,'Generate AI token'); assert.ok(!f.el('dialog').open);
+  await f.click('ai-token'); assert.equal(f.el('apply').textContent,'Generate AI token');
+  assert.equal(f.el('fields').hidden,true); assert.equal(f.el('scopes').hidden,true); assert.deepEqual(post(f),[]);
+  f.el('name').value='wrong'; f.el('scope').value='read_write'; await f.submit();
+  assert.deepEqual(post(f),[{method:'POST',p:tokenPath,body:{name:'AI connector',scope:'ai_bridge',timeline_id:A}}]);
+  assert.ok(f.el('secret').value===token); assert.equal(f.el('secret').type,'password'); assert.equal(copies,0);
+  assert.match(f.el('reveal-hint').textContent,/Copy this token into your connector, not into chat/);
+  await f.click('integration-copy'); assert.equal(copies,1); assert.equal(f.el('secret').type,'password');
+  await f.click('integration-show'); assert.equal(f.el('secret').type,'text');
+  await f.click('integration-done'); assert.equal(f.el('secret').value,''); assert.equal(f.el('secret').type,'password');
+  assert.deepEqual(f.rows(),['AI connector']); assert.equal(f.el('new').hidden,true);
+  await f.click('integration-close'); assert.equal(f.get('ai-token').textContent,'Manage AI token');
+  await f.click('manage-integrations'); assert.deepEqual(f.rows(),['Reader']); assert.equal(f.el('new').textContent,'Generate API token');
+  assert.deepEqual([...f.storage],[['ferry_device_token','test-device']]); assert.ok(!JSON.stringify([...f.requests,...f.navigation]).includes(token));
+});
+
+test('Refresh is read-only; a race with an existing token opens management, never duplicate issuance or silent rotation',async()=>{
+  const f=await tokenFixture([apiToken]), legacy={...aiToken,name:'Office helper'}; f.tokens.push(legacy); // Keep the stored name.
+  await f.click('ai-token'); assert.deepEqual(f.rows(),['Office helper']); assert.equal(f.el('form').hidden,true);
+  const old=f.action('Regenerate'); await f.click('integration-refresh'); await old.fire('click'); assert.equal(f.el('form').hidden,true);
+  await f.action('Regenerate').fire('click'); assert.match(f.el('review').textContent,/current token will stop working.+your connector/);
+  await f.click('integration-cancel'); assert.deepEqual(post(f),[]);
+  f.handle=r=>{if(r.method==='POST')return Response.json({...legacy,token:'ferry_int_'+'x'.repeat(39)+legacy.last4});
+    if(r.method==='DELETE') {f.tokens=[apiToken]; return new Response(null,{status:204});}};
+  await f.action('Regenerate').fire('click'); await f.submit(); await f.click('integration-done');
+  await f.action('Revoke').fire('click'); assert.match(f.el('review').textContent,/cannot be undone/); await f.submit();
+  assert.deepEqual(f.requests.filter(r=>r.method!=='GET').map(r=>[r.method,r.p]),[['POST',tokenPath+'/'+B+'/regenerate'],['DELETE',tokenPath+'/'+B]]);
+  await f.click('integration-close'); f.tokens.push(aiToken); const before=f.requests.length;
+  await f.click('ai-refresh'); assert.deepEqual(f.requests.slice(before).map(r=>[r.method,r.p]),[['GET',settings],['GET',tokenPath]]);
+  assert.equal(f.get('ai-token').textContent,'Manage AI token'); assert.ok(!f.el('dialog').open);
+});
+
+test('closing a submitted AI issuance discards its secret; reentry lists after the ACK, never resubmits',async()=>{
+  const f=await tokenFixture(), ack=deferred(), token='ferry_int_'+'x'.repeat(39)+aiToken.last4;
+  await f.click('ai-token'); f.handle=r=>r.method==='POST' ? ack.promise : null;
+  const sent=f.submit(); await turn(); await f.click('integration-close');
+  assert.equal(f.el('secret').value,''); assert.ok(!f.el('dialog').open);
+  const reads=f.requests.filter(r=>r.p===tokenPath && r.method==='GET').length;
+  await f.click('ai-token'); assert.ok(!f.el('dialog').open);
+  assert.equal(f.requests.filter(r=>r.p===tokenPath && r.method==='GET').length,reads);
+  f.tokens.push(aiToken); ack.resolve(Response.json({...aiToken,token},{status:201})); await sent; await turn();
+  assert.equal(f.get('ai-token').textContent,'Manage AI token'); await f.click('ai-token');
+  assert.deepEqual(f.rows(),['AI connector']); assert.equal(f.el('secret').value,''); assert.equal(post(f).length,1);
+});
+
+test('failed metadata read opens a retryable list, not a generate confirmation',async()=>{
+  const f=await tokenFixture(); f.handle=r=>r.p===tokenPath?Response.json({tokens:[{...aiToken,token:'must-not-appear'}]}):null;
+  await f.click('ai-refresh'); await f.click('ai-token'); assert.equal(f.el('form').hidden,true);
+  assert.match(f.el('status').textContent,/Could not load tokens/); assert.equal(f.el('new').disabled,true);
+  assert.equal(f.el('secret').value,''); f.handle=null; await f.click('integration-refresh');
+  assert.equal(f.el('new').textContent,'Generate AI token'); assert.equal(f.el('new').disabled,false); assert.deepEqual(post(f),[]);
+});
+
+test('another issuer conflict: actionable local error text and list refresh, no retry or fabricated token',async()=>{
+  const f=await tokenFixture(); f.handle=r=>r.method==='POST' ? Response.json({error:{code:'ai_bridge_exists',message:'private error text'}},{status:409}):null;
+  await f.click('ai-token'); await f.submit(); assert.match(f.el('status').textContent,/device that generated it/);
+  assert.doesNotMatch(f.el('status').textContent,/private error/); assert.equal(f.el('new').disabled,true);
+  assert.equal(f.el('refresh').disabled||false,false); assert.equal(f.el('catalog').hidden,false);
+  await f.click('integration-refresh'); assert.match(f.el('status').textContent,/Revoke the AI token on the device that generated it/);
+  assert.equal(f.el('new').hidden,true); assert.deepEqual(f.rows(),[]); assert.equal(f.el('secret').value,'');
+  await f.click('integration-close'); assert.equal(f.get('ai-token').textContent,'Manage AI token');
+  await f.click('ai-refresh'); assert.equal(f.get('ai-token').textContent,'Generate AI token'); assert.equal(post(f).length,1);
+});
+
+test('API scopes remain independent with AI off or restricted; revoke owned AI token but cannot rotate it',async()=>{
+  for(const state of [{enabled:false},{can_operate:false}]) {
+    const f=await tokenFixture([apiToken,aiToken],state);
+    await f.click('ai-token'); assert.deepEqual(f.rows(),['AI connector']); assert.ok(f.action('Regenerate').disabled);
+    await f.action('Regenerate').fire('click'); assert.equal(f.el('form').hidden,true);
+    await f.action('Revoke').fire('click'); assert.equal(f.el('apply').textContent,'Revoke AI token');
+    await f.click('integration-close'); await f.click('manage-integrations'); assert.deepEqual(f.rows(),['Reader']);
+    await f.click('integration-new'); assert.equal(f.el('fields').hidden,false); assert.equal(f.el('scope').value,'read');
+    f.el('name').value='Writer';f.el('scope').value='ai_bridge'; await f.submit(); assert.deepEqual(post(f),[]);
+    f.el('scope').value='read_write'; f.handle=r=>r.method==='POST'?Response.json({...apiToken,...r.body,id:B,token:'ferry_int_'+'a'.repeat(39)+'read'},{status:201}):null;
+    await f.submit(); assert.deepEqual(post(f),[{method:'POST',p:tokenPath,body:{name:'Writer',scope:'read_write'}}]);
+    assert.ok(!f.el('reveal').hidden);
+  }
+});
+
+test('AI issuance checks local proof and fences stale settings, navigation and lock changes before send',async()=>{
+  for(const boundary of ['permission','revision','binding','verifier','navigation','valid']) {
+    const f=await tokenFixture(), proof=deferred();f.storage.set('fixture-lock','verifier');
+    f.verify=p=>p==='correct' && proof.promise;
+    f.handle=r=>r.p===tokenPath && r.method==='POST' ? Response.json({...aiToken,token:'ferry_int_'+'x'.repeat(39)+aiToken.last4},{status:201}):null;
+    await f.click('ai-token'); assert.equal(f.el('proof').hidden,false); assert.equal(f.el('apply').disabled,true);
+    f.el('password').value='wrong'; await f.submit(); assert.match(f.el('status').textContent,/Nothing was sent/);
+    assert.equal(f.el('password').value,'');assert.deepEqual(post(f),[]);
+    f.el('password').value='correct'; const submitted=f.submit(); assert.equal(f.el('password').value,'');
+    if(boundary==='binding') {f.state.timeline_id=B;await f.status();}
+    if(boundary==='permission') {f.state.can_operate=false;await f.status(); f.state.can_operate=true;await f.status();}
+    if(boundary==='revision') {f.state.revision='another';await f.status();}
+    if(boundary==='verifier') f.storage.set('fixture-lock','changed');
+    if(boundary==='navigation') f.run(`selectView('timeline')`);
+    proof.resolve(true);await submitted;
+    assert.equal(post(f).length,boundary==='valid'?1:0); assert.ok(!JSON.stringify(f.requests).includes('correct'));
+    assert.equal(!!f.el('secret').value,boundary==='valid'); assert.equal(f.el('secret').type,'password');
+  }
 });
