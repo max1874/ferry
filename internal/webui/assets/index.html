@@ -17,6 +17,7 @@
     <script src="/file-limit.js" defer></script>
     <script src="/export.js" defer></script>
     <script src="/media-preview.js" defer></script>
+    <script src="/voice-recorder.js" defer></script>
     <script src="/message-results.js" defer></script>
     <script src="/search.js" defer></script>
     <script src="/favorites.js" defer></script>
@@ -256,6 +257,12 @@
           </template>
           <fieldset id="composer-controls" aria-label="Message draft">
             <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
+            <audio id="voice-preview" aria-label="Preview unsent voice message" controls preload="metadata" hidden></audio>
+            <div id="voice-controls" role="group" aria-label="Voice recording" hidden>
+              <span id="voice-state" role="status"></span><span id="voice-time" role="timer"></span>
+              <button class="secondary" type="button" id="voice-stop" title="Stop and keep recording">Stop</button>
+              <button class="secondary" type="button" id="voice-cancel">Discard</button>
+            </div>
             <div class="composer-row">
               <div class="attachment-picker" id="attachment-picker">
                 <button class="attach" id="attach" type="button" aria-label="Add an attachment" aria-expanded="false" aria-controls="attachment-menu">
@@ -279,6 +286,10 @@
                 <input type="file" id="file" multiple hidden>
               </div>
               <textarea id="text" autocomplete="off" rows="1" placeholder="What's on your mind?" aria-label="Message"></textarea>
+              <input type="file" id="voice-picker" accept="audio/*" capture hidden>
+              <button class="attach" type="button" id="voice-record" aria-label="Record voice message" title="Record voice message">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"></path></svg>
+              </button>
               <button class="send" id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M12 18V6"></path></svg></button>
             </div>
           </fieldset>

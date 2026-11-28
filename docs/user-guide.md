@@ -147,6 +147,14 @@ Open a message image to browse the eligible attachments already displayed in tha
 
 To change your Web avatar, open **Settings → Local profile → Choose photo**. Use a PNG or JPEG up to 2 MiB and 4096 pixels on each side. Drag (or use the arrow keys), then adjust **Zoom** and **Angle** until the subject fits the frame. The dimmed surround shows the area beyond the avatar; **Reset** lets you start over. **Save** stores the 128 × 128 pixel crop in this browser for this Ferry origin; **Cancel** or locking Ferry discards the draft. Neither the source nor the result is uploaded. Viewing the saved avatar doesn’t open the attachment gallery.
 
+### Record a voice message
+
+Tap the microphone beside **Send** and allow microphone access when prompted. **Stop** adds the take to your outgoing attachments; **Discard** throws it away. Review or remove the queued file before pressing **Send**. The server receives an ordinary audio file, not a transcription. Recording stops after ten minutes and never continues in the background.
+
+In a browser, live recording requires HTTPS or localhost. On a plain HTTP LAN address, the microphone button opens the system audio picker instead. Depending on the device, it may offer both recording and existing audio files. The native apps do not have this browser limitation.
+
+The Web recorder adapts [MDN Web Dictaphone](https://github.com/mdn/dom-examples/tree/b0f3c05e173c4a9e3434bc4d2933283fcf8d8d7b/media/web-dictaphone) (CC0). The native clients adapt the [Android](https://github.com/llfbandit/record/tree/0cbcc3bcf9f98bcb48d34c937fccfd0d8e1b6f84/record_android) and [Apple](https://github.com/llfbandit/record/tree/f52d5fce76f700a6c386a2b79c5b8bfe0ebe5509/record_darwin) recorders from llfbandit/record (BSD-3-Clause).
+
 ### Play or save an attached recording
 
 Tap **Play** on a supported audio or video attachment to stream it from your Ferry server. Playback and saving are separate: use the file card or its save action to keep the original, even if playback fails. MP4 with H.264 video and AAC audio is a good choice across devices. Other containers, including WebM, MOV and MKV, depend on the codecs your browser or phone can decode; Ferry does not convert them. Update the server as well as the client for seekable playback.

@@ -134,14 +134,13 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     let id = UUID()
     var batchID: String?
     var assignedToSend = false
-    // Provider snapshots must outlive presentation, retries, and any in-flight upload.
-    private var ownedFile: TransferFile?
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released
     /// with it.
     enum Contents: Equatable, Sendable {
-        case file(URL)
+        case file(URL) // Document picker: reacquire scope at send time.
+        case snapshot(TransferFile, isVoiceRecording: Bool) // Retained through retries and in-flight reads.
         case pasted(Data)
     }
 
@@ -152,12 +151,18 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     /// and every client previews a file only when it says `image/*`.
     let mediaType: String
 
-    nonisolated init(url: URL, name: String, size: Int64, owner: TransferFile? = nil) {
-        ownedFile = owner
+    nonisolated init(url: URL, name: String, size: Int64) {
         contents = .file(url)
         self.name = name
         self.size = size
         mediaType = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+    }
+
+    nonisolated init(snapshot: TransferFile, size: Int64, isVoiceRecording: Bool = false) {
+        contents = .snapshot(snapshot, isVoiceRecording: isVoiceRecording)
+        name = snapshot.url.lastPathComponent
+        self.size = size
+        mediaType = isVoiceRecording ? "audio/mp4" : (UTType(filenameExtension: snapshot.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
     }
 
     nonisolated init(pasted data: Data, name: String, mediaType: String) {
@@ -168,6 +173,14 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     }
 
     nonisolated var url: URL? {
-        if case .file(let url) = contents { url } else { nil }
+        switch contents {
+        case .file(let url): url
+        case .snapshot(let file, _): file.url
+        case .pasted: nil
+        }
+    }
+
+    nonisolated var voicePreviewURL: URL? {
+        if case .snapshot(let file, true) = contents { file.url } else { nil }
     }
 }

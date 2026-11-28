@@ -147,6 +147,14 @@ Web 版的 [Settings → Writing and sending](images/features/paste-options.png)
 
 要更换 Web 头像，请打开 **Settings → Local profile → Choose photo**。可选不超过 2 MiB、每边不超过 4096 像素的 PNG 或 JPEG。拖动（或按方向键），再调整 **Zoom** 和 **Angle** 让主体落在框内。周边变暗，方便预览取景效果；**Reset** 可重置调整。**Save** 仅为当前浏览器和 Ferry 来源保存 128 × 128 像素的裁剪结果；点 **Cancel** 或锁定 Ferry 都会放弃草稿。原图和裁剪结果都不会上传。查看已保存的头像不进入附件图库。
 
+### 录制语音消息
+
+点按发送旁的麦克风，并根据提示允许使用麦克风。点停止只会将本次录音加入待发附件，点丢弃则取消。可以先查看或移除附件，再点发送。服务器收到的是普通音频文件，不会转写。每段录音最长十分钟，切到后台不会继续录音。
+
+浏览器内录音需要 HTTPS 或 localhost。通过局域网 HTTP 地址打开时，麦克风按钮会改为打开系统音频选择器；部分设备也会提供录音选项。原生应用没有这一浏览器限制。
+
+Web 录音功能改编自 [MDN Web Dictaphone](https://github.com/mdn/dom-examples/tree/b0f3c05e173c4a9e3434bc4d2933283fcf8d8d7b/media/web-dictaphone)（CC0）。原生应用改编自 llfbandit/record 的 [Android](https://github.com/llfbandit/record/tree/0cbcc3bcf9f98bcb48d34c937fccfd0d8e1b6f84/record_android) 和 [Apple](https://github.com/llfbandit/record/tree/f52d5fce76f700a6c386a2b79c5b8bfe0ebe5509/record_darwin) 录音实现（BSD-3-Clause）。
+
 ### 播放或保存音视频附件
 
 点按受支持的音视频附件上的播放按钮，即可从自己的 Ferry 服务端流式播放。播放与保存互不影响：即使无法播放，也可以通过文件卡片或保存操作取得原文件。若要兼顾不同设备，建议使用 H.264 视频和 AAC 音频的 MP4 文件。WebM、MOV、MKV 等容器能否播放取决于浏览器或手机支持的编码；Ferry 不会转码。要支持拖动进度条，请同时更新客户端和服务端。

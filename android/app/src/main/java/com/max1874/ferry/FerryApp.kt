@@ -400,6 +400,7 @@ private fun ActionButton(paths: List<String>, label: String, enabled: Boolean = 
 @Composable
 private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    state.voice?.let { VoiceDialog(it, model) }
     if (state.pasteOffer != null) AlertDialog(onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
         text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Search finds the filename, not the contents. Your existing draft stays.") },
         confirmButton = { TextButton({ model.finishPaste(true) }) { Text("Queue .txt") } },
@@ -432,6 +433,11 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             Text(entry.file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall)
                             entry.error?.let { ErrorText(it) }
                         }
+                        entry.file.droppedFile?.voicePreview?.let { fd ->
+                            if (!state.isSending && state.voice == null && state.activePreviewSurface == PreviewSurface.Timeline) {
+                                VoicePreviewButton(entry.file.name, fd)
+                            }
+                        }
                         TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile) { Text("Remove") }
                     }
                 }
@@ -449,7 +455,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     }
                 }
                 MessageInput(state, model, Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
+                VoiceButton(enabled = state.voiceEligible && state.voice == null, onClick = model::requestVoice)
                 val retry = state.files.firstOrNull()?.error != null && !state.isSending
                 Button(
                     onClick = model::send,

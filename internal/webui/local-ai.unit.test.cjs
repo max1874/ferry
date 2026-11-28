@@ -8,7 +8,7 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
 const source = name => readFileSync(join(__dirname,'assets',name),'utf8');
-const shipped = ['file-limit','link-preview','message-results','timelines','integrations','local-ai','timeline-interactions','app'].map(f=>source(f+'.js')).join('\n');
+const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','timeline-interactions','app'].map(f=>source(f+'.js')).join('\n');
 const A = 'a'.repeat(32), B = 'b'.repeat(32), base = '/api/v1', root = `${base}/timelines/${A}`, settings = base+'/settings/local-ai';
 const descriptor = (fields = {}) => ({timeline_id:A,timeline_name:'Agent (2)',revision:'binding-01',enabled:true,online:true,can_operate:true,
   commands:[{command:'help',description:'Help'},{command:'status',description:'Status'}],...fields});

@@ -121,6 +121,8 @@ let attachmentError = "";
 // picked twice) are independent, and removing a chip releases that entry.
 const queuedFiles = new WeakMap();
 const queuedBatchIDs = new WeakMap();
+const voiceFiles = new WeakSet();
+const voicePreview = document.querySelector('#voice-preview');
 let previewChip = null;
 let previewURL = "";
 let sendProgress = "";
@@ -161,7 +163,7 @@ const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved),
-  busy: () => !!(interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
   onListChange: () => localAI.syncOpen(),
   onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
@@ -224,7 +226,7 @@ const interactions = createTimelineInteractions({
   context: () => ({room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
     hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
     active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
-    blocked:!!(sendProgress || editor || selectingMessages), files:attachmentQueue.childElementCount, signal:authController.signal}),
+    blocked:!!(sendProgress || editor || selectingMessages || voice.busy), files:attachmentQueue.childElementCount, signal:authController.signal}),
   input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
   request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
@@ -235,6 +237,23 @@ const interactions = createTimelineInteractions({
     void loadMessages();
   },
 });
+
+function voiceSession() {
+  return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
+    !conversationElement.hidden && !selectingMessages && !editor && !sendProgress && !interactions.unresolved &&
+    !document.querySelector('dialog[open]') && authController.signal;
+}
+const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
+  beforeStart() {
+    setAttachmentMenuOpen(false);
+    FerryMedia.stop(); voicePreview.pause();
+  },
+  stage(file) { voiceFiles.add(file); stageAttachments([file]); sendButton.focus({preventScroll:true}); },
+});
+
+// Include the local-only preview in the same one-player handoff as sent attachments.
+voicePreview.addEventListener('play', () => FerryMedia.stop());
+document.addEventListener('play', event => { if (event.target.closest?.('ferry-media')) voicePreview.pause(); }, true);
 
 function discardRecovery() {
   for (const url of recoveryURLs.splice(0)) URL.revokeObjectURL(url);
@@ -401,7 +420,7 @@ function setAttachmentError(message) {
 }
 
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!currentDevice || !timelines.ready || sendProgress || !files.length) return;
+  if (!currentDevice || !timelines.ready || sendProgress || voice.busy || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -416,6 +435,7 @@ function stageAttachments(files, { fromDrop = false } = {}) {
     }
     const chip = attachmentTemplate.content.firstElementChild.cloneNode(true);
     const name = chip.querySelector(".file-name");
+    if (voiceFiles.has(file)) chip.querySelector('.file-kind-icon').replaceChildren(document.querySelector('#voice-record svg').cloneNode(true));
     name.textContent = name.title = file.name;
     chip.querySelector(".remove-file").setAttribute("aria-label", `Remove ${file.name}`);
     queuedFiles.set(chip, file);
@@ -729,6 +749,9 @@ function renderStatus() {
 
 function releasePreview() {
   if (!previewURL) return;
+  if (!voicePreview.hidden) {
+    voicePreview.pause(); voicePreview.removeAttribute('src'); voicePreview.load(); voicePreview.hidden = true;
+  }
   const image = previewChip.querySelector(".file-preview");
   image.onerror = null;
   image.removeAttribute("src");
@@ -742,6 +765,10 @@ function updatePreview(chip) {
   releasePreview();
   previewChip = chip;
   const file = queuedFiles.get(chip);
+  if (file && voiceFiles.has(file)) {
+    previewURL = URL.createObjectURL(file); voicePreview.src = previewURL; voicePreview.hidden = false;
+    return;
+  }
   if (!file || !canPreviewImage(file.type, file.size)) return;
   const image = chip.querySelector(".file-preview");
   previewURL = URL.createObjectURL(file);
@@ -753,15 +780,18 @@ function updatePreview(chip) {
 }
 
 function updateComposer() {
+  voice.check();
   const count = attachmentQueue.childElementCount;
+  composer.classList.toggle('is-recording', voice.busy);
+  document.getElementById('voice-record').disabled = !voiceSession();
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
-  textInput.disabled = count > 0;
-  sendButton.disabled = Boolean(sendProgress) || (!count && !textInput.value.trim());
+  textInput.disabled = count > 0 || voice.busy;
+  sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   interactions.sync();
-  updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
+  updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && !conversationElement.hidden && !document.hidden ? attachmentQueue.firstElementChild : null);
 }
 
 function resizeComposer() {
@@ -2077,7 +2107,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress || (!total && !text.trim())) return;
+  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress || voice.busy || (!total && !text.trim())) return;
   if (!total && !localAI.ordinary) { await interactions.sendDraft(); return; }
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";

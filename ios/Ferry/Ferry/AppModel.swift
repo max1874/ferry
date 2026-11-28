@@ -38,6 +38,7 @@ final class AppModel {
     var latestSequence: Int64? { timelineIDs.last.flatMap { records[$0]?.sequence } }
     let localLock: LocalLock
     let playback = AttachmentPlayback()
+    let voice: VoiceRecording
     private(set) var files: [SelectedFile] = []
     var selectedFile: SelectedFile? { files.first }
     private(set) var favorites: [String: FavoriteChange] = [:]
@@ -80,7 +81,8 @@ final class AppModel {
     private static let serverKey = "ferry.server.origin"
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, voice: VoiceRecording = VoiceRecording()) {
+        self.voice = voice
         localLock = LocalLock(defaults: defaults)
         self.client = client
         self.credentials = credentials
@@ -90,7 +92,7 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        timelineBefore != nil && !isSending && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        timelineBefore != nil && !isSending && !voice.busy && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func start() async {
@@ -146,6 +148,7 @@ final class AppModel {
             files[i].batchID = batch
             files[i].assignedToSend = true
         }
+        if let preview = playback.owner, files.contains(where: { $0.id.uuidString == preview.messageID }) { playback.stop() }
         let sending = files.map(\.id)
         let sentDraft = draft
         let sentDraftRevision = draftRevision
@@ -292,7 +295,10 @@ final class AppModel {
         sendError = nil
     }
 
-    func removeFile(_ id: UUID) { files.removeAll { $0.id == id } }
+    func removeFile(_ id: UUID) {
+        if playback.owner?.messageID == id.uuidString { playback.stop() }
+        files.removeAll { $0.id == id }
+    }
     func clearSelectedFile() { if let first = files.first { removeFile(first.id) } }
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
@@ -316,9 +322,13 @@ final class AppModel {
         localLock.setActive(active)
         if active {
             guard !localLock.locked else { return }
+            voice.startIfAuthorized(in: self)
             if phase == .connected || phase == .offline { startPolling() }
             else { Task { await start() } }
         } else {
+            if voice.phase == .recording || voice.phase == .finishing {
+                voice.cancel("Recording interrupted. The unfinished voice message was discarded.")
+            }
             playback.stop()
             foregroundJobs.values.forEach { $0() }
             refreshTicket = nil; earlierTicket = nil
@@ -338,6 +348,7 @@ final class AppModel {
     func enterBackground() {
         localLock.close()
         setActive(false)
+        if voice.busy { voice.cancel() } // Revoke even a not-yet-answered permission prompt.
         guard localLock.locked else { return }
         generation = UUID()
         releaseHistoryRows()
@@ -419,6 +430,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        voice.cancel()
         playback.stop()
         foregroundJobs.values.forEach { $0() }
         timelineBefore = nil; refreshTicket = nil; earlierTicket = nil; needsHistoryUpgrade = false; stoppingQueue = false

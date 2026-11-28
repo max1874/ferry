@@ -7,10 +7,12 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.view.Surface
 import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -31,6 +33,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.*
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
+import java.io.FileDescriptor
 import java.io.IOException
 
 @Composable
@@ -95,6 +98,36 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
     }
 }
 
+/** Local-only preview: Android duplicates the descriptor. No upload or playback ticket. */
+@Composable
+internal fun VoicePreviewButton(name: String, descriptor: FileDescriptor) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var session by remember(descriptor) { mutableStateOf<RowPlayer?>(null) }
+    var request by remember { mutableStateOf<Job?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    fun close() { request?.cancel(); session = null }
+    LifecycleResumeEffect(descriptor) { onPauseOrDispose { close() } }
+    TextButton({
+        if (session == null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            val player = RowPlayer()
+            session = player; failed = false
+            request = scope.launch {
+                try { player.playLocal(context, descriptor); if (session === player) session = null }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { if (session === player) failed = true }
+            }
+        }
+    }, modifier = Modifier.semantics { contentDescription = "Preview $name" }) { Text("Listen") }
+    session?.let { player ->
+        AlertDialog(onDismissRequest = ::close, title = { Text(name) },
+            text = { Text(if (failed) "Cannot preview this recording. It is still queued."
+                else if (player.ready) "${mediaTime(player.position)} / ${mediaTime(player.duration)}" else "Opening recording…") },
+            confirmButton = { TextButton(::close) { Text("Close preview") } })
+    }
+}
+
 private fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
 private sealed interface Command {
@@ -125,13 +158,18 @@ private class RowPlayer {
         val handler = Handler(thread.looper)
         try {
             coroutineScope {
-                val decoder = async(handler.asCoroutineDispatcher()) { decode(context, handler, source, output) }
+                val decoder = async(handler.asCoroutineDispatcher()) { decode(context, handler, output) { setDataSource(source) } }
                 try { decoder.await() } finally { source.close() } // interrupt blocked range reads before joining the decoder
             }
         } finally { commands.close(); thread.quitSafely() }
     }
 
-    private suspend fun decode(context: Context, handler: Handler, source: PlaybackDataSource, output: Surface?) {
+    suspend fun playLocal(context: Context, fd: FileDescriptor) {
+        try { decode(context, Handler(Looper.getMainLooper()), null) { setDataSource(fd) } }
+        finally { commands.close() }
+    }
+
+    private suspend fun decode(context: Context, handler: Handler, output: Surface?, setSource: MediaPlayer.() -> Unit) {
         val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(if (output == null) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_MOVIE).build()
         val audio = context.getSystemService(AudioManager::class.java) ?: throw IOException("Audio unavailable")
@@ -153,7 +191,7 @@ private class RowPlayer {
             media.setOnCompletionListener { command(Command.End) }
             media.setOnSeekCompleteListener { command(Command.Update) }
             media.setOnVideoSizeChangedListener { _, w, h -> if (w > 0 && h > 0) aspect = w.toFloat() / h }
-            media.setDataSource(source)
+            media.setSource()
             currentCoroutineContext().ensureActive()
             media.prepareAsync()
             if (withTimeoutOrNull(30_000) { prepared.await(); true } != true) throw IOException("Playback timed out")

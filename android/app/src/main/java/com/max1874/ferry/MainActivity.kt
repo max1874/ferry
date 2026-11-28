@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         paused = true
+        // A permission prompt can pause us before capture starts. Never retain a live mic.
+        model.state.value.voice?.takeIf { it.recording }?.let { model.interruptVoice(it.ticket) }
         if (model.state.value.lockConfigured || model.state.value.access != null) {
             // Remove synchronously, including dialog windows. A lifecycle-collected flow alone
             // could draw its last private frame before collection restarts on the next opening.
@@ -90,6 +92,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        model.discardVoice() // Invalidate pending permission even on rotation.
         model.cancelPendingDrop() // The grant belongs to this activity, even across rotation.
         if (!isChangingConfigurations) model.setActive(false)
         super.onStop()

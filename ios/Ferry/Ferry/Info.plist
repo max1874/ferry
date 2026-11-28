@@ -27,6 +27,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record a voice message for your other devices. It stays on this device until you tap Send.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ferry connects to the self-hosted Ferry Server on your local network.</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

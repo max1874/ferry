@@ -106,6 +106,11 @@ struct TimelineView: View {
 
     private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
+    private var timelineUncovered: Bool {
+        path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
+    }
+    private var composerUncovered: Bool { timelineUncovered && !selection.active }
+
     var body: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
@@ -142,7 +147,7 @@ struct TimelineView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 .onDrop(of: QueuePreparation.dropTypes, isTargeted: $hovering) { providers in
-                    guard path.isEmpty, tool == nil, !selection.active else { return false }
+                    guard composerUncovered, !model.voice.busy else { return false }
                     return prep.drop(providers, model: model)
                 }
                 .overlay(alignment: .top) {
@@ -224,7 +229,8 @@ struct TimelineView: View {
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .onChange(of: media) { consumePicks() }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
-        .onDisappear { earlierJob?.cancel(); prep.stop(); selection.close() }
+        .onChange(of: composerUncovered) { if !composerUncovered { leaveVoiceComposer() } }
+        .onDisappear { leaveVoiceComposer(); earlierJob?.cancel(); prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
             Button("Queue .txt") { model.queueTextFile(paste.text); pendingPaste = nil }
             Button("Keep as text", role: .cancel) { paste.keepAsText(); pendingPaste = nil }
@@ -256,7 +262,7 @@ struct TimelineView: View {
                     .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
                 Button("Add photos or videos", systemImage: "photo.on.rectangle") {
                     pickerSession = model.sessionID; pickingMedia = true
-                }.disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
+                }.disabled(model.isSending || model.voice.busy || prep.busy || model.files.count >= TransferIO.queueLimit)
             } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
         }
     }
@@ -301,8 +307,7 @@ struct TimelineView: View {
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
-            MessageRow(model: model, message: member, visible: path.isEmpty && tool == nil && !importingFile && !pickingMedia
-                       && !rowCovered && !confirmingDelete && !decidingPaste,
+            MessageRow(model: model, message: member, visible: timelineUncovered && !model.voice.busy,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                     guard grouped else { return }
@@ -327,6 +332,56 @@ struct TimelineView: View {
         else { model.queueTextFile(paste.text) }
     }
 
+    private func leaveVoiceComposer() {
+        if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }
+    }
+
+    private var microphoneButton: some View {
+        let recording = model.voice.phase == .recording
+        return Button(recording ? "Stop and queue voice message" : "Record voice message", systemImage: recording ? "stop.fill" : "mic") {
+            if recording { model.voice.stop() }
+            else { composerFocused = false; model.voice.begin(in: model) { composerUncovered } }
+        }
+        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
+        .tint(recording ? .red : .accentColor)
+        .disabled(!recording && (model.voice.busy || !composerUncovered || !model.isActive || model.isSending || prep.busy
+                                 || model.timelineBefore == nil || model.files.count >= TransferIO.queueLimit))
+        .accessibilityHint("Only Send publishes the queued recording.")
+        .accessibilityIdentifier("voice-message")
+    }
+
+    private var voiceStatus: some View {
+        HStack {
+            switch model.voice.phase {
+            case .requesting, .authorized: ProgressView("Waiting for microphone…")
+            case .recording: Label("Recording · 10 min limit", systemImage: "record.circle").foregroundStyle(.red)
+            case .finishing: ProgressView("Finishing recording…")
+            case .idle: EmptyView()
+            }
+            Spacer()
+            Button("Discard", role: .destructive) { model.voice.cancel() }
+        }.font(.footnote)
+    }
+
+    private func queuedFile(_ file: SelectedFile) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label(file.name, systemImage: file.voicePreviewURL != nil ? "waveform" : file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
+                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(.secondary)
+                Button("Remove \(file.name)", systemImage: "xmark.circle.fill") { model.removeFile(file.id) }.labelStyle(.iconOnly)
+                    .disabled(model.isSending)
+            }
+            if let url = file.voicePreviewURL {
+                AttachmentPlayer(playback: model.playback, messageID: file.id.uuidString, name: file.name, kind: .audio,
+                                 active: composerUncovered && model.isActive && !model.localLock.locked && !model.voice.busy && !model.isSending,
+                                 ticket: { url }, localPreview: true)
+                    .frame(maxWidth: 240, alignment: .leading)
+            }
+        }
+        .font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18)).accessibilityIdentifier("selected-file")
+    }
+
     private var composer: some View {
         VStack(spacing: 8) {
             if let warning = model.credentialWarning {
@@ -341,6 +396,10 @@ struct TimelineView: View {
                 if model.needsHistoryUpgrade { Button("Retry history") { model.retryAfterUpgrade() }.buttonStyle(.glass) }
                 Button("Change Server", systemImage: "network") { model.disconnect() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
+            if let issue = model.voice.issue {
+                Label(issue, systemImage: "mic.slash").font(.footnote).foregroundStyle(.red)
+            }
+            if model.voice.busy { voiceStatus }
             if prep.busy {
                 HStack { ProgressView("Preparing files…"); Button("Stop preparing") { prep.stop() } }.font(.caption)
             }
@@ -357,14 +416,7 @@ struct TimelineView: View {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(model.files) { file in
-                            HStack {
-                                Label(file.name, systemImage: file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
-                                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(.secondary)
-                                Button("Remove \(file.name)", systemImage: "xmark.circle.fill") { model.removeFile(file.id) }.labelStyle(.iconOnly)
-                                    .disabled(model.isSending)
-                            }
-                            .font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
-                            .glassEffect(.regular, in: .capsule).accessibilityIdentifier("selected-file")
+                            queuedFile(file)
                         }
                     }
                 }
@@ -374,10 +426,11 @@ struct TimelineView: View {
                 HStack(alignment: .bottom, spacing: 10) {
                     Button("Attach file", systemImage: "plus") { pickerSession = model.sessionID; importingFile = true }
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                        .disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
+                        .disabled(model.isSending || model.voice.busy || prep.busy || model.files.count >= TransferIO.queueLimit)
                         .accessibilityIdentifier("attach-file")
-                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active,
+                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !model.voice.busy,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                    microphoneButton
                     Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend || prep.busy).accessibilityIdentifier("send-message")

@@ -61,6 +61,7 @@ data class FerryUiState(
     val files: List<QueuedFile> = emptyList(),
     val stoppingUploads: Boolean = false,
     val preparingFile: Boolean = false,
+    val voice: VoiceTake? = null,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
     val edit: MessageEdit? = null,
@@ -79,9 +80,11 @@ data class FerryUiState(
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
-    val canAddFiles: Boolean get() = !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    internal val voiceEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
+        timelinePage.before != null && !incompatible && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    val canAddFiles: Boolean get() = voice == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
+        get() = voice == null && !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -127,6 +130,9 @@ class FerryViewModel(
     private var draftRevision = 0L
     private var fileRevision = 0L
     private var nextFileId = 0L
+    private var nextVoiceTicket = 0L
+    private var capture: VoiceCapture? = null
+    private var voiceLimit: Job? = null
     private var pickerTicket: String? = null
     private var selectionJob: Job? = null
     private var dragGrant: Closeable? = null
@@ -275,6 +281,63 @@ class FerryViewModel(
         mutableState.update { it.copy(files = it.files + QueuedFile(++nextFileId, file), sendError = null) }
     }
 
+    internal fun requestVoice() {
+        val s = state.value
+        if (!active || !s.voiceEligible || s.voice != null || pick != null) return
+        playbackJob?.cancel()
+        val take = VoiceTake(++nextVoiceTicket)
+        mutableState.update { it.copy(voice = take, sendError = null) }
+    }
+
+    // Permission, recorder callbacks, timer and dialog actions carry the original take's ticket.
+    // All capture operations and lifecycle transitions run on the main looper.
+    internal fun voicePermission(ticket: Long, granted: Boolean, open: (onError: () -> Unit) -> VoiceCapture) {
+        val s = state.value
+        val take = s.voice ?: return
+        if (take.ticket != ticket || take.recording) return
+        if (!active || !s.voiceEligible) { discardVoice(ticket); return }
+        if (!granted) {
+            discardVoice(ticket, "Microphone permission is needed to record. You can allow it in Android app settings.")
+            return
+        }
+        try {
+            val opened = open { interruptVoice(ticket) }
+            if (state.value.voice != take) { opened.close(); return }
+            capture = opened
+            mutableState.update { it.copy(voice = take.copy(recording = true)) }
+            voiceLimit = scope.launch { delay(VOICE_LIMIT_MS); finishVoice(ticket) }
+        } catch (_: Exception) {
+            discardVoice(ticket, "Could not start recording. Check microphone access and try again.")
+        }
+    }
+
+    internal fun finishVoice(ticket: Long) {
+        val s = state.value
+        if (s.voice?.ticket != ticket || !s.voice.recording) return
+        if (!active || !s.voiceEligible) { discardVoice(ticket); return }
+        try {
+            val file = checkNotNull(capture).finish()
+            val entry = QueuedFile(++nextFileId, file)
+            mutableState.update { it.copy(files = it.files + entry) }
+            discardVoice(ticket)
+        } catch (_: Exception) {
+            discardVoice(ticket, "No usable audio was captured. Try recording again.")
+        }
+    }
+
+    internal fun interruptVoice(ticket: Long) = discardVoice(ticket, "Recording interrupted. No voice message was queued.")
+
+    internal fun discardVoice(ticket: Long? = state.value.voice?.ticket, error: String? = null) {
+        if (ticket == null || state.value.voice?.ticket != ticket) return
+        mutableState.update { it.copy(voice = null, sendError = error ?: it.sendError) }
+        voiceLimit?.cancel(); voiceLimit = null
+        val released = capture
+        capture = null
+        try { released?.close() } catch (_: Exception) {
+            mutableState.update { it.copy(sendError = "Could not release the audio recorder cleanly.") }
+        }
+    }
+
     fun rejectDrop(reason: String): Boolean {
         mutableState.update { it.copy(sendError = reason) }
         return false
@@ -283,7 +346,7 @@ class FerryViewModel(
     private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
         if (!active || state.locked || state.access != null || state.currentDevice == null || state.viewingFavorites || state.bulkRecall != null || state.edit != null) return false
-        if (state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
+        if (state.voice != null || state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
         if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
         return count > 0
     }
@@ -442,7 +505,7 @@ class FerryViewModel(
 
     fun beginEdit(id: String) = mutableState.update { state ->
         val message = state.messages.find { it.id == id } as? FerryMessage.Text
-        if (message == null || state.currentDevice == null || state.bulkRecall != null || state.edit != null || id in state.recalling) state
+        if (message == null || state.currentDevice == null || state.voice != null || state.bulkRecall != null || state.edit != null || id in state.recalling) state
         else state.copy(edit = MessageEdit(id, message.editSequence, message.text))
     }
 
@@ -520,7 +583,7 @@ class FerryViewModel(
     }
 
     fun startRecallSelection() = mutableState.update {
-        if (it.messages.isEmpty() || it.recalling.isNotEmpty() || it.edit != null || it.bulkRecall != null || it.isSending || it.preparingFile) it
+        if (it.voice != null || it.messages.isEmpty() || it.recalling.isNotEmpty() || it.edit != null || it.bulkRecall != null || it.isSending || it.preparingFile) it
         else it.copy(bulkRecall = BulkRecall())
     }
 
@@ -740,6 +803,7 @@ class FerryViewModel(
         val s = state.value
         if (!active || s.currentDevice == null || s.timelinePage.before == null || s.incompatible || s.viewingFavorites ||
             s.search != null || s.edit != null || s.bulkRecall != null || s.export != null) return
+        discardVoice()
         mutableState.update { it.copy(viewingFavorites = true) }
         loadPage(History.FAVORITES)
     }
@@ -882,6 +946,7 @@ class FerryViewModel(
     fun openSearch() {
         val state = mutableState.value
         if (!active || state.timelinePage.before == null || state.incompatible || state.currentDevice == null || state.viewingFavorites || state.search != null || state.edit != null || state.bulkRecall != null || state.export != null) return
+        discardVoice()
         mutableState.update { it.copy(search = ChatSearch()) }
     }
 
@@ -973,6 +1038,7 @@ class FerryViewModel(
     fun openExport() {
         val origin = endpoint?.origin ?: return
         if (!active || token == null || mutableState.value.export != null) return
+        discardVoice()
         mutableState.update { it.copy(export = ExportPanel(tree = exportDestination?.selected(origin))) }
     }
 
@@ -1057,7 +1123,7 @@ class FerryViewModel(
 
     fun setActive(value: Boolean, keepOpening: Boolean = false) {
         active = value
-        if (!value) playbackJob?.cancel()
+        if (!value) { discardVoice(); playbackJob?.cancel() }
         if (value) {
             if (!state.value.lockConfigured && hasOpeningLock()) {
                 mutableState.update { it.copy(lockConfigured = true) }; sealOpening(keepOpening = false)
@@ -1095,6 +1161,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue and picker ticket in RAM. No stale response can start more work behind the gate. */
     private fun sealOpening(keepOpening: Boolean) {
+        discardVoice()
         generation++; pollRevision++
         metadata.clear(); videoImages.clear()
         sessionJob?.cancel(); restoreJob?.cancel(); pollJob?.cancel(); sendJob?.cancel(); editJob?.cancel(); downloadJob?.cancel()
@@ -1154,6 +1221,7 @@ class FerryViewModel(
 
     fun openSettings() {
         if (state.value.locked || !active) return
+        discardVoice()
         mutableState.update { it.copy(access = AccessPanel(), settingsMessage = null, lockError = null) }
         requestAccess()
     }
@@ -1192,7 +1260,7 @@ class FerryViewModel(
     }
 
     internal fun startPicker(kind: PickKind, message: FerryMessage.File?): Boolean {
-        if (!active || state.value.locked || pick != null) return false
+        if (!active || state.value.locked || state.value.voice != null || pick != null) return false
         val ticket = when (kind) {
             PickKind.Photos, PickKind.Files -> beginFilePick()
             PickKind.Folder -> beginExportPick() ?: return false
@@ -1248,6 +1316,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        discardVoice()
         playbackJob?.cancel()
         generation++
         metadata.clear(); videoImages.clear()
@@ -1377,6 +1446,7 @@ class FerryViewModel(
         } catch (error: Exception) {
             if (current == generation && request == pollRevision) {
                 if (error is PagingUnavailable) {
+                    discardVoice()
                     cancelFavoriteWrites()
                     mutableState.update { it.copy(incompatible = true, favorites = it.favorites.copy(pollCursor = null, pending = emptySet())) }
                 }

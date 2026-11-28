@@ -79,6 +79,7 @@ struct AttachmentPlayer: View {
     let kind: PlaybackKind
     let active: Bool
     let ticket: @MainActor () async throws -> URL
+    var localPreview = false
     @State private var row = UUID()
     @State private var visible = false
 
@@ -90,7 +91,7 @@ struct AttachmentPlayer: View {
             switch playback.owner == source ? playback.phase : .idle {
             case .idle: playButton(retry: false)
             case .failed:
-                Text("Can’t play this file. Retry or save the original.").font(.caption).foregroundStyle(.secondary)
+                Text(localPreview ? "Can’t preview this recording. Retry or remove it." : "Can’t play this file. Retry or save the original.").font(.caption).foregroundStyle(.secondary)
                 playButton(retry: true)
             case .opening:
                 HStack { ProgressView("Opening…"); closeButton }
@@ -107,7 +108,7 @@ struct AttachmentPlayer: View {
     }
 
     private func playButton(retry: Bool) -> some View {
-        Button(retry ? "Retry playback" : kind == .audio ? "Play audio" : "Play video", systemImage: "play.fill") {
+        Button(retry ? "Retry playback" : localPreview ? "Preview recording" : kind == .audio ? "Play audio" : "Play video", systemImage: "play.fill") {
             guard eligible else { return }
             playback.open(source, ticket: ticket)
         }

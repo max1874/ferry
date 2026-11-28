@@ -342,6 +342,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .send.literal-send svg { display: none; }
 .send.literal-send::after { content: 'Send as text'; }
 .composer-row textarea { min-width: 0; }
+.composer.is-recording .composer-row { display: none; }
+#voice-controls { min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
+#voice-state { font-size: 13px; font-weight: 600; }
+#voice-state::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: #d74a43; }
+#voice-time { font-size: 13px; font-variant-numeric: tabular-nums; }
+#voice-controls button { min-height: 36px; }
+#voice-preview { display: block; width: min(300px, 100%); height: 40px; margin: 0 0 6px; }
 .send:disabled { color: var(--faint); background: var(--soft); cursor: default; }
 textarea { min-height: 40px; max-height: 180px; width: 100%; resize: none; padding: 9px 2px 7px; color: inherit; background: transparent; border: 0; outline: 0; font-size: 15px; line-height: 1.5; }
 textarea:focus-visible { outline: none; }

@@ -2,6 +2,7 @@ package com.max1874.ferry
 
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.IOException
@@ -15,7 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 
 /** One private disk snapshot, owned by the selected attachment. Only one send can run at once. */
-class DroppedFile internal constructor(private val channel: FileChannel) : Closeable {
+class DroppedFile internal constructor(private val channel: FileChannel, internal val voicePreview: FileDescriptor? = null) : Closeable {
     fun open(): InputStream = object : FilterInputStream(Channels.newInputStream(channel.position(0))) {
         // The selection (not an individual upload attempt) owns the descriptor, including on retry.
         override fun close() = Unit

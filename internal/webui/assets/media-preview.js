@@ -4,7 +4,7 @@
 const FerryMedia = (() => {
   let active = null;
   function visible(root) {
-    return root.isConnected && !document.hidden && !root.closest('[hidden], details:not([open]), .is-selecting') && !document.querySelector('dialog[open]');
+    return root.isConnected && !document.hidden && !root.closest('[hidden], details:not([open]), .is-selecting') && !document.querySelector('dialog[open], .composer.is-recording');
   }
   function check() { if (active && !visible(active.root)) active.stop(); }
   document.addEventListener('toggle', check, true);
@@ -81,5 +81,5 @@ const FerryMedia = (() => {
     });
     return root;
   }
-  return {kind, player, check};
+  return {kind, player, check, stop: () => active?.stop()};
 })();

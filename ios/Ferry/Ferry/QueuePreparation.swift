@@ -21,7 +21,7 @@ private nonisolated func snapshot(_ url: URL, name: String?, requireGrant: Bool 
     let input = try TransferIO.regularFile(url); defer { try? input.close() }
     try TransferIO.read(input, into: output, limit: TransferIO.fileLimit, expected: Int64(bytes), hashing: false, check: check)
     try output.close(); try check(); try Task.checkCancellation()
-    return SelectedFile(url: owned.url, name: owned.url.lastPathComponent, size: Int64(bytes), owner: owned)
+    return SelectedFile(snapshot: owned, size: Int64(bytes))
 }
 
 private nonisolated struct PickedMedia: Transferable {
