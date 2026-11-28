@@ -49,7 +49,7 @@ function createTurnActivity({context, request, lostSession, pending}) {
     status.title = `Receipt: ${e.id}`; bar.hidden = false;
     // Keep keyboard focus on Check while a read is in flight. read() guards double activation.
     check.setAttribute('aria-disabled', String(w.busy));
-    check.textContent = w.manual ? 'Checking…' : e === recent[0] ? 'Check last receipt' : 'Check this receipt';
+    check.title = $('check-label').textContent = w.manual ? 'Checking…' : e === recent[0] ? 'Check last receipt' : 'Check this receipt';
     if (running && !e.unavailable && e.remaining && !w.busy && w.timer === null) {
       w.timer = setTimeout(() => { w.timer = null; void read(w, false); }, 3000);
     }

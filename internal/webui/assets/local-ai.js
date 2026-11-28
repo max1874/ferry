@@ -24,7 +24,7 @@ function createLocalAI({session, room, settingsOpen, request, lostSession, liste
     if (!supported) return 'AI compatibility is not available on this server.';
     if (!descriptor) return failure || 'Checking AI compatibility…';
     if (!descriptor.enabled) return 'AI compatibility is off.';
-    return `${descriptor.timeline_name} timeline ready · Connector ${descriptor.online ? 'online' : 'offline'}`;
+    return `Connector ${descriptor.online ? 'online' : 'offline'}`;
   }
   function canOpen() { return descriptor?.enabled && listed(descriptor.timeline_id); }
   function syncOpen() { open.hidden = !canOpen(); }

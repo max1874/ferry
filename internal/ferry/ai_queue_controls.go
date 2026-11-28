@@ -67,15 +67,18 @@ type aiQueueItem struct {
 	Continuation bool   `json:"continuation"`
 }
 type aiQueueSnapshot struct {
-	Page     int           `json:"page"`
-	Total    int           `json:"total"`
-	Items    []aiQueueItem `json:"items"`
-	Selected string        `json:"selected,omitempty"`
-	Stale    bool          `json:"stale,omitempty"`
+	SessionChangePending bool          `json:"session_change_pending,omitempty"`
+	Page                 int           `json:"page"`
+	Total                int           `json:"total"`
+	Items                []aiQueueItem `json:"items"`
+	Selected             string        `json:"selected,omitempty"`
+	Stale                bool          `json:"stale,omitempty"`
 }
 
 // Do not spend a skipped receipt on a heartbeat, or while a control or turn
 // has custody. It is cancellable/reversible until it actually reaches dispatch.
+// A queued boundary could only have entered an empty queue. Only newer
+// inspections can coexist; serve them while busy, not ahead of an idle switch.
 func (s *Store) aiQueueHead(ctx context.Context, tx *sql.Tx, gen string, busy bool) (aiJob, string, error) {
 	var j aiJob
 	var owner, lane string
@@ -84,7 +87,7 @@ func (s *Store) aiQueueHead(ctx context.Context, tx *sql.Tx, gen string, busy bo
 		err := tx.QueryRowContext(ctx, `SELECT j.id,j.kind,CASE WHEN j.q_skip=1 THEN '' ELSE j.payload END,j.owner,j.lane,j.q_skip FROM ai_jobs j JOIN ai_valid_sources v ON j.id=v.id
 		 WHERE j.generation=? AND j.state='queued' AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed' AND lane<>'turn')
 		 AND (j.lane='control' OR (?=0 AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed')))
-		 ORDER BY (j.lane='control') DESC,j.q_priority DESC,j.rowid LIMIT 1`, gen, gen, busy, gen).Scan(&j.ID, &j.Kind, &j.Text, &owner, &lane, &skip)
+		 ORDER BY (j.lane='boundary') DESC,(j.lane='control') DESC,j.q_priority DESC,j.rowid LIMIT 1`, gen, gen, busy, gen).Scan(&j.ID, &j.Kind, &j.Text, &owner, &lane, &skip)
 		if err != nil {
 			return j, lane, err
 		}
@@ -161,10 +164,11 @@ func (s *Store) aiQueueClaim(ctx context.Context, tx *sql.Tx, r *aiClaimValue) e
 		return nil
 	}
 	var origin, timeline string
-	if err := tx.QueryRowContext(ctx, `UPDATE ai_jobs SET q_grants='[]' WHERE id=? AND state='claimed' RETURNING origin,timeline`, r.Job.ID).Scan(&origin, &timeline); err != nil {
+	view := &aiQueueSnapshot{Page: 1, Items: []aiQueueItem{}}
+	if err := tx.QueryRowContext(ctx, `UPDATE ai_jobs SET q_grants='[]' WHERE id=? AND state='claimed'
+	 RETURNING origin,timeline,? AND EXISTS(SELECT 1 FROM ai_jobs b WHERE b.generation=? AND b.lane='boundary' AND b.state IN ('queued','claimed'))`, r.Job.ID, r.ViewTickets, r.Generation).Scan(&origin, &timeline, &view.SessionChangePending); err != nil {
 		return err
 	}
-	view := &aiQueueSnapshot{Page: 1, Items: []aiQueueItem{}}
 	r.Queue, r.Job.Text = view, "/queue" // command is for presentation only; never executed by Pi
 	if cmd != "/queue" {
 		if err := s.aiQueueChoice(ctx, tx, timeline, r.Generation, origin, cmd); err != nil {

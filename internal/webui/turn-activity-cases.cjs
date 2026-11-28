@@ -37,10 +37,10 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     await f.check(); assert.equal(f.label(), 'Working');
     held.resolve(new Response(null, {status:401})); await turn(); // Old job cannot even disconnect this session.
     assert.equal(f.label(), 'Working'); assert.equal(f.get('turn-status').title, `Receipt: ${b}`);
-    await f.pick(1); assert.equal(f.get('turn-check').textContent, 'Check this receipt');
+    await f.pick(1); assert.equal(f.get('turn-check-label').textContent, 'Check this receipt');
     f.handle = () => Response.json({id:a, state:'failed'}); await f.check(); assert.equal(f.label(), 'Failed');
     await f.pick(2); f.handle = () => Response.json({id:b, state:'completed'}); await f.tick();
-    assert.equal(f.label(), 'Completed'); assert.equal(f.get('turn-check').textContent, 'Check last receipt');
+    assert.equal(f.label(), 'Completed'); assert.equal(f.get('turn-check-label').textContent, 'Check last receipt');
     await f.tick(); await f.check(); // Still available even with no result ACK in the browser.
     assert.deepEqual(f.calls().slice(sent.length), [['GET',path(b)],['GET',path(a)],['GET',path(b)],['GET',path(b)]]);
     assert.equal(f.get('text').value, 'A new draft'); assert.equal(f.run('interactions.unresolved'), null);
@@ -57,7 +57,7 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     await f.type('Unrelated draft'); f.handle = () => Response.json({id, state:'queued'});
     await f.get('interaction-check').fire('click'); await turn();
     assert.equal(f.run('interactions.unresolved'), null); assert.equal(f.get('turn-activity').hidden, false);
-    assert.equal(f.get('turn-check').textContent, 'Check last receipt');
+    assert.equal(f.get('turn-check-label').textContent, 'Check last receipt');
     f.handle = () => { throw Error('network down'); }; await f.tick();
     assert.equal(f.label(), 'Status unknown · receipt unavailable'); await f.tick();
     for (const response of [new Response(null,{status:404}), Response.json({id, state:'private text'}),

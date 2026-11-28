@@ -53,11 +53,15 @@ func parseAIControl(text string, registered bool) (aiControl, error) {
 	}
 	c := aiControl{text, "control"}
 	switch stem {
-	case "/pick":
+	case "/pick", "/view":
 		if !registered || !validID(arg) {
 			return aiControl{}, bad
 		}
-		c.lane = "boundary" // only the worker knows the ticket's operation
+		// The worker may issue /view only for read-only navigation. All
+		// existing /pick tickets remain opaque, exclusive session boundaries.
+		if stem == "/pick" {
+			c.lane = "boundary"
+		}
 	case "/new", "/disconnect":
 		if hasArg {
 			return aiControl{}, bad

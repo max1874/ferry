@@ -276,17 +276,21 @@
         </button>
         <p class="footnote" id="composer-timeline" hidden></p>
         <div id="interaction-bar" hidden>
-          <span id="interaction-state" role="status"></span>
           <button class="secondary" type="button" id="interaction-commands" aria-controls="interaction-menu" aria-expanded="false" hidden>Commands</button>
-          <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
+          <span id="interaction-state" role="status"></span>
           <span id="interaction-feedback" role="status"></span>
           <div id="turn-activity" role="group" aria-label="Your admitted turns in this tab" hidden>
             <select id="turn-picker" aria-label="Receipt to follow" hidden></select>
             <span id="turn-status" role="status"></span>
-            <button class="secondary" type="button" id="turn-check">Check last receipt</button>
+            <button class="secondary" type="button" id="turn-check">
+              <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 8a7 7 0 0 1 12-2l2 4M4 14l2 4a7 7 0 0 0 12-2"></path></svg>
+              <span id="turn-check-label">Check last receipt</span>
+            </button>
           </div>
           <button class="secondary" type="button" id="interaction-check" hidden>Check receipt</button>
           <button class="secondary" type="button" id="interaction-new" hidden>Start a new turn</button>
+          <span class="sr-only" id="interaction-menu-hint" hidden>Press Down to browse commands. Choosing one fills the draft without sending.</span>
+          <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
         </div>
         <p class="footnote" id="status" role="status"></p>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">

@@ -18,7 +18,7 @@ var (
 	errAIStale       = errors.New("interaction, source or connector activation is no longer current")
 	errAIOffline     = errors.New("local AI connector is offline")
 	errAICapacity    = errors.New("local AI capacity reached")
-	errAISessionBusy = errors.New("session choice requires settled work; check the queue and retry")
+	errAISessionBusy = errors.New("connector busy")
 )
 
 func aiValidateText(text string) error {
@@ -201,10 +201,17 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 			return receipt, false, fmt.Errorf("%w: unsupported by active connector", ErrInvalid)
 		}
 	}
-	// A switch must not overtake a previously admitted turn. Conversely, do
-	// not admit *any* work for an uncertain destination until it settles.
-	if boundaries > 0 || (lane == "boundary" && pending > 0) {
-		return receipt, false, errAISessionBusy
+	// Only an exact command that inspects Ferry's own waiting queue can be
+	// admitted for an uncertain destination. Neither its label, a literal
+	// prompt nor an opaque worker ticket proves that operation.
+	if boundaries > 0 && !(choice.kind == "command" && choice.payload == "/queue") {
+		return receipt, false, fmt.Errorf("%w: a session or menu change is pending; wait for it to finish or inspect /queue", errAISessionBusy)
+	}
+	if lane == "boundary" && pending > 0 {
+		if turns > 0 {
+			return receipt, false, fmt.Errorf("%w: waiting turns must settle before this change; inspect /queue or let them run", errAISessionBusy)
+		}
+		return receipt, false, fmt.Errorf("%w: wait for the current command or turn to finish, then retry the change", errAISessionBusy)
 	}
 	if (lane == "turn" && turns >= aiQueueLimit) || (lane != "turn" && controls >= 8) {
 		return receipt, false, errAICapacity
@@ -228,6 +235,7 @@ type aiJob struct {
 	Attachments []aiAttachmentInfo `json:"attachments,omitempty"`
 }
 type aiClaimValue struct {
+	ViewTickets  bool             `json:"view_tickets,omitempty"`
 	MediaVersion int              `json:"media_version,omitempty"`
 	Generation   string           `json:"generation"`
 	QueueCount   int              `json:"queue_count"`
@@ -237,8 +245,8 @@ type aiClaimValue struct {
 	Ready        *int             `json:"queue_ready_count,omitempty"`
 }
 
-func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool, version, media int) (aiClaimValue, error) {
-	reply := aiClaimValue{Generation: generation, MediaVersion: media}
+func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool, version, media int, views bool) (aiClaimValue, error) {
+	reply := aiClaimValue{Generation: generation, MediaVersion: media, ViewTickets: views}
 	// First poll pins a client without disclosing any potentially stale work.
 	// A concurrent second client, or a reused activation ID, cannot steal it.
 	res, err := tx.ExecContext(ctx, `INSERT INTO ai_clients(client,generation,heartbeat,controls_version,media_version) VALUES(?,?,unixepoch(),?,?) ON CONFLICT DO NOTHING`, client, generation, version, media)
@@ -287,8 +295,15 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 			}
 		}
 		if lane == "boundary" {
-			// Previously offered follow-ups (literal and native) belong to the
-			// old context. Fail closed even if the switch's outcome is unknown.
+			// A later-admitted /queue may have finished before the switch. Row
+			// order alone can't fence replacement on its empty or spent reply.
+			// Retire its menu version (edit sequences are nonnegative) without
+			// editing its message: a spent Refresh still owns its queued job.
+			if _, err = tx.ExecContext(ctx, `UPDATE ai_replies SET version=-1 WHERE expires=0 AND job IN
+			 (SELECT id FROM ai_jobs WHERE generation=? AND rowid>(SELECT rowid FROM ai_jobs WHERE id=?))`, generation, job.ID); err != nil {
+				return reply, err
+			}
+			// Publish ordinary edit deltas for all still-live keyboards.
 			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_edits(message_id,edited_by,live_timeline_id)
 			 SELECT m.id,'Agent',m.timeline_id FROM ai_replies a JOIN messages m ON m.id=a.message JOIN ai_jobs j ON j.id=a.job
 			 WHERE j.generation=? AND a.expires>0 AND m.history_starred IS NOT NULL`, generation)

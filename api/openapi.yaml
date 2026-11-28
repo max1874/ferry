@@ -1059,8 +1059,9 @@ paths:
         authorize a batch ID, infer siblings, or dispatch an incomplete selection or just its caption.
 
         A session boundary (/new, /disconnect, /sessions with a number or ID, or any registered /pick ticket)
-        requires no queued or claimed work. While the boundary itself is queued or claimed, no new interaction
-        can be admitted. Listing sessions or paging through them is not a boundary. Claiming a boundary invalidates
+        requires no queued or claimed work. While the boundary itself is queued or claimed, only an explicit
+        read-only /queue inspection may be admitted; it never cancels turns or the boundary. A claimed command
+        still serializes execution. Listing sessions, paging, and registered read-only /view tickets are not boundaries. Claiming a boundary invalidates
         earlier live buttons, including model follow-ups, whether or not the worker completes the switch.
         If a claimed boundary's outcome becomes unknown (e.g. its source is recalled), Ferry retires the
         activation. Reconcile receipts before starting a fresh worker; do not repeat the switch.
@@ -1097,6 +1098,10 @@ paths:
       security: [{ aiBridgeBearer: [] }]
       summary: Heartbeat and claim at most one explicit interaction
       parameters:
+        - name: X-Ferry-AI-Views
+          in: header
+          schema: { type: string, const: '1' }
+          description: Offer read-only menu tickets and pending-change diagnostics on this V2 claim. Use /view only when the response confirms view_tickets=true. Older servers ignore the header.
         - name: X-Ferry-AI-Media
           in: header
           schema: { type: string, const: '1' }
@@ -1540,6 +1545,7 @@ components:
         total: { type: integer, minimum: 0, maximum: 16, description: 'Count across all pages, including skipped waiting turns. A stale snapshot is not an authoritative count.' }
         items: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/AIQueueItem' } }
         selected: { $ref: '#/components/schemas/AIID', description: 'Source message ID on a detail view; omitted on a list. A live detail contains only the matching row.' }
+        session_change_pending: { const: true, description: 'Optional negotiated queue diagnostic. A boundary is pending, not counted as a waiting turn.' }
         stale: { const: true, description: 'The grant, item or page is no longer current; no rows or grants. Open /queue again. Omitted on a live view.' }
       allOf:
         - if: { required: [stale] }
@@ -1560,6 +1566,7 @@ components:
           then: { properties: { job: { type: object, properties: { kind: { const: command }, text: { const: /next } } } } }
       properties:
         generation: { $ref: '#/components/schemas/AIGeneration' }
+        view_tickets: { const: true, description: 'Offered and supported read-only menu tickets on this V2 claim. Omission means use the previous grammar.' }
         queue_count: { type: integer, minimum: 0, description: 'Zero on activation. On subsequent claims, waiting turns after claim, including skipped turns and queued /continue, excluding controls and the claimed turn. Not the number ready to run.' }
         media_version: { $ref: '#/components/schemas/AIMediaVersion', description: Confirmation of the live negotiated capability; omitted for text-only activations. }
         queue_snapshot: { $ref: '#/components/schemas/AIQueueSnapshot', description: 'V2 /queue presentation only; absent on V1, heartbeats and unrelated claims. Lists only real waiting turns in this binding, never the active turn or private follow-up payloads.' }
@@ -1620,11 +1627,11 @@ components:
             text: { type: string, minLength: 1, description: Button label of at most 128 UTF-8 bytes without control characters. }
             prompt: { type: string, minLength: 1, description: Non-blank follow-up of at most 4096 UTF-8 bytes. }
             command:
-              description: A negotiated native command, a worker-issued /pick ticket or a snapshot-granted queue control. /pick is never advertised or typed; the worker must verify its expiry and session context on use.
+              description: A native command, worker-issued ticket, or snapshot-granted queue control. /pick and /view are button-only. Verify exact verb, scope, expiry and operation on use; /view is for negotiated read-only navigation only.
               oneOf:
                 - { $ref: '#/components/schemas/AICommandText' }
                 - { $ref: '#/components/schemas/AIQueueButtonCommand' }
-                - { type: string, pattern: '^/pick [0-9a-f]{32}$', minLength: 38, maxLength: 38 }
+                - { type: string, pattern: '^/(pick|view) [0-9a-f]{32}$', minLength: 38, maxLength: 38 }
     AIResult:
       $ref: '#/components/schemas/AIResultFields'
       properties: { text: { pattern: '\S' } }

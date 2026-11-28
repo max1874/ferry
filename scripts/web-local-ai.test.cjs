@@ -31,7 +31,9 @@ test('Integrations: distinguish existing API tokens and provision, regenerate an
   await page.locator('#settings-button').click();
   const section=page.getByRole('region',{name:'Integrations',exact:true}); await section.waitFor();
   assert.ok(!(await section.innerText()).includes('FERRY_AI_OPERATOR_DEVICE_IDS'));
-  assert.doesNotMatch(await section.innerText(),/This device ID|\bpi-ferry\b|\bTelegram\b|\bPi\b/i);
+  const example=section.getByRole('link',{name:'Example: pi-ferry',exact:true});
+  assert.equal(await example.getAttribute('href'),'https://github.com/Xalalau/pi-ferry');
+  assert.doesNotMatch((await section.innerText()).replace(await example.innerText(),''),/This device ID|\bpi-ferry\b|\bTelegram\b|\bPi\b/i);
   assert.ok(await section.getByText('API tokens',{exact:true}).isVisible());
   const toggle=section.getByLabel('AI compatibility',{exact:true}); assert.equal(await toggle.isChecked(),false);
   const apiManager=section.getByRole('button',{name:'Manage API tokens',exact:true}); await apiManager.click();
@@ -196,6 +198,59 @@ test('Agent on desktop and phone Web: explicit turns, command, inline keyboard, 
   await peer.goto(new URL(`/?timeline=${id}`,origin).href); await row(peer,'Concise answer.').waitFor();
   assert.equal(await row(peer,answer).getByRole('button',{name:'Shorter'}).count(),0);
   assert.deepEqual(previewRequests.map(r=>new URL(r.url()).pathname),[]); assert.deepEqual(errors,[]);
+});
+
+test('Agent composer: completion, busy rejection and explicit /queue via Send and Enter', async t => {
+  const {page,root,claim,result,errors} = await enable(t,true);
+  const input = page.locator('#text'), menu = page.locator('#interaction-menu'), send = page.locator('#send');
+  const posts = [];
+  page.on('request', r => { if (r.method() === 'POST' && new URL(r.url()).pathname === root+'/interactions') posts.push(r.postDataJSON()); });
+  async function snapshot(name) {
+    if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,`agent-composer-${name}.png`)});
+  }
+  // Real single-choice rows, as offered by a model menu. A choice still owns its opaque action.
+  await sendTurn(page,root,'/model'); const models = await claim();
+  assert.equal(models.job.kind,'command');
+  await result(models,'Choose a model', ['Local fast','Local balanced','Local large','Local long context','Other models'].map(text=>[{text,prompt:text}]));
+  const choices = row(page,'Choose a model').locator('.reply-keyboard button');
+  await choices.last().waitFor();
+  for (const [width,height,mode] of [[1280,840,'desktop'],[320,568,'phone-small'],[390,780,'phone']]) {
+    await page.emulateMedia({colorScheme:mode==='phone-small'?'dark':'light'});
+    await page.setViewportSize({width,height}); await input.fill(''); await input.fill('/'); await menu.waitFor();
+    const layout = await menu.evaluate(el=>({height:el.offsetHeight, columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,
+      offscreen:el.getBoundingClientRect().left<0 || el.getBoundingClientRect().right>innerWidth}));
+    assert.ok(layout.height<=height/4 && layout.columns>=2 && !layout.offscreen, JSON.stringify(layout));
+    assert.equal(await choices.evaluateAll(items=>items[0].offsetTop===items[1].offsetTop),true);
+    assert.equal(await menu.evaluate(el=>el.scrollTop),0);
+    await snapshot(mode); await input.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+    assert.equal(await menu.locator('button').nth(layout.columns).evaluate(b=>b===document.activeElement),true);
+    await page.keyboard.press('End');
+    assert.equal(await menu.locator('button').last().evaluate(b=>b===document.activeElement),true);
+    await page.keyboard.press('Escape'); assert.ok(await menu.isHidden()); assert.equal(await input.inputValue(),'/');
+    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+  }
+  // Keyboard activation of a suggestion is not Send, even for an exact command.
+  await input.fill('/qu'); await input.press('ArrowDown'); await page.keyboard.press('Enter');
+  assert.equal(await input.inputValue(),'/queue'); assert.ok(await menu.isHidden()); assert.equal(posts.length,1);
+  const sent = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname===root+'/interactions');
+  await send.click(); assert.ok((await sent).ok()); const clicked = await claim(); assert.equal(clicked.job.text,'/queue'); assert.equal(clicked.job.kind,'command');
+  await result(clicked,'No waiting turns.'); await row(page,'No waiting turns.').waitFor();
+  await sendTurn(page,root,'A waiting turn');
+  const reject = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname===root+'/interactions');
+  await input.fill('/new'); await send.click(); const rejection = await reject; assert.equal(rejection.status(),409);
+  assert.equal((await rejection.json()).error.code,'ai_session_busy');
+  await feedback(page,'Not submitted:'); assert.match(await page.locator('#interaction-feedback').textContent(),/wait|queue/i);
+  assert.equal(await input.inputValue(),'/new');
+  await input.fill('/queue'); assert.ok(await menu.isHidden()); assert.equal(await page.locator('#interaction-feedback').textContent(),'');
+  await page.waitForFunction(()=>!document.querySelector('#send').disabled);
+  await row(page,'A waiting turn').waitFor(); await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+  const tail = await row(page,'A waiting turn').boundingBox();
+  assert.ok(tail.y + tail.height <= (await page.locator('#composer-shell').boundingBox()).y, 'last message is reachable above the composer');
+  await snapshot('queue'); assert.equal(posts.length,4);
+  const ack = page.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname===root+'/interactions');
+  await input.press('Enter'); assert.ok((await ack).ok()); const entered = await claim();
+  assert.equal(entered.job.kind,'command'); assert.equal(entered.job.text,'/queue');
+  assert.deepEqual(posts.map(p=>p.text),['/model','/queue','A waiting turn','/new','/queue']); assert.deepEqual(errors,[]);
 });
 
 // Real File inputs, DOM Send and the packaged loopback server. Only the bridge

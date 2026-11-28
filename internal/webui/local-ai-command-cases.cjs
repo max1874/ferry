@@ -66,13 +66,46 @@ module.exports = function commandCases({fixture, post, root, message, deferred, 
   test('command catalogue: a busy session does not consume the button or retry it automatically', async () => {
     const f = setup(); await f.open();
     const row = f.row(message()), choice = row.querySelectorAll('button').find(b => b.textContent === 'Details');
-    f.handle = r => r.method === 'POST' ? Response.json({error:{code:'ai_session_busy', message:'Check the queue'}}, {status:409}) : null;
+    f.handle = r => r.method === 'POST' ? Response.json({error:{code:'ai_session_busy', message:'session choice requires settled work; check the queue and retry'}}, {status:409}) : null;
     await choice.fire('click'); await turn(); assert.equal(post(f).length, 1);
-    assert.match(f.get('interaction-feedback').textContent, /Not submitted: Check the queue/);
+    assert.match(f.get('interaction-feedback').textContent, /Not submitted: Session busy.+inspect \/queue/);
+    await f.status(); assert.match(f.get('interaction-feedback').textContent, /Session busy/);
+    await f.type('/queue'); assert.equal(f.get('interaction-feedback').textContent, '');
+    assert.equal(f.get('interaction-menu').hidden, true); assert.equal(f.get('send').title, 'Send');
+    await choice.fire('click'); assert.equal(post(f).length, 1);
+    await f.type(''); assert.equal(f.get('interaction-feedback').textContent, '');
     f.handle = null; await choice.fire('click'); await turn(); assert.equal(post(f).length, 2);
     assert.equal(post(f)[1].body.callback_data, post(f)[0].body.callback_data);
     assert.notEqual(post(f)[1].body.id, post(f)[0].body.id);
     assert.equal(f.get('interaction-feedback').textContent, 'Choice submitted.');
+  });
+
+  test('command catalogue: a late busy rejection is not a rejection of the replacement draft; a lost ACK still blocks it', async () => {
+    const f = setup(); await f.open(); const held = deferred();
+    f.handle = r => r.method === 'POST' ? held.promise : null;
+    await f.type('/new'); const sending = f.send(); await f.type('/queue');
+    held.resolve(Response.json({error:{code:'ai_session_busy', message:'session choice requires settled work; check the queue and retry'}}, {status:409}));
+    await sending; await turn(); await f.status();
+    assert.equal(f.get('interaction-feedback').textContent, ''); assert.equal(f.get('text').value, '/queue');
+    assert.deepEqual(post(f).map(r => r.body.text), ['/new']);
+    f.handle = r => { if (r.method === 'POST') throw Error('Lost connection'); };
+    await f.send(); await f.type('/help'); await f.send();
+    assert.match(f.get('interaction-feedback').textContent, /Outcome unknown/); assert.equal(f.get('interaction-check').hidden, false);
+    assert.deepEqual(post(f).map(r => [r.body.kind,r.body.text]), [['command','/new'],['command','/queue']]);
+  });
+
+  test('command catalogue: an actual rejected /queue keeps its draft and a specific server reason; no automatic resubmission', async () => {
+    const f = setup(); await f.open(); await f.type('/queue');
+    for (const [message,expected] of [
+      ['session choice requires settled work; check the queue and retry','Session busy. Wait for current work to finish.'],
+      ['A change is pending. Wait for it to finish.','A change is pending. Wait for it to finish.'],
+    ]) {
+      const before = post(f).length;
+      f.handle = r => r.method === 'POST' ? Response.json({error:{code:'ai_session_busy',message}}, {status:409}) : null;
+      await f.send(); await turn(); await f.status();
+      assert.equal(post(f).length,before+1); assert.equal(post(f).at(-1).body.kind,'command');
+      assert.equal(f.get('text').value,'/queue'); assert.equal(f.get('interaction-feedback').textContent,'Not submitted: '+expected);
+    }
   });
 
   test('command catalogue: stale suggestions and late ACKs preserve edits; reply buttons still post opaque actions', async () => {

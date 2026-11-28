@@ -1,8 +1,10 @@
 package ferry
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -261,6 +263,201 @@ func TestAIControlsSessionBoundary(t *testing.T) {
 	if c := f.pollV2(false); c.Job != nil || c.QueueCount != 0 {
 		t.Fatal("A's turns silently dispatched in B")
 	}
+}
+
+func (f *aiFixture) viewPoll(version int, busy bool, want int, headers ...string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	body, err := json.Marshal(map[string]any{"client_id": f.client, "busy": busy, "controls_version": version})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://127.0.0.1/api/v1/ai/claim", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+f.token)
+	for _, h := range headers {
+		r.Header.Add("X-Ferry-AI-Views", h)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	assertStatus(f.t, w, want)
+	return w
+}
+
+func TestAIViewTicketNegotiation(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		f := newJobsFixture(t)
+		for _, h := range [][]string{{""}, {"2"}, {"1, 1"}, {"1", "1"}} {
+			f.viewPoll(version, false, 400, h...)
+		}
+		for _, offer := range []bool{true, false, true} { // activation and subsequent polls; no field without an offer
+			var headers []string
+			if offer {
+				headers = []string{"1"}
+			}
+			if version == 1 && offer {
+				f.viewPoll(1, false, 400, headers...)
+				continue
+			}
+			var wire map[string]json.RawMessage
+			decodeResponse(t, f.viewPoll(version, false, 200, headers...), &wire)
+			if flag, exists := wire["view_tickets"]; exists != offer || (exists && string(flag) != "true") {
+				t.Fatalf("v%d offer %t: view_tickets = %s (present=%t)", version, offer, flag, exists)
+			}
+		}
+		f.req("POST", "/api/v1/ai/claim", f.token, map[string]any{"client_id": f.client, "busy": false, "controls_version": version, "view_tickets": true}, 400)
+		if version == 1 {
+			f.submit("command", "/status")
+			p := f.resultBody(f.claim(false, 200), "Legacy status")
+			p["inline_keyboard"] = aiKeyboard{{{Text: "Details", Command: "/view " + testAIID(t)}}}
+			f.publish(p, 400)
+		}
+	}
+}
+
+func TestAIViewTicketBusyAndOneShot(t *testing.T) {
+	f := newControlFixture(t)
+	path := f.root + "/interactions"
+	view := "/view " + testAIID(t)
+	f.req("POST", path, f.owner.Token, f.input("command", view), 400)
+	p := f.resultBody(f.runControl("/sessions active"), "Choose a page")
+	for _, bad := range []string{"/view", "/view ABCD", "/view " + strings.Repeat("A", 32)} {
+		p["inline_keyboard"] = aiKeyboard{{{Text: "Next page", Command: bad}}}
+		f.publish(p, 400)
+	}
+	p["inline_keyboard"] = aiKeyboard{{{Text: "Next page", Command: view}}}
+	f.publish(p, 200)
+	handle := f.history()[0].ReplyMarkup.Keyboard[0][0].Callback
+	active := f.requireJob(false, f.submit("prompt", "active"), "prompt", "active", 0)
+	p = f.resultBody(active, "Cannot mint native tickets")
+	p["inline_keyboard"] = aiKeyboard{{{Text: "Details", Command: view}}}
+	f.publish(p, 400)
+	waiting := f.submit("prompt", "waiting")
+	for _, read := range []string{"/sessions", "/sessions active", "/sessions archived", "/sessions page 2"} {
+		job := f.requireJob(true, f.submit("command", read), "command", read, 1)
+		f.publish(f.resultBody(job, "Browsing"), 200)
+	}
+	f.req("POST", path, f.owner.Token, f.input("command", "/sessions 2"), 409)
+	click := f.input("action", handle)
+	f.req("POST", path, f.owner.Token, click, 201)
+	f.req("POST", path, f.owner.Token, click, 200)
+	f.req("POST", path, f.peer.Token, f.input("action", handle), 409)
+	var claim aiClaimValue
+	decodeResponse(t, f.viewPoll(2, true, 200, "1"), &claim)
+	if !claim.ViewTickets || claim.QueueCount != 1 || claim.Job == nil || claim.Job.ID != click["id"] || claim.Job.Kind != "command" || claim.Job.Text != view {
+		t.Fatal("registered view not claimed as a control alongside the active turn")
+	}
+	f.publish(f.resultBody(claim.Job, "Page two"), 200)
+	if f.receipt(active.ID) != "claimed" || f.receipt(waiting) != "queued" {
+		t.Fatal("inspecting a page disturbed work")
+	}
+}
+
+func TestAIControlsBoundaryQueueInspection(t *testing.T) {
+	f := newControlFixture(t)
+	path := f.root + "/interactions"
+	p := f.resultBody(f.runControl("/status"), "Choices")
+	p["inline_keyboard"] = aiKeyboard{{{Text: "Queue", Command: "/queue"}, {Text: "Literal", Prompt: "/queue"},
+		{Text: "Apply", Command: "/pick " + testAIID(t)}, {Text: "Browse", Command: "/view " + testAIID(t)}}}
+	f.publish(p, 200)
+	buttons := f.history()[0].ReplyMarkup.Keyboard[0]
+	boundary := f.submit("command", "/disconnect")
+	for _, cmd := range []string{"/sessions", "/sessions active", "/status", "/stop", "/new", "/queue clear"} {
+		r := f.req("POST", path, f.owner.Token, f.input("command", cmd), 409)
+		if !strings.Contains(r.Body.String(), "ai_session_busy") || !strings.Contains(r.Body.String(), "/queue") {
+			t.Fatal("no actionable pending-boundary error", r.Body.String())
+		}
+	}
+	for _, b := range buttons[1:] { // not even a registered /view or a literal /queue is a queue inspection
+		f.req("POST", path, f.peer.Token, f.input("action", b.Callback), 409)
+	}
+	f.req("POST", path, f.owner.Token, f.input("prompt", "/queue"), 409)
+	id := f.submit("action", buttons[0].Callback)
+	later := f.submit("command", "/queue")
+	var c aiClaimValue
+	decodeResponse(t, f.viewPoll(2, true, 200, "1"), &c)
+	if c.Job == nil || c.Job.ID != id || c.Queue == nil || !c.ViewTickets || !c.Queue.SessionChangePending || c.QueueCount != 0 || c.Queue.Total != 0 {
+		t.Fatal("busy poll hid the pending change, or counted it as a turn", c)
+	}
+	if f.pollV2(false).Job != nil {
+		t.Fatal("boundary overtook a claimed inspection")
+	}
+	inspectionReply := f.publish(f.resultBody(c.Job, "Change pending"), 200)
+	legacy := f.viewPoll(2, true, 200) // same /queue admission for non-offering V2 workers; no new wire fields
+	if strings.Contains(legacy.Body.String(), "session_change_pending") || strings.Contains(legacy.Body.String(), "view_tickets") {
+		t.Fatal("unexpected fields for older V2")
+	}
+	var plain aiClaimValue
+	decodeResponse(t, legacy, &plain)
+	if plain.Job == nil || plain.Job.ID != later || plain.Queue == nil {
+		t.Fatal("missing legacy inspection")
+	}
+	// An admitted Refresh on this inspection is still a read. The change
+	// must invalidate its old menu, not cancel the already-spent callback.
+	refresh := queueCell(t, f, plain, "/queue")
+	later = f.submit("action", refresh)
+	job := f.requireJob(false, boundary, "command", "/disconnect", 0) // newer /queue cannot starve the change
+	behind := f.submit("command", "/queue")                           // admission while the boundary is claimed is also read-only
+	f.req("POST", path, f.owner.Token, f.input("command", "/queue clear"), 409)
+	if f.pollV2(false).Job != nil || f.pollV2(true).Job != nil {
+		t.Fatal("overlapped a claimed boundary")
+	}
+	f.publish(f.resultBody(job, "Changed"), 200)
+	// This inspection was admitted after the boundary but ran before it. Its
+	// reply (even without initial buttons) must not grant old-context menus.
+	var inspectionEdit int64
+	if err := f.store.db.QueryRow(`SELECT coalesce((SELECT sequence FROM message_edits WHERE message_id=?),0)`, inspectionReply).Scan(&inspectionEdit); err != nil {
+		t.Fatal(err)
+	}
+	f.menu(inspectionReply, inspectionEdit, aiKeyboard{{{Text: "Old context", Command: "/new"}}}, 409)
+	for _, id := range []string{later, behind} {
+		var settled aiClaimValue
+		w := f.viewPoll(2, true, 200, "1")
+		decodeResponse(t, w, &settled)
+		if settled.Job == nil || settled.Job.ID != id || settled.Queue == nil || strings.Contains(w.Body.String(), "session_change_pending") {
+			t.Fatal("missing inspection or reported a settled change")
+		}
+		f.publish(f.resultBody(settled.Job, "No pending change"), 200)
+	}
+}
+
+func TestAIBoundaryRejectsRegisteredQueueVerbs(t *testing.T) {
+	f := newControlFixture(t)
+	for range aiQueuePageSize + 1 {
+		f.submit("prompt", "Waiting")
+	}
+	list := queueOpen(t, f)
+	page := queueCell(t, f, list, "/queue page 2")
+	detail := queueInspect(t, f, "Waiting")
+	skip := queueCell(t, f, detail, itemCmd("skip", detail.Queue.Items[0]))
+	f.publish(f.resultBody(f.runControl("/queue clear"), "Settled"), 200)
+	id := f.submit("command", "/new")
+	for _, cb := range []string{page, skip} {
+		f.req("POST", f.root+"/interactions", f.peer.Token, f.input("action", cb), 409)
+	}
+	if f.pollV2(true).Job != nil || f.receipt(id) != "queued" {
+		t.Fatal("a queue subcommand was admitted during a pending change")
+	}
+}
+
+func TestAIControlsBoundaryRefusalReasons(t *testing.T) {
+	f := newControlFixture(t)
+	refusal := func(reason string) {
+		t.Helper()
+		r := f.req("POST", f.root+"/interactions", f.owner.Token, f.input("command", "/new"), 409)
+		if !strings.Contains(r.Body.String(), "ai_session_busy") || !strings.Contains(r.Body.String(), reason) {
+			t.Fatal("wrong boundary refusal", r.Body.String())
+		}
+	}
+	id := f.submit("prompt", "waiting")
+	refusal("waiting turns")
+	job := f.requireJob(false, id, "prompt", "waiting", 0)
+	refusal("finish")
+	f.publish(f.resultBody(job, "Done"), 200)
+	id = f.submit("command", "/sessions")
+	refusal("finish")
+	job = f.requireJob(true, id, "command", "/sessions", 0)
+	refusal("finish")
+	f.publish(f.resultBody(job, "Categories"), 200)
 }
 
 func TestAIControlsAdditiveMigration(t *testing.T) {

@@ -3,8 +3,14 @@
 function createTimelineInteractions({context, input, send, prefill, accepted, captureFiles, upload, recalled, currentRow, changed, request, lostSession, recheck}) {
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
-  const normalHint = input.placeholder;
+  const turnBar = document.getElementById('turn-activity'), normalHint = input.placeholder;
   let abandonReview = 0, pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
+  // A settled notice describes one draft (or a reply button and an empty draft).
+  // Pending/uncertain work owns feedback independently of edits in the textarea.
+  let notice = null, edits = 0;
+  const draftScope = () => ({edits, value:input.value, files:context().files, quote:quote.state?.key});
+  const sameDraft = s => s.edits === edits && s.value === input.value && s.files === context().files && s.quote === quote.state?.key;
+  const draftNotice = (message, scope = draftScope()) => { notice = {message, scope}; };
   const activity = createTurnActivity({context, request, lostSession, pending:() => !!pending});
   const menus = new Map(); // Only mounted chat rows that actually offered actions.
   // /pick belongs only to an opaque reply button, never to the composer.
@@ -39,6 +45,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     const restore = focus || menu.contains(document.activeElement);
     menu.hidden = true; menu.replaceChildren(); lastMenu = '';
     opener.setAttribute('aria-expanded', 'false');
+    if (input.getAttribute('aria-describedby') === 'interaction-menu-hint') input.removeAttribute('aria-describedby');
     if (restore && !document.hidden && context().active) input.focus({preventScroll:true});
   }
   function button(label) {
@@ -55,7 +62,9 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     const c = context(), entries = matches(c);
     if (!entries.length || composing) return closeMenu();
     const draft = input.value, key = JSON.stringify([c.cap.revision, draft, entries]);
-    if (key !== lastMenu) {
+    const rebuild = key !== lastMenu;
+    if (rebuild) {
+      if (menu.contains(document.activeElement)) input.focus({preventScroll:true});
       lastMenu = key; menu.replaceChildren();
       for (const {command, description} of entries) {
         const li = document.createElement('li'), b = button(command), detail = document.createElement('small');
@@ -69,24 +78,37 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
       }
     }
     menu.hidden = false; opener.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-describedby', 'interaction-menu-hint');
+    if (rebuild) menu.scrollTop = 0;
     if (focus) [...menu.querySelectorAll('button')].at(focus === 'last' ? -1 : 0)?.focus();
   }
   opener.onclick = () => menu.hidden ? openMenu(true) : closeMenu(true);
   function navigateButtons(event, group, escape) {
     if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (event.key === 'Escape') { event.preventDefault(); escape(); return; }
-    const step = {ArrowDown:1, ArrowRight:1, ArrowUp:-1, ArrowLeft:-1}[event.key];
-    if (step) {
-      const items = [...group.querySelectorAll('button')];
-      event.preventDefault(); items[(items.indexOf(event.target) + step + items.length) % items.length]?.focus();
-    }
+    if (!['ArrowDown','ArrowRight','ArrowUp','ArrowLeft','Home','End'].includes(event.key)) return;
+    const items = [...group.querySelectorAll('button')], index = items.indexOf(event.target);
+    if (index < 0) return;
+    // The tray's column count depends on available width, not the device type.
+    const columns = group === menu ? items.findIndex(b => b.offsetTop !== items[0].offsetTop) : 1;
+    const stride = Math.max(1, columns);
+    const next = {Home:0, End:items.length-1, ArrowRight:(index+1)%items.length, ArrowLeft:(index+items.length-1)%items.length,
+      ArrowDown:Math.min(index+stride, items.length-1), ArrowUp:Math.max(0, index-stride)}[event.key];
+    event.preventDefault(); items[next].focus();
   }
   menu.onkeydown = e => navigateButtons(e, menu, () => closeMenu(true));
   input.addEventListener('compositionstart', () => { composing = true; closeMenu(); });
-  input.addEventListener('compositionend', () => { composing = false; if (input.value === '/') openMenu(); });
-  document.addEventListener('click', e => {
-    if (!menu.hidden && !menu.contains(e.target) && e.target !== opener && e.target !== input) closeMenu();
-  });
+  function suggest() {
+    const entries = matches(context());
+    if (!composing && input.value.startsWith('/') && entries.some(e => e.command !== input.value)) openMenu();
+    else closeMenu(); // No completion needed for a fully typed, unambiguous command.
+  }
+  input.addEventListener('compositionend', () => { composing = false; suggest(); });
+  function closeOutside(e) {
+    if (!menu.hidden && !menu.contains(e.target) && !opener.contains(e.target) && e.target !== input) closeMenu();
+  }
+  document.addEventListener('click', closeOutside);
+  document.addEventListener('focusin', closeOutside);
   function updateGroup(row, c) {
     const entry = menus.get(row.message.id);
     if (!entry) return;
@@ -118,6 +140,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     for (const choices of rows) {
       if (!Array.isArray(choices) || !choices.length || choices.length > 4 || seen.size + choices.length > 16) return;
       const line = document.createElement('div');
+      if (choices.length > 1) line.className = 'reply-action-row';
       for (const choice of choices) {
         if (!choice || typeof choice.text !== 'string' || !choice.text.trim() || typeof choice.callback_data !== 'string' || !choice.callback_data || seen.has(choice.callback_data)) return;
         seen.add(choice.callback_data);
@@ -149,12 +172,14 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     send.setAttribute('aria-label', label); send.title = label;
     send.classList.toggle('literal-send', label === 'Send as text');
     if (!validQuote || !c.ordinary && !(c.files ? canSendMedia(c) : ready)) send.disabled = true;
+    if (notice && !sameDraft(notice.scope)) notice = null;
+    const message = [feedback, notice?.message].filter(Boolean).join(' ');
     const staleBatch = pending?.media && c.cap && pending.revision !== c.cap.revision;
     const text = c.ordinary ? '' : pending?.media && pending.ids.some(recalled) ? 'An uploaded file was recalled. This set cannot be submitted.' :
       staleBatch ? 'The connector binding changed. This file draft cannot be submitted.' :
-      c.status + (ready && literal ? ' · Send as text submits a literal prompt.' : '');
+      !c.files && c.cap?.can_operate && c.cap.online && (message || !turnBar.hidden) ? '' : c.status;
     if ($('state').textContent !== text) $('state').textContent = text;
-    if ($('feedback').textContent !== feedback) $('feedback').textContent = feedback;
+    if ($('feedback').textContent !== message) $('feedback').textContent = message;
     check.hidden = !pending?.unknown;
     fresh.hidden = !pending?.unknown && !(pending?.media && !pending.busy);
     fresh.textContent = pending?.media ? 'Discard file draft' : 'Start a new turn';
@@ -183,18 +208,27 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
             // A busy session rejected admission without consuming the choice.
             if (response.status === 429 || error.code === 'ai_offline' || error.code === 'ai_session_busy') p.releaseChoice?.();
             if (!p.media) pending = null; // A rejected file turn still owns all its upload ACKs.
-            feedback = `Not submitted: ${error.message}`; recheck(); return;
+            // Older servers report a session choice even for a rejected queue read.
+            // Keep a newer server's more specific explanation when available.
+            const legacyBusy = error.code === 'ai_session_busy' && error.message === 'session choice requires settled work; check the queue and retry';
+            const reason = !legacyBusy ? error.message : body.text === '/queue' ? 'Session busy. Wait for current work to finish.' :
+              'Session busy. Wait for current work to finish or inspect /queue.';
+            if (p.media) feedback = `Not submitted: ${reason}`;
+            else { feedback = ''; draftNotice(`Not submitted: ${reason}`, p.scope); }
+            recheck(); return;
           }
           throw error;
         }
         const ack = await response.json(); signal.throwIfAborted(); if (!current(p)) return;
         if (ack?.id !== p.id || typeof ack.state !== 'string' || !ack.state.trim()) throw new Error('Invalid interaction receipt.');
-        feedback = ack.state === 'unknown' ? 'Outcome unknown. Do not repeat this turn.' : !post ? `Receipt: ${ack.state}.` :
-          body.kind === 'action' ? 'Choice submitted.' : body.kind === 'command' ? 'Command submitted.' : 'Turn submitted.';
+        feedback = ack.state === 'unknown' ? 'Outcome unknown. Do not repeat this turn.' : !post ? `Receipt: ${ack.state}.` : '';
+        const edited = !sameDraft(p.scope);
         pending = null;
         p.media?.clear();
         quote.clear(p.quoteKey);
-        accepted(p.draft); // Only the identical submitted draft may be cleared.
+        accepted(edited ? undefined : p.draft);
+        if (!feedback && !edited) draftNotice(body.kind === 'action' ? 'Choice submitted.' :
+          body.kind === 'command' ? 'Command submitted.' : 'Turn submitted.');
         activity.remember(p, ack.state);
       });
     } catch (e) {
@@ -207,7 +241,8 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     const c = context();
     if (!canSend(c) || document.querySelector('dialog[open]') || !/^[a-f0-9]{32}$/.test(c.room) || c.cap.timeline_id !== c.room || c.signal?.aborted || !c.signal || composing) return;
     const id = newID();
-    const p = pending = {room:c.room, signal:c.signal, id, draft, releaseChoice, quoteKey:quote.state?.key, busy:true, unknown:false};
+    notice = null;
+    const p = pending = {room:c.room, signal:c.signal, id, draft, scope:draftScope(), releaseChoice, quoteKey:quote.state?.key, busy:true, unknown:false};
     feedback = 'Submitting…'; closeMenu(); changed();
     return exchange(p, {id, revision:c.cap.revision, ...payload});
   }
@@ -220,14 +255,15 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
   async function sendMedia() {
     const c = context(), draft = input.value;
     if (!canSendMedia(c) || composing || document.querySelector('dialog[open]') || !c.signal || c.signal.aborted) return;
+    notice = null;
     const media = pending?.media || captureFiles(), {files} = media;
     if (!files.length || files.length > 16 || files.some(f => f.size > 50 * 1024 ** 2) || files.reduce((n,f) => n + f.size, 0) > 64 * 1024 ** 2) {
-      feedback = 'Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted.'; changed(); return;
+      draftNotice('Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted.'); changed(); return;
     }
-    if (draft && !draft.trim()) { feedback = 'Enter a caption or leave it empty.'; changed(); return; }
-    if (new Blob([draft]).size > 65536) { feedback = 'Caption exceeds 64 KiB. Shorten it before sending.'; changed(); return; }
+    if (draft && !draft.trim()) { draftNotice('Enter a caption or leave it empty.'); changed(); return; }
+    if (new Blob([draft]).size > 65536) { draftNotice('Caption exceeds 64 KiB. Shorten it before sending.'); changed(); return; }
     const p = pending ||= {media, room:c.room, revision:c.cap.revision, signal:c.signal, ids:[], batch:files.length > 1 ? newID() : ''};
-    p.busy = true; p.draft = draft; p.uploading = {visit:c.visit}; closeMenu();
+    p.busy = true; p.draft = draft; p.scope = draftScope(); p.uploading = {visit:c.visit}; closeMenu();
     const eligible = () => !p.uploading.stopped && sameSend(p, context());
     let inFlight = false;
     try {
@@ -283,8 +319,8 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
   return {sync, markup, remove, closeMenu, sendMedia,
     quoteAction:quote.action, get quoteDraft() { return quote.state; },
     get attachmentsLocked() { return !!pending || !!quote.state; },
-    reset() { quote.reset(); activity.reset(); pending = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },
-    inputChanged() { if (!composing && input.value.startsWith('/')) openMenu(); else closeMenu(); },
+    reset() { quote.reset(); activity.reset(); pending = notice = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },
+    inputChanged() { ++edits; suggest(); },
     keydown(e) {
       if (e.defaultPrevented || e.isComposing || composing || e.keyCode === 229) return false;
       if (e.key === 'Enter' && e.repeat && !context().ordinary) { e.preventDefault(); return true; }
@@ -298,7 +334,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
       if (!quote.sync(c, !!pending)) { changed(); return; }
       if (!draft.trim() || !canSend(c) || composing) return;
       const text = quote.state ? quote.compose(draft) : draft;
-      if (new Blob([text]).size > 65536) { feedback = 'Text exceeds 64 KiB. Shorten the message.'; changed(); return; }
+      if (new Blob([text]).size > 65536) { draftNotice('Text exceeds 64 KiB. Shorten the message.'); changed(); return; }
       return submit({kind:!quote.state && isCommandDraft(c,text) ? 'command' : 'prompt', text}, draft);
     },
     get busy() { return !!pending?.busy; }, get unresolved() { return pending?.unknown ? pending.id : null; },

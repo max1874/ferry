@@ -222,12 +222,19 @@ func (s *server) aiClaim(w http.ResponseWriter, r *http.Request) {
 		}
 		media = 1
 	}
+	// Views change only this V2 claim response. Older strict clients never
+	// see the capability or extra queue snapshot field unless they offer it.
+	views := r.Header.Values("X-Ferry-AI-Views")
+	if len(views) != 0 && (len(views) != 1 || views[0] != "1" || version != 2) {
+		s.domainError(w, ErrInvalid)
+		return
+	}
 	if !validID(client) || (version != 1 && version != 2) || (media != 0 && version != 2) {
 		s.domainError(w, ErrInvalid)
 		return
 	}
 	s.aiWrite(w, r, true, func(ctx context.Context, tx *sql.Tx, _, generation string) (any, int, error) {
-		reply, err := s.store.aiNext(ctx, tx, generation, client, busy, version, media)
+		reply, err := s.store.aiNext(ctx, tx, generation, client, busy, version, media, len(views) == 1)
 		return reply, 200, err
 	})
 }
