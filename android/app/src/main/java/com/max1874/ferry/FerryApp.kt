@@ -104,7 +104,8 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 else if (state.access != null) SettingsScreen(state, model) { pickers.launch(PickKind.HeaderPhoto) }
                 else if (state.changingServer || state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
                     SetupScreen(state, model)
-                } else CompositionLocalProvider(LocalGroupSave provides { request -> pickers.launch(PickKind.GroupZip, group = request) }) {
+                } else CompositionLocalProvider(LocalGroupSave provides { request -> pickers.launch(PickKind.GroupZip, group = request) },
+                    LocalNow provides rememberExpiryClock()) {
                     state.group?.takeIf { it.phase == GroupPhase.Confirming }?.let { GroupConfirmDialog(it, model) }
                     TimelineScreen(
                         state = state,
@@ -278,6 +279,7 @@ private fun TimelineScreen(
         dismissButton = { TextButton(model::cancelTimelineSwitch) { Text("Cancel") } },
     ) }
     state.clear?.let { ClearHistoryDialog(it, model) }
+    state.autoCleanup?.let { AutoCleanupDialog(it, model) }
     state.timelineEditor?.let { TimelineEditorDialog(it, state, model) }
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = filter != null && batch == null, onBack = model::closeSearch)
@@ -701,6 +703,7 @@ private fun RowScope.ComposerActions(state: FerryUiState, model: FerryViewModel,
                 leadingIcon = { StrokeIcon(filesIconPaths, LocalContentColor.current, size = 18.dp) })
         }
     }
+    if (!state.timelineProtected && state.bulkRecall == null) ExpiryButton(state, model)
     if (separateEditor) Spacer(Modifier.weight(1f)) else MessageInput(state, model, Modifier.weight(1f).align(Alignment.CenterVertically), onFocus)
     val canCapture = state.captureEligible && !state.capturing
     CameraButton(canCapture, onCamera)

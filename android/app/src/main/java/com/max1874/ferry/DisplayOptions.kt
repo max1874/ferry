@@ -22,13 +22,16 @@ data class DisplayOptions(
     val automaticYouTubeThumbnails: Boolean = true,
     val showStorageIndicator: Boolean = true, val storageStyle: StorageStyle = StorageStyle.Ring,
     val playBar: Boolean = true,
+    /** Seconds a new message lives by default; 0 = Don't expire. */
+    val defaultExpiry: Long = 0,
 ) {
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name)
         .put("autoImages", automaticImages).put("cards", linkCards).put("group", groupFiles)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
         .put("autoYouTubeThumbnails", automaticYouTubeThumbnails)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("playBar", playBar).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("playBar", playBar)
+        .put("defaultExpiry", defaultExpiry).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, default: T): T =
@@ -40,7 +43,8 @@ data class DisplayOptions(
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
                 automaticYouTubeThumbnails = optBoolean("autoYouTubeThumbnails", true),
                 showStorageIndicator = optBoolean("showStorageIndicator", true), storageStyle = option("storageStyle", StorageStyle.Ring),
-                playBar = optBoolean("playBar", true))
+                playBar = optBoolean("playBar", true),
+                defaultExpiry = (opt("defaultExpiry") as? Number)?.toLong()?.takeIf { Durations.valid(it) } ?: 0L)
         }
     }
 }

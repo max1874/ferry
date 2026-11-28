@@ -61,6 +61,15 @@ interface FerryService {
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> = unsupported()
     /** Revokes another device and every integration token it owns. The server refuses the current device with 409. */
     suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    // Expiring sends: [expiresIn] is whole seconds (60…31536000), or null for a message that never expires.
+    suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage =
+        if (expiresIn == null) sendText(endpoint, token, text) else unsupported()
+    suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?, expiresIn: Long?): FerryMessage =
+        if (expiresIn == null) sendFile(endpoint, token, file, batchId) else unsupported()
+    /** The timeline's auto-cleanup (0 = off); with [seconds], also how many live messages are already that old. */
+    suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = unsupported()
+    /** Sets auto-cleanup to [seconds] (0 = off) only while it is still [expected]; 409 `timeline_changed` otherwise. Returns the stored value. */
+    suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long = unsupported()
 }
 
 private fun unsupported(): Nothing = throw FerryApiException(404, "not_found", "This Ferry server does not support this action.")
@@ -171,23 +180,31 @@ class FerryClient(
         jsonRequest(endpoint.content("/api/v1/messages/$id"), "DELETE", token)
     }
 
-    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage =
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage = sendText(endpoint, token, text, null)
+
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage =
         FerryJson.message(
-            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text)),
+            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn)),
         )
+
+    override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage =
+        sendFile(endpoint, token, file, batchId, null)
 
     override suspend fun sendFile(
         endpoint: ServerEndpoint,
         token: String,
         file: SelectedContent,
         batchId: String?,
+        expiresIn: Long?,
     ): FerryMessage = withContext(dispatcher) {
         batchId?.let(FerryJson::requireId)
+        expiresIn?.let { require(Durations.valid(it)) }
         checkUploadSize(file.size)
         val boundary = "Ferry-${UUID.randomUUID()}"
         val connection = configured(endpoint.content("/api/v1/messages/file"), "POST", token)
         val cancellation = disconnectOnCancellation(connection)
         batchId?.let { connection.setRequestProperty("X-Ferry-Batch-ID", it) }
+        expiresIn?.let { connection.setRequestProperty("X-Ferry-Expires-In", it.toString()) }
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         connection.doOutput = true
         connection.setChunkedStreamingMode(BUFFER_BYTES)
@@ -274,6 +291,19 @@ class FerryClient(
     override suspend fun clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long =
         TimelineJson.cleared(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/clear"), "POST", token,
             TimelineJson.clearBody(revision), expectedStatus = 200), id)
+
+    override suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long?): TimelineRetention {
+        seconds?.let { require(Durations.valid(it)) }
+        return RetentionJson.decode(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/retention", seconds?.let { "seconds=$it" }.orEmpty()),
+            "GET", token, limit = 4096, expectedStatus = 200), preview = seconds != null)
+    }
+
+    override suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long {
+        val stored = RetentionJson.decode(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/retention"), "PUT", token,
+            RetentionJson.body(seconds, expected), limit = 4096, expectedStatus = 200), preview = false).seconds
+        if (stored != seconds) throw FerryProtocolException("The server did not confirm this auto-cleanup setting.")
+        return stored
+    }
 
     private fun checkedTimeline(id: String) = id.also { endpointScope(it) }
     private fun endpointScope(id: String) = require(id == ServerEndpoint.DEFAULT_TIMELINE || Regex("^[0-9a-f]{32}$").matches(id))

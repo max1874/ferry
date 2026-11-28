@@ -66,7 +66,9 @@ data class GroupSave(val ids: List<String>, val batch: String, val surface: Prev
 const val MAX_QUEUED_FILES = 16
 
 data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null,
-                      val assigned: Boolean = false, val batchId: String? = null)
+                      val assigned: Boolean = false, val batchId: String? = null,
+                      /** Frozen with [batchId], so a retried suffix keeps the expiry of the send it belongs to. */
+                      val expiresIn: Long? = null)
 
 data class FerryUiState(
     val serverAddress: String = "",
@@ -124,6 +126,9 @@ data class FerryUiState(
     val changingServer: Boolean = false,
     val timelineEditor: TimelineEditor? = null,
     val devices: DevicesPanel? = null, // the Devices screen while non-null
+    /** The composer's expiry choice when it differs from following the local default ([expiryChoice]). */
+    val expiryOverride: Long? = null,
+    val autoCleanup: AutoCleanupPanel? = null, // the Auto-cleanup dialog while non-null
 ) {
     val timelineId: String get() = timeline.id
     val currentTimeline: TimelineInfo get() = timeline
@@ -629,7 +634,8 @@ class FerryViewModel(
         }
         // Assign only new entries: retrying a suffix after adding files cannot merge two sends.
         val newBatch = if (snapshot.files.count { !it.assigned } >= 2) java.util.UUID.randomUUID().toString().replace("-", "") else null
-        val queue = snapshot.files.map { if (it.assigned) it else it.copy(assigned = true, batchId = newBatch) }
+        val expiry = snapshot.expiryChoice.takeIf { it > 0 }
+        val queue = snapshot.files.map { if (it.assigned) it else it.copy(assigned = true, batchId = newBatch, expiresIn = expiry) }
         val current = generation
         val sentDraftRevision = draftRevision
         mutableState.update { it.copy(files = queue, isSending = true, stoppingUploads = false, sendError = null) }
@@ -637,10 +643,11 @@ class FerryViewModel(
         sendJob = scope.launch {
             try {
                 if (snapshot.files.isEmpty()) {
-                    val message = service.sendText(parsed, credential, snapshot.draft)
+                    val message = service.sendText(parsed, credential, snapshot.draft, expiry)
                     if (current != generation) return@launch
                     mergeMessage(message)
                     if (sentDraftRevision == draftRevision) updateDraft("")
+                    if (expiry != null && message.expiresAt == null) { expiryIgnored(); return@launch }
                 } else {
                     for (entry in queue) {
                         if (current != generation) return@launch
@@ -648,13 +655,16 @@ class FerryViewModel(
                             mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
                             break
                         }
-                        val message = service.sendFile(parsed, credential, entry.file, entry.batchId)
+                        val message = service.sendFile(parsed, credential, entry.file, entry.batchId, entry.expiresIn)
                         if (current != generation) return@launch
                         mergeMessage(message)
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
                         entry.file.droppedFile?.close()
+                        if (entry.expiresIn != null && message.expiresAt == null) { expiryIgnored(); return@launch }
                     }
                 }
+                // Only a confirmed send of the text, or of the whole queue, returns the choice to the default.
+                if (mutableState.value.files.isEmpty()) resetExpiryChoice()
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
@@ -1411,6 +1421,7 @@ class FerryViewModel(
         }
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; nextAgentRead = 0L
+        resetTimelineSettings()
         startPolling()
         refreshAgentIfDue()
     }
@@ -1730,8 +1741,10 @@ class FerryViewModel(
                 val room = if (rename) service.renameTimeline(server, credential, id, name, expected) else service.createTimeline(server, credential, name)
                 if (current != generation) return@launch
                 if (rename) mutableState.update { st ->
-                    st.copy(timelines = st.timelines.map { if (it.id == room.id) room else it },
-                        timeline = if (st.timelineId == room.id) room else st.timeline, timelineEditor = null,
+                    // A rename never changes auto-cleanup; keep the catalog's value whatever the reply carries.
+                    fun TimelineInfo.renamed() = room.copy(retentionSeconds = retentionSeconds)
+                    st.copy(timelines = st.timelines.map { if (it.id == room.id) it.renamed() else it },
+                        timeline = if (st.timelineId == room.id) st.timeline.renamed() else st.timeline, timelineEditor = null,
                         statusMessage = "Renamed timeline to “${room.name}”.")
                 } else {
                     mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
@@ -1833,6 +1846,168 @@ class FerryViewModel(
                     else "Not confirmed: ${readable(error)} Close and review the latest timeline before trying again.")) }
             }
         }
+    }
+
+    // ---- Message expiry and timeline auto-cleanup -------------------------------------------------
+    // The composer's expiry choice follows the local default until the user picks another value, and
+    // returns to it after a confirmed send and on every timeline or server switch. Auto-cleanup reads,
+    // previews and writes the open timeline's server-wide setting. [cleanupRequest] names the dialog's
+    // one request; a close, a newer request or the generation gate drops a reply that outlives it.
+
+    private var cleanupJob: Job? = null
+    private var cleanupRequest = 0L
+
+    fun chooseExpiry(seconds: Long) {
+        val s = state.value
+        if (!active || s.locked || s.isSending || s.timelineProtected || !(seconds == 0L || Durations.valid(seconds))) return
+        mutableState.update { it.copy(expiryOverride = seconds) }
+    }
+
+    /** Stored with the display preferences of this installation. */
+    fun setDefaultExpiry(seconds: Long) {
+        val s = state.value
+        if (!active || s.locked || !(seconds == 0L || Durations.valid(seconds))) return
+        val display = s.display.copy(defaultExpiry = seconds)
+        try {
+            settings.display = display
+            mutableState.update { it.copy(display = display) }
+        } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not save the default expiry: ${readable(error)}") }
+        }
+    }
+
+    private fun resetExpiryChoice() = mutableState.update { if (it.expiryOverride == null) it else it.copy(expiryOverride = null) }
+
+    /** A server that predates expiring messages may store one without it. Say so; never resend. */
+    private fun expiryIgnored() = mutableState.update { it.copy(sendError =
+        "This Ferry server did not apply the expiry, so the last message was sent without one. Update the server to send expiring messages.") }
+
+    /** A timeline or server switch: the next send follows the default again, and the dialog belongs to the old timeline. */
+    private fun resetTimelineSettings() {
+        dropAutoCleanup()
+        resetExpiryChoice()
+    }
+
+    private fun dropAutoCleanup() {
+        cleanupRequest++
+        cleanupJob?.cancel(); cleanupJob = null
+        mutableState.update { if (it.autoCleanup == null) it else it.copy(autoCleanup = null) }
+    }
+
+    private fun updateCleanup(change: (AutoCleanupPanel) -> AutoCleanupPanel) =
+        mutableState.update { s -> s.autoCleanup?.let { s.copy(autoCleanup = change(it)) } ?: s }
+
+    fun openAutoCleanup() {
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null || s.autoCleanup != null || s.phase != ConnectionPhase.CONNECTED) return
+        mutableState.update { it.copy(autoCleanup = AutoCleanupPanel(s.timelineId, s.timeline.name)) }
+        readRetention()
+    }
+
+    /** A sent change must report its outcome first. */
+    fun closeAutoCleanup() {
+        if (state.value.autoCleanup?.saving != true) dropAutoCleanup()
+    }
+
+    /** Cancel on the confirmation step returns to the choices. Nothing was sent. */
+    fun reviewAutoCleanupChoices() = updateCleanup { if (it.busy || it.confirm == null) it else it.copy(confirm = null, error = null) }
+
+    /** Off, or longer than the reviewed value, saves at once. Turning on or shortening previews and asks first. */
+    fun saveAutoCleanup(seconds: Long) {
+        val panel = state.value.autoCleanup ?: return
+        val expected = panel.expected ?: return
+        if (panel.busy || panel.confirm != null || !(seconds == 0L || Durations.valid(seconds))) return
+        when {
+            seconds == expected -> dropAutoCleanup()
+            seconds == 0L || (expected != 0L && seconds > expected) -> writeRetention(seconds, expected)
+            else -> previewRetention(seconds, expected)
+        }
+    }
+
+    fun confirmAutoCleanup() {
+        val panel = state.value.autoCleanup ?: return
+        val review = panel.confirm ?: return
+        val expected = panel.expected ?: return
+        if (!panel.busy) writeRetention(review.seconds, expected)
+    }
+
+    /** Starts the dialog's one request. The gate closes once the session, timeline, opening or dialog moves on. */
+    private fun beginCleanup(start: (AutoCleanupPanel) -> AutoCleanupPanel): (() -> Boolean)? {
+        val panel = state.value.autoCleanup ?: return null
+        if (endpoint == null || token == null || !active || state.value.locked) return null
+        cleanupJob?.cancel(); cleanupJob = null
+        val request = ++cleanupRequest
+        val current = generation
+        updateCleanup(start)
+        return { current == generation && request == cleanupRequest && state.value.timelineId == panel.timelineId &&
+            state.value.autoCleanup?.timelineId == panel.timelineId }
+    }
+
+    private fun launchCleanup(live: () -> Boolean, work: suspend (ServerEndpoint, String, String) -> Unit, failure: (Exception) -> Unit) {
+        val server = checkNotNull(endpoint)
+        val credential = checkNotNull(token)
+        val id = checkNotNull(state.value.autoCleanup).timelineId
+        cleanupJob = scope.launch {
+            try {
+                work(server, credential, id)
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) handle(error, generation, authenticated = true) else failure(error)
+            }
+        }
+    }
+
+    /** Reads the current value; [notice] explains why it is being read again. */
+    private fun readRetention(notice: String? = null) {
+        val live = beginCleanup { it.copy(expected = null, confirm = null, busy = true, saving = false, error = notice) } ?: return
+        launchCleanup(live, { server, credential, id ->
+            val now = service.timelineRetention(server, credential, id)
+            if (live()) {
+                noteRetention(id, now.seconds)
+                updateCleanup { it.copy(expected = now.seconds, busy = false) }
+            }
+        }) { error ->
+            val problem = if (error is FerryApiException && error.status == 404 && error.code != "timeline_not_found")
+                "Auto-cleanup is not available on this server. Check for a Ferry server update." else "Could not read auto-cleanup: ${readable(error)}"
+            updateCleanup { it.copy(busy = false, error = listOfNotNull(notice, problem).joinToString(" ")) }
+        }
+    }
+
+    private fun previewRetention(seconds: Long, expected: Long) {
+        val live = beginCleanup { it.copy(busy = true, error = null) } ?: return
+        launchCleanup(live, { server, credential, id ->
+            val preview = service.timelineRetention(server, credential, id, seconds)
+            if (!live()) return@launchCleanup
+            noteRetention(id, preview.seconds)
+            if (preview.seconds != expected) updateCleanup { it.copy(expected = preview.seconds, busy = false, error = CLEANUP_CHANGED) }
+            else updateCleanup { it.copy(busy = false, confirm = RetentionReview(seconds, checkNotNull(preview.affected))) }
+        }) { error -> updateCleanup { it.copy(busy = false, error = "Could not check this timeline: ${readable(error)}") } }
+    }
+
+    /** One PUT bound to the reviewed value. A failure may follow a committed write, so it is reported and never retried. */
+    private fun writeRetention(seconds: Long, expected: Long) {
+        val live = beginCleanup { it.copy(busy = true, saving = true, error = null) } ?: return
+        launchCleanup(live, { server, credential, id ->
+            val stored = service.setTimelineRetention(server, credential, id, seconds, expected)
+            if (!live()) return@launchCleanup
+            noteRetention(id, stored)
+            cleanupRequest++; cleanupJob = null
+            mutableState.update { it.copy(autoCleanup = null) }
+            // A catalog read already in flight predates this write; read it again.
+            timelineJob?.cancel(); timelineJob = null
+            loadTimelines()
+        }) { error ->
+            if (error is FerryApiException && error.status == 409 && error.code == "timeline_changed") readRetention(CLEANUP_CHANGED)
+            else updateCleanup { it.copy(busy = false, saving = false, confirm = null,
+                error = "Not confirmed: ${readable(error)} Review the current setting before trying again.") }
+        }
+    }
+
+    /** Keep the header and menu in step with the value the server just reported. */
+    private fun noteRetention(id: String, seconds: Long) = mutableState.update { s ->
+        fun TimelineInfo.with() = if (this.id == id) copy(retentionSeconds = seconds.takeIf { it > 0 }) else this
+        s.copy(timeline = s.timeline.with(), timelines = s.timelines.map { it.with() })
     }
 
     // ---- Group actions ---------------------------------------------------------------------------
@@ -2075,6 +2250,7 @@ class FerryViewModel(
             stopExport()
             stopUploads()
             if (state.value.clear?.clearing != true) { clearJob?.cancel(); mutableState.update { it.copy(clear = null) } }
+            if (state.value.autoCleanup?.saving != true) dropAutoCleanup()
             closeTokens() // A shown secret never survives leaving the app.
             mutableState.update { s -> s.copy(pendingTimeline = null, group = s.group?.takeUnless { it.phase == GroupPhase.Confirming }) }
             lockJob?.cancel(); lockJob = null
@@ -2100,7 +2276,7 @@ class FerryViewModel(
         metadata.clear(); videoImages.clear()
         sessionJob?.cancel(); restoreJob?.cancel(); pollJob?.cancel(); sendJob?.cancel(); editJob?.cancel(); downloadJob?.cancel()
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
-        clearJob?.cancel(); groupJob?.cancel(); timelineJob?.cancel(); editorJob?.cancel()
+        clearJob?.cancel(); groupJob?.cancel(); timelineJob?.cancel(); editorJob?.cancel(); dropAutoCleanup()
         agentStatusJob?.cancel(); agentStatusJob = null; receiptJob?.cancel(); receiptJob = null
         // A submitted turn may still run on the server. Never let its outcome look settled.
         agentJob?.cancel(); agentJob = null
@@ -2483,6 +2659,7 @@ class FerryViewModel(
             pendingTimeline = null, clear = null, group = null, agent = AgentPanel(), timelineEditor = null) }
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; editorJob?.cancel(); editorJob = null; nextAgentRead = 0L
+        resetTimelineSettings()
         closeSearch()
         pickerTicket = null
         sessionJob?.cancel(); sessionJob = null

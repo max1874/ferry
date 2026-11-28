@@ -2,13 +2,15 @@ package com.max1874.ferry
 
 import org.json.JSONObject
 
-/** A catalog row. Default is recognized by ID, the managed AI timeline only by its protected marker. */
-data class TimelineInfo(val id: String, val name: String, val protected: Boolean = false) {
+/** A catalog row. Default is recognized by ID, the managed AI timeline only by its protected marker.
+ * [retentionSeconds] is its auto-cleanup age, null while off. */
+data class TimelineInfo(val id: String, val name: String, val protected: Boolean = false, val retentionSeconds: Long? = null) {
     val isDefault: Boolean get() = id == ServerEndpoint.DEFAULT_TIMELINE
 }
 
 /** Fresh detail for a destructive confirmation. The revision binds the confirmation to what was reviewed. */
-data class TimelineDetail(val id: String, val name: String, val revision: String, val messageCount: Long, val protected: Boolean)
+data class TimelineDetail(val id: String, val name: String, val revision: String, val messageCount: Long, val protected: Boolean,
+                          val retentionSeconds: Long? = null)
 
 internal object TimelineJson {
     private val id = Regex("^(default|[0-9a-f]{32})$")
@@ -28,7 +30,7 @@ internal object TimelineJson {
         val protected = if (value.has("protected")) value.get("protected") == true else false
         if (!id.matches(key) || name.isBlank() || (key == ServerEndpoint.DEFAULT_TIMELINE && value.has("protected")) ||
             (value.has("protected") && value.get("protected") != true)) throw FerryProtocolException("Invalid timeline")
-        return TimelineInfo(key, name, protected)
+        return TimelineInfo(key, name, protected, RetentionJson.optional(value))
     }
 
     fun catalog(bytes: ByteArray): List<TimelineInfo> = decode(bytes) { root ->
@@ -45,7 +47,7 @@ internal object TimelineJson {
         val revision = root.get("revision") as? String ?: ""
         val count = when (val n = root.get("message_count")) { is Int -> n.toLong(); is Long -> n; else -> -1L }
         if (info.id != expected || !hex.matches(revision) || count < 0) throw FerryProtocolException("Invalid timeline detail")
-        TimelineDetail(info.id, info.name, revision, count, info.protected)
+        TimelineDetail(info.id, info.name, revision, count, info.protected, info.retentionSeconds)
     }
 
     fun clearBody(revision: String): ByteArray {

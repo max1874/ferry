@@ -87,8 +87,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
             Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Open profile settings", onClick = model::openSettings)
                 .padding(horizontal = 6.dp, vertical = 2.dp)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(state.currentTimeline.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TimelineSubtitle(state.currentTimeline)
             }
             if (style == StorageStyle.Segments) Box(Modifier.size(width = 48.dp, height = 48.dp).then(tapMeter), contentAlignment = Alignment.Center) {
                 StorageMeter(style, sample, Modifier.size(width = 46.dp, height = 9.dp))
@@ -124,6 +123,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     DropdownMenuItem({ Text("Select messages") }, { menu = false; model.startRecallSelection() },
                         leadingIcon = { StrokeIcon(selectIconPaths, LocalContentColor.current, size = 18.dp) },
                         enabled = filter == null && state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                    AutoCleanupMenuItem(state) { menu = false; model.openAutoCleanup() }
                     DropdownMenuItem({ Text("Clear history", color = MaterialTheme.colorScheme.error) }, { menu = false; model.openClearHistory() },
                         leadingIcon = { StrokeIcon(trashIconPaths, MaterialTheme.colorScheme.error, size = 18.dp) },
                         enabled = filter == null && state.phase == ConnectionPhase.CONNECTED && !state.incompatible && !state.timelineBusy)

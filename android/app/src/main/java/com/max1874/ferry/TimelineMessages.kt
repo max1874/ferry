@@ -52,8 +52,10 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 Row(Modifier.fillMaxWidth().then(groupGesture).clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
                     .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val first = row.members.first()
+                    if (mine) ExpiryBadge(earliestExpiry(row.members))
                     OriginIcon(first)
                     TimeLabel(first)
+                    if (!mine) ExpiryBadge(earliestExpiry(row.members))
                     Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
@@ -119,11 +121,13 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (focused) Text("Original message", color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge)
             if (!grouped) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mine) ExpiryBadge(message.expiresAt)
                 OriginIcon(message)
                 (message as? FerryMessage.Text)?.editLabel?.let { editor ->
                     Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor }, style = MaterialTheme.typography.labelSmall)
                 }
                 TimeLabel(message)
+                if (!mine) ExpiryBadge(message.expiresAt)
                 SelectionSlot(batch, selected)
             }
             when (message) {
