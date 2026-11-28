@@ -1755,6 +1755,26 @@ class FerryViewModelTest {
         }
         var aiResult: suspend (Boolean?, String?) -> LocalAiStatus = { _, _ -> throw FerryApiException(404, "not_found", "old server") }
         override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?) = aiResult(enabled, revision)
+        val interactions = mutableListOf<org.json.JSONObject>()
+        var interactionResult: suspend (org.json.JSONObject) -> AiReceipt = { AiReceipt(it.getString("id"), "queued") }
+        override suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt {
+            val json = org.json.JSONObject(String(body)); interactions += json; return interactionResult(json)
+        }
+        var receiptResult: suspend (String) -> AiReceipt = { AiReceipt(it, "completed") }
+        val receiptReads = mutableListOf<String>()
+        override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
+            receiptReads += id; return receiptResult(id)
+        }
+        val timelineWrites = mutableListOf<String>()
+        override suspend fun createTimeline(endpoint: ServerEndpoint, token: String, name: String): TimelineInfo {
+            timelineWrites += "create:$name"; return TimelineInfo("11".repeat(16), name)
+        }
+        override suspend fun renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String): TimelineInfo {
+            timelineWrites += "rename:$id:$expectedName->$name"; return TimelineInfo(id, name)
+        }
+        override suspend fun removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long {
+            timelineWrites += "remove:$id:$revision"; return 3
+        }
         val tokens = mutableListOf<IntegrationToken>()
         val createCalls = mutableListOf<Pair<String, TokenScope>>()
         override suspend fun integrations(endpoint: ServerEndpoint, token: String) = tokens.toList()
@@ -2014,5 +2034,144 @@ class FerryViewModelTest {
     @Test fun galleryWrapsBothWaysAndASingleImageStays() {
         assertEquals(0, galleryStep(3, 2, 1)); assertEquals(2, galleryStep(3, 0, -1)); assertEquals(1, galleryStep(3, 0, 1))
         assertEquals(0, galleryStep(1, 0, 1)); assertEquals(0, galleryStep(1, 0, -1))
+    }
+
+    // ---- Agent turns and timeline management ------------------------------------------------------
+
+    private val ready = LocalAiStatus(true, agent.id, "Agent", "d".repeat(32), canOperate = true, online = true,
+        commands = listOf(AiCommand("/status", "Show status"), AiCommand("/queue", "Inspect waiting turns"), AiCommand("/next", "Run next")),
+        mediaVersion = 1)
+
+    private fun TestScope.agentTimeline(peer: FakeService, vararg rows: FerryMessage): FerryViewModel {
+        peer.timelinesResult = { listOf(TimelineInfo("default", "Default"), agent, work) }
+        peer.aiResult = { _, _ -> ready }
+        val model = connectedTimeline(peer)
+        peer.historyRows = rows.toList()
+        model.requestTimeline(agent); runCurrent()
+        assertEquals(agent.id, model.state.value.timelineId)
+        assertTrue(model.state.value.agentReady)
+        return model
+    }
+
+    @Test fun agentPromptsCommandsAndLiteralSlashTextAreDistinctTurns() = runTest {
+        val peer = FakeService()
+        val model = agentTimeline(peer)
+        for (draft in listOf("Summarize the week", "/status", "/nope please", "/queue clear")) {
+            model.updateDraft(draft); model.send(); runCurrent()
+            assertEquals("", model.state.value.draft)
+        }
+        assertEquals(listOf("prompt", "command", "prompt", "command"), peer.interactions.map { it.getString("kind") })
+        assertEquals(listOf("Summarize the week", "/status", "/nope please", "/queue clear"), peer.interactions.map { it.getString("text") })
+        assertTrue(peer.interactions.all { it.getString("revision") == ready.revision && it.getString("id").matches(Regex("[0-9a-f]{32}")) })
+        assertEquals(4, peer.interactions.map { it.getString("id") }.distinct().size)
+        assertTrue(peer.sentTo.isEmpty()) // Never an ordinary text send in the managed timeline.
+        assertEquals(4, model.state.value.agent.receipts.first().number)
+        model.disconnect()
+    }
+
+    @Test fun choosingACommandOnlyFillsTheDraft() = runTest {
+        val peer = FakeService()
+        val model = agentTimeline(peer)
+        model.updateDraft("/st")
+        assertEquals(listOf("/status"), AgentCommands.matches(model.state.value.agentStatus, "/st").map { it.command })
+        model.chooseCommand(AiCommand("/status", "Show status")); runCurrent()
+        assertEquals("/status", model.state.value.draft)
+        assertTrue(peer.interactions.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun agentRejectionKeepsTheDraftAndAnUnknownOutcomeIsReconciledNotResent() = runTest {
+        val peer = FakeService().apply { interactionResult = { throw FerryApiException(409, "ai_offline", "connector offline") } }
+        val model = agentTimeline(peer)
+        model.updateDraft("hello"); model.send(); runCurrent()
+        assertEquals("hello", model.state.value.draft)
+        assertEquals("Not submitted: connector offline", model.state.value.agent.feedback)
+        assertNull(model.state.value.agent.pending)
+
+        peer.interactionResult = { throw java.io.IOException("connection reset") }
+        model.send(); runCurrent()
+        val pending = model.state.value.agent.pending!!
+        assertTrue(pending.unknown)
+        assertTrue(!model.state.value.canSend)
+        model.send(); runCurrent()
+        assertEquals(2, peer.interactions.size) // No second POST while the first is unresolved.
+        model.checkAgentOutcome(); runCurrent()
+        assertEquals(listOf(pending.id), peer.receiptReads)
+        assertNull(model.state.value.agent.pending)
+        assertEquals("completed", model.state.value.agent.receipts.first().state)
+        assertEquals("", model.state.value.draft)
+        model.disconnect()
+    }
+
+    @Test fun replyChoiceIsOneShotAndOnlyABusySessionReleasesIt() = runTest {
+        val choice = ReplyChoice("Yes", "e".repeat(32))
+        val reply = FerryMessage.Text("r1", 5, "Agent", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "Continue?", agent = true,
+            replyMarkup = listOf(listOf(choice, ReplyChoice("No", "f".repeat(32)))))
+        val peer = FakeService().apply { interactionResult = { throw FerryApiException(409, "ai_session_busy", "busy") } }
+        val model = agentTimeline(peer, reply)
+        val shown = model.state.value.messages.single()
+        assertTrue(model.state.value.menuLive(shown))
+        model.chooseReply(shown, choice); runCurrent()
+        assertEquals(listOf("action"), peer.interactions.map { it.getString("kind") })
+        assertEquals(choice.callbackData, peer.interactions.single().getString("callback_data"))
+        assertTrue(!peer.interactions.single().has("text"))
+        assertTrue("r1" !in model.state.value.agent.used) // Busy: the menu was not consumed.
+        peer.interactionResult = { AiReceipt(it.getString("id"), "queued") }
+        model.chooseReply(shown, choice); runCurrent()
+        model.chooseReply(shown, choice); runCurrent()
+        assertEquals(2, peer.interactions.size)
+        assertTrue("r1" in model.state.value.agent.used)
+        model.disconnect()
+    }
+
+    @Test fun agentFileTurnSharesEveryFileThenSubmitsTheirIdsInOrder() = runTest {
+        val store = MemoryContentStore()
+        val peer = FakeService().apply { sendFileResult = { file -> fileMessage(if (file.uri == "a.jpg") 11 else 12, null) } }
+        val model = agentTimeline(peer)
+        model.finishFilePick(model.beginFilePick(), listOf("a.jpg", "b.jpg")); runCurrent()
+        assertEquals(2, model.state.value.files.size)
+        model.updateDraft("What is in these?"); model.send(); runCurrent()
+        assertEquals(1, peer.batches.distinct().size)
+        assertTrue(peer.batches.first() != null)
+        val turn = peer.interactions.single()
+        assertEquals("prompt", turn.getString("kind"))
+        assertEquals("What is in these?", turn.getString("text"))
+        assertEquals(listOf("f11", "f12"), List(turn.getJSONArray("file_ids").length()) { turn.getJSONArray("file_ids").getString(it) })
+        assertNull(model.state.value.agent.media)
+        assertTrue(model.state.value.files.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun timelinesCanBeAddedRenamedAndRemovedOnlyWithTheirSafeguards() = runTest {
+        val peer = FakeService().apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work, agent) }
+            detailResult = { TimelineDetail(it, "Work", "a".repeat(32), 4, false) }
+        }
+        val model = connectedTimeline(peer)
+        model.openTimelineEditor(TimelineEdit.Rename) // Default cannot be renamed.
+        assertNull(model.state.value.timelineEditor)
+        model.openTimelineEditor(TimelineEdit.Add)
+        model.saveTimelineName("  Trips  "); runCurrent()
+        assertEquals("create:Trips", peer.timelineWrites.last())
+        assertEquals("Trips", model.state.value.currentTimeline.name)
+
+        model.requestTimeline(work); runCurrent()
+        model.openTimelineEditor(TimelineEdit.Rename)
+        model.saveTimelineName("Office"); runCurrent()
+        assertEquals("rename:${work.id}:Work->Office", peer.timelineWrites.last())
+        assertEquals("Office", model.state.value.currentTimeline.name)
+
+        model.updateDraft("unsent")
+        model.openTimelineEditor(TimelineEdit.Remove)
+        assertTrue(model.state.value.timelineEditor!!.error!!.startsWith("Send or discard"))
+        model.closeTimelineEditor(); model.updateDraft("")
+        model.openTimelineEditor(TimelineEdit.Remove); runCurrent()
+        model.confirmRemoveTimeline("Delete all"); runCurrent()
+        assertTrue(peer.timelineWrites.none { it.startsWith("remove") })
+        model.confirmRemoveTimeline("Delete timeline"); runCurrent()
+        assertEquals("remove:${work.id}:${"a".repeat(32)}", peer.timelineWrites.last())
+        assertEquals("default", model.state.value.timelineId)
+        assertTrue(model.state.value.timelines.none { it.id == work.id })
+        model.disconnect()
     }
 }

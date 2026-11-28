@@ -59,6 +59,36 @@ internal object TimelineJson {
         count
     }
 
+    const val REMOVE_PHRASE = "Delete timeline"
+
+    /** Same rules as the server: no control characters, 1–64 UTF-8 bytes after trimming. */
+    fun nameProblem(name: String): String? {
+        val trimmed = name.trim()
+        return when {
+            trimmed.isEmpty() -> "Enter a timeline name."
+            trimmed.toByteArray().size > 64 -> "Use at most 64 bytes for the name."
+            trimmed.any { it.isISOControl() } -> "Remove control characters from the name."
+            else -> null
+        }
+    }
+
+    fun nameBody(name: String, expected: String?): ByteArray {
+        require(nameProblem(name) == null)
+        return JSONObject().put("name", name.trim()).apply { if (expected != null) put("expected_name", expected) }.toString().toByteArray()
+    }
+
+    fun removeBody(revision: String): ByteArray {
+        require(hex.matches(revision))
+        return JSONObject().put("confirmation", REMOVE_PHRASE).put("revision", revision).toString().toByteArray()
+    }
+
+    /** A created or renamed ordinary timeline: never Default, never protected, with the name we sent. */
+    fun created(bytes: ByteArray, name: String): TimelineInfo = decode(bytes) { root ->
+        val info = entry(root)
+        if (info.isDefault || info.protected || info.name != name.trim()) throw FerryProtocolException("Invalid timeline response.")
+        info
+    }
+
     fun groupBody(ids: List<String>, batch: String): ByteArray {
         require(hex.matches(batch) && ids.isNotEmpty() && ids.size <= MAX_GROUP_FILES && ids.distinct().size == ids.size && ids.all(hex::matches))
         return JSONObject().put("batch_id", batch).put("message_ids", org.json.JSONArray(ids)).toString().toByteArray()

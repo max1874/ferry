@@ -16,7 +16,14 @@ class IssuedToken(val token: IntegrationToken, val secret: String) {
 
 /** The server's AI binding as seen by this joined device. Readiness comes from here, not from a timeline name. */
 data class LocalAiStatus(val enabled: Boolean, val timelineId: String, val timelineName: String, val revision: String,
-                         val canOperate: Boolean, val online: Boolean)
+                         val canOperate: Boolean, val online: Boolean,
+                         val commands: List<AiCommand> = emptyList(), val mediaVersion: Int? = null)
+
+/** A command the live connector advertises. Choosing one fills the draft; only Send submits it. */
+data class AiCommand(val command: String, val description: String)
+
+/** A turn's server state. Only the issuing device can read its receipt. */
+data class AiReceipt(val id: String, val state: String)
 
 internal object IntegrationJson {
     private val hex = Regex("^[0-9a-f]{32}$")
@@ -77,7 +84,40 @@ internal object IntegrationJson {
         if (revision.isEmpty() || (if (id.isEmpty()) enabled else !hex.matches(id) || name.isBlank()) || root.optJSONArray("commands") == null) {
             throw FerryProtocolException("Invalid AI settings")
         }
-        LocalAiStatus(enabled, id, name, revision, operate, online)
+        val list = root.getJSONArray("commands")
+        val seen = mutableSetOf<String>()
+        val commands = List(list.length()) {
+            val entry = list.getJSONObject(it)
+            val raw = entry.get("command") as? String ?: ""
+            val description = entry.get("description") as? String ?: throw FerryProtocolException("Invalid command list")
+            if (!command.matches(raw)) throw FerryProtocolException("Invalid command list")
+            val name = "/" + raw.removePrefix("/")
+            if (!seen.add(name)) throw FerryProtocolException("Duplicate command")
+            AiCommand(name, description)
+        }
+        val media = if (root.has("media_version")) (root.get("media_version") as? Int)?.takeIf { it == 1 }
+            ?: throw FerryProtocolException("Invalid media version") else null
+        LocalAiStatus(enabled, id, name, revision, operate, online, commands, media)
+    }
+
+    private val command = Regex("^/?[a-z][a-z0-9_]*$")
+    private val states = setOf("queued", "claimed", "completed", "failed", "cancelled", "unknown")
+
+    fun receipt(bytes: ByteArray, expected: String): AiReceipt = decode(bytes) { root ->
+        val id = root.get("id") as? String
+        val state = root.get("state") as? String
+        if (id != expected || state !in states) throw FerryProtocolException("Invalid interaction receipt.")
+        AiReceipt(id, state!!)
+    }
+
+    /** kind is prompt, command or action. An action carries only its opaque choice; a file prompt carries IDs in order. */
+    fun interactionBody(id: String, revision: String, kind: String, text: String?, callback: String?, files: List<String>): ByteArray {
+        require(hex.matches(id) && kind in setOf("prompt", "command", "action") && (kind == "action") == (callback != null) && (text == null) == (callback != null))
+        return JSONObject().put("id", id).put("revision", revision).put("kind", kind).apply {
+            if (text != null) put("text", text)
+            if (callback != null) put("callback_data", callback)
+            if (files.isNotEmpty()) put("file_ids", org.json.JSONArray(files))
+        }.toString().toByteArray()
     }
 
     fun aiBody(enabled: Boolean, revision: String): ByteArray =

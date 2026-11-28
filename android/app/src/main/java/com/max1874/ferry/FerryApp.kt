@@ -259,6 +259,7 @@ private fun TimelineScreen(
         dismissButton = { TextButton(model::cancelTimelineSwitch) { Text("Cancel") } },
     ) }
     state.clear?.let { ClearHistoryDialog(it, model) }
+    state.timelineEditor?.let { TimelineEditorDialog(it, state, model) }
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = filter != null && batch == null, onBack = model::closeSearch)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
@@ -386,7 +387,7 @@ private fun TimelineScreen(
         }
         if (batch == null) state.group?.takeIf { it.surface == PreviewSurface.Timeline }?.let { GroupFeedback(it, model) }
         if (batch == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) {
-            if (state.timelineProtected) ProtectedNotice() else Composer(state, model, onPickPhoto, onPickFile, onCamera)
+            Composer(state, model, onPickPhoto, onPickFile, onCamera)
         }
         else Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
@@ -405,19 +406,30 @@ private fun TimelineScreen(
     }
 }
 
-@Composable
-private fun ProtectedNotice() {
-    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), shape = RoundedCornerShape(20.dp), tonalElevation = 2.dp) {
-        Text(PROTECTED_NOTICE, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
 /** Timeline selector first, then the destinations that used to live in the overflow and attachment menus. */
 @Composable
 private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: () -> Unit, changeServer: () -> Unit) {
+    var manage by remember { mutableStateOf(false) }
     ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-            Text("Timeline", Modifier.padding(horizontal = 28.dp, vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Timeline", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                if (state.timelines.isNotEmpty()) Box {
+                    IconButton({ manage = true }, Modifier.semantics { contentDescription = "Manage timelines" }) {
+                        StrokeIcon(manageIconPaths, LocalContentColor.current, size = 20.dp)
+                    }
+                    val editable = !state.timeline.isDefault && !state.timeline.protected
+                    DropdownMenu(manage, { manage = false }) {
+                        DropdownMenuItem({ Text("Add timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Add) })
+                        DropdownMenuItem({ Text("Rename timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Rename) }, enabled = editable)
+                        DropdownMenuItem({ Text("Remove timeline", color = MaterialTheme.colorScheme.error) },
+                            { manage = false; model.openTimelineEditor(TimelineEdit.Remove) }, enabled = editable,
+                            leadingIcon = { StrokeIcon(trashIconPaths, MaterialTheme.colorScheme.error, size = 18.dp) })
+                        if (!editable) Text("Default and the managed Agent timeline can’t be renamed or removed.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             val listed = state.timelines.ifEmpty { listOf(state.currentTimeline) }
             for (timeline in listed) {
                 val selected = timeline.id == state.timelineId
@@ -425,6 +437,7 @@ private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: ()
                     label = { Text(timeline.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     selected = selected,
                     onClick = { if (!selected) { model.requestTimeline(timeline); close() } },
+                    icon = { StrokeIcon(if (timeline.protected) agentIconPaths else timelineIconPaths, LocalContentColor.current, size = 18.dp) },
                     badge = { if (timeline.protected) Text("Managed", style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier.padding(horizontal = 12.dp).semantics { this.selected = selected },
                 )
@@ -438,13 +451,52 @@ private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: ()
                 icon = { StrokeIcon(starIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp).alphaIf(!canBrowse), )
             NavigationDrawerItem({ Text("Export chat") }, selected = false, onClick = { close(); model.openExport() },
+                icon = { StrokeIcon(exportIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Settings") }, selected = false, onClick = { close(); model.openSettings() },
+                icon = { StrokeIcon(settingsIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Change server") }, selected = false, onClick = { close(); changeServer() },
+                icon = { StrokeIcon(serverIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
         }
     }
+}
+
+@Composable
+private fun TimelineEditorDialog(editor: TimelineEditor, state: FerryUiState, model: FerryViewModel) {
+    val add = editor.mode == TimelineEdit.Add
+    var name by remember(editor.mode) { mutableStateOf(if (editor.mode == TimelineEdit.Rename) state.timeline.name else "") }
+    var phrase by remember(editor.detail?.revision) { mutableStateOf("") }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { phrase = "" } }
+    val removing = editor.mode == TimelineEdit.Remove
+    AlertDialog(onDismissRequest = model::closeTimelineEditor,
+        title = { Text(when (editor.mode) { TimelineEdit.Add -> "Add timeline"; TimelineEdit.Rename -> "Rename timeline"; TimelineEdit.Remove -> "Permanently remove timeline" }) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (removing) {
+                val detail = editor.detail
+                if (detail == null && editor.error == null) Text("Checking “${state.timeline.name}”…")
+                if (detail != null) {
+                    Text("“${detail.name}” — ${messageCount(detail.messageCount.toInt())}. This permanently removes the timeline itself and recalls " +
+                        "its entire history from joined devices.")
+                    OutlinedTextField(phrase, { phrase = it }, enabled = !editor.busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Type ${TimelineJson.REMOVE_PHRASE} exactly to confirm") }, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                }
+            } else {
+                Text(if (add) "All devices joined to this server can open this timeline." else "Change “${state.timeline.name}” for all joined devices. Its history stays here.")
+                OutlinedTextField(name, { name = it }, enabled = !editor.busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(if (add) "New timeline name" else "Timeline name") })
+            }
+            editor.message?.let { Text(it) }
+            editor.error?.let { ErrorText(it) }
+        } },
+        confirmButton = {
+            if (removing) TextButton({ model.confirmRemoveTimeline(phrase) }, enabled = editor.detail != null && !editor.busy && phrase == TimelineJson.REMOVE_PHRASE) {
+                Text("Remove timeline", color = MaterialTheme.colorScheme.error)
+            } else TextButton({ model.saveTimelineName(name) }, enabled = !editor.busy && name.isNotBlank() &&
+                (add || name.trim() != state.timeline.name)) { Text(if (add) "Add and open" else "Save name") }
+        },
+        dismissButton = { TextButton(model::closeTimelineEditor, enabled = !editor.busy || removing && editor.detail == null) { Text("Cancel") } })
 }
 
 private fun Modifier.alphaIf(dim: Boolean) = if (dim) this.alpha(0.5f) else this
@@ -598,8 +650,9 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     }
                 }
             }
-            if (state.draft.isNotEmpty()) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
+            if (state.draft.isNotEmpty() && !state.timelineProtected) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
         }
+        if (state.timelineProtected) AgentBar(state, model)
         // The field has no underline; keyboard focus outlines the whole composer instead.
         var editing by remember { mutableStateOf(false) }
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp,
@@ -634,14 +687,16 @@ private fun RowScope.ComposerActions(state: FerryUiState, model: FerryViewModel,
     val canCapture = state.captureEligible && !state.capturing
     CameraButton(canCapture, onCamera)
     VoiceButton(enabled = canCapture, onClick = model::requestVoice)
-    val retry = state.files.firstOrNull()?.error != null && !state.isSending
+    val retry = state.files.firstOrNull()?.error != null && !state.isSending && !state.timelineProtected
+    // A slash draft that is not an advertised command goes to the connector as literal text.
+    val literal = state.timelineProtected && state.files.isEmpty() && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)
     Button(
         onClick = model::send,
         enabled = state.canSend,
         shape = CircleShape,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-            contentDescription = if (retry) "Retry queued files" else if (state.files.isEmpty()) "Send" else "Send queued files"
+            contentDescription = if (retry) "Retry queued files" else if (literal) "Send as text" else if (state.files.isEmpty()) "Send" else "Send queued files"
         },
         colors = ButtonDefaults.buttonColors(),
     ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }

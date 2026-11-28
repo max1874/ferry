@@ -47,6 +47,12 @@ interface FerryService {
     suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
     /** GET when [enabled] is null, otherwise PUT against the reviewed binding [revision]. */
     suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null, revision: String? = null): LocalAiStatus = unsupported()
+    /** Submits one deliberate turn to the managed timeline. Returns the receipt; an identical resubmission returns the same one. */
+    suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt = unsupported()
+    suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt = unsupported()
+    suspend fun createTimeline(endpoint: ServerEndpoint, token: String, name: String): TimelineInfo = unsupported()
+    suspend fun renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String): TimelineInfo = unsupported()
+    suspend fun removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long = unsupported()
 }
 
 private fun unsupported(): Nothing = throw FerryApiException(404, "not_found", "This Ferry server does not support this action.")
@@ -326,6 +332,33 @@ class FerryClient(
         IntegrationJson.ai(if (enabled == null) jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "GET", token, expectedStatus = 200)
             else jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "PUT", token, IntegrationJson.aiBody(enabled, checkNotNull(revision)),
                 expectedStatus = 200))
+
+    override suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt {
+        FerryJson.requireId(timeline)
+        return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions"), "POST", token, body, limit = 4096), id)
+    }
+
+    override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
+        FerryJson.requireId(timeline); FerryJson.requireId(id)
+        return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions/$id"), "GET", token,
+            limit = 4096, expectedStatus = 200), id)
+    }
+
+    override suspend fun createTimeline(endpoint: ServerEndpoint, token: String, name: String): TimelineInfo =
+        TimelineJson.created(jsonRequest(endpoint.url("/api/v1/timelines"), "POST", token, TimelineJson.nameBody(name, null),
+            expectedStatus = 201), name)
+
+    override suspend fun renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String): TimelineInfo {
+        FerryJson.requireId(id)
+        return TimelineJson.created(jsonRequest(endpoint.url("/api/v1/timelines/$id"), "PATCH", token, TimelineJson.nameBody(name, expectedName),
+            expectedStatus = 200), name).also { if (it.id != id) throw FerryProtocolException("Invalid timeline response.") }
+    }
+
+    override suspend fun removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long {
+        FerryJson.requireId(id)
+        return TimelineJson.cleared(jsonRequest(endpoint.url("/api/v1/timelines/$id"), "DELETE", token,
+            TimelineJson.removeBody(revision), expectedStatus = 200), id)
+    }
 
     // Inline preview only. Refuse over-budget metadata before making a request.
     override suspend fun attachment(

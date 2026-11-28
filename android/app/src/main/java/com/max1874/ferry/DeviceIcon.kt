@@ -24,6 +24,14 @@ private val devicePaths = mapOf(
 )
 
 internal val selectIconPaths = listOf("M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8", "M8 11l4 4 9-10")
+// Tabler-style outline paths shared with the Web sidebar where it has one.
+internal val exportIconPaths = listOf("M12 3v12m-5-5 5 5 5-5", "M4 16v4h16v-4")
+internal val settingsIconPaths = listOf("M4 7h7m4 0h5", "M4 17h2m4 0h10", "M15 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0", "M10 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0")
+internal val serverIconPaths = listOf("M4 5h16v6H4z", "M4 13h16v6H4z", "M8 8h.01", "M8 16h.01")
+internal val trashIconPaths = listOf("M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3")
+internal val timelineIconPaths = listOf("M4 5h16v12H8l-4 3z")
+internal val agentIconPaths = listOf("M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z", "M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z")
+internal val manageIconPaths = listOf("M3 5h15", "M3 10h9", "M3 15h5", "M12 15l7-7 3 3-7 7-4 1z", "M17 10l3 3")
 internal val musicIconPaths = listOf("M9 18V6l11-3v12", "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0", "M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0")
 internal val videoIconPaths = listOf("M3 5h18v14H3z", "M10 8l6 4-6 4z")
 val fileIconPaths = listOf("M14 3v4a1 1 0 0 0 1 1h4", "M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z")

@@ -62,7 +62,7 @@ data class ChatSearch(
 
     // The server owns matching. Drop obsolete hits rather than guessing whether an edit still matches.
     fun invalidate(id: String, version: Long? = null): ChatSearch {
-        if (hits.none { it.id == id && (version == null || version > ((it as? FerryMessage.Text)?.editSequence ?: 0L)) }) return this
+        if (hits.none { it.id == id && (version == null || version > it.version) }) return this
         return copy(hits = hits.filterNot { it.id == id }, changed = true)
     }
 }

@@ -2,6 +2,7 @@ package com.max1874.ferry
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,7 +57,7 @@ class FerryJsonTest {
         val newer = text(id1, 1, ""","edit_sequence":8,"edited_by":"Laptop"""")
         val older = text(id2, 2, ""","edit_sequence":4,"edited_by":"Tablet"""")
         fun page(updates: String) = FerryJson.messages("""{"messages":[],"next_cursor":2,"edited_messages":[$updates],"next_edit_cursor":8}""".toByteArray())
-        assertEquals(listOf("Edited by Tablet", "Edited by Laptop"), page("$older,$newer").editedMessages.map { it.editLabel })
+        assertEquals(listOf("Edited by Tablet", "Edited by Laptop"), page("$older,$newer").editedMessages.map { (it as FerryMessage.Text).editLabel })
         assertThrows(FerryProtocolException::class.java) { page("$newer,$older") }
         assertThrows(FerryProtocolException::class.java) { page(legacy) }
     }
@@ -90,5 +91,38 @@ class FerryJsonTest {
                 FerryJson.accessClaim("""{"device":$device,"token":"$token"}""".toByteArray())
             }
         }
+    }
+
+    @Test fun agentRepliesCarryAValidatedOneShotMenuAndFileMenuEditsAreAccepted() {
+        val id = "0123456789abcdef0123456789abcdef"
+        fun row(extra: String, kind: String = "text") = """{"id":"$id","sequence":3,"kind":"$kind","sender_name":"Agent","sender_kind":"browser",
+            "is_current_device":false,"created_at":"2026-08-30T10:00:00Z",""" + (if (kind == "text") "\"text\":\"Pick\"" else
+            "\"file\":{\"name\":\"a.png\",\"media_type\":\"image/png\",\"size\":3,\"download_url\":\"/api/v1/files/$id\"}") + extra + "}"
+        val menu = ""","agent":true,"reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"${"e".repeat(32)}"},{"text":"No","callback_data":"${"f".repeat(32)}"}]]}"""
+        val text = FerryJson.message(row(menu).toByteArray())
+        assertTrue(text.agent)
+        assertEquals(listOf(listOf("Yes", "No")), text.replyMarkup?.map { line -> line.map { it.text } })
+        val duplicate = ""","agent":true,"reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"${"e".repeat(32)}"},{"text":"No","callback_data":"${"e".repeat(32)}"}]]}"""
+        assertNull(FerryJson.message(row(duplicate).toByteArray()).replyMarkup) // Shown as plain output, never partial buttons.
+        assertThrows(FerryProtocolException::class.java) { FerryJson.message(row(""","reply_markup":{"inline_keyboard":[]}""").toByteArray()) }
+        val page = { file: String -> """{"messages":[],"next_cursor":0,"edited_messages":[$file],"next_edit_cursor":9}""".toByteArray() }
+        val edited = FerryJson.messages(page(row(""","agent":true,"edit_sequence":9""" + menu.removePrefix(""","agent":true"""), "file")))
+        assertEquals(9L, edited.editedMessages.single().version)
+        assertThrows(FerryProtocolException::class.java) { FerryJson.messages(page(row(""","edit_sequence":9""", "file"))) }
+    }
+
+    @Test fun aiStatusCarriesItsCommandCatalogueAndMediaVersion() {
+        val status = IntegrationJson.ai("""{"enabled":true,"timeline_id":"${"a".repeat(32)}","timeline_name":"Agent","revision":"${"b".repeat(32)}",
+            "can_operate":true,"online":true,"media_version":1,"commands":[{"command":"status","description":"Show"},{"command":"/queue","description":"Q"}]}""".toByteArray())
+        assertEquals(listOf("/status", "/queue"), status.commands.map { it.command })
+        assertEquals(1, status.mediaVersion)
+        assertThrows(FerryProtocolException::class.java) {
+            IntegrationJson.ai("""{"enabled":true,"timeline_id":"${"a".repeat(32)}","timeline_name":"Agent","revision":"r","can_operate":true,"online":true,
+                "commands":[{"command":"status","description":""},{"command":"/status","description":""}]}""".toByteArray())
+        }
+        assertTrue(AgentCommands.isCommand(status, "/status"))
+        assertTrue(!AgentCommands.isCommand(status, "/status now"))
+        assertTrue(!AgentCommands.isCommand(status, "/queue clear")) // Only the expanded catalogue (with /next) has it.
+        assertTrue(!AgentCommands.isCommand(status, "/pick abc"))
     }
 }

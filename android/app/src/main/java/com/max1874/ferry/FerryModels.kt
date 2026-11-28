@@ -30,8 +30,16 @@ data class FerryFile(
     }
 }
 
+/** One one-shot choice on a connector reply. callback_data is opaque: never a prompt, command or URL. */
+data class ReplyChoice(val text: String, val callbackData: String)
+
 sealed interface FerryMessage {
     val id: String
+    /** Ferry recorded this as a connector result. Only such rows may carry a reply menu. */
+    val agent: Boolean
+    val replyMarkup: List<List<ReplyChoice>>?
+    /** Text edits, or a connector's menu change on a file result. Zero when never edited. */
+    val version: Long
     val sequence: Long
     val senderName: String
     val senderKind: DeviceKind
@@ -48,7 +56,10 @@ sealed interface FerryMessage {
         override val isCurrentDevice: Boolean = false,
         val editSequence: Long = 0,
         val editedBy: String? = null,
+        override val agent: Boolean = false,
+        override val replyMarkup: List<List<ReplyChoice>>? = null,
     ) : FerryMessage {
+        override val version: Long get() = editSequence
         val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
     }
 
@@ -62,14 +73,20 @@ sealed interface FerryMessage {
         override val isCurrentDevice: Boolean = false,
         // Canonical server key, already qualified by the authenticated sender.
         val batchId: String? = null,
-    ) : FerryMessage
+        override val agent: Boolean = false,
+        override val replyMarkup: List<List<ReplyChoice>>? = null,
+        /** Menu edit version of a connector file result, never a change to its bytes. */
+        val menuSequence: Long = 0,
+    ) : FerryMessage {
+        override val version: Long get() = menuSequence
+    }
 }
 
 data class AccessClaim(val device: FerryDevice, val token: String)
 data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
-                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long = 0,
+                        val editedMessages: List<FerryMessage> = emptyList(), val nextEditCursor: Long = 0,
                         val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
 
 open class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -131,14 +148,15 @@ object FerryJson {
         val updates = if (root.isNull("edited_messages")) JSONArray() else root.getJSONArray("edited_messages")
         val edited = buildList(updates.length()) {
             for (index in 0 until updates.length()) {
-                val text = message(updates.getJSONObject(index)) as? FerryMessage.Text
-                    ?: throw FerryProtocolException("Edit stream contains a non-text message")
-                if (text.editSequence <= 0) throw FerryProtocolException("Missing edit version")
-                add(text)
+                val row = message(updates.getJSONObject(index))
+                // A connector can change the menu on the representative file of a file-only result.
+                if (row is FerryMessage.File && !row.agent) throw FerryProtocolException("Edit stream contains a non-text message")
+                if (row.version <= 0) throw FerryProtocolException("Missing edit version")
+                add(row)
             }
         }
         val editCursor = if (root.has("next_edit_cursor")) root.getLong("next_edit_cursor") else 0L
-        if (editCursor < (edited.lastOrNull()?.editSequence ?: 0L) || edited.zipWithNext().any { (a, b) -> a.editSequence >= b.editSequence }) {
+        if (editCursor < (edited.lastOrNull()?.version ?: 0L) || edited.zipWithNext().any { (a, b) -> a.version >= b.version }) {
             throw FerryProtocolException("Invalid edit cursor or ordering")
         }
         val favoriteCursor = if (root.has("next_favorite_cursor")) integer(root, "next_favorite_cursor") else null
@@ -167,7 +185,7 @@ object FerryJson {
             return integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
         }
         val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"))
-        if (rows.messages.any { it.sequence > page.nextCursor || (it is FerryMessage.Text && it.editSequence > page.nextEditCursor) } ||
+        if (rows.messages.any { it.sequence > page.nextCursor || it.version > page.nextEditCursor } ||
             rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) }) {
             throw FerryProtocolException("Invalid history snapshot")
         }
@@ -255,6 +273,11 @@ object FerryJson {
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
         val mine = value.optBoolean("is_current_device", false)
+        val agent = value.has("agent")
+        if (agent && value.get("agent") != true) throw FerryProtocolException("Invalid agent marker")
+        if (value.has("reply_markup") && !agent) throw FerryProtocolException("Reply menu without an agent result")
+        // A malformed menu is shown as plain output, never as partial buttons.
+        val markup = if (agent && value.has("reply_markup")) replyMarkup(value.opt("reply_markup")) else null
         val hasText = value.has("text") && !value.isNull("text")
         val hasFile = value.has("file") && !value.isNull("file")
         return when (requiredString(value, "kind")) {
@@ -263,7 +286,7 @@ object FerryJson {
                 val version = if (value.has("edit_sequence")) value.getLong("edit_sequence") else 0L
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 val editor = if (value.isNull("edited_by")) null else value.getString("edited_by").takeIf { it.isNotBlank() }
-                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor)
+                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor, agent, markup)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -277,9 +300,30 @@ object FerryJson {
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, if (value.isNull("batch_id")) null else (value.get("batch_id") as? String)?.also(::requireId)
                         ?: throw FerryProtocolException("Invalid batch ID"),
+                    agent, markup, if (agent && value.has("edit_sequence")) value.getLong("edit_sequence").also {
+                        if (it < 0) throw FerryProtocolException("Invalid edit version")
+                    } else 0L,
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")
+        }
+    }
+
+    /** At most 8 rows of up to 4 choices, 16 in total, each nonblank with a unique opaque ID. */
+    private fun replyMarkup(value: Any?): List<List<ReplyChoice>>? {
+        val rows = (value as? JSONObject)?.optJSONArray("inline_keyboard") ?: return null
+        if (rows.length() !in 1..8) return null
+        val seen = mutableSetOf<String>()
+        return List(rows.length()) { r ->
+            val choices = rows.optJSONArray(r) ?: return null
+            if (choices.length() !in 1..4 || seen.size + choices.length() > 16) return null
+            List(choices.length()) { c ->
+                val choice = choices.optJSONObject(c) ?: return null
+                val text = choice.opt("text") as? String ?: return null
+                val data = choice.opt("callback_data") as? String ?: return null
+                if (text.isBlank() || !idPattern.matches(data) || !seen.add(data)) return null
+                ReplyChoice(text, data)
+            }
         }
     }
 

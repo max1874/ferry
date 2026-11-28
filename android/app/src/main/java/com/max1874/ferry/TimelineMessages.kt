@@ -152,6 +152,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (history == null && state.timelineProtected) ReplyKeyboard(message, state, model)
             if (history != null) HistoryControls(message, history, state, model)
             if (recalling) Text("Deleting…", style = MaterialTheme.typography.labelSmall)
             if (id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)

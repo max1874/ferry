@@ -244,6 +244,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
+#select-messages, #clear-history { display: inline-flex; align-items: center; gap: 6px; }
+#select-messages .action-icon, #clear-history .action-icon { width: 16px; height: 16px; flex: none; }
+#select-messages[hidden], #clear-history[hidden] { display: none; }
 .timeline-filter-control { position: relative; flex: none; margin-inline-end: auto; }
 .timeline-filter-control > svg { position: absolute; z-index: 1; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; color: var(--contrast); }
 #timeline-filter { width: 9.5rem; min-height: 38px; padding: 4px 10px 4px 38px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); color: var(--contrast); font: inherit; font-weight: 550; cursor: pointer; }
@@ -728,7 +731,10 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   .recall-toolbar:not(.is-filtered) #timeline-filter { width: 44px; height: 44px; overflow: hidden; color: transparent; border-color: transparent; background: transparent; padding: 0; outline-offset: -1px; -webkit-tap-highlight-color: transparent; }
   .recall-toolbar:not(.is-filtered) #timeline-filter::picker-icon { visibility: hidden; }
   #timeline-filter option { color: var(--contrast); }
-  #clear-history, #select-messages { padding-inline: 6px; }
+  /* Icon-only beside the icon-only filter; the label stays the accessible name. */
+  #clear-history, #select-messages { width: 38px; height: 38px; padding: 0; justify-content: center; border-radius: 50%; }
+  #clear-history .tool-label, #select-messages .tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  #clear-history .action-icon, #select-messages .action-icon { width: 18px; height: 18px; }
 }
 
 @media (max-height: 360px) {

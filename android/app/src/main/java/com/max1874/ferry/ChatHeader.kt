@@ -119,6 +119,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                         leadingIcon = { StrokeIcon(selectIconPaths, LocalContentColor.current, size = 18.dp) },
                         enabled = filter == null && state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
                     DropdownMenuItem({ Text("Clear history", color = MaterialTheme.colorScheme.error) }, { menu = false; model.openClearHistory() },
+                        leadingIcon = { StrokeIcon(trashIconPaths, MaterialTheme.colorScheme.error, size = 18.dp) },
                         enabled = filter == null && state.phase == ConnectionPhase.CONNECTED && !state.incompatible && !state.timelineBusy)
                 }
             }
