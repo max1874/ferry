@@ -244,7 +244,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
-.back-to-chat { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+/* Search and Favorites keep only Back to chat, on the right where the chat bar's controls sit. */
+.page-bar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); height: 50px; margin: -52px auto 2px; padding: 6px 0;
+  display: flex; align-items: center; justify-content: flex-end; background: var(--base); }
+.back-to-chat { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
 .back-to-chat .action-icon { width: 16px; height: 16px; }
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
@@ -717,6 +720,8 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   #composer-timeline { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .conversation { padding: 72px 12px max(var(--chat-end-space, 132px), var(--composer-clearance, 0px)); }
   .devices-page { padding: 40px 16px 64px; }
+  /* Level with the chat bar: 12px from the top, and its 12px (not 16px) right inset. */
+  .page-bar { margin: -28px -4px 2px 4px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }
   .access-settings { margin-top: 28px; padding: 18px; }
