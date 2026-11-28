@@ -1518,6 +1518,7 @@ class FerryViewModel(
                         receipts = (listOf(AgentReceiptView(receipt.id, number, receipt.state)) + a.receipts).take(4), selected = receipt.id)
                 }
                 watchReceipt()
+                agentTurnRecorded()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (!live()) return@launch
@@ -2036,6 +2037,7 @@ class FerryViewModel(
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
         }
+        notificationsDisconnected()
         invalidateSession()
         mutableState.update {
             FerryUiState(display = it.display, locked = it.locked, lockConfigured = it.lockConfigured,
@@ -2549,6 +2551,7 @@ class FerryViewModel(
     }
 
     private fun startPolling() {
+        reconcileNotifications()
         if (!active || state.value.locked || pollJob != null || endpoint == null || token == null) return
         val current = generation
         pollJob = scope.launch {
@@ -2610,6 +2613,7 @@ class FerryViewModel(
                 applyStars(snapshot.rows.favoriteChanges)
                 mutableState.update { it.copy(timelinePage = PagePosition(snapshot.rows.nextBefore), phase = ConnectionPhase.CONNECTED,
                     favorites = it.favorites.copy(pollCursor = snapshot.nextFavoriteCursor), statusMessage = null) }
+                noteOpenTimeline(snapshot.nextCursor, emptyList(), snapshot = true)
                 return true
             }
             val page = service.messages(parsed, credential, cursor, retractionCursor, editCursor, afterFavorite)
@@ -2624,6 +2628,7 @@ class FerryViewModel(
             cursor = maxOf(cursor, page.nextCursor)
             retractionCursor = maxOf(retractionCursor, page.nextRetractionCursor)
             editCursor = maxOf(editCursor, page.nextEditCursor)
+            noteOpenTimeline(cursor, page.messages, snapshot = false)
             val more = (page.messages.size == FerryJson.MESSAGE_PAGE_LIMIT && cursor > previousCursor) ||
                 (page.retractedIds.size == FerryJson.MESSAGE_PAGE_LIMIT && retractionCursor > previousRetractionCursor) ||
                 (page.editedMessages.size == FerryJson.MESSAGE_PAGE_LIMIT && editCursor > previousEditCursor) ||
@@ -2868,6 +2873,194 @@ class FerryViewModel(
                 }
             }
         }
+    }
+
+    // ---- Notifications ---------------------------------------------------------------------------
+    // Local, per installation. [notices] posts, prompts, follows a background Agent turn and schedules the
+    // background job; without a platform host (tests) nothing is posted. The open timeline alerts from its own
+    // feed, only while it isn't viewed; the other watched timelines are read every 15 s while the app is open.
+    // Stored cursors are IDs and creation sequences only, shared with the background wait and the job.
+
+    private var notices: NotificationHost = NotificationHost.off()
+    private val noticePanel = MutableStateFlow(NotificationPanel())
+    val notificationPanel: StateFlow<NotificationPanel> = noticePanel.asStateFlow()
+    /** Shows the system permission prompt. Set by the activity that owns the launcher. */
+    internal var notificationPrompt: (() -> Unit)? = null
+    private var noticeJob: Job? = null
+    private var noticeOpen: Job? = null
+    private var noticeTarget: String? = null
+    private var recentTurn: Pair<AgentWait, Long>? = null // with its elapsedMillis() at submission
+    private var windowFocused = false
+
+    internal fun attachNotifications(host: NotificationHost) {
+        notices = host
+        noticePanel.value = noticePanelFor(host.store.prefs)
+    }
+
+    private fun noticePanelFor(prefs: NotificationPrefs) = NotificationPanel(prefs,
+        blocked = prefs.anyOn && !notices.allowed() && (notices.store.permissionAsked || !notices.requestable()))
+
+    /** From Settings. Turning an option on is the explicit action that may show the system prompt. */
+    fun updateNotifications(next: NotificationPrefs) {
+        val s = state.value
+        if (s.locked || !active || s.access == null) return
+        val before = noticePanel.value.prefs
+        try { notices.store.prefs = next } catch (error: Exception) { settingsNotice(readable(error)); return }
+        noticePanel.value = noticePanelFor(next)
+        if ((next.agentReplies && !before.agentReplies) || (next.newMessages && !before.newMessages)) promptForNotifications()
+        reconcileNotifications()
+    }
+
+    /** Only over the focused app: a prompt launched from the background would never be seen. */
+    private fun promptForNotifications(): Boolean {
+        val prompt = notificationPrompt ?: return false
+        if (!active || !windowFocused || !notices.requestable()) return false
+        prompt()
+        return true
+    }
+
+    /** The prompt was answered. A refusal shows the blocked note; nothing asks again on its own. */
+    fun notificationPermissionResult() {
+        notices.store.permissionAsked = true
+        noticePanel.update { noticePanelFor(it.prefs) }
+        reconcileNotifications()
+    }
+
+    /** A receipt was recorded. The first Agent turn submitted while Agent replies is on offers the prompt, once
+     * per installation. The turn is remembered so leaving the app after switching timeline still follows it. */
+    private fun agentTurnRecorded() {
+        val s = state.value
+        val server = endpoint
+        val receipt = s.agent.selected
+        if (server != null && receipt != null && s.timelineProtected) recentTurn = AgentWait(server.origin, s.timelineId, s.timeline.name, receipt, -1) to elapsedMillis()
+        if (!noticePanel.value.prefs.agentReplies || notices.store.agentPrompted) return
+        if (!notices.requestable() || promptForNotifications()) notices.store.agentPrompted = true
+    }
+
+    /** Match the foreground check and the background job to the options, the permission and the session. */
+    private fun reconcileNotifications() {
+        val prefs = noticePanel.value.prefs
+        val allowed = notices.allowed()
+        if (!prefs.newMessages || !allowed) notices.scheduleChecks(false)
+        else if (token != null && state.value.currentDevice != null) notices.scheduleChecks(true)
+        if (prefs.anyOn && allowed) startNotificationWatch() else stopNotificationWatch()
+        // A tap waiting for the session: try once the caller (often a timeline switch) has finished.
+        if (noticeTarget != null) scope.launch { yield(); openNoticeTarget() }
+    }
+
+    /** Every 15 s while open and unlocked: the watched timelines other than the open one. */
+    private fun startNotificationWatch() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        if (noticeJob != null || !active || s.locked || s.currentDevice == null) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun session() = noticeJob === owner && endpoint === server && token == credential
+            fun live() = session() && active && !state.value.locked && noticePanel.value.prefs.anyOn && notices.allowed()
+            try {
+                while (live()) {
+                    try {
+                        val prefs = noticePanel.value.prefs
+                        val watched = notificationCatalog(service, server, credential).filter(prefs::watches)
+                        if (!live()) break
+                        notices.store.retain(server.origin, watched.mapTo(mutableSetOf()) { it.id })
+                        val open = state.value.timelineId // Its own feed alerts for it.
+                        checkTimelines(service, notices.store, server, credential, watched.filter { it.id != open }, prefs,
+                            hidePreview = state.value.lockConfigured, pages = 8, live = { live() }) { if (session()) notices.post(server.origin, it) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: FerryApiException) {
+                        if (error.status == 401) break // The chat feed ends the session.
+                    } catch (_: Exception) {
+                        // Offline: the chat shows it, and the next round reads from the same cursors.
+                    }
+                    delay(NOTIFY_FOREGROUND_MS)
+                }
+            } finally {
+                if (noticeJob === owner) { noticeJob = null; FerryProcess.watching = false }
+            }
+        }
+        noticeJob = job
+        FerryProcess.watching = true
+        job.start()
+    }
+
+    private fun stopNotificationWatch() {
+        noticeJob?.cancel(); noticeJob = null
+        FerryProcess.watching = false
+    }
+
+    /** The open timeline's own feed. A history snapshot is on screen; a forward page alerts only while unseen. */
+    private fun noteOpenTimeline(head: Long, rows: List<FerryMessage>, snapshot: Boolean) {
+        val origin = endpoint?.origin ?: return
+        val s = state.value
+        val prefs = noticePanel.value.prefs
+        if (snapshot) notices.dismiss(s.timelineId)
+        if (!prefs.watches(s.timeline)) return
+        val previous = notices.store.claim(origin, s.timelineId, head)
+        if (previous == null) { notices.store.seed(origin, s.timelineId, head); return }
+        if (snapshot || !notices.allowed()) return
+        val viewing = windowFocused && active && !s.locked && s.access == null && s.devices == null
+        val alerts = rows.filter { it.sequence > previous }.mapNotNull { alertFor(it, s.timeline, prefs, viewing, hidePreview = s.lockConfigured) }
+        if (alerts.isNotEmpty()) notices.post(origin, summarize(alerts))
+    }
+
+    /** onStart: the open app reads the feeds itself, so a background Agent wait ends. */
+    fun enteredForeground() {
+        FerryProcess.visible = true
+        notices.stopAgentWait()
+        if (state.value.currentDevice != null) notices.dismiss(state.value.timelineId) // Back on screen.
+        noticePanel.update { noticePanelFor(it.prefs) } // The permission may have changed in system settings.
+        reconcileNotifications()
+    }
+
+    /** onStop: with this device's Agent turn still queued or working, follow it in a short foreground service.
+     * In the open managed timeline its receipts decide; elsewhere, the last turn submitted within 30 minutes. */
+    fun enteredBackground() {
+        FerryProcess.visible = false
+        stopNotificationWatch()
+        val server = endpoint ?: return
+        val s = state.value
+        if (token == null || !noticePanel.value.prefs.agentReplies || !notices.allowed()) return
+        val wait = if (s.timelineProtected) s.waitingTurn()?.let { receipt ->
+            AgentWait(server.origin, s.timelineId, s.timeline.name, receipt, if (s.timelinePage.before != null) cursor else -1L)
+        } else recentTurn?.takeIf { (turn, at) -> turn.origin == server.origin && elapsedMillis() - at < AGENT_WAIT_LIMIT_MS }?.first
+        wait ?: return
+        notices.startAgentWait(wait.copy(after = notices.store.cursor(server.origin, wait.timeline) ?: wait.after))
+    }
+
+    /** Focus of the activity (top resumed on Android 10+); a focused, open timeline is being viewed. */
+    internal fun setWindowFocused(value: Boolean) { windowFocused = value }
+
+    /** A tapped notification. Switches through [requestTimeline]: busy work must finish, unsent work asks first. */
+    fun openFromNotification(origin: String, timeline: String) {
+        if (origin != (endpoint?.origin ?: settings.origin)) return // From a server this app has left.
+        noticeTarget = timeline
+        noticeOpen?.cancel()
+        // Wait for the resumed session, an unlock and the catalog. A newer tap or a disconnect replaces this.
+        noticeOpen = scope.launch { state.collect { openNoticeTarget() } }
+    }
+
+    private fun openNoticeTarget() {
+        val timeline = noticeTarget ?: return
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null) return
+        val target = s.timelines.find { it.id == timeline } ?: s.timeline.takeIf { it.id == timeline } ?: return
+        noticeTarget = null
+        noticeOpen?.cancel(); noticeOpen = null
+        if (s.devices?.busy == false) closeDevices()
+        if (s.access != null && !s.lockBusy && s.integrations.manager == null) closeSettings()
+        if (target.id != s.timelineId) requestTimeline(target)
+    }
+
+    private fun notificationsDisconnected() {
+        noticeOpen?.cancel(); noticeOpen = null; noticeTarget = null; recentTurn = null
+        stopNotificationWatch()
+        notices.stopAgentWait()
+        notices.scheduleChecks(false)
+        notices.store.clearCursors()
+        notices.dismiss(null) // They would open a server this app has left.
     }
 }
 

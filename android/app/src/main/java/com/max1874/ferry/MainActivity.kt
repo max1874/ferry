@@ -1,8 +1,11 @@
 package com.max1874.ferry
 
+import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.compose.runtime.SideEffect
@@ -35,7 +38,7 @@ class MainActivity : ComponentActivity() {
                     settings = AndroidSettingsStore(applicationContext),
                     contentStore = content,
                     defaultDeviceName = deviceName,
-                ) as T
+                ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }
     }
@@ -45,6 +48,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var camera: SystemCamera
     private var dropVisible by mutableStateOf(false)
     private var paused = false
+    // Registered before STARTED, as the Activity Result API requires. Only an explicit action launches it.
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        model.notificationPermissionResult()
+    }
+    private val notificationPrompt: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,12 +66,38 @@ class MainActivity : ComponentActivity() {
         host = TimelineDropHost(this, model) { dropVisible = it }
         host.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         setContentView(host)
+        model.notificationPrompt = notificationPrompt
+        if (savedInstanceState == null) openNotification(intent) // A recreated activity already handled its intent.
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openNotification(intent)
+    }
+
+    /** A tapped notification names a timeline; the model switches through the normal rules. Handled once. */
+    private fun openNotification(intent: Intent?) {
+        val (origin, timeline) = FerryNotices.target(intent) ?: return
+        intent?.action = Intent.ACTION_MAIN
+        model.openFromNotification(origin, timeline)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.enteredForeground()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        model.setWindowFocused(isTopResumedActivity) // Android 10+: false while another window (split screen, prompt) has focus.
     }
 
     override fun onResume() {
         super.onResume()
         if (paused && model.state.value.lockConfigured) model.setActive(false)
         paused = false
+        if (Build.VERSION.SDK_INT < 29) model.setWindowFocused(true)
         model.setActive(true)
         model.start()
         if (host.childCount == 0) host.addView(ComposeView(this).apply {
@@ -81,6 +117,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         paused = true
+        model.setWindowFocused(false)
         // A permission prompt can pause us before capture starts. Never retain a live mic.
         model.state.value.voice?.takeIf { it.recording }?.let { model.interruptVoice(it.ticket) }
         if (model.state.value.lockConfigured || model.state.value.access != null) {
@@ -101,13 +138,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         camera.close() // Only the registration belongs to the activity, not the shot.
+        if (model.notificationPrompt === notificationPrompt) model.notificationPrompt = null
         super.onDestroy()
     }
 
     override fun onStop() {
         model.discardVoice() // Invalidate pending permission even on rotation.
         model.cancelPendingDrop() // The grant belongs to this activity, even across rotation.
-        if (!isChangingConfigurations) model.setActive(false)
+        if (!isChangingConfigurations) { model.enteredBackground(); model.setActive(false) }
         super.onStop()
     }
 }

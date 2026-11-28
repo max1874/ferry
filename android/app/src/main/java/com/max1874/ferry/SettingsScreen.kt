@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** The same soft green and red as the Web and iOS Settings. */
 private val connectorOnline = Color(0xFF6FCF97)
@@ -259,6 +260,9 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
                     Choice("Pasted text over 64 KiB", pasteChoices[display.paste.ordinal], pasteChoices) { model.updateDisplay(display.copy(paste = PasteChoice.entries[it])) }
                 }
                 Text("Pasting never sends. Files are searchable by name only.", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                SectionTitle("Notifications")
+                NotificationSettings(state, model)
             }
             SettingsGroup("Access & integrations", null) {
                 SectionTitle("Authentication")
@@ -269,6 +273,38 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             }
         }
     }
+}
+
+/** Local to this installation. Turning an option on may show Android's prompt; a refusal is only reported. */
+@Composable
+private fun NotificationSettings(state: FerryUiState, model: FerryViewModel) {
+    val panel by model.notificationPanel.collectAsStateWithLifecycle()
+    val prefs = panel.prefs
+    val set = model::updateNotifications
+    val hint = MaterialTheme.typography.bodySmall
+    CheckOption("Agent replies", prefs.agentReplies) { set(prefs.copy(agentReplies = it)) }
+    Text("Notify when the Agent replies and you aren’t viewing its timeline.", style = hint)
+    CheckOption("New messages", prefs.newMessages) { set(prefs.copy(newMessages = it)) }
+    Text("Notify for messages from your other devices.", style = hint)
+    if (prefs.newMessages) Column(Modifier.fillMaxWidth().padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val scopes = listOf("All timelines", "Selected timelines")
+        Choice("Timelines", scopes[prefs.timelines.ordinal], scopes) { set(prefs.copy(timelines = NotifyScope.entries[it])) }
+        if (prefs.timelines == NotifyScope.Selected) {
+            val catalog = state.timelines.ifEmpty { listOf(TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")) }
+            for (timeline in catalog) {
+                CheckOption(if (timeline.protected) "${timeline.name} · Managed" else timeline.name, timeline.id in prefs.selected) { on ->
+                    set(prefs.copy(selected = if (on) prefs.selected + timeline.id else prefs.selected - timeline.id))
+                }
+            }
+        }
+        val kinds = listOf("Messages and files", "Files only")
+        Choice("Notify for", kinds[if (prefs.filesOnly) 1 else 0], kinds) { set(prefs.copy(filesOnly = it == 1)) }
+    }
+    CheckOption("Show message preview", prefs.showPreview) { set(prefs.copy(showPreview = it)) }
+    if (prefs.showPreview && state.lockConfigured) Text("Previews stay hidden while the local app lock is set.", style = hint)
+    Text("In the background Android checks about every 15 minutes.", style = hint)
+    if (panel.blocked) Text("Notifications are blocked. Allow them in Android settings.",
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

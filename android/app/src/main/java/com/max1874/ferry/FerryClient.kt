@@ -26,6 +26,10 @@ interface FerryService {
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
     suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long): FerryMessage?
+    /** Notifications: live rows created after [after], forward, without edits or favorites. */
+    suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage = unsupported()
+    /** Notifications: the timeline's newest creation sequence (history high-water mark), to start a cursor. */
+    suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long = unsupported()
     suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
@@ -123,6 +127,15 @@ class FerryClient(
         // A pending recall is skipped without a completed retraction ID. Never
         // substitute the next live neighbor or advance any feed cursor from this read.
         page.messages.singleOrNull()?.takeIf { it.id == id && it.sequence == sequence && id !in page.retractedIds }
+    }
+
+    override suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage = withContext(dispatcher) {
+        require(after >= 0 && limit in 1..NOTIFY_PAGE)
+        forwardPage(endpoint, token, "after=$after&limit=$limit")
+    }
+
+    override suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long = withContext(dispatcher) {
+        FerryJson.history(jsonRequest(endpoint.content("/api/v1/messages", "history=timeline&limit=1"), "GET", token), History.TIMELINE, 0).nextCursor
     }
 
     private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
