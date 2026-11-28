@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -46,37 +47,68 @@ func aiTestIssue(t *testing.T, h http.Handler, token, timeline string, want int)
 	return issued
 }
 
-func TestLocalAIStartupPolicy(t *testing.T) {
+const legacyAIPolicyEnv = "FERRY_AI_OPERATOR_DEVICE_IDS"
+
+func newDefaultAITestApp(t *testing.T) (http.Handler, *Store) {
+	t.Helper()
+	// Exercise an unconfigured installation even on an explicitly restricted host.
+	if _, set := os.LookupEnv(legacyAIPolicyEnv); set {
+		t.Setenv(legacyAIPolicyEnv, "") // save the inherited value for test cleanup
+		if err := os.Unsetenv(legacyAIPolicyEnv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newRawTestApp(t, false)
+}
+
+func TestParseAIOperators(t *testing.T) {
 	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
-	for _, value := range []string{"", "*", "first", strings.ToUpper(a), a + ",unknown", a + ","} {
-		if len(parseAIOperators(value)) != 0 {
+	for _, blank := range []string{"", " \t "} {
+		if policy := parseAIOperators(blank); !policy.allows(a) || !policy.allows(b) || policy.allows("") {
+			t.Fatal("blank setting should use the joined-device policy")
+		}
+	}
+	for _, value := range []string{"*", "first", strings.ToUpper(a), ",", a + ",unknown", a + ","} {
+		if policy := parseAIOperators(value); policy.allows(a) || policy.allows(b) {
 			t.Fatalf("accepted malformed operator config %q", value)
 		}
 	}
-	if ids := parseAIOperators(" " + a + ", " + b + "," + a); len(ids) != 2 || !ids[a] || !ids[b] {
+	if policy := parseAIOperators(" " + a + ", " + b + "," + a); !policy.allows(a) || !policy.allows(b) || policy.allows(strings.Repeat("c", 32)) {
 		t.Fatal("valid allowlist not recognized")
 	}
+}
+
+func TestLocalAIStartupPolicy(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("FERRY_AI_OPERATOR_DEVICE_IDS", "")
+	t.Setenv(legacyAIPolicyEnv, "") // existing Compose default
 	s := openIntegrationStore(t, dir)
 	h := NewHandler(s, HandlerOptions{})
 	first := catalogJoin(t, h)
 	peer := catalogJoin(t, h)
 	st := aiTestStatus(t, h, first.Token)
-	if st.CanOperate || st.Enabled || st.Online || st.TimelineID != "" || st.TimelineName != "" || !validID(st.Revision) || st.Commands == nil {
+	if !st.CanOperate || st.Enabled || st.Online || st.TimelineID != "" || st.TimelineName != "" || !validID(st.Revision) || st.Commands == nil {
 		t.Fatalf("default status = %+v", st)
 	}
-	aiTestToggle(t, h, first.Token, st.Revision, true, 403)
-	t.Setenv("FERRY_AI_OPERATOR_DEVICE_IDS", peer.Device.ID)
+	on := aiTestToggle(t, h, first.Token, st.Revision, true, 200)
+	bridge := aiTestIssue(t, h, first.Token, on.TimelineID, 201)
+	t.Setenv(legacyAIPolicyEnv, peer.Device.ID)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s = openIntegrationStore(t, dir)
 	h = NewHandler(s, HandlerOptions{})
 	allowed := aiTestStatus(t, h, peer.Token)
-	if !allowed.CanOperate || allowed.Enabled || aiTestStatus(t, h, first.Token).CanOperate {
+	if !allowed.CanOperate || !allowed.Enabled || allowed.TimelineID != on.TimelineID || aiTestStatus(t, h, first.Token).CanOperate {
 		t.Fatal("restart did not load operator policy")
 	}
+	aiTestToggle(t, h, first.Token, allowed.Revision, false, 403)
+	aiTestIssue(t, h, first.Token, on.TimelineID, 403)
+	tail := integrationSettingsPath + "/" + bridge.ID
+	aiTestCall(t, h, first.Token, "POST", tail+"/regenerate", "", 403)
+	aiTestCall(t, h, first.Token, "DELETE", tail, "", 403)
+	aiTestCall(t, h, bridge.Token, "POST", "/api/v1/ai/claim", fmt.Sprintf(`{"client_id":%q,"busy":false}`, oldFileID), 403)
+	invoke := fmt.Sprintf(`{"id":%q,"revision":%q,"kind":"prompt","text":"test"}`, oldMessageID, allowed.Revision)
+	aiTestCall(t, h, first.Token, "POST", catalogPath+"/"+on.TimelineID+"/interactions", invoke, 403)
 	r := aiTestCall(t, h, peer.Token, "GET", "/api/v1/session", "", 200)
 	if r.Header().Get("X-Ferry-Local-AI") != "1" {
 		t.Fatal("missing capability")
@@ -84,13 +116,23 @@ func TestLocalAIStartupPolicy(t *testing.T) {
 	for _, b := range []string{`{}`, `{"enabled":true,"revision":null}`, fmt.Sprintf(`{"enabled":null,"revision":%q}`, st.Revision), fmt.Sprintf(`{"enabled":true,"Enabled":true,"revision":%q}`, st.Revision), fmt.Sprintf(`{"enabled":false,"enabled":true,"revision":%q}`, st.Revision)} {
 		aiTestCall(t, h, peer.Token, "PUT", localAIPath, b, 400)
 	}
+	off := aiTestToggle(t, h, peer.Token, allowed.Revision, false, 200)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(legacyAIPolicyEnv, peer.Device.ID+",bad")
+	h = NewHandler(openIntegrationStore(t, dir), HandlerOptions{})
+	denied := aiTestStatus(t, h, peer.Token)
+	if denied.CanOperate || denied.Enabled || denied.TimelineID != off.TimelineID {
+		t.Fatal("malformed nonempty policy must deny even its valid entries")
+	}
+	aiTestToggle(t, h, peer.Token, denied.Revision, true, 403)
 }
 
 func TestLocalAIToggleAndCatalogFence(t *testing.T) {
-	h, s := newRawTestApp(t, false)
+	h, s := newDefaultAITestApp(t)
 	owner := catalogJoin(t, h)
 	peer := catalogJoin(t, h)
-	s.aiOperators = map[string]bool{owner.Device.ID: true}
 	catalogCreate(t, h, owner.Token, "aGeNt")
 	catalogCreate(t, h, owner.Token, "aGent (2)")
 	st := aiTestStatus(t, h, owner.Token)
@@ -98,10 +140,10 @@ func TestLocalAIToggleAndCatalogFence(t *testing.T) {
 	// return the same managed identity and generation, not adopt either name.
 	start := make(chan struct{})
 	replies := make(chan *httptest.ResponseRecorder, 2)
-	for range 2 {
+	for _, device := range []claimResponse{owner, peer} {
 		go func() {
 			<-start
-			replies <- authenticatedRequest(t, h, "PUT", localAIPath, fmt.Sprintf(`{"enabled":true,"revision":%q}`, st.Revision), owner.Token)
+			replies <- authenticatedRequest(t, h, "PUT", localAIPath, fmt.Sprintf(`{"enabled":true,"revision":%q}`, st.Revision), device.Token)
 		}()
 	}
 	close(start)
@@ -185,18 +227,15 @@ func aiTestGrant(t *testing.T, s *Store, ctx context.Context, want error) string
 }
 
 func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
-	h, s := newRawTestApp(t, false)
-	owner, other, ordinary := catalogJoin(t, h), catalogJoin(t, h), catalogJoin(t, h)
-	s.aiOperators = map[string]bool{owner.Device.ID: true, other.Device.ID: true}
+	h, s := newDefaultAITestApp(t)
+	owner, other := catalogJoin(t, h), catalogJoin(t, h)
 	st := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
 	path := catalogPath + "/" + st.TimelineID + "/interactions"
 	invoke := fmt.Sprintf(`{"id":"%s","revision":%q,"kind":"prompt","text":"test"}`, oldMessageID, st.Revision)
-	aiTestCall(t, h, ordinary.Token, "POST", path, invoke, 403)
 	aiTestCall(t, h, owner.Token, "POST", catalogPath+"/default/interactions", invoke, 404)
 	for _, body := range []string{`{"name":"Pi","scope":"ai_bridge"}`, `{"name":"Pi","scope":"ai_bridge","timeline_id":"default"}`, `{"name":"Pi","scope":"read","timeline_id":""}`} {
 		aiTestCall(t, h, owner.Token, "POST", integrationSettingsPath, body, 400)
 	}
-	aiTestIssue(t, h, ordinary.Token, st.TimelineID, 403)
 	aiTestIssue(t, h, owner.Token, oldMessageID, 404)
 	bridge := aiTestIssue(t, h, owner.Token, st.TimelineID, 201)
 	if bridge.TimelineID != st.TimelineID {
@@ -205,6 +244,9 @@ func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
 	aiTestIssue(t, h, other.Token, st.TimelineID, 409)
 	const claim = "/api/v1/ai/claim"
 	poll := fmt.Sprintf(`{"client_id":%q,"busy":false}`, oldFileID)
+	aiTestToggle(t, h, "", st.Revision, false, 401)
+	aiTestIssue(t, h, "", st.TimelineID, 401)
+	aiTestCall(t, h, "", "POST", claim, poll, 401)
 	for _, scope := range []string{"read", "read_write"} {
 		var generic issuedIntegration
 		decodeResponse(t, aiTestCall(t, h, owner.Token, "POST", integrationSettingsPath, fmt.Sprintf(`{"scope":%q,"name":"generic"}`, scope), 201), &generic)
@@ -212,6 +254,8 @@ func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
 			aiTestCall(t, h, generic.Token, "POST", ep, `{}`, 403)
 		}
 		aiTestCall(t, h, generic.Token, "GET", localAIPath, "", 403)
+		aiTestToggle(t, h, generic.Token, st.Revision, false, 403)
+		aiTestIssue(t, h, generic.Token, st.TimelineID, 403)
 		aiTestCall(t, h, generic.Token, "GET", catalogPath+"/"+st.TimelineID+"/messages", "", 200)
 	}
 	for _, ep := range []string{claim, "/api/v1/ai/result", "/api/v1/ai/menu"} {
@@ -221,7 +265,7 @@ func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
 		aiTestCall(t, h, bridge.Token, op.method, op.path, "", 403)
 	}
 	aiTestCall(t, h, bridge.Token, "POST", claim, poll, 200)
-	if !aiTestStatus(t, h, ordinary.Token).Online {
+	if !aiTestStatus(t, h, other.Token).Online {
 		t.Fatal("live bridge not reported online")
 	}
 	ctx := aiTestPrincipal(t, s, bridge.Token)
@@ -243,10 +287,12 @@ func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
 	if aiTestGrant(t, s, ctx, nil) != changed.Revision {
 		t.Fatal("rotated credential not usable")
 	}
-	off := aiTestToggle(t, h, owner.Token, changed.Revision, false, 200)
+	// A peer can toggle shared AI but cannot replace the issuer's token by doing so.
+	off := aiTestToggle(t, h, other.Token, changed.Revision, false, 200)
 	aiTestGrant(t, s, ctx, errAIDisabled)
 	aiTestCall(t, h, owner.Token, "POST", tail+"/regenerate", "", 409)
-	aiTestToggle(t, h, owner.Token, off.Revision, true, 200)
+	aiTestToggle(t, h, other.Token, off.Revision, true, 200)
+	aiTestIssue(t, h, other.Token, st.TimelineID, 409)
 	before := aiTestStatus(t, h, owner.Token)
 	aiTestCall(t, h, owner.Token, "DELETE", tail, "", 204)
 	aiTestGrant(t, s, ctx, ErrUnauthorized)

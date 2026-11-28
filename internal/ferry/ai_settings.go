@@ -15,19 +15,32 @@ var (
 	errAIBindingChanged = errors.New("the local AI binding changed; refresh its settings")
 )
 
-func parseAIOperators(value string) map[string]bool {
+// This policy only filters device IDs. It is not a credential: mutations
+// still verify the live device or exact bridge grant inside their transaction.
+// Its zero value denies everyone, including on malformed legacy configuration.
+type aiOperatorPolicy struct {
+	allowJoined bool
+	ids         map[string]bool
+}
+
+func parseAIOperators(value string) aiOperatorPolicy {
+	if strings.TrimSpace(value) == "" {
+		return aiOperatorPolicy{allowJoined: true}
+	}
 	ids := make(map[string]bool)
 	for id := range strings.SplitSeq(value, ",") {
 		id = strings.TrimSpace(id)
 		if !validID(id) {
-			return nil
-		} // malformed configuration never expands privilege
+			return aiOperatorPolicy{}
+		}
 		ids[id] = true
 	}
-	return ids
+	return aiOperatorPolicy{ids: ids}
 }
 
-func (s *Store) isAIOperator(id string) bool { return s.aiOperators[id] }
+func (p aiOperatorPolicy) allows(id string) bool {
+	return validID(id) && (p.allowJoined || p.ids[id])
+}
 
 func (s *Store) requireAIOperator(ctx context.Context, tx *sql.Tx) error {
 	device, _ := ctx.Value(deviceContextKey{}).(Device)
@@ -36,7 +49,7 @@ func (s *Store) requireAIOperator(ctx context.Context, tx *sql.Tx) error {
 
 func (s *Store) requireAIOperatorOwner(ctx context.Context, tx *sql.Tx, owner string) error {
 	device, ok := ctx.Value(deviceContextKey{}).(Device)
-	if !ok || device.ID != owner || ctx.Value(integrationContextKey{}) != nil || !s.isAIOperator(owner) {
+	if !ok || device.ID != owner || ctx.Value(integrationContextKey{}) != nil || !s.aiOperators.allows(owner) {
 		return errAIForbidden
 	}
 	return requireCatalogWriter(ctx, tx, owner)
@@ -77,7 +90,7 @@ func (s *Store) requireBridgeIssuer(ctx context.Context, tx *sql.Tx, owner, time
 func (s *Store) aiConnectorGrant(ctx context.Context, tx *sql.Tx) (string, string, error) {
 	cred, ok := ctx.Value(integrationContextKey{}).(integrationCredential)
 	owner, hasOwner := ctx.Value(deviceContextKey{}).(Device)
-	if !ok || cred.scope != aiBridgeScope || !hasOwner || !s.isAIOperator(owner.ID) {
+	if !ok || cred.scope != aiBridgeScope || !hasOwner || !s.aiOperators.allows(owner.ID) {
 		return "", "", errAIForbidden
 	}
 	var bound string
@@ -131,7 +144,7 @@ func (s *Store) readAIStatus(ctx context.Context, db aiRowReader) (localAIStatus
 		FROM ai_binding b LEFT JOIN timelines t ON t.id=b.timeline_id
 		LEFT JOIN ai_clients c ON c.generation=b.generation AND `+aiFresh+` WHERE b.singleton=1`).Scan(&status.Enabled, &status.TimelineID, &status.TimelineName, &status.Revision, &previous, &version)
 	device, _ := ctx.Value(deviceContextKey{}).(Device)
-	status.CanOperate = ctx.Value(integrationContextKey{}) == nil && s.isAIOperator(device.ID)
+	status.CanOperate = ctx.Value(integrationContextKey{}) == nil && s.aiOperators.allows(device.ID)
 	status.Commands = []aiCommand{}
 	if status.Enabled {
 		status.Online = version != 0
@@ -191,7 +204,7 @@ func (s *server) localAISettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) updateLocalAISettings(w http.ResponseWriter, r *http.Request) {
-	if !s.store.isAIOperator(currentDevice(r).ID) {
+	if !s.store.aiOperators.allows(currentDevice(r).ID) {
 		s.aiGrantError(w, errAIForbidden)
 		return
 	}

@@ -259,7 +259,7 @@ func (s *server) aiMenu(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, 0, err
 		}
-		if !s.store.isAIOperator(owner) {
+		if !s.store.aiOperators.allows(owner) {
 			return nil, 0, errAIStale
 		}
 		version, err := aiEditMenu(ctx, tx, timeline, id)

@@ -232,7 +232,7 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 		return reply, err
 	}
 	if err == nil {
-		if !s.isAIOperator(owner) {
+		if !s.aiOperators.allows(owner) {
 			return reply, errAIStale
 		}
 		job.Lease, err = newID()
@@ -295,7 +295,7 @@ func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation 
 	if err != nil {
 		return "", err
 	}
-	if !s.isAIOperator(owner) {
+	if !s.aiOperators.allows(owner) {
 		return "", errAIStale
 	}
 	digest, err := aiDigest(p)

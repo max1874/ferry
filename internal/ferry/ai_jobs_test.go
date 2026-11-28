@@ -21,12 +21,14 @@ type aiFixture struct {
 
 func newJobsFixture(t *testing.T) *aiFixture {
 	t.Helper()
-	h, s := newRawTestApp(t, false)
+	h, s := newDefaultAITestApp(t)
 	f := &aiFixture{t: t, h: h, store: s, client: testAIID(t)}
-	f.owner = joinEditDevice(t, h, "Owner")
 	f.peer = joinEditDevice(t, h, "Peer")
-	s.aiOperators = map[string]bool{f.owner.Device.ID: true, f.peer.Device.ID: true}
+	f.owner = joinEditDevice(t, h, "Owner") // need not be the first device
 	f.status()
+	if f.settings.Enabled || !f.settings.CanOperate || f.settings.TimelineID != "" {
+		t.Fatal("fresh installation did not offer opt-in AI to a joined device")
+	}
 	f.toggle(true)
 	f.root = "/api/v1/timelines/" + f.settings.TimelineID
 	r := f.req("POST", integrationSettingsPath, f.owner.Token, map[string]any{"name": "fixture", "scope": "ai_bridge", "timeline_id": f.settings.TimelineID}, 201)
@@ -158,6 +160,37 @@ func (f *aiFixture) menu(id string, version int64, keyboard aiKeyboard, status i
 }
 
 var aiTestChoices = aiKeyboard{{{Text: "Details", Prompt: "secret follow-up details"}, {Text: "Shorter", Prompt: "secret follow-up shorter"}}}
+
+// Start with a fresh server and use only HTTP: join, enable, issue, then
+// hand just the bridge bearer (not the device session) to the connector.
+func TestLocalAIProvisioningWithoutEnrollment(t *testing.T) {
+	f := newJobsFixture(t)
+	f.start()
+	q := f.input("prompt", "from another device")
+	f.req("POST", f.root+"/interactions", f.peer.Token, q, 201)
+	job := f.claim(false, 200)
+	if job == nil || job.ID != q["id"] || job.Text != q["text"] {
+		t.Fatal("connector did not claim the peer's prompt")
+	}
+	late := f.resultBody(job, "late reply")
+	tail := integrationSettingsPath + "/" + f.grant
+	var rotated issuedIntegration
+	decodeResponse(t, f.req("POST", tail+"/regenerate", f.owner.Token, nil, 200), &rotated)
+	f.claim(false, 401)
+	if rotated.ID != f.grant || rotated.Scope != aiBridgeScope || rotated.TimelineID != f.settings.TimelineID {
+		t.Fatal("rotation changed the grant")
+	}
+	f.token = rotated.Token
+	f.publish(late, 409) // even the new credential cannot settle the old lease
+	f.status()
+	f.client = testAIID(t)
+	f.start()
+	f.req("DELETE", tail, f.owner.Token, nil, 204)
+	f.claim(false, 401)
+	if aiTestStatus(t, f.h, f.peer.Token).Online {
+		t.Fatal("revoked connector still online")
+	}
+}
 
 func TestAIJobsRoundTrip(t *testing.T) {
 	f := newJobsFixture(t)
@@ -361,7 +394,6 @@ func TestAIJobsLifecycleFences(t *testing.T) {
 				status = 401
 			case "restart":
 				dir := filepath.Dir(f.store.blobsDir)
-				t.Setenv("FERRY_AI_OPERATOR_DEVICE_IDS", f.peer.Device.ID+","+f.owner.Device.ID)
 				s, err := OpenStore(t.Context(), dir)
 				if err != nil {
 					t.Fatal(err)

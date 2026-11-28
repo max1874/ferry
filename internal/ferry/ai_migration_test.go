@@ -111,11 +111,10 @@ func TestLocalAIMigrationRejectsUnknownCascadesAtomically(t *testing.T) {
 
 func TestLocalAIBridgeOrphanNeverPivotsAfterReopen(t *testing.T) {
 	dir, ctx := t.TempDir(), t.Context()
+	t.Setenv(legacyAIPolicyEnv, "")
 	s := openIntegrationStore(t, dir)
 	h := NewHandler(s, HandlerOptions{})
 	owner := catalogJoin(t, h)
-	s.aiOperators = map[string]bool{owner.Device.ID: true}
-	t.Setenv("FERRY_AI_OPERATOR_DEVICE_IDS", owner.Device.ID)
 	initial := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
 	retired := aiTestIssue(t, h, owner.Token, initial.TimelineID, 201)
 	var stored []byte

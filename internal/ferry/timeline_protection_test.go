@@ -7,9 +7,8 @@ import (
 )
 
 func TestManagedTimelineCatalogVisibilityIsNotAnACL(t *testing.T) {
-	h, s := newRawTestApp(t, false)
+	h, s := newDefaultAITestApp(t)
 	owner, peer := catalogJoin(t, h), catalogJoin(t, h)
-	s.aiOperators = map[string]bool{owner.Device.ID: true}
 	ordinary := catalogCreate(t, h, owner.Token, "Agent")
 	checkCatalog := func(token, visibleManagedID string) {
 		t.Helper()
@@ -68,9 +67,8 @@ func TestManagedTimelineCatalogVisibilityIsNotAnACL(t *testing.T) {
 }
 
 func TestManagedTimelineRejectsIdentityChangesButAllowsClear(t *testing.T) {
-	h, s := newRawTestApp(t, false)
+	h, s := newDefaultAITestApp(t)
 	owner, peer := catalogJoin(t, h), catalogJoin(t, h)
-	s.aiOperators = map[string]bool{owner.Device.ID: true}
 	on := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
 	// A server upgraded from a version that allowed renames may already
 	// have both a renamed binding and an ordinary row named Agent.

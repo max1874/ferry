@@ -61,8 +61,8 @@ CREATE TABLE IF NOT EXISTS access_settings (
 type Store struct {
 	db          *sql.DB
 	blobsDir    string
-	aiOperators map[string]bool // immutable startup policy, never derived from joined devices
-	aiTokenKey  []byte          // keyed credential fingerprints, persisted across restarts
+	aiOperators aiOperatorPolicy
+	aiTokenKey  []byte // keyed credential fingerprints, persisted across restarts
 }
 
 func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
