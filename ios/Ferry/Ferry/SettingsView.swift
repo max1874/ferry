@@ -81,6 +81,7 @@ struct SettingsView: View {
             } header: { Text("Writing and sending") } footer: {
                 Text("Pasting never sends. Files are searchable by name only.")
             }
+            NotificationSettingsSection(model: model)
             Section {
                 AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
                     LocalLockControls(lock: model.localLock)

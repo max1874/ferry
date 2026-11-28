@@ -995,6 +995,7 @@ final class AppModel {
     /// Leave every timeline-bound request behind a new generation, then start a fresh feed.
     /// The session, server-wide settings and display preferences stay.
     private func openTimeline(_ target: TimelineInfo) {
+        rememberNotificationCursor() // Notifications: what this timeline showed is not news after leaving.
         camera.cancel(); voice.cancel(); playback.stop()
         foregroundJobs.values.forEach { $0() }
         pollTask?.cancel(); pollTask = nil
@@ -1484,6 +1485,7 @@ final class AppModel {
             agent.receipts = Array(([AgentReceiptView(id: receipt.id, number: number, state: receipt.state)] + agent.receipts).prefix(4))
             agent.selected = receipt.id
             watchReceipt()
+            agentTurnAdmitted(receipt.id, timeline: id, submitted: body != nil) // Notifications follow it.
         } catch {
             guard live() else { return }
             // Only a server-owned rejection is definite. A timeout, proxy error, interruption or malformed
@@ -1698,5 +1700,352 @@ final class AppModel {
         agentStatusTicket = nil; agentStatusTask?.cancel(); agentStatusTask = nil; nextAgentRead = nil
         receiptTicket = nil; receiptTask?.cancel(); receiptTask = nil
         agent = AgentPanel()
+    }
+
+    // ---- Notifications -----------------------------------------------------------------------------
+    // Local notifications, never a push service. A check reads the forward feed of each enabled timeline the
+    // user is not viewing, from a cursor seeded at the newest sequence, so old history never notifies. Only
+    // cursors and preferences are stored. Checks only read: nothing is sent, resent or acknowledged.
+
+    /// The system notification center; tests replace it.
+    var notifier: any LocalNotifying = SystemNotifications()
+    private(set) var notificationAccess = NotifyAccess.unknown
+    /// A failed delivery, permission request or background schedule, shown in Settings → Notifications.
+    private(set) var notificationIssue: String?
+    /// Bumped by an explicit action (turning an option on, an admitted Agent turn); the app scene then asks iOS.
+    private(set) var notificationPermissionWanted = 0
+    private var notificationChecking = false
+    private var notificationTicker: Task<Void, Never>?
+    private var agentWaitTicket: UUID?
+    private var agentWaitTask: Task<Void, Never>?
+    private var agentWaitID = UIBackgroundTaskIdentifier.invalid
+    private var notificationRoute: NotifyRoute?
+    private var notificationRouteRead = false
+    /// The latest turn this device submitted, kept across timeline switches until its receipt settles.
+    private var awaitedTurn: NotifyTurn?
+    private static let notificationInterval: Duration = .seconds(15)
+    private static let notificationPages = 10
+
+    private var notifySettings: NotifySettings { NotifySettings(defaults: defaults) }
+
+    /// The open timeline counts as viewed only while the scene is active and the chat is showing.
+    private func notificationViewing(_ id: String) -> Bool {
+        isActive && !localLock.locked && !changingServer && (phase == .connected || phase == .offline) && timeline.id == id
+    }
+
+    /// A turn of this device that may still produce a reply: one whose submission outcome is unknown in the open
+    /// managed timeline, or the latest admitted one until its receipt settles.
+    private var pendingAgentTurn: NotifyTurn? {
+        guard let session = notificationSession() else { return nil }
+        if timeline.protected, let id = agent.pending?.id, !id.isEmpty {
+            return NotifyTurn(owner: session.owner, timeline: timeline.id, receipt: id)
+        }
+        guard let awaitedTurn, awaitedTurn.owner == session.owner else { return nil }
+        // The chat already saw this receipt settle.
+        if awaitedTurn.timeline == timeline.id, let shown = agent.receipts.first(where: { $0.id == awaitedTurn.receipt }),
+           !shown.running, !shown.unavailable { return nil }
+        return awaitedTurn
+    }
+
+    private var agentTurnPending: Bool { pendingAgentTurn != nil }
+
+    private func notificationSession() -> NotifySession? {
+        guard let endpoint, let token, let device = currentDevice else { return nil }
+        return NotifySession(endpoint: endpoint, token: token, device: device.id, cold: false)
+    }
+
+    /// A check's results apply only while the credential it used is still the session's.
+    private func notificationLive(_ session: NotifySession) -> Bool {
+        if session.cold { return token == nil || token == session.token }
+        return token == session.token && endpoint?.origin == session.endpoint.origin
+    }
+
+    /// The scene's phase, from `FerryApp`. Leaving active ends viewing; the background keeps only allowed checks.
+    func notificationScene(active: Bool, background: Bool) {
+        if !active { rememberNotificationCursor() }
+        if background {
+            notificationTicker?.cancel(); notificationTicker = nil
+            beginAgentWait()
+            scheduleNotificationRefresh(signedIn: token != nil)
+        } else {
+            endAgentWait()
+            startNotificationTicker()
+            if active { Task { await refreshNotificationAccess() } }
+        }
+    }
+
+    private func startNotificationTicker() {
+        guard notificationTicker == nil else { return }
+        notificationTicker = Task { [weak self] in
+            while !Task.isCancelled, let model = self {
+                await model.checkNotifications()
+                try? await Task.sleep(for: AppModel.notificationInterval)
+            }
+        }
+    }
+
+    /// Leaving a timeline: what it showed is not news, so its cursor moves to what the chat had read.
+    private func rememberNotificationCursor() {
+        guard timelineBefore != nil, let endpoint, let device = currentDevice, notifySettings.tracks(timeline) else { return }
+        storeNotificationCursor(NotifyCursor(message: cursor, retraction: retractionCursor), for: timeline.id,
+                                owner: NotifyCursors.owner(origin: endpoint.origin, device: device.id))
+    }
+
+    private func storeNotificationCursor(_ next: NotifyCursor, for id: String, owner: String) {
+        var cursors = NotifyCursors.load(defaults, owner: owner)
+        cursors.advance(id, to: next)
+        cursors.save(defaults)
+    }
+
+    /// One check of every enabled timeline the user is not viewing. Checks never overlap. `cold` lets a
+    /// background launch use the saved Keychain credential when no session is in memory.
+    @discardableResult func checkNotifications(cold: Bool = false) async -> NotifyPassResult {
+        guard !notificationChecking else { return .skipped }
+        notificationChecking = true
+        defer { notificationChecking = false }
+        let settings = notifySettings
+        guard settings.anyEnabled else { NotifyCursors.clear(defaults); return .skipped }
+        var found = notificationSession()
+        if found == nil && cold {
+            do {
+                found = try await coldNotificationSession()
+                if found == nil { return .signedOut }
+            } catch { return .skipped }
+        }
+        guard let session = found else { return .skipped }
+        let access = await notifier.authorization()
+        if notificationAccess != access { notificationAccess = access }
+        // Nothing can be shown: start again from fresh seeds once it can, never from a stale backlog.
+        guard access == .allowed else { NotifyCursors.clear(defaults); return .skipped }
+        guard !Task.isCancelled, notificationLive(session) else { return .skipped }
+        let catalog: [TimelineInfo]
+        do {
+            catalog = try await client.timelines(endpoint: session.endpoint, token: session.token)
+        } catch let error as FerryAPIError where error.status == 404 {
+            catalog = [.defaultTimeline] // A server without named timelines.
+        } catch {
+            return notificationFailed(error, session: session) ? .signedOut : .skipped
+        }
+        guard !Task.isCancelled, notificationLive(session) else { return .skipped }
+        let tracked = catalog.filter { settings.tracks($0) }
+        var cursors = NotifyCursors.load(defaults, owner: session.owner)
+        cursors.keep(Set(tracked.map(\.id)))
+        cursors.save(defaults)
+        for info in tracked where !notificationViewing(info.id) {
+            guard !Task.isCancelled, notificationLive(session) else { return .skipped }
+            do { try await checkTimelineNotifications(info, session: session, settings: settings) }
+            catch { if notificationFailed(error, session: session) { return .signedOut } }
+        }
+        return .checked
+    }
+
+    private func checkTimelineNotifications(_ info: TimelineInfo, session: NotifySession, settings: NotifySettings) async throws {
+        let scoped = try session.endpoint.scoped(info.id)
+        guard var next = NotifyCursors.load(defaults, owner: session.owner).timelines[info.id] else {
+            // The first check starts at the newest sequence, so nothing already in the history notifies.
+            let snapshot = try await client.history(endpoint: scoped, token: session.token, source: .timeline, before: 0)
+            guard notificationLive(session) else { throw CancellationError() }
+            storeNotificationCursor(NotifyCursor(message: snapshot.next_cursor, retraction: snapshot.next_retraction_cursor),
+                                    for: info.id, owner: session.owner)
+            return
+        }
+        // Only new rows: no edit, favorite or tag streams. Recalled rows are not live.
+        var newest: [NotifyKind: MessagePayload] = [:]
+        for _ in 0..<Self.notificationPages {
+            let after = next
+            let page = try await client.messages(endpoint: scoped, token: session.token, after: after.message,
+                                                 afterRetraction: after.retraction, afterEdit: nil, afterFavorite: nil,
+                                                 limit: HistoryResults.limit)
+            guard notificationLive(session) else { throw CancellationError() }
+            for message in page.messages where message.sequence > after.message {
+                if let kind = NotifyRules.kind(of: message, in: info, settings: settings, viewing: false) { newest[kind] = message }
+            }
+            next = NotifyCursor(message: max(after.message, page.nextCursor), retraction: max(after.retraction, page.nextRetractionCursor))
+            guard page.messages.count == HistoryResults.limit, next.message > after.message else { break }
+        }
+        // The user may have opened this timeline meanwhile; the chat shows these rows itself.
+        if !notificationViewing(info.id) {
+            for kind in NotifyKind.allCases {
+                guard let message = newest[kind] else { continue }
+                let text = NotifyRules.text(for: kind, message: message, timeline: info, settings: settings, lockEnabled: localLock.enabled)
+                do { try await notifier.post(NotifyNotice(kind: kind, text: text, origin: session.endpoint.origin, timeline: info.id)) }
+                catch { notificationIssue = "Could not show a notification: \(error.localizedDescription)" }
+            }
+        }
+        storeNotificationCursor(next, for: info.id, owner: session.owner)
+    }
+
+    /// Whether the session ended. An unreachable server or a removed timeline only skips this check.
+    private func notificationFailed(_ error: Error, session: NotifySession) -> Bool {
+        guard error as? FerryClient.ClientError == .unauthorized else { return false }
+        // The same outcome as any other request: a revoked device loses its credential.
+        if !session.cold && notificationLive(session) { handle(error, generation: generation) }
+        return true
+    }
+
+    /// A background launch has no session in memory: use the saved Keychain credential, never a copy.
+    /// nil means signed out; a thrown error means it cannot be read now (for example, while the device is locked).
+    private func coldNotificationSession() async throws -> NotifySession? {
+        if endpoint != nil {
+            if token == nil && phase == .setup { return nil } // Disconnected or revoked.
+            throw CancellationError() // A session is starting; a later check uses it.
+        }
+        guard let saved = defaults.string(forKey: Self.serverKey), let base = try? ServerEndpoint(saved),
+              let stored = try credentials.token(for: base.origin) else { return nil }
+        let device: Device
+        do { device = try await client.currentDevice(endpoint: base, token: stored) }
+        catch FerryClient.ClientError.unauthorized { return nil }
+        guard endpoint == nil || token == stored else { throw CancellationError() }
+        return NotifySession(endpoint: base, token: stored, device: device.id, cold: true)
+    }
+
+    /// BGAppRefreshTask. SwiftUI cancels this task when iOS expires it; checks only read.
+    func backgroundRefresh() async {
+        let settings = notifySettings
+        let turn = settings.agentReplies ? pendingAgentTurn : nil
+        if let turn, let session = notificationSession() { _ = await agentTurnSettled(turn, session: session) }
+        var result = NotifyPassResult.skipped
+        if settings.newMessages || turn != nil { result = await checkNotifications(cold: true) }
+        if result == .signedOut { FerryBackgroundRefresh.cancel() } else { scheduleNotificationRefresh(signedIn: true) }
+    }
+
+    /// Asks iOS for an opportunistic check while New messages is on or a turn is still pending.
+    private func scheduleNotificationRefresh(signedIn: Bool) {
+        let settings = notifySettings
+        guard settings.newMessages || (settings.agentReplies && agentTurnPending) else { FerryBackgroundRefresh.cancel(); return }
+        guard signedIn else { return }
+        do { try FerryBackgroundRefresh.submit(); notificationIssue = nil }
+        catch let issue as TransferIssue { notificationIssue = issue.message }
+        catch { notificationIssue = "Background checks are unavailable: \(error.localizedDescription)" }
+    }
+
+    /// Backgrounding with a pending turn: keep reading for the short time iOS allows, then end the task.
+    private func beginAgentWait() {
+        guard agentWaitTask == nil, notifySettings.agentReplies, notificationAccess != .denied,
+              let turn = pendingAgentTurn, let session = notificationSession() else { return }
+        let ticket = UUID()
+        let id = UIApplication.shared.beginBackgroundTask(withName: "Ferry Agent reply") { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.endAgentWait(ticket)
+            }
+        }
+        guard id != .invalid else { return }
+        agentWaitTicket = ticket; agentWaitID = id
+        agentWaitTask = Task { [weak self] in
+            await self?.waitForAgent(turn, session: session)
+            self?.endAgentWait(ticket)
+        }
+    }
+
+    /// Expiry, completion or a return to the foreground. Each background task ends exactly once.
+    private func endAgentWait(_ ticket: UUID? = nil) {
+        guard ticket == nil || ticket == agentWaitTicket else { return }
+        agentWaitTicket = nil
+        agentWaitTask?.cancel(); agentWaitTask = nil
+        if agentWaitID != .invalid { UIApplication.shared.endBackgroundTask(agentWaitID); agentWaitID = .invalid }
+    }
+
+    /// Follows the turn's receipt and checks the timelines until it settles.
+    private func waitForAgent(_ turn: NotifyTurn, session: NotifySession) async {
+        var settled = false
+        while !Task.isCancelled, notificationLive(session) {
+            if !settled { settled = await agentTurnSettled(turn, session: session) ?? false }
+            guard !Task.isCancelled else { return }
+            // The check after the receipt settles still reads the reply it produced.
+            let result = await checkNotifications()
+            switch result {
+            case .signedOut: return
+            case .checked where settled: return
+            case .skipped where notificationAccess != .allowed: return
+            default: break
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Reads the turn's receipt by its own ID; it never resends. nil when the read failed.
+    private func agentTurnSettled(_ turn: NotifyTurn, session: NotifySession) async -> Bool? {
+        let settled: Bool
+        do {
+            let read = try await client.interactionReceipt(endpoint: session.endpoint, token: session.token,
+                                                           timeline: turn.timeline, id: turn.receipt)
+            settled = read.state != "queued" && read.state != "claimed"
+        } catch let error as FerryAPIError where error.status == 404 {
+            settled = true // Never admitted: no reply will come.
+        } catch {
+            _ = notificationFailed(error, session: session)
+            return nil
+        }
+        if settled && awaitedTurn == turn { awaitedTurn = nil }
+        return settled
+    }
+
+    func refreshNotificationAccess() async {
+        let access = await notifier.authorization()
+        if notificationAccess != access { notificationAccess = access }
+    }
+
+    /// Asks iOS only while undecided, so a refusal is never asked again.
+    func requestNotificationAccess() async {
+        var access = await notifier.authorization()
+        if access == .notDetermined {
+            do { _ = try await notifier.requestAuthorization() }
+            catch { notificationIssue = "Could not ask for notification permission: \(error.localizedDescription)" }
+            access = await notifier.authorization()
+        }
+        if notificationAccess != access { notificationAccess = access }
+    }
+
+    /// Settings changed an option. Cursors of timelines no longer followed go, so following one again reseeds it.
+    func notificationPreferencesChanged(turnedOn: Bool) {
+        let settings = notifySettings
+        notificationIssue = nil
+        if !settings.anyEnabled {
+            NotifyCursors.clear(defaults)
+        } else if let endpoint, let device = currentDevice {
+            let known = timelines.isEmpty ? [timeline] : timelines
+            var cursors = NotifyCursors.load(defaults, owner: NotifyCursors.owner(origin: endpoint.origin, device: device.id))
+            cursors.keep(Set(known.filter { settings.tracks($0) }.map(\.id)))
+            cursors.save(defaults)
+        }
+        if turnedOn { notificationPermissionWanted &+= 1 }
+    }
+
+    /// An admitted (or reconciled) turn: the background wait follows it. The first one submitted while Agent replies
+    /// is on may ask for permission; asking after the POST keeps the system prompt from interrupting the submission.
+    private func agentTurnAdmitted(_ receipt: String, timeline id: String, submitted: Bool) {
+        if let session = notificationSession() { awaitedTurn = NotifyTurn(owner: session.owner, timeline: id, receipt: receipt) }
+        guard submitted, notifySettings.agentReplies, notificationAccess != .allowed, notificationAccess != .denied else { return }
+        notificationPermissionWanted &+= 1
+    }
+
+    /// A tapped notification opens its timeline through the usual switch, which asks before discarding unsent work.
+    func openNotification(origin: String, timeline id: String) {
+        guard ServerEndpoint.validTimelineID(id) else { return }
+        notificationRoute = NotifyRoute(origin: origin, timeline: id)
+        notificationRouteRead = false
+        resolveNotificationRoute()
+    }
+
+    /// Changes whenever a waiting route may be resolved; nil while none waits or the chat cannot switch yet.
+    var notificationRouteState: NotifyRouteState? {
+        guard notificationRoute != nil, isActive, !localLock.locked, currentDevice != nil, !changingServer,
+              phase == .connected || phase == .offline else { return nil }
+        return NotifyRouteState(catalog: timelines.map(\.id), loading: catalogTicket != nil)
+    }
+
+    func resolveNotificationRoute() {
+        guard let route = notificationRoute, let state = notificationRouteState, !state.loading, let endpoint else { return }
+        guard route.origin == endpoint.origin, route.timeline != timeline.id else { notificationRoute = nil; return }
+        if let listed = timelines.first(where: { $0.id == route.timeline }) {
+            notificationRoute = nil
+            requestTimeline(listed)
+        } else if !notificationRouteRead {
+            notificationRouteRead = true
+            loadTimelines() // Normally read when the menu opens; a tap needs it too.
+        } else {
+            notificationRoute = nil // No longer listed: stay on the open timeline.
+        }
     }
 }
