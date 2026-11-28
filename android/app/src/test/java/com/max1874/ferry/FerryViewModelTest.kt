@@ -2256,4 +2256,54 @@ class FerryViewModelTest {
         assertTrue(model.state.value.timelines.none { it.id == work.id })
         model.disconnect()
     }
+
+    // ---- Change server ---------------------------------------------------------------------------
+
+    @Test fun changeServerCanBeCancelledBeforeOrAfterAFailedJoin() = runTest {
+        val credentials = MemoryCredentials()
+        val settings = MemorySettings()
+        val peer = FakeService().apply { joinResult = { AccessClaim(device(), "token") }; sessionResult = { device() } }
+        val model = FerryViewModel(peer, credentials, settings, MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler),
+            elapsedMillis = { testScheduler.currentTime })
+        model.updateServerAddress("http://10.0.0.2:42817"); model.connect(); runCurrent()
+        model.updateDraft("keep me")
+
+        model.beginServerChange()
+        assertTrue(model.state.value.changingServer)
+        model.updateServerAddress("http://10.0.0.9:42817") // Typing over a live session doesn't end it.
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        model.cancelServerChange()
+        assertTrue(!model.state.value.changingServer)
+        assertEquals("http://10.0.0.2:42817", model.state.value.serverAddress)
+        assertEquals("keep me", model.state.value.draft)
+        assertEquals("token", credentials.values["http://10.0.0.2:42817"])
+
+        model.beginServerChange()
+        model.updateServerAddress("http://10.0.0.9:42817")
+        peer.joinResult = { throw java.io.IOException("unreachable") }
+        model.connect(); runCurrent()
+        assertTrue(model.state.value.changingServer)
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+        assertEquals("token", credentials.values["http://10.0.0.2:42817"]) // A failed join forgets nothing.
+        model.cancelServerChange(); runCurrent()
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase) // The saved session reopens.
+        assertEquals("http://10.0.0.2:42817", model.state.value.serverAddress)
+        model.disconnect()
+    }
+
+    @Test fun joiningAnotherServerForgetsThePreviousCredential() = runTest {
+        val credentials = MemoryCredentials()
+        val peer = FakeService().apply { joinResult = { AccessClaim(device(), "first") } }
+        val model = FerryViewModel(peer, credentials, MemorySettings(), MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler),
+            elapsedMillis = { testScheduler.currentTime })
+        model.updateServerAddress("http://10.0.0.2:42817"); model.connect(); runCurrent()
+        model.beginServerChange()
+        model.updateServerAddress("http://10.0.0.3:42817")
+        peer.joinResult = { AccessClaim(device(), "second") }
+        model.connect(); runCurrent()
+        assertTrue(!model.state.value.changingServer)
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        assertEquals(mapOf("http://10.0.0.3:42817" to "second"), credentials.values)
+        model.disconnect()
+    }
 }

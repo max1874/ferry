@@ -99,7 +99,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 if (state.locked) OpeningScreen(state, model)
                 else if (state.access != null) SettingsScreen(state, model) { pickers.launch(PickKind.HeaderPhoto) }
-                else if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
+                else if (state.changingServer || state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
                     SetupScreen(state, model)
                 } else CompositionLocalProvider(LocalGroupSave provides { request -> pickers.launch(PickKind.GroupZip, group = request) }) {
                     state.group?.takeIf { it.phase == GroupPhase.Confirming }?.let { GroupConfirmDialog(it, model) }
@@ -125,6 +125,15 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
 
 @Composable
 private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
+    BackHandler(enabled = state.changingServer, onBack = model::cancelServerChange)
+    // Connecting elsewhere replaces this session and its unsent work; only then ask.
+    var confirmChange by remember { mutableStateOf(false) }
+    if (confirmChange) AlertDialog(
+        onDismissRequest = { confirmChange = false }, title = { Text("Change server?") },
+        text = { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") },
+        confirmButton = { TextButton(onClick = { confirmChange = false; model.connect() }) { Text("Change") } },
+        dismissButton = { TextButton(onClick = { confirmChange = false }) { Text("Cancel") } },
+    )
     Column(
         modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
@@ -173,7 +182,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
         state.statusMessage?.let { ErrorText(it) }
         Spacer(Modifier.height(18.dp))
         Button(
-            onClick = model::connect,
+            onClick = { if (state.changingServer && (state.hasUnsentWork || state.preparingFile)) confirmChange = true else model.connect() },
             enabled = state.phase != ConnectionPhase.CONNECTING,
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
@@ -183,6 +192,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
             }
             Text("Connect")
         }
+        if (state.changingServer) TextButton(model::cancelServerChange) { Text("Cancel") }
         TextButton(model::openSettings, enabled = state.phase != ConnectionPhase.CONNECTING) { Text("Settings") }
     }
 }
@@ -249,13 +259,7 @@ private fun TimelineScreen(
     val editor = state.edit
     val target = state.editTarget
     if (editor != null && target != null) EditDialog(editor, target, state.statusMessage?.takeIf { state.phase == ConnectionPhase.OFFLINE }, model)
-    var confirmDisconnect by remember { mutableStateOf(false) }
-    if (confirmDisconnect) AlertDialog(
-        onDismissRequest = { confirmDisconnect = false }, title = { Text("Change server?") },
-        text = { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") },
-        confirmButton = { TextButton(onClick = { confirmDisconnect = false; model.disconnect() }) { Text("Change") } },
-        dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
-    )
+    val confirmDisconnect = false // Change server opens a cancellable form; it confirms only before connecting.
     state.pendingTimeline?.let { next -> AlertDialog(
         onDismissRequest = model::cancelTimelineSwitch, title = { Text("Leave this timeline?") },
         text = { Text("Leave “${state.currentTimeline.name}” for “${next.name}” and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.") },
@@ -287,9 +291,7 @@ private fun TimelineScreen(
             dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
         )
     }
-    val changeServer = {
-        if (state.hasUnsentWork || state.preparingFile) confirmDisconnect = true else model.disconnect()
-    }
+    val changeServer = { model.beginServerChange() }
     // Images the chat lists in reading order, minus collapsed groups and failed previews.
     val galleryEntries = remember(rows, collapsed, state.images) {
         rows.flatMap { row -> when (row) {

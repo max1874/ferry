@@ -118,6 +118,8 @@ data class FerryUiState(
     val group: GroupAction? = null,
     val integrations: IntegrationsPanel = IntegrationsPanel(),
     val agent: AgentPanel = AgentPanel(),
+    /** The join form is open over a session that Cancel can return to. Nothing is left until Connect succeeds. */
+    val changingServer: Boolean = false,
     val timelineEditor: TimelineEditor? = null,
     val devices: DevicesPanel? = null, // the Devices screen while non-null
 ) {
@@ -266,8 +268,11 @@ class FerryViewModel(
 
     fun updateServerAddress(value: String) {
         if (value == mutableState.value.serverAddress) return
-        if (mutableState.value.phase == ConnectionPhase.CONNECTING) invalidateSession()
-        mutableState.update { it.copy(serverAddress = value, phase = ConnectionPhase.SETUP, statusMessage = null) }
+        val connecting = mutableState.value.phase == ConnectionPhase.CONNECTING
+        if (connecting) invalidateSession()
+        // Editing the form over a live session must not end it; Cancel still returns there.
+        mutableState.update { it.copy(serverAddress = value, statusMessage = null,
+            phase = if (it.changingServer && !connecting && it.currentDevice != null) it.phase else ConnectionPhase.SETUP) }
     }
 
     fun updateDeviceName(value: String) = mutableState.update { it.copy(deviceName = value, statusMessage = null) }
@@ -292,6 +297,8 @@ class FerryViewModel(
             mutableState.update { it.copy(statusMessage = readable(error)) }
             return
         }
+        // The saved server stays saved until the new join succeeds, so a failed attempt can be cancelled.
+        val previous = settings.origin
         val current = resetSession(parsed, null)
         mutableState.update {
             it.copy(
@@ -310,12 +317,17 @@ class FerryViewModel(
                 settings.origin = parsed.origin
                 settings.deviceName = name
                 val warning = runCatching { credentials.save(parsed.origin, claim.token) }.exceptionOrNull()?.let(::readable)
+                // Leaving a server forgets its credential, as Change server always did.
+                val left = previous?.takeIf { it != parsed.origin }?.let { old ->
+                    runCatching { credentials.remove(old) }.exceptionOrNull()?.let { "The previous server’s saved credential could not be removed: ${readable(it)}" }
+                }
                 mutableState.update {
                     it.copy(
                         password = "",
+                        changingServer = false,
+                        credentialWarning = listOfNotNull(warning, left).joinToString(" ").ifEmpty { null },
                         phase = ConnectionPhase.CONNECTED,
                         currentDevice = claim.device,
-                        credentialWarning = warning,
                     )
                 }
                 startPolling()
@@ -1953,6 +1965,33 @@ class FerryViewModel(
         cancelSearchRequest()
         mutableState.update { it.withSearch(ChatSearch(SearchQuery(kind = kind), filter = true)) }
         search()
+    }
+
+    // ---- Change server ---------------------------------------------------------------------------
+
+    /** Show the join form over the current chat. The session, draft and queue stay until a new join succeeds. */
+    fun beginServerChange() {
+        val s = state.value
+        if (!active || s.locked || s.changingServer || s.phase == ConnectionPhase.SETUP || s.phase == ConnectionPhase.CONNECTING) return
+        discardCamera(); discardVoice()
+        mutableState.update { it.copy(changingServer = true, password = "", statusMessage = null) }
+    }
+
+    /** Return to the server in use. After a failed or abandoned join, reopen the saved session instead. */
+    fun cancelServerChange() {
+        val s = state.value
+        if (!s.changingServer || !active || s.locked) return
+        val live = endpoint
+        if (live != null && token != null && s.currentDevice != null && s.phase != ConnectionPhase.CONNECTING) {
+            mutableState.update { it.copy(changingServer = false, serverAddress = live.origin, password = "", statusMessage = null,
+                deviceName = settings.deviceName ?: it.deviceName) }
+            return
+        }
+        invalidateSession() // Abandon an in-flight join; its late reply is dropped by the generation gate.
+        mutableState.update { it.copy(changingServer = false, phase = ConnectionPhase.SETUP, password = "", statusMessage = null,
+            serverAddress = settings.origin.orEmpty(), deviceName = settings.deviceName ?: it.deviceName) }
+        started = false
+        start()
     }
 
     fun disconnect() {
