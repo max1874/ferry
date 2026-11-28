@@ -81,10 +81,12 @@ function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal}) {
     select.focus({preventScroll: true}); // Refresh disappears when its new visit starts.
     show(visit.kind);
   });
-  return {show, reset, invalidate, get kind() { return visit?.kind || 'all'; },
+  return {show, reset, invalidate, get kind() { return visit?.kind || 'all'; }, has: id => results.rows.has(id),
+    markChanged() { if (current(visit) && !visit.changed) { visit.changed = true; render(visit); } },
     preferenceChanged: results.preferenceChanged,
     feedChanged(page) {
-      if (!visit || visit.changed) return;
+      // Tag membership changes arrive as tag changes, not as new rows.
+      if (!visit || visit.changed || visit.kind.startsWith('tag:')) return;
       // An edit can introduce a link into a previously non-matching message.
       // Leave exact membership (including attachment classifications) to the server.
       const links = visit.kind === 'link';

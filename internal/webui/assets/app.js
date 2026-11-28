@@ -49,6 +49,8 @@ const settingsPage = document.querySelector("#settings-page");
 const preferences = browserSettings.values;
 const exportButton = document.querySelector("#export-button");
 const exportPage = document.querySelector("#export-page");
+const tagsButton = document.querySelector("#tags-button");
+const tagsPage = document.querySelector("#tags-page");
 const exportManager = FerryExport.manager({
   session: () => currentDevice && activeView === "export" && authController.signal,
   request: async (path, signal, method = "GET") => {
@@ -171,6 +173,21 @@ const favorites = createFavorites({rows: rendered, recalled: retracted, messages
   checkOriginals: timelineEdits.commit,
   fetchPage: (before, signal) => readCurrentOriginals(`/api/v1/messages?history=favorites&limit=${RESULT_PAGE_SIZE}${before ? `&before=${before}` : ''}`, signal),
 });
+const messageTags = createTags({session: () => currentDevice && timelines.ready && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  room: () => ({id: timelines.id, name: timelines.name || 'Default', rooms: timelines.rooms.map(room => ({id: room.id, name: room.name}))}),
+  refreshRooms: () => void timelines.refresh(true), recalled: retracted, messagesElement, openPage: openTagsPage, changed: tagQueriesChanged, filterGone: leaveTagFilter,
+});
+// A tag query's membership belongs to the server. Drop a hit that lost the
+// tag; say when another message gained it.
+function tagQueriesChanged(id, ids) {
+  const filterTag = timelineFilter.kind.startsWith('tag:') ? timelineFilter.kind.slice(4) : '';
+  for (const [tag, view] of [[filterTag, timelineFilter], [messageSearch.tag, messageSearch]]) {
+    if (!tag) continue;
+    if (view.has(id)) { if (!ids.includes(tag)) view.invalidate(id); }
+    else if (ids.includes(tag)) view.markChanged();
+  }
+}
 // A stale hit no longer proves a match. Do not import its obsolete body into Favorites.
 function hydrateSearchPage(page) {
   const stale = new Set(page.messages.filter(staleSearchHit).map(m => m.id));
@@ -183,13 +200,14 @@ function fetchSearchPage(params, signal) {
 }
 const timelineFilter = createTimelineFilter({
   isActive: () => currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
-  fetchPage: fetchSearchPage, hydrate: hydrateSearchPage, isStale: staleSearchHit, reveal: openTimelineOriginal,
+  fetchPage: ({kind, ...params}, signal) => fetchSearchPage(kind.startsWith('tag:') ? {kind: 'all', tag: kind.slice(4), ...params} : {kind, ...params}, signal),
+  hydrate: hydrateSearchPage, isStale: staleSearchHit, reveal: openTimelineOriginal,
 });
 const messageSearch = createMessageSearch({
   isActive: () => currentDevice && activeView === 'search' && !searchPage.hidden,
   fetchPage: fetchSearchPage, hydrate: hydrateSearchPage,
   addStar: favorites.addStar, isStale: staleSearchHit,
-  goToMessage: openSearchMessage,
+  goToMessage: openSearchMessage, tagName: id => messageTags.tagName(id),
 });
 
 const activeWrites = new Set(), recoveryURLs = [];
@@ -203,7 +221,7 @@ const timelines = createTimelines({
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
-  onListChange: () => { localAI.syncOpen(); notifications.catalogChanged(); syncAutoCleanup(); },
+  onListChange: () => { localAI.syncOpen(); notifications.catalogChanged(); syncAutoCleanup(); messageTags.timelinesChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -234,7 +252,7 @@ function syncAutoCleanup() {
 
 const pager = createTimelinePager({
   session: () => currentDevice && timelines.ready && authController.signal,
-  read: (path, signal) => FerryExport.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
+  read: (path, signal) => FerryExport.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query() + messageTags.query(),
   applyHistory, applyFeed, captureAnchor: captureTimelineAnchor, changed: updateHistoryControls,
   failed(reason, older) {
     if (older) { historyError = `Could not load older messages: ${reason}`; return; }
@@ -384,7 +402,7 @@ function resetRoomContent() {
   invalidateConfirmation();
   authGeneration++; authController.abort(); authController = new AbortController();
   activeWrites.clear(); interactions.reset(); localAI.invalidate();
-  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
+  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageTags.reset(); messageSearch.reset(); exportManager.reset();
   resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = '';
   updateComposer(); renderStatus();
@@ -573,7 +591,7 @@ function invalidateConfirmation() {
 // Room switches and retries replace this document rather than calling selectView.
 window.addEventListener('beforeunload', invalidateConfirmation);
 function confirmationScope(origin) {
-  const page = {timeline: conversationElement, favorites: favoritesPage, search: searchPage, settings: settingsPage}[activeView];
+  const page = {timeline: conversationElement, favorites: favoritesPage, search: searchPage, settings: settingsPage, tags: tagsPage}[activeView];
   return localGate.open && currentDevice && !authController.signal.aborted && deviceToken &&
     (storageError || deviceToken === readStoredToken()) && !document.hidden && (activeView === 'settings' || timelines.ready) &&
     page?.contains(origin) && origin.isConnected && !origin.closest('[hidden], [inert], fieldset:disabled, details:not([open])') &&
@@ -593,6 +611,8 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   document.querySelectorAll('.viewer').forEach(viewer => viewer.click());
   favoritesPage.hidden = true;
   favorites.reset();
+  tagsPage.hidden = true;
+  messageTags.reset();
   messageSearch.reset();
   searchPage.hidden = true;
   exportManager.reset();
@@ -649,6 +669,14 @@ function resetTimelineFilter() {
   filterSelect.value = 'all'; messagesElement.hidden = false;
 }
 
+// The filtered tag no longer exists in this timeline: show the whole timeline again.
+function leaveTagFilter() {
+  if (!timelineFilter.kind.startsWith('tag:')) return;
+  invalidateConfirmation();
+  resetTimelineFilter(); syncTimelineSurface();
+  restoreChatPosition?.(); restoreChatPosition = null; historyMotion.sync();
+}
+
 function syncTimelineSurface() {
   messagesElement.hidden = timelineFilter.kind !== 'all';
   const wasHidden = composerShell.hidden;
@@ -662,7 +690,7 @@ function syncTimelineSurface() {
 filterSelect.addEventListener('change', () => {
   const kind = filterSelect.value;
   if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') ||
-      !['all','media','document','link','music','voice','gif'].includes(kind)) {
+      !(['all','media','document','link','music','voice','gif'].includes(kind) || messageTags.filterTag(kind))) {
     filterSelect.value = timelineFilter.kind; return;
   }
   if (kind === timelineFilter.kind) return;
@@ -721,6 +749,11 @@ function selectView(view) {
   exportButton.classList.toggle("is-active", exportActive);
   if (exportActive) exportButton.setAttribute("aria-current", "page");
   else exportButton.removeAttribute("aria-current");
+  const tagsActive = roomActive && view === "tags";
+  if (tagsPage.hidden === tagsActive) { tagsPage.hidden = !tagsActive; messageTags.pageChanged(); }
+  tagsButton.classList.toggle("is-active", tagsActive);
+  if (tagsActive) tagsButton.setAttribute("aria-current", "page");
+  else tagsButton.removeAttribute("aria-current");
   conversationElement.hidden = !timelineActive;
   if (!timelineActive) resetTimelineFilter();
   devicesPage.hidden = !devicesActive;
@@ -748,6 +781,7 @@ async function showApp(device, headers) {
   FerryLinkPreview.reset();
   batches.clearActions();
   favorites.reset();
+  messageTags.reset();
   messageSearch.reset();
   exportManager.reset();
   closeEditor();
@@ -1072,6 +1106,7 @@ function messageFrame(message) {
   }
   head.append(sourceIcon, time);
   expiryBadges.attach(time, message.expires_at);
+  attachTagPills(head, message);
   if (message.kind === 'text') {
     const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
     text.className = 'message-text';
@@ -1121,7 +1156,7 @@ function renderMessage(message) {
   const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
   star.classList.add("favorite-action");
   star.addEventListener("click", () => { if (chatVisible()) void favorites.toggle(row, star); });
-  actions.append(star, retractControl(row));
+  actions.append(star, messageTags.menuItem(() => [{id: message.id, article}], () => chatVisible() && rendered.get(message.id) === row), retractControl(row));
   article.append(actions);
   rendered.set(message.id, row);
   timelineEdits.forget(message.id); // The mounted row now holds the confirmed version.
@@ -1140,7 +1175,7 @@ function removeMessage(id) {
   FerryLinkPreview.forget(id); FerryMedia.forget(id);
   messageSearch.invalidate(id); timelineFilter.invalidate(id);
   retracted.add(id);
-  favorites.forget(id);
+  favorites.forget(id); messageTags.forget(id);
   timelineEdits.forget(id);
   const article = rendered.get(id)?.article;
   if (article) imageGallery?.removed(rendered.get(id).body);
@@ -1833,6 +1868,7 @@ function confirmFeed(payload) {
 
 function applyHistory(page, initial) {
   timelineEdits.commit(page); // Recheck at synchronous admission, before changing any cursor.
+  messageTags.seedHistory(page, initial);
   favorites.seedHistory(page, initial);
   // fileBatchLayout inserts by creation sequence (including the earliest member
   // of a group). Reuse the original rows, selections, and pending edit/recall guards.
@@ -1867,10 +1903,11 @@ function applyFeed(page, limit, more) {
   timelineEdits.advanced(page.next_cursor);
   timelineFilter.feedChanged(page);
   const moreStars = favorites.readPage(page, limit, more);
+  const moreTags = messageTags.readPage(page, limit);
   confirmFeed(page);
   if (restore) { restore(); historyMotion.sync(); }
   if (follow && page.messages.length) window.scrollTo({top: document.body.scrollHeight, behavior: page.messages.length === 1 ? 'smooth' : 'instant'});
-  return moreStars;
+  return moreStars || moreTags;
 }
 
 function updateHistoryControls() {
@@ -2236,6 +2273,11 @@ for (const back of document.querySelectorAll(".back-to-chat")) back.addEventList
   if (opener && !opener.closest("[hidden]")) opener.focus({preventScroll: true});
 });
 exportButton.addEventListener("click", () => selectView("export"));
+function openTagsPage() {
+  selectView("tags");
+  if (!tagsPage.hidden) document.querySelector("#tags-title").focus({preventScroll: true});
+}
+tagsButton.addEventListener("click", openTagsPage);
 window.addEventListener("storage", event => {
   if (localGate.open && (event.key === null || event.key === "ferry_device_token") && deviceToken && readStoredToken() !== deviceToken) {
     showAccess("The saved connection changed in another tab. Reload to use the current connection.");

@@ -166,15 +166,15 @@ async function layout(p, width, height, currentName) {
   if (mobile) assert.equal(railBox.width, 56, `${width}px: preserve the icon rail`);
   const right = b => b.x+b.width, bottom = b => b.y+b.height;
   const boxes = [];
-  for (const id of ['sidebar-toggle', ...(mobile ? ['timeline-switcher'] : []), 'timeline-button','export-button','device-button','settings-button']) {
+  for (const id of ['sidebar-toggle', ...(mobile ? ['timeline-switcher'] : []), 'timeline-button','export-button','tags-button','device-button','settings-button']) {
     const b = await inside(rail.locator(`#${id}`));
     assert.ok(b.x >= railBox.x && right(b) <= right(railBox), `${width}px: ${id} stays in the rail`);
     boxes.push(b);
   }
   for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].y >= bottom(boxes[i-1])-1, 'Rail controls must not overlap');
-  const [timeline, exportButton, devices] = boxes.slice(-4);
-  assert.ok(devices.y > height/2 && devices.y-exportButton.y > exportButton.y-timeline.y, 'Global navigation is separated at the bottom');
-  assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','export-button']);
+  const [timeline, exportButton, tags, devices] = boxes.slice(-5);
+  assert.ok(devices.y > height/2 && devices.y-tags.y > tags.y-exportButton.y && tags.y-exportButton.y === exportButton.y-timeline.y, 'Global navigation is separated at the bottom');
+  assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','export-button','tags-button']);
   assert.deepEqual(await rail.getByRole('navigation', {name:'Server and browser'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['device-button','settings-button']);
   // The chat bar: the filter, then Favorites, Search and More options on one row.
   const tools = ['#timeline-filter','#chat-favorites','#chat-search','#chat-more'], toolBoxes = [];

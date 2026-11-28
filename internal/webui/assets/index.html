@@ -52,6 +52,7 @@
     <script src="/device-presence.js" defer></script>
     <script src="/expiry.js" defer></script>
     <script src="/auto-cleanup.js" defer></script>
+    <script src="/tags.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -119,6 +120,10 @@
           <button class="sidebar-item" id="export-button" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"></path></svg>
             <span>Export</span>
+          </button>
+          <button class="sidebar-item" id="tags-button" type="button" aria-controls="tags-page" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6v5.2a2 2 0 0 0 .6 1.4l7.7 7.7a2.4 2.4 0 0 0 3.4 0l5.6-5.6a2.4 2.4 0 0 0 0-3.4L12.6 3.6A2 2 0 0 0 11.2 3H6a3 3 0 0 0-3 3z"></path><path d="M8.5 7.5a1 1 0 1 1-2 0a1 1 0 1 1 2 0"></path></svg>
+            <span>Tags</span>
           </button>
         </nav>
       </div>
@@ -434,6 +439,7 @@
             <option value="all">All messages</option><option value="media">Media</option><option value="document">Files</option>
             <option value="link">Links</option><option value="music">Music</option><option value="voice">Voice</option><option value="gif">GIFs</option>
           </select></label>
+          <label id="search-tag-field" hidden>Tag<select id="search-tag"><option value="">Any tag</option></select></label>
           <button class="secondary" id="search-submit" type="submit">Search</button>
         </form>
         <h2 id="search-heading" hidden></h2>
@@ -515,6 +521,73 @@
             <button class="secondary" id="export-cancel" type="button">Close download list</button>
           </footer>
         </section>
+      </div>
+    </main>
+
+    <main class="devices-page" id="tags-page" aria-labelledby="tags-title" hidden>
+      <div class="devices-content">
+        <div class="page-bar" role="group" aria-label="Tags controls"><button class="secondary back-to-chat" type="button" data-opener="tags-button"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>Back to timeline</button></div>
+        <header class="devices-head"><h1 id="tags-title" tabindex="-1">Tags</h1><p id="tags-subtitle"></p></header>
+        <div class="tags-toolbar">
+          <button class="secondary" id="tag-add" type="button" aria-haspopup="dialog" aria-controls="tag-editor">Add tag</button>
+          <button class="secondary" id="tag-copy" type="button" aria-haspopup="dialog" aria-controls="tag-copy-dialog" aria-describedby="tag-copy-note">Copy tags…</button>
+          <span id="tag-copy-note"></span>
+        </div>
+        <p id="tags-status" role="status"></p>
+        <button class="secondary" id="tags-retry" type="button" hidden>Retry</button>
+        <p id="tags-empty" hidden>No tags yet. Add one to label messages and file groups.</p>
+        <section id="tags-shared" aria-labelledby="tags-shared-title" hidden><h2 id="tags-shared-title">Shared with all timelines</h2><ul class="tag-list"></ul></section>
+        <section id="tags-local" aria-labelledby="tags-local-title" hidden><h2 id="tags-local-title"></h2><ul class="tag-list"></ul></section>
+        <dialog class="timeline-dialog" id="tag-editor" aria-labelledby="tag-editor-title">
+          <form id="tag-form" novalidate>
+            <h2 id="tag-editor-title">Add tag</h2>
+            <div id="tag-fields">
+              <label for="tag-name">Name</label>
+              <input id="tag-name" autocomplete="off" spellcheck="false" maxlength="64" aria-describedby="tag-editor-status">
+              <fieldset class="tag-swatches">
+                <legend>Color</legend>
+                <label class="tag-swatch" title="Gray"><input type="radio" name="tag-color" value="gray" aria-label="Gray"><span class="tag-color-gray" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Red"><input type="radio" name="tag-color" value="red" aria-label="Red"><span class="tag-color-red" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Orange"><input type="radio" name="tag-color" value="orange" aria-label="Orange"><span class="tag-color-orange" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Yellow"><input type="radio" name="tag-color" value="yellow" aria-label="Yellow"><span class="tag-color-yellow" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Green"><input type="radio" name="tag-color" value="green" aria-label="Green"><span class="tag-color-green" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Teal"><input type="radio" name="tag-color" value="teal" aria-label="Teal"><span class="tag-color-teal" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Blue"><input type="radio" name="tag-color" value="blue" aria-label="Blue"><span class="tag-color-blue" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Purple"><input type="radio" name="tag-color" value="purple" aria-label="Purple"><span class="tag-color-purple" aria-hidden="true"></span></label>
+                <label class="tag-swatch" title="Pink"><input type="radio" name="tag-color" value="pink" aria-label="Pink"><span class="tag-color-pink" aria-hidden="true"></span></label>
+              </fieldset>
+              <label class="tag-share"><input type="checkbox" id="tag-shared" aria-describedby="tag-scope-note" checked>Share with all timelines</label>
+              <p id="tag-scope-note"></p>
+            </div>
+            <div id="tag-keep" hidden>
+              <p id="tag-keep-message"></p>
+              <div class="timeline-buttons">
+                <button class="secondary" type="button" id="tag-keep-cancel">Cancel</button>
+                <button class="secondary danger-quiet" type="button" id="tag-keep-accept">Keep only here</button>
+              </div>
+            </div>
+            <p id="tag-editor-status" role="status"></p>
+            <div class="timeline-buttons" id="tag-form-buttons">
+              <button class="secondary" type="button" id="tag-editor-cancel">Cancel</button>
+              <button class="secondary" type="submit" id="tag-save">Save</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="timeline-dialog" id="tag-copy-dialog" aria-labelledby="tag-copy-title" aria-describedby="tag-copy-info">
+          <form id="tag-copy-form">
+            <h2 id="tag-copy-title">Copy tags</h2>
+            <p id="tag-copy-info">Copy this timeline’s own tags to another timeline. Messages keep their tags; only the tag names and colors are copied.</p>
+            <label for="tag-copy-target">Copy to</label>
+            <select id="tag-copy-target"></select>
+            <fieldset class="tag-copy-choices"><legend>This timeline’s own tags</legend><div id="tag-copy-list"></div></fieldset>
+            <p>Shared tags are already available in every timeline.</p>
+            <p id="tag-copy-status" role="status"></p>
+            <div class="timeline-buttons">
+              <button class="secondary" type="button" id="tag-copy-cancel">Cancel</button>
+              <button class="secondary" type="submit" id="tag-copy-submit">Copy</button>
+            </div>
+          </form>
+        </dialog>
       </div>
     </main>
 

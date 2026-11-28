@@ -134,6 +134,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
       }
       count.textContent = `${group.rows.size} files`;
       syncChoice(group);
+      messageTags.paintGroup(line);
     }
     restoreFocus(active);
   }

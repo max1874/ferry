@@ -92,9 +92,10 @@ function resultAnchor(list) {
   }
 }
 
-function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate, addStar}) {
+function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate, addStar, tagName}) {
   const form = document.querySelector("#search-form");
   const query = document.querySelector("#search-query"), kind = document.querySelector("#search-kind");
+  const tagSelect = document.querySelector("#search-tag");
   const heading = document.querySelector("#search-heading"), status = document.querySelector("#search-status");
   const actions = document.querySelector('#search-actions'), list = document.querySelector('#search-results');
   const results = createResultList(list);
@@ -144,7 +145,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
 
   function load(s, before, quiet = false) {
     return action(s, true, quiet ? '' : before ? 'Loading more results…' : 'Searching…', async signal => {
-      const page = await fetchPage({q: s.q, kind: s.kind, before, limit: RESULT_PAGE_SIZE}, signal);
+      const page = await fetchPage({q: s.q, kind: s.kind, ...(s.tag && {tag: s.tag}), before, limit: RESULT_PAGE_SIZE}, signal);
       if (signal.aborted || !isActive()) return;
       validateResultPage(page, before, 'search');
       const restore = before ? resultAnchor(list) : null;
@@ -167,15 +168,17 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     if (!isActive()) return;
     leave();
     const q = query.value.trim(); // Preserve literal punctuation and internal spaces.
-    // The same categories and wire values as the timeline filter. Only All needs text.
-    if (!SEARCH_KINDS.includes(kind.value) || (!q && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
+    const tag = tagSelect.value; // Only a tag available in this timeline.
+    if (tag && !tagName(tag)) { status.textContent = "Choose a tag from the list."; tagSelect.focus(); return; }
+    // The same categories and wire values as the timeline filter. Only All without a tag needs text.
+    if (!SEARCH_KINDS.includes(kind.value) || (!q && !tag && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
       status.textContent = !SEARCH_KINDS.includes(kind.value) ? "Choose a message type from the list." :
         !q ? "Enter text or choose a type other than All messages." : "Search text must be 256 UTF-8 bytes or fewer.";
       query.focus();
       return;
     }
-    const s = submitted = {q, kind: kind.value, next: 0, controller: new AbortController()};
-    heading.textContent = `Results: ${kind.selectedOptions[0].textContent}${q ? ` · “${q}”` : ""}`;
+    const s = submitted = {q, kind: kind.value, tag, next: 0, controller: new AbortController()};
+    heading.textContent = `Results: ${kind.selectedOptions[0].textContent}${tag ? ` · Tag: ${tagName(tag)}` : ""}${q ? ` · “${q}”` : ""}`;
     heading.hidden = false;
     void load(s, 0);
   });
@@ -191,5 +194,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     render();
   }
   render();
-  return {leave, reset() { leave(); form.reset(); }, invalidate, row: id => results.rows.get(id), preferenceChanged: results.preferenceChanged};
+  return {leave, reset() { leave(); form.reset(); }, invalidate, row: id => results.rows.get(id), preferenceChanged: results.preferenceChanged,
+    get tag() { return submitted?.tag || ''; }, has: id => results.rows.has(id),
+    markChanged() { if (submitted && !submitted.changed) { submitted.changed = true; render(); } }};
 }

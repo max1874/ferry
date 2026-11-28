@@ -17,6 +17,7 @@ function messageContext(timeline, canOpen, groupMenu, articleAction) {
     stopHold();
     if (!popup) return;
     const trigger = owner.matches('details') ? owner.firstElementChild : owner;
+    popup.dispatchEvent(new Event('ferry-menu-closed')); // A submenu resets with its menu.
     if (owner.matches('details')) popup.remove(); else popup.hidden = true;
     extraAction?.remove(); extraAction = null;
     owner.classList.remove('context-target');
@@ -46,7 +47,7 @@ function messageContext(timeline, canOpen, groupMenu, articleAction) {
     if (group) {
       // Outside details so a collapsed header can still offer its actions.
       timeline.after(popup);
-      popup.addEventListener('click', e => { if (e.currentTarget === popup && e.target.closest('button')) close(true); });
+      popup.addEventListener('click', e => { if (e.currentTarget === popup && e.target.closest('button:not([data-keep-open])')) close(true); });
     }
     const rect = target.getBoundingClientRect(), body = target.querySelector(group ? 'summary' : '.message-body').getBoundingClientRect();
     anchorOffset = {x: (x ?? body.left) - rect.left, y: (y ?? body.bottom) - rect.top};
@@ -92,6 +93,8 @@ function messageContext(timeline, canOpen, groupMenu, articleAction) {
   timeline.addEventListener('touchend', event => {
     if (heldPointer != null && event.cancelable) event.preventDefault();
   }, {passive: false});
+  // A submenu replaced the popup's content; keep it inside the viewport.
+  document.addEventListener('ferry-menu-resized', event => { if (popup && event.target === popup) place(); });
   window.addEventListener('blur', () => close());
   window.addEventListener('resize', () => close());
   window.addEventListener('scroll', () => {
@@ -106,7 +109,7 @@ function messageContext(timeline, canOpen, groupMenu, articleAction) {
       event.preventDefault(); event.stopPropagation(); return;
     }
     // Close before the button runs so Edit can move focus into its form.
-    if (owner?.matches('article') && popup.contains(event.target) && event.target.closest('.message-action')) close(true);
+    if (owner?.matches('article') && popup.contains(event.target) && event.target.closest('.message-action:not([data-keep-open])')) close(true);
   }, true);
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return;
