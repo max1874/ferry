@@ -416,7 +416,12 @@ final class AppModel {
             let data = try await client.imagePreview(endpoint: endpoint, token: token, id: message.id, file: file)
             guard current == generation, loadingImages[message.id] == ticket, !retracted.contains(message.id) else { return }
             try Task.checkCancellation()
-            images[message.id] = .some(data.count <= FileInfo.previewLimit ? ImageSample.decode(data, maxPixel: 1600) : nil)
+            // Decode off the main actor, then recheck: the session, ticket or recall may have moved meanwhile.
+            var decoded: CGImage?
+            if data.count <= FileInfo.previewLimit { decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600) }
+            guard current == generation, loadingImages[message.id] == ticket, !retracted.contains(message.id) else { return }
+            try Task.checkCancellation()
+            images[message.id] = .some(decoded.map { UIImage(cgImage: $0) })
         } catch {
             guard current == generation, !retracted.contains(message.id) else { return }
             guard !Task.isCancelled, loadingImages[message.id] == ticket else { return }

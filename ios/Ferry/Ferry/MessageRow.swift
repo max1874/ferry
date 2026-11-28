@@ -17,6 +17,10 @@ struct MessageRow: View {
     let recall: () async -> Void
     let favorite: Bool
     let setFavorite: (Bool) async -> Void
+    /// The star this row shows; the only one a confirmed "Remove favorite" may clear.
+    let removal: FavoriteRemoval?
+    /// Clears the star only if the confirmed removal still applies.
+    let confirmRemoval: (FavoriteRemoval) async -> Void
     let edit: (MessagePayload, String) async throws -> Void
     let selection: MessageSelection
     var history: HistoryRowActions?
@@ -24,11 +28,15 @@ struct MessageRow: View {
     var highlighted = false
     /// Off in the managed Agent timeline: links stay address-only and the server fetches nothing.
     var linkPreviews = true
+    /// The player's own gate when it differs from `active`: transient in-app chrome over the list
+    /// (menus, the navigation menu, popovers, confirmation dialogs) doesn't end playback.
+    var playerActive: Bool?
     var prefs = LocalPreferences()
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
     @State private var editing: MessagePayload?
     @State private var starring = false
+    @State private var confirmingRemoval: FavoriteRemoval?
     @State private var revealImage = false
     @State private var confirmingRecall = false
     @State private var copied = false
@@ -56,7 +64,7 @@ struct MessageRow: View {
             }
             Group {
                 if let text = message.text {
-                    let linked = LinkedMessageText(text, previews: prefs.linkCards && linkPreviews, videos: prefs.autoYouTubeThumbnails)
+                    let linked = previewMemory.linked(text, previews: prefs.linkCards && linkPreviews, videos: prefs.autoYouTubeThumbnails)
                     LinkedChatText(linked: linked, mine: mine, message: message, memory: previewMemory,
                                    active: active && !recalling, loadPreview: loadPreview)
                         .id(message.editSequence)
@@ -70,9 +78,9 @@ struct MessageRow: View {
                 HStack {
                     if favorite && history.removeFavorite == nil { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
                     Button("Go to message", action: history.locate)
-                    if let remove = history.removeFavorite {
-                        Button("Remove favorite", systemImage: "star.fill", action: remove)
-                            .labelStyle(.iconOnly).disabled(recalling)
+                    if history.removeFavorite != nil {
+                        Button("Remove favorite", systemImage: "star.fill") { confirmingRemoval = removal }
+                            .labelStyle(.iconOnly).disabled(recalling || removal == nil)
                     }
                 }.font(.caption).buttonStyle(.borderless).disabled(history.busy)
             } else if favorite { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
@@ -108,10 +116,30 @@ struct MessageRow: View {
         } message: {
             Text("Copies and downloads already saved will remain.")
         }
+        // Same copy as the Web. Cancel leaves the star; a changed star or a vanished row makes the
+        // confirmation a no-op. Like menus, this dialog covers nothing and never ends playback.
+        .confirmationDialog("Remove from favorites?", isPresented: removingFavorite, titleVisibility: .visible,
+                            presenting: confirmingRemoval) { decision in
+            Button("Remove favorite", role: .destructive) {
+                starring = true
+                Task { await confirmRemoval(decision); starring = false }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { _ in
+            Text("The star will be removed for all devices. The message will stay in the timeline.")
+        }
         .onChange(of: prefs.autoImages) { revealImage = false }
         .sheet(item: $editing) { original in EditMessageView(original: original, save: edit) }
         .preference(key: MessageCoverKey.self, value: editing != nil || saving.document != nil || confirmingRecall)
+        // An edit sheet or save picker replaces the list: end the one shared player wherever it plays.
+        .onChange(of: presentingSheet) { _, sheet in if sheet { playback.stop() } }
         .layoutValue(key: BatchImageTile.self, value: tile)
+    }
+
+    private var presentingSheet: Bool { editing != nil || saving.document != nil }
+
+    private var removingFavorite: Binding<Bool> {
+        Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } })
     }
 
     private var checkmark: some View {
@@ -153,7 +181,7 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 fileButton(file, symbol: kind == .audio ? "music.note" : "film")
                 AttachmentPlayer(playback: playback, messageID: message.id, name: file.name, kind: kind,
-                                 active: active && !selection.active && !recalling, ticket: playbackTicket)
+                                 active: (playerActive ?? active) && !selection.active && !recalling, ticket: playbackTicket)
             }
         } else { fileButton(file) }
     }
@@ -191,8 +219,10 @@ struct MessageRow: View {
             }.accessibilityIdentifier("save-file")
         }
         Button(favorite ? "Remove favorite" : "Favorite", systemImage: favorite ? "star.slash" : "star") {
-            let next = !favorite; starring = true
-            Task { await setFavorite(next); starring = false }
+            // Adding needs no confirmation; removing a shared star asks first.
+            if favorite { confirmingRemoval = removal; return }
+            starring = true
+            Task { await setFavorite(true); starring = false }
         }.disabled(starring).accessibilityIdentifier("favorite-message")
         Button(recalling ? "Deleting…" : "Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
             .disabled(recalling).accessibilityIdentifier("recall-message")
@@ -213,18 +243,27 @@ struct MessageRow: View {
 
 extension MessageRow {
     // All three surfaces bind the same live data, preview requests and file-saving behavior.
-    init(model: AppModel, message: MessagePayload, visible: Bool, selection: MessageSelection,
+    // `playable` (nil: same as `visible`) lets a surface keep players running under transient chrome
+    // that still pauses image and link-preview reads. Background and the local lock end both.
+    init(model: AppModel, message: MessagePayload, visible: Bool, playable: Bool? = nil, selection: MessageSelection,
          inBatch: Bool, highlighted: Bool = false, history: HistoryRowActions? = nil) {
-        self.init(message: message, active: visible && model.isActive && !model.localLock.locked,
+        let foreground = model.isActive && !model.localLock.locked
+        let removal = model.favoriteRemoval(for: message)
+        self.init(message: message, active: visible && foreground,
                   image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
                   previewMemory: model.previewMemory, loadPreview: { [session = model.sessionID] url in try await model.linkPreview(for: message, url: url, session: session) },
                   loadFile: { await model.fileForSaving(message) }, playback: model.playback,
                   playbackTicket: { [session = model.sessionID] in try await model.playbackURL(for: message, session: session) },
                   recalling: model.retracting.contains(message.id),
-                  recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
-                  setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
+                  recall: { await model.retract(message) }, favorite: removal != nil,
+                  setFavorite: { await model.favorite(message, value: $0) }, removal: removal,
+                  confirmRemoval: { confirmed in
+                      if let remove = history?.removeFavorite { remove(confirmed) }
+                      else { await model.confirmRemoval(confirmed, of: message) }
+                  },
+                  edit: { try await model.edit($0, text: $1) },
                   selection: selection, history: history, inBatch: inBatch, highlighted: highlighted,
-                  linkPreviews: !model.timeline.protected)
+                  linkPreviews: !model.timeline.protected, playerActive: playable.map { $0 && foreground })
     }
 }
 

@@ -131,6 +131,12 @@ struct TimelineView: View {
             && filter == nil && galleryID == nil && !showingMenu && !confirmingChangeServer && model.clear == nil
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
     }
+    // Only what replaces or takes over the chat ends its players. The navigation menu, top-bar menus,
+    // the storage popover and confirmation dialogs are transient; a row's own sheet stops the player itself.
+    private var playbackUncovered: Bool {
+        path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
+            && model.clear == nil && model.groups.document == nil
+    }
     // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active && !model.timeline.protected }
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
@@ -446,7 +452,7 @@ struct TimelineView: View {
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
                           group: GroupMenuContext(model: model, surface: .timeline, shown: { model.messages })) { member, grouped in
-            MessageRow(model: model, message: member, visible: timelineUncovered && !captureBusy,
+            MessageRow(model: model, message: member, visible: timelineUncovered && !captureBusy, playable: playbackUncovered && !captureBusy,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                     guard grouped else { return }

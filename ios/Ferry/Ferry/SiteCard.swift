@@ -159,8 +159,9 @@ struct LinkedChatText: View {
                 await rowResults().thumbnails.resolve(link.token) {
                     let data = try await Thumbnail.jpeg(id: id)
                     try Task.checkCancellation()
-                    guard let image = ImageSample.decode(data, maxPixel: 480) else { throw URLError(.cannotDecodeContentData) }
-                    return image
+                    guard let image = await ImageSample.decodeInBackground(data, maxPixel: 480) else { throw URLError(.cannotDecodeContentData) }
+                    try Task.checkCancellation()
+                    return UIImage(cgImage: image)
                 }
             }
         }

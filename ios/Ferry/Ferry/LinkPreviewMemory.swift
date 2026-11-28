@@ -29,6 +29,28 @@ import UIKit
 
 @MainActor final class LinkPreviewMemory {
     private var recent: [(id: String, revision: Int64, row: MessageLinkPreviews)] = []
+    // Rows rebuild on any unrelated model change (an image, a star, a poll, a keystroke). Linkifying is a
+    // pure function of the text and the two display settings, so reuse it instead of re-running the URL
+    // regexes and AttributedString building in every row body. Bounded, and dropped with the session.
+    private nonisolated struct LinkedKey: Hashable, Sendable { let text: String; let previews: Bool; let videos: Bool }
+    private var linkedTexts: [LinkedKey: LinkedMessageText] = [:]
+    private var linkedOrder: [LinkedKey] = []
+    private var linkedBytes = 0
+    static let linkedLimit = (count: 128, bytes: 1 << 20)
+
+    func linked(_ text: String, previews: Bool, videos: Bool) -> LinkedMessageText {
+        let key = LinkedKey(text: text, previews: previews, videos: videos)
+        if let hit = linkedTexts[key] { return hit }
+        let value = LinkedMessageText(text, previews: previews, videos: videos)
+        linkedTexts[key] = value; linkedOrder.append(key); linkedBytes += text.utf8.count
+        while linkedOrder.count > 1, linkedOrder.count > Self.linkedLimit.count || linkedBytes > Self.linkedLimit.bytes {
+            let oldest = linkedOrder.removeFirst()
+            linkedTexts[oldest] = nil; linkedBytes -= oldest.text.utf8.count
+        }
+        return value
+    }
+
+    var linkedCount: Int { linkedOrder.count }
 
     func row(for message: MessagePayload) -> MessageLinkPreviews {
         if let i = recent.firstIndex(where: { $0.id == message.id && $0.revision == message.editSequence }) {

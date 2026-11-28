@@ -9,7 +9,46 @@ enum HistoryTool: String, Identifiable {
 struct HistoryRowActions {
     let busy: Bool
     let locate: () -> Void
-    let removeFavorite: (() -> Void)?
+    /// Called only after the user confirmed this exact removal.
+    let removeFavorite: ((FavoriteRemoval) -> Void)?
+}
+
+/// One "Remove favorite" decision, bound to the message and the star the user saw (its change
+/// sequence) in one session. A newer star or unstar from any device, a recall, the row leaving its
+/// view or a session or timeline change voids it: confirming then does nothing.
+nonisolated struct FavoriteRemoval: Equatable, Sendable {
+    let messageID: String
+    let star: Int64
+    let session: UUID
+
+    /// Only a starred message can be asked about.
+    init?(messageID: String, star: FavoriteChange?, session: UUID) {
+        guard let star, star.id == messageID, star.favorite else { return nil }
+        self.messageID = messageID; self.star = star.sequence; self.session = session
+    }
+
+    func applies(star current: FavoriteChange?, listed: Bool, session now: UUID) -> Bool {
+        guard listed, now == session, let current else { return false }
+        return current.id == messageID && current.favorite && current.sequence == star
+    }
+}
+
+extension AppModel {
+    func favoriteRemoval(for message: MessagePayload) -> FavoriteRemoval? {
+        FavoriteRemoval(messageID: message.id, star: favorites[message.id], session: sessionID)
+    }
+
+    /// `listed`: the originating view still shows the message.
+    func removalApplies(_ removal: FavoriteRemoval, listed: Bool) -> Bool {
+        removal.applies(star: favorites[removal.messageID], listed: listed && !isRecalled(removal.messageID), session: sessionID)
+    }
+
+    /// The chat's confirmed removal. Nothing is sent once the decision no longer applies.
+    func confirmRemoval(_ removal: FavoriteRemoval, of message: MessagePayload) async {
+        guard message.id == removal.messageID,
+              removalApplies(removal, listed: messages.contains { $0.id == message.id }) else { return }
+        await favorite(message, value: false)
+    }
 }
 
 // A presentation from one row can cover links in other rows on the same surface.
@@ -99,7 +138,7 @@ struct HistoryBrowser: View {
                                           group: GroupMenuContext(model: model, surface: surface, shown: { rows })) { member, grouped in
                             MessageRow(model: model, message: member, visible: !covered && galleryID == nil, selection: selection, inBatch: grouped,
                                        history: HistoryRowActions(busy: job != nil, locate: { locate(member) },
-                                                                  removeFavorite: favoritesOnly ? { unstar(member) } : nil))
+                                                                  removeFavorite: favoritesOnly ? { unstar(member, $0) } : nil))
                         }
                     }
                     if before > 0 {
@@ -150,7 +189,7 @@ struct HistoryBrowser: View {
                 TextField("Message text, link or filename", text: $term).textInputAutocapitalization(.never)
                     .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { loadPage(more: false) } }
                 HStack {
-                    Picker("Filter", selection: $kind) { ForEach(HistoryFilter.search, id: \.self) { Text($0.label).tag($0) } }
+                    Picker("Filter", selection: $kind) { ForEach(HistoryFilter.search, id: \.self) { Text($0.filterLabel).tag($0) } }
                     Button("Search", systemImage: "magnifyingglass") { loadPage(more: false) }.disabled(!valid || job != nil)
                 }
                 if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
@@ -163,7 +202,9 @@ struct HistoryBrowser: View {
         if job != nil { ProgressView("Loading…") }
     }
 
-    private func unstar(_ row: MessagePayload) {
+    private func unstar(_ row: MessagePayload, _ removal: FavoriteRemoval) {
+        // Only the row still listed here, with the very star the user confirmed removing.
+        guard row.id == removal.messageID, model.removalApplies(removal, listed: rows.contains { $0.id == row.id }) else { return }
         run {
             await model.favorite(row, value: false)
             if model.favorites[row.id]?.favorite == true { throw TransferIssue(model.sendError ?? "Could not remove favorite.") }

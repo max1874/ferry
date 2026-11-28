@@ -77,6 +77,9 @@ struct AttachmentPlayer: View {
     let messageID: String
     let name: String
     let kind: PlaybackKind
+    /// The surface's gate. Foreground players are released when their row or session is no longer active:
+    /// what replaces the list clears it; transient chrome (menus, popovers, the navigation menu, confirmation
+    /// dialogs, a row's context menu) must not, or opening it would stop playback and disable Play.
     let active: Bool
     let ticket: @MainActor () async throws -> URL
     var localPreview = false
