@@ -2781,15 +2781,24 @@ class FerryViewModel(
 
     /** Read the list again (on open and on every return to the screen). A live operation already
      * ends with the current list; one left behind by a lock or timeline change is replaced. */
-    fun refreshDevices() {
+    fun refreshDevices(quiet: Boolean = false) {
         val server = endpoint ?: return
         val credential = token ?: return
         if (!active || state.value.locked || state.value.devices == null) return
         if (devicesJob?.isActive == true && devicesGeneration == generation) return
-        launchDevices({ it.copy(loading = true, revoking = null, error = null) }, failure = { "Could not load devices: ${readable(it)}" },
+        // The periodic read while the screen is shown keeps the list, its buttons and a revoke's error as they are;
+        // its own failure is reported separately and cleared by the next list.
+        val start: (DevicesPanel) -> DevicesPanel = if (quiet) { it -> it } else { it -> it.copy(loading = true, revoking = null, error = null) }
+        launchDevices(start, failure = { "Could not load devices: ${readable(it)}" },
             interrupted = { "Device list interrupted. Refresh to check." }) { live ->
-            val list = service.devices(server, credential)
-            if (live()) updateDevices { panel -> panel.copy(devices = list, confirm = panel.confirm?.takeIf { c -> list.any { it.id == c.id } }) }
+            val list = try { service.devices(server, credential) } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (!quiet || isUnauthorized(error)) throw error
+                    if (live()) updateDevices { it.copy(refreshError = "Could not refresh devices: ${readable(error)}") }
+                    return@launchDevices
+                }
+            if (live()) updateDevices { panel -> panel.copy(devices = list, listedAt = elapsedMillis(), refreshError = null,
+                confirm = panel.confirm?.takeIf { c -> list.any { it.id == c.id } }) }
         }
     }
 
@@ -2831,7 +2840,7 @@ class FerryViewModel(
             // 204 and 404 both mean it is no longer joined. Show that at once, then read the server's list.
             updateDevices { it.copy(devices = it.devices?.filterNot { d -> d.id == target.id }, revoking = null, loading = true, error = note) }
             val list = service.devices(server, credential)
-            if (live()) updateDevices { it.copy(devices = list) }
+            if (live()) updateDevices { it.copy(devices = list, listedAt = elapsedMillis(), refreshError = null) }
         }
     }
 
@@ -2866,6 +2875,10 @@ class FerryViewModel(
 data class DevicesPanel(
     val address: String,
     val devices: List<FerryDevice>? = null,
+    /** [elapsedRealtime][android.os.SystemClock.elapsedRealtime] when [devices] arrived; last-seen ages grow from it. */
+    val listedAt: Long = 0L,
+    /** The last periodic read failed; [devices] may be out of date. */
+    val refreshError: String? = null,
     val loading: Boolean = false,
     val revoking: String? = null,
     val confirm: FerryDevice? = null,

@@ -14,7 +14,16 @@ enum class DeviceKind(val wire: String) {
     }
 }
 
-data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String)
+/** [lastSeen] is only in the Devices list, and null when the server doesn't report it. */
+data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String, val lastSeen: LastSeen? = null)
+
+/** A device's last contact, as the server measured it when it built the list. */
+sealed interface LastSeen {
+    /** Not seen since the server started recording contacts. */
+    data object Unrecorded : LastSeen
+    /** This long before the server's `server_time`, so this device's clock doesn't matter. */
+    data class Ago(val millis: Long) : LastSeen
+}
 
 data class FerryFile(
     val name: String,
@@ -132,7 +141,15 @@ object FerryJson {
 
     fun devices(bytes: ByteArray): List<FerryDevice> = decode(bytes) { root ->
         val rows = root.getJSONArray("devices")
-        List(rows.length()) { device(rows.getJSONObject(it)) }.also { list ->
+        // An older server sends neither server_time nor last_seen_at.
+        val serverTime = root.optString("server_time").takeIf { root.has("server_time") }?.let(::instant)
+        List(rows.length()) {
+            val row = rows.getJSONObject(it)
+            val device = device(row)
+            if (serverTime == null) device else device.copy(lastSeen =
+                if (!row.has("last_seen_at") || row.isNull("last_seen_at")) LastSeen.Unrecorded
+                else LastSeen.Ago(maxOf(0L, java.time.Duration.between(instant(requiredString(row, "last_seen_at")), serverTime).toMillis())))
+        }.also { list ->
             if (list.distinctBy { it.id }.size != list.size) throw FerryProtocolException("Duplicate device in list")
         }
     }
@@ -344,12 +361,12 @@ object FerryJson {
         if (!idPattern.matches(value)) throw FerryProtocolException("Invalid Ferry ID")
     }
 
-    private fun requireTimestamp(value: String) {
-        try {
-            Instant.parse(value)
-        } catch (error: Exception) {
-            throw FerryProtocolException("Invalid timestamp", error)
-        }
+    private fun requireTimestamp(value: String) { instant(value) }
+
+    private fun instant(value: String): Instant = try {
+        Instant.parse(value)
+    } catch (error: Exception) {
+        throw FerryProtocolException("Invalid timestamp", error)
     }
 
     private fun requireToken(value: String) {

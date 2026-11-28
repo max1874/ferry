@@ -10,6 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -42,6 +43,30 @@ class DevicesTest {
             "not json")) {
             assertThrows(invalid, FerryProtocolException::class.java) { FerryJson.devices(invalid.toByteArray()) }
         }
+    }
+
+    @Test fun lastSeenIsMeasuredOnTheServersClockAndUnrecordedIsDistinctFromUnreported() {
+        val rows = """[{"id":"${me.id}","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z","last_seen_at":"2026-11-28T18:57:30.5Z"},""" +
+            """{"id":"${mac.id}","name":"Mac","kind":"mac","created_at":"2026-08-31T10:00:00Z"},""" +
+            """{"id":"${phone.id}","name":"iPhone","kind":"iphone","created_at":"2026-09-01T10:00:00Z","last_seen_at":"2026-11-28T19:00:09Z"}]"""
+        val list = FerryJson.devices("""{"devices":$rows,"server_time":"2026-11-28T19:00:00Z"}""".toByteArray())
+        assertEquals(listOf(LastSeen.Ago(149_500), LastSeen.Unrecorded, LastSeen.Ago(0)), list.map { it.lastSeen }) // never negative
+        // An older server reports neither, so the screen shows the join date alone.
+        assertEquals(listOf(null, null, null), FerryJson.devices("""{"devices":$rows}""".toByteArray()).map { it.lastSeen })
+        assertThrows(FerryProtocolException::class.java) { FerryJson.devices("""{"devices":$rows,"server_time":"soon"}""".toByteArray()) }
+        assertThrows(FerryProtocolException::class.java) {
+            FerryJson.devices("""{"devices":[{"id":"${me.id}","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z","last_seen_at":"later"}],"server_time":"2026-11-28T19:00:00Z"}""".toByteArray())
+        }
+    }
+
+    @Test fun lastSeenReadsInSecondsMinutesHoursDaysMonthsAndYears() {
+        val s = 1_000L; val m = 60 * s; val h = 60 * m; val d = 24 * h
+        for ((age, text) in listOf(-5L to "just now", 4_999L to "just now", 5 * s to "5 seconds ago", 59 * s + 999 to "59 seconds ago",
+            m to "1 minute ago", 59 * m to "59 minutes ago", h to "1 hour ago", 23 * h to "23 hours ago", d to "1 day ago",
+            29 * d to "29 days ago", 30 * d to "1 month ago", 60 * d to "2 months ago", 364 * d to "11 months ago",
+            365 * d to "1 year ago", 3 * 365 * d + 10 * d to "3 years ago")) assertEquals("$age ms", text, lastSeenText(age))
+        assertNull(presenceText(null, 0)); assertEquals("Not seen since the server update", presenceText(LastSeen.Unrecorded, 0))
+        assertEquals("Last seen 1 minute ago", presenceText(LastSeen.Ago(55 * s), 10 * s)) // time since the list counts too
     }
 
     @Test fun clientListsAndRevokesServerWideWithDeviceAuthentication() = runBlocking {
@@ -109,6 +134,36 @@ class DevicesTest {
         model.disconnect()
     }
 
+    @Test fun aPeriodicReadKeepsButtonsAndRevokeErrorsAndReportsItsOwnFailureSeparately() = runTest {
+        val seen = mac.copy(lastSeen = LastSeen.Ago(2_000))
+        val peer = Peer().apply { list = { listOf(me, seen) } }
+        val model = connected(peer)
+        model.openDevices(); runCurrent()
+        val first = model.state.value.devices!!
+        assertEquals(testScheduler.currentTime, first.listedAt)
+        // A failed revoke's message stays through a successful periodic read; nothing turns busy.
+        peer.revoke = { throw FerryApiException(500, "internal", "boom") }
+        model.requestRevokeDevice(seen); model.confirmRevokeDevice(); runCurrent()
+        val revokeError = model.state.value.devices!!.error!!
+        advanceTimeBy(10_000)
+        peer.list = { listOf(me, seen.copy(lastSeen = LastSeen.Ago(1_000))) }
+        model.refreshDevices(quiet = true)
+        assertFalse(model.state.value.devices!!.busy) // Revoke stays enabled while it reads
+        runCurrent()
+        val after = model.state.value.devices!!
+        assertEquals(LastSeen.Ago(1_000), after.devices!![1].lastSeen); assertEquals(testScheduler.currentTime, after.listedAt)
+        assertEquals(revokeError, after.error); assertNull(after.refreshError)
+        // Its own failure keeps the list and says it may be out of date; the next list clears it.
+        peer.list = { throw FerryApiException(503, "unavailable", "busy") }
+        model.refreshDevices(quiet = true); runCurrent()
+        assertTrue(model.state.value.devices!!.refreshError!!.startsWith("Could not refresh devices"))
+        assertEquals(after.devices, model.state.value.devices!!.devices)
+        peer.list = { listOf(me, seen) }
+        model.refreshDevices(quiet = true); runCurrent()
+        assertNull(model.state.value.devices!!.refreshError)
+        model.disconnect()
+    }
+
     @Test fun revokeAsksFirstThenDeletesAndReloadsTheServerList() = runTest {
         val peer = Peer().apply { list = { listOf(me, mac, phone) } }
         val model = connected(peer)
@@ -130,7 +185,9 @@ class DevicesTest {
         assertNull(model.state.value.devices?.confirm)
 
         peer.list = { listOf(me, phone) }
+        advanceTimeBy(7_000) // the reloaded list's ages start again from when it arrived
         delete.complete(Unit); runCurrent()
+        assertEquals(testScheduler.currentTime, model.state.value.devices!!.listedAt)
         assertEquals(listOf(mac.id), peer.revoked)
         val panel = model.state.value.devices!!
         assertEquals(listOf(me, phone), panel.devices)

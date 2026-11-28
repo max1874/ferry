@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +24,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import java.net.URI
 import java.time.Instant
 import java.time.ZoneId
@@ -41,6 +46,19 @@ internal fun DevicesScreen(state: FerryUiState, model: FerryViewModel) {
     LifecycleResumeEffect(Unit) {
         model.refreshDevices()
         onPauseOrDispose { }
+    }
+    // While shown: last-seen times tick every second, and the list is read again every ten so a device in use
+    // doesn't look idle.
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var ticks = 0
+            while (true) {
+                delay(1_000); now = SystemClock.elapsedRealtime()
+                if (++ticks % 10 == 0) model.refreshDevices(quiet = true)
+            }
+        }
     }
     panel.confirm?.let { target ->
         AlertDialog(onDismissRequest = model::cancelRevokeDevice, title = { Text("Revoke “${target.name}”?") },
@@ -86,27 +104,29 @@ internal fun DevicesScreen(state: FerryUiState, model: FerryViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Connected devices", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                    if (panel.error != null) TextButton(model::refreshDevices, enabled = !panel.busy) { Text("Refresh list") }
+                    if (panel.error != null || panel.refreshError != null) TextButton({ model.refreshDevices() }, enabled = !panel.busy) { Text("Refresh list") }
                 }
                 val devices = panel.devices
                 if (devices == null && panel.loading) Text("Loading devices…")
-                devices?.forEach { device -> DeviceRow(device, mine = device.id == state.currentDevice?.id, panel, model) }
-                panel.error?.let { Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { ErrorText(it) } }
+                devices?.forEach { device -> DeviceRow(device, mine = device.id == state.currentDevice?.id, panel, model,
+                    elapsed = (now - panel.listedAt).coerceAtLeast(0L)) }
+                (panel.error ?: panel.refreshError)?.let { Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { ErrorText(it) } }
             }
         }
     }
 }
 
 @Composable
-private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, model: FerryViewModel) {
+private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, model: FerryViewModel, elapsed: Long) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(Modifier.size(40.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
             Box(contentAlignment = Alignment.Center) { DeviceIcon(device.kind, MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Column(Modifier.weight(1f)) {
             Text(device.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(if (mine) "This device" else "Connected ${joinedDate(device.createdAt)}", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val presence = presenceText(device.lastSeen, elapsed)
+            Text(if (mine) "This device" else "Connected ${joinedDate(device.createdAt)}" + (presence?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         // The current device is never offered: revoking it would end this session, and the server refuses it.
         if (!mine) TextButton({ model.requestRevokeDevice(device) }, enabled = !panel.busy,
@@ -114,6 +134,30 @@ private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, m
             Text(if (panel.revoking == device.id) "Revoking…" else "Revoke", color = if (panel.busy) Color.Unspecified else MaterialTheme.colorScheme.error)
         }
     }
+}
+
+/** Null when the server doesn't report presence; [elapsed] is the time since the list arrived. */
+internal fun presenceText(lastSeen: LastSeen?, elapsed: Long): String? = when (lastSeen) {
+    null -> null
+    LastSeen.Unrecorded -> "Not seen since the server update"
+    is LastSeen.Ago -> "Last seen ${lastSeenText(lastSeen.millis + elapsed)}"
+}
+
+/** Seconds, minutes, hours, days, months (30 days) or years (365 days); under five seconds is "just now",
+ * since an open device polls every couple of seconds. The same wording as the Web and iOS apps. */
+internal fun lastSeenText(millis: Long): String {
+    val seconds = maxOf(0L, millis) / 1000
+    if (seconds < 5) return "just now"
+    val days = seconds / 86_400
+    val (count, unit) = when {
+        days >= 365 -> days / 365 to "year"
+        days >= 30 -> minOf(11L, days / 30) to "month"
+        days >= 1 -> days to "day"
+        seconds >= 3_600 -> seconds / 3_600 to "hour"
+        seconds >= 60 -> seconds / 60 to "minute"
+        else -> seconds to "second"
+    }
+    return "$count $unit${if (count == 1L) "" else "s"} ago"
 }
 
 private fun joinedDate(createdAt: String): String =
