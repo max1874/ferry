@@ -4,6 +4,8 @@
 #expiry-button { color: var(--muted); }
 #expiry-button[aria-expanded="true"] { transform: none; background: var(--hover); }
 #expiry-button:disabled { opacity: .55; cursor: default; }
+/* The empty badge span is a grid item of the centered button: it would add a row and push the clock up. */
+#expiry-value:empty { display: none; }
 /* Ferry's accent is its contrast color (as for checkboxes and Send). */
 #expiry-button.is-set { width: auto; grid-auto-flow: column; gap: 3px; padding: 0 11px 0 9px; border-radius: 20px; color: var(--contrast); box-shadow: inset 0 0 0 1.5px var(--contrast); font-size: 13px; font-weight: 650; }
 #expiry-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; display: grid; gap: 2px; width: min(16rem, 100%); padding: 5px; color: var(--contrast); background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
