@@ -167,7 +167,7 @@ env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817
 
 **Collapse sidebar**（收起侧栏）在个人资料名称右侧。侧栏收起后，头像的位置改为 **Expand sidebar**（展开侧栏）按钮。要打开本机资料，可先展开侧栏再点头像，也可直接进入 **Settings → Local profile**（设置 → 本机资料）。
 
-两种布局都能进入 **Timeline**（聊天）、**Export**（导出）、**Tags**（标签）、**Devices**（设备）和 **Settings**（设置）。**Favorites**（收藏）和 **Search**（搜索）从聊天栏的星标和放大镜打开；打开其中任一项时，点 **Back to timeline**（或仍保持选中的 **Timeline**）即可回到聊天中原来的位置。**Export**（导出）和 **Tags**（标签）页面也有同样的 **Back to timeline** 按钮。选择模式和时间线筛选会隐藏这两个快捷按钮；选择 **All** 即可恢复。在桌面布局下，用同一浏览器重新打开 Ferry 会恢复上次的侧栏状态。窗口宽度**不超过 640 像素**时，仍可直接使用图标导航；展开的面板只是临时覆盖在页面上。选择一个导航入口、轻点面板外部或按 Esc 即可收起面板，不会更改桌面设置。
+两种布局都能进入 **Timeline**（聊天）、**Tags**（标签）、**Export**（导出）、**Devices**（设备）和 **Settings**（设置）。**Favorites**（收藏）和 **Search**（搜索）从聊天栏的星标和放大镜打开；打开其中任一项时，点 **Back to timeline**（或仍保持选中的 **Timeline**）即可回到聊天中原来的位置。**Export**（导出）和 **Tags**（标签）页面也有同样的 **Back to timeline** 按钮。选择模式和时间线筛选会隐藏这两个快捷按钮；选择 **All** 即可恢复。在桌面布局下，用同一浏览器重新打开 Ferry 会恢复上次的侧栏状态。窗口宽度**不超过 640 像素**时，仍可直接使用图标导航；展开的面板只是临时覆盖在页面上。选择一个导航入口、轻点面板外部或按 Esc 即可收起面板，不会更改桌面设置。
 
 要查看[服务器提示](images/features/server-notice.png)，请悬停、用键盘聚焦或轻点 Settings 下方的 **Local**；侧栏收起时用服务器图标。普通时间线中的提示说明历史记录存放在哪里，并不表示链接预览不会对外发起请求。托管时间线的提示则说明：连接器会收到你提交的轮次，也可能把内容转发给其他服务。
 
@@ -240,7 +240,7 @@ Web 版的 [Settings → Writing and sending](images/features/paste-options.png)
 
 ### 给消息和文件分组加标签
 
-标签是带名称和颜色（九种之一）的标记。与星标一样，标签是共享的：所有已加入的设备都能看到。打开 **Tags**（Web 侧栏中位于 **Export** 之后；Android 和 iOS 菜单中位于 **Devices** 之前），即可用 **Add tag**、**Edit**、**Delete** 和 **Copy tags…** 管理当前时间线的标签。页面分为两个列表：
+标签是带名称和颜色（九种之一）的标记。与星标一样，标签是共享的：所有已加入的设备都能看到。打开 **Tags**（Web 侧栏中位于 **Export** 之前；Android 和 iOS 菜单中位于 **Devices** 之前），即可用 **Add tag**、**Edit**、**Delete** 和 **Copy tags…** 管理当前时间线的标签。页面分为两个列表：
 
 - **Shared with all timelines：**标签可在所有时间线中使用和管理。新标签默认在此列，因为 **Share with all timelines** 默认勾选。
 - **Only in** 当前时间线：标签只属于这条时间线，不会出现在其他时间线中。

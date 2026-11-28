@@ -123,7 +123,7 @@ test('Tags page: add, edit, keep only here, delete and copy, with the exact copy
   const calls = record(page);
   // After Export, in the timeline views.
   assert.deepEqual(await page.getByRole('navigation', {name: 'Timeline views'}).locator('button').evaluateAll(es => es.map(e => `${e.id}|${e.textContent.trim()}`)),
-    ['timeline-button|Timeline', 'export-button|Export', 'tags-button|Tags']);
+    ['timeline-button|Timeline', 'tags-button|Tags', 'export-button|Export']);
   await openTags(page);
   assert.equal(await page.locator('#tags-button').getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('#tags-page h1').innerText(), 'Tags');

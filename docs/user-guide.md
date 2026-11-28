@@ -167,7 +167,7 @@ To erase its Ferry history instead, use **Clear history** and [confirm the timel
 
 **Collapse sidebar** sits to the right of your profile name. In the compact sidebar, **Expand sidebar** takes the avatar’s place. To open your profile from there, expand first and select your avatar, or choose **Settings → Local profile** without expanding.
 
-The same five destinations are available either way: **Timeline**, **Export**, **Tags**, **Devices** and **Settings**. **Favorites** and **Search** open from the star and magnifier in the chat bar; while either is open, **Back to timeline** (or **Timeline**, which stays marked) returns to your place in the chat. **Export** and **Tags** have the same **Back to timeline** button. Selection mode and timeline filters hide both shortcuts; choose **All** to get them back. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
+The same five destinations are available either way: **Timeline**, **Tags**, **Export**, **Devices** and **Settings**. **Favorites** and **Search** open from the star and magnifier in the chat bar; while either is open, **Back to timeline** (or **Timeline**, which stays marked) returns to your place in the chat. **Export** and **Tags** have the same **Back to timeline** button. Selection mode and timeline filters hide both shortcuts; choose **All** to get them back. On desktop, reopening Ferry in the same browser restores your sidebar choice. At a window width of **640 px or less**, the icons remain available and expanding them opens a temporary panel over the page. Choose a destination, tap outside the panel or press Esc to close it. The desktop setting does not change.
 
 For the [server notice](images/features/server-notice.png), hover over, focus or tap **Local** below Settings. In the compact sidebar use the server icon instead. In ordinary timelines the notice tells you where history is stored; it is not a promise that link previews make no external requests. In the managed timeline the notice explains that your connector receives submitted turns and may forward them to another service.
 
@@ -240,7 +240,7 @@ The timer is hidden in the Agent timeline and while you select messages. To limi
 
 ### Tag messages and file groups
 
-Tags are labels with a name and one of nine colors. Like stars, they are shared: every joined device sees them. Open **Tags** (in the Web sidebar after **Export**; in the Android and iOS menu before **Devices**) to manage the tags of the timeline you have open with **Add tag**, **Edit**, **Delete** and **Copy tags…**. The page has two lists:
+Tags are labels with a name and one of nine colors. Like stars, they are shared: every joined device sees them. Open **Tags** (in the Web sidebar before **Export**; in the Android and iOS menu before **Devices**) to manage the tags of the timeline you have open with **Add tag**, **Edit**, **Delete** and **Copy tags…**. The page has two lists:
 
 - **Shared with all timelines:** the tag can be used and managed from every timeline. A new tag starts here, because **Share with all timelines** is checked.
 - **Only in** the open timeline: the tag belongs to this timeline and is not listed in any other.
