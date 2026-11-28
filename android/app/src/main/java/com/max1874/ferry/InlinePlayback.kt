@@ -102,7 +102,8 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
                         }
                     }
                 }
-                if (!active.ready) Text("Opening ${if (kind == PlaybackKind.Audio) "audio" else "video"}…")
+                // Same button slot as Play and Pause, so the control doesn't shift while the file opens.
+                if (!active.ready) TextButton({}, enabled = false) { Text("Opening ${if (kind == PlaybackKind.Audio) "audio" else "video"}…") }
                 else {
                     var seeking by remember(active) { mutableStateOf<Float?>(null) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
