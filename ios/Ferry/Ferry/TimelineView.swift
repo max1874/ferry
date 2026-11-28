@@ -362,11 +362,14 @@ struct TimelineView: View {
             .disabled(model.timelineBefore == nil)
             .accessibilityValue(filter?.filterLabel ?? HistoryFilter.all.filterLabel)
             .accessibilityIdentifier("timeline-filter")
-            Button("Favorites", systemImage: "star") { closeFilter(); tool = .favorites }
-                .disabled(model.timelineBefore == nil)
-                .accessibilityIdentifier("open-favorites")
-            Button("Search history", systemImage: "magnifyingglass") { closeFilter(); tool = .search }
-                .disabled(model.timelineBefore == nil)
+            // Favorites and Search don't apply to a filter's results; they return with All messages.
+            if filter == nil {
+                Button("Favorites", systemImage: "star") { tool = .favorites }
+                    .disabled(model.timelineBefore == nil)
+                    .accessibilityIdentifier("open-favorites")
+                Button("Search history", systemImage: "magnifyingglass") { tool = .search }
+                    .disabled(model.timelineBefore == nil)
+            }
             Menu {
                 Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
                     .disabled(filter != nil || model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)

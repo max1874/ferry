@@ -164,7 +164,7 @@ struct HistoryBrowser: View {
                                                                           images: model.images), current: $galleryID)
             }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
             .onChange(of: model.unknownStarRevision, initial: true) {
                 // A delta carries an ID, not the creation sequence or payload.
                 // Refresh one head page quietly, never replay chat or clear rows
