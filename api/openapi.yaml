@@ -169,6 +169,7 @@ paths:
             X-Ferry-Local-AI: { $ref: '#/components/headers/LocalAICapability' }
             X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
             X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
+            X-Ferry-Replies: { $ref: '#/components/headers/RepliesCapability' }
           content:
             application/json:
               schema:
@@ -1194,6 +1195,7 @@ paths:
                   minLength: 1
                   description: Must contain a non-whitespace character and be at most 65,536 UTF-8 bytes.
                 expires_in: { $ref: '#/components/schemas/CleanupSeconds', description: 'Optional lifetime. The message gets expires_at = created_at + expires_in, rounded up to the whole second, and is recalled for all devices once it passes. Any other value is 400 invalid_request; edits never change it.' }
+                reply_to: { type: string, pattern: '^[0-9a-f]{32}$', description: 'Optional. ID of a live message in the same timeline that this text replies to. A malformed value is 400; a missing, recalled, expired or other-timeline original is 409 reply_unavailable.' }
               additionalProperties: false
       responses:
         "201":
@@ -1205,6 +1207,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
@@ -1434,6 +1437,10 @@ paths:
         is its caption (empty string allowed). Reject unless the live connector negotiated media v1 and every
         unique ID names an eligible original from the submitting device on this managed timeline. Never
         authorize a batch ID, infer siblings, or dispatch an incomplete selection or just its caption.
+
+        Reply: a text prompt may name reply_to, a live message in this managed timeline. The timeline shows
+        the operator's text with a structured reply_to; the connector's job text is that text followed by the
+        original (first 2,000 characters, or a file's name and type) labelled as reference text, not instructions.
 
         A session boundary (/new, /disconnect, /sessions with a number or ID, or any registered /pick ticket)
         requires no queued or claimed work. While a boundary is queued or claimed, only the exact /queue
@@ -1830,6 +1837,10 @@ components:
       required: false
       description: Value 1 advertises the AI compatibility settings endpoint, not enablement, operator authority or connector availability. Do not infer this capability from timeline names.
       schema: { type: string, const: '1' }
+    RepliesCapability:
+      required: false
+      description: Value 1 means text sends and AI prompts accept reply_to, and messages may carry a reply_to object. Without it, hide any Reply action.
+      schema: { type: string, const: '1' }
     HistoryCapability:
       required: false
       description: Present with value 1 when newest-first history, live_only forward reads and page-local search star states are supported. When absent use the legacy forward feed; older servers can ignore unknown query parameters.
@@ -1978,6 +1989,9 @@ components:
           uniqueItems: true
           items: { $ref: '#/components/schemas/AIID' }
           description: Ordered file message IDs from this device’s acknowledged uploads in the managed timeline, at most 50 MiB per file and 64 MiB per submission.
+        reply_to:
+          $ref: '#/components/schemas/AIID'
+          description: 'Optional, text prompts only (not with file_ids). A live message in the managed timeline. The source message stores the reply text with reply_to; the connector job text is the reply followed by the original, labelled as reference text, not instructions. A missing or recalled original is 409 reply_unavailable.'
         callback_data: { $ref: '#/components/schemas/AIID' }
       allOf:
         - if: { required: [file_ids] }
@@ -2502,6 +2516,7 @@ components:
         edited_by: { type: string, description: Latest editor name; a connector menu change can also advance the edit sequence. }
         expires_at: { $ref: '#/components/schemas/ExpiresAt' }
         tags: { $ref: '#/components/schemas/MessageTags' }
+        reply_to: { $ref: '#/components/schemas/ReplyRef' }
         agent: { const: true, description: 'Ferry recorded a result from a connector; this does not identify its backend or the author of later edits. Text results have legacy sender_name Agent and sender_kind browser, not a joined device. A name or text alone cannot establish attribution.' }
         reply_markup:
           type: object
@@ -2520,6 +2535,25 @@ components:
                     text: { type: string }
                     callback_data: { $ref: '#/components/schemas/AIID', description: 'Opaque one-shot choice; not its prompt, command or a URL.' }
       additionalProperties: false
+    ReplyRef:
+      type: object
+      description: 'The message this text replies to, resolved on every read. When the original is recalled, expired or cleaned up, only id and available:false remain.'
+      required: [id, available]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        available: { type: boolean }
+        sequence: { type: integer, minimum: 1, description: Present when available; use it with the id to open the original. }
+        kind: { type: string, enum: [text, file] }
+        sender_name: { type: string }
+        text: { type: string, description: 'Text originals: the first 300 characters of the current version.' }
+        file:
+          type: object
+          required: [name, media_type]
+          additionalProperties: false
+          properties:
+            name: { type: string }
+            media_type: { type: string }
     FileInfo:
       type: object
       required: [name, media_type, size, download_url]

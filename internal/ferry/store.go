@@ -156,6 +156,9 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 	if err := migrateTags(ctx, transaction); err != nil {
 		return err
 	}
+	if err := migrateReplies(ctx, transaction); err != nil {
+		return err
+	}
 	key, err := migrateAISchema(ctx, transaction)
 	if err != nil {
 		return fmt.Errorf("initialize local AI: %w", err)
@@ -444,13 +447,25 @@ func (s *Store) CreateTextForDevice(ctx context.Context, device Device, text str
 
 // expiresIn is zero or validated seconds; the message then expires that long after creation.
 func (s *Store) createTextForDevice(ctx context.Context, device Device, text string, expiresIn int64) (Message, error) {
+	return s.createReplyForDevice(ctx, device, text, expiresIn, "")
+}
+
+// replyTo is empty or the ID of a live message in the same timeline.
+func (s *Store) createReplyForDevice(ctx context.Context, device Device, text string, expiresIn int64, replyTo string) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn)
+	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn, replyTo)
 }
 
-func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64) (Message, error) {
+func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64, replyTo ...string) (Message, error) {
+	reply := ""
+	if len(replyTo) > 0 {
+		reply = replyTo[0]
+	}
+	if reply != "" && !validID(reply) {
+		return Message{}, fmt.Errorf("%w: reply_to must be a message id", ErrInvalid)
+	}
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -472,11 +487,17 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 	createdAt := created.Format(time.RFC3339Nano)
 	expiresAt := expiresAtFor(created, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at, expires_at)
-		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, '')`,
-		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt}, requesterID, senderName, senderKind)
+		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at, expires_at, reply_to_id)
+		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, '')`,
+		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt, reply}, requesterID, senderName, senderKind, reply)
 	if err != nil {
+		if errors.Is(err, errReplyUnavailable) {
+			return Message{}, err
+		}
 		return Message{}, fmt.Errorf("insert text message: %w", err)
+	}
+	if reply != "" {
+		return s.messageByID(ctx, id)
 	}
 	return Message{
 		ID:             id,
@@ -597,7 +618,11 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 
 // Admission and insertion share a write statement, after any upload has finished.
 // A stale request cannot recreate a retired room, even when its device is live.
-func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind) (int64, error) {
+func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind, replyTo ...string) (int64, error) {
+	reply := ""
+	if len(replyTo) > 0 {
+		reply = replyTo[0]
+	}
 	// Scan can fail (e.g. on cancellation) after SQLite has inserted the
 	// row. Do not commit until we have its sequence: a failed upload unlinks
 	// its blob as soon as this function returns.
@@ -610,14 +635,24 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 	scope := timelineID(ctx)
 	err = tx.QueryRowContext(ctx, insert+` FROM timelines t WHERE t.id = ? AND (? = '' OR EXISTS (
 		SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?))
-	)) RETURNING sequence`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender))...).Scan(&sequence)
+	)) AND (? = '' OR EXISTS (SELECT 1 FROM messages q WHERE q.id = ? AND q.timeline_id = t.id AND q.history_starred IS NOT NULL))
+	RETURNING sequence`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply, reply)...).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) {
-		var available bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id = ?)`, scope).Scan(&available); err != nil {
+		var available, authorized, original bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id = ?),
+			? = '' OR EXISTS(SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?))),
+			? = '' OR EXISTS(SELECT 1 FROM messages q WHERE q.id = ? AND q.timeline_id = ? AND q.history_starred IS NOT NULL)`,
+			scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply, reply, scope).Scan(&available, &authorized, &original); err != nil {
 			return 0, err
 		}
 		if !available {
 			return 0, ErrTimelineNotFound
+		}
+		if !authorized {
+			return 0, ErrUnauthorized
+		}
+		if !original {
+			return 0, errReplyUnavailable
 		}
 		return 0, ErrUnauthorized
 	}
@@ -634,7 +669,7 @@ const baseMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_ki
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at`
 
 const messageColumns = baseMessageColumns + `,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn + messageLifecycleColumns
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn + messageLifecycleColumns + replyColumns
 
 const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
 const messageFrom = ` FROM messages m` + messageJoins
@@ -867,7 +902,7 @@ func scanMessageRow(row rowScanner, extended bool, extra ...any) (Message, strin
 	}
 	if extended {
 		columns = append(columns, &message.EditSequence, &message.EditedBy, &message.BatchID, aiMarkupScanner{&message},
-			expiresAtScanner{&message}, messageTagsScanner{&message})
+			expiresAtScanner{&message}, messageTagsScanner{&message}, replyIDScanner{&message}, replyOriginalScanner{&message})
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err

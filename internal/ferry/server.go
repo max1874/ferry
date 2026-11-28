@@ -323,6 +323,7 @@ func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-Timelines", "1")
 	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
+	w.Header().Set("X-Ferry-Replies", "1")
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
@@ -695,12 +696,16 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text and an optional expires_in from 60 to 31536000 seconds")
+		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text, an optional expires_in from 60 to 31536000 seconds and an optional reply_to message id")
 		return
 	}
-	message, err := s.store.createTextForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn)
+	message, err := s.store.createReplyForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn, string(request.ReplyTo))
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
+		return
+	}
+	if errors.Is(err, errReplyUnavailable) {
+		writeReplyUnavailable(w)
 		return
 	}
 	if err != nil {
@@ -861,6 +866,7 @@ func hasMediaType(value, expected string) bool {
 type textRequest struct {
 	Text      strictString
 	ExpiresIn int64
+	ReplyTo   strictString
 }
 
 func decodeTextRequest(source io.Reader) (textRequest, error) {
@@ -868,7 +874,16 @@ func decodeTextRequest(source io.Reader) (textRequest, error) {
 	err := decodeStrictObjectOptional(source, map[string]func(*json.Decoder) error{
 		"text":       func(decoder *json.Decoder) error { return decoder.Decode(&request.Text) },
 		"expires_in": func(decoder *json.Decoder) error { return decodeExpiresIn(decoder, &request.ExpiresIn) },
-	}, map[string]bool{"expires_in": true})
+		"reply_to": func(decoder *json.Decoder) error {
+			if err := decoder.Decode(&request.ReplyTo); err != nil {
+				return err
+			}
+			if !validID(string(request.ReplyTo)) {
+				return fmt.Errorf("reply_to must be a message id")
+			}
+			return nil
+		},
+	}, map[string]bool{"expires_in": true, "reply_to": true})
 	return request, err
 }
 

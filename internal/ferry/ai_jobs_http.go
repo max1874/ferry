@@ -77,6 +77,8 @@ func (s *server) aiJobError(w http.ResponseWriter, err error) {
 		writeError(w, 409, "ai_offline", err.Error())
 	case errors.Is(err, errAISessionBusy):
 		writeError(w, 409, "ai_session_busy", err.Error())
+	case errors.Is(err, errReplyUnavailable):
+		writeReplyUnavailable(w)
 	case errors.Is(err, errAICapacity):
 		writeError(w, 429, "ai_capacity", err.Error())
 	case errors.Is(err, sql.ErrNoRows):
@@ -142,7 +144,12 @@ func (s *server) aiInvoke(w http.ResponseWriter, r *http.Request) {
 	var q aiInvocation
 	// Distinguish a forbidden empty field from its absence.
 	var text, callback *strictString
-	if !aiRead(w, r, aiFields{"id": aiString(&q.ID), "kind": aiString(&q.Kind), "revision": aiString(&q.Revision)}, aiFields{"text": func(d *json.Decoder) error { text = new(strictString); return d.Decode(text) }, "callback_data": func(d *json.Decoder) error { callback = new(strictString); return d.Decode(callback) }, "file_ids": aiValue(&q.FileIDs)}) {
+	if !aiRead(w, r, aiFields{"id": aiString(&q.ID), "kind": aiString(&q.Kind), "revision": aiString(&q.Revision)}, aiFields{"text": func(d *json.Decoder) error { text = new(strictString); return d.Decode(text) }, "callback_data": func(d *json.Decoder) error { callback = new(strictString); return d.Decode(callback) }, "file_ids": aiValue(&q.FileIDs), "reply_to": func(d *json.Decoder) error {
+		if err := aiString(&q.ReplyTo)(d); err != nil || validID(q.ReplyTo) {
+			return err
+		}
+		return ErrInvalid
+	}}) {
 		return
 	}
 	if (text != nil) == (callback != nil) || ((q.Kind == "action") != (callback != nil)) {

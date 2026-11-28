@@ -72,6 +72,7 @@ type Message struct {
 	ReplyMarkup     *aiMarkup  `json:"reply_markup,omitempty"`
 	ExpiresAt       string     `json:"expires_at,omitempty"`
 	Tags            []string   `json:"tags,omitempty"`
+	ReplyTo         *ReplyRef  `json:"reply_to,omitempty"`
 }
 
 type Device struct {
