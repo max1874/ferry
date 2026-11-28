@@ -520,7 +520,18 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "live_only must be 1 when supplied")
 		return
 	}
-	messages, nextCursor, err := s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
+	deviceID := currentDevice(r).ID
+	var messages any
+	var nextCursor int64
+	unscopedDevice := r.PathValue("timeline_id") == "" && r.Context().Value(integrationContextKey{}) == nil
+	if unscopedDevice && !liveOnly && !includeEdits && !includeFavorites {
+		messages, nextCursor, err = s.store.listUpstreamMessages(r.Context(), deviceID, after, limit)
+	} else {
+		var full []Message
+		full, nextCursor, err = s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
+		markCurrentSender(full, deviceID)
+		messages = full
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -530,8 +541,6 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	deviceID := currentDevice(r).ID
-	markCurrentSender(messages, deviceID)
 	page := map[string]any{
 		"messages":               messages,
 		"next_cursor":            nextCursor,

@@ -106,7 +106,7 @@ func TestEditCatchUpAcrossDevicesAndPages(t *testing.T) {
 	assertJSONKeys(t, legacy.Body.Bytes(), "non-opt-in page", []string{"messages", "next_cursor", "retracted_ids", "next_retraction_cursor"})
 	var page editPage
 	decodeResponse(t, legacy, &page)
-	if len(page.Messages) != 6 || !reflect.DeepEqual(page.Messages[0].Text, want[4].Text) || page.Messages[0].EditSequence != want[4].EditSequence {
+	if len(page.Messages) != 6 || !reflect.DeepEqual(page.Messages[0].Text, want[4].Text) || page.Messages[0].EditSequence != 0 {
 		t.Fatalf("ordinary page does not reflect latest text: %#v", page)
 	}
 }

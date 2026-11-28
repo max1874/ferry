@@ -95,7 +95,7 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 | Port already allocated | Set another `FERRY_PORT` in `.env`, recreate the service and open the new port. |
 | More than one container IP, or proxy returns `421 invalid_host` | Set `FERRY_LISTEN_HOST` for multiple container networks. For a private TLS proxy, set the exact `FERRY_TRUSTED_ORIGIN` and preserve `Host`. See [Docker network and proxy settings](docs/docker-deployment.md#listen-address-options). |
 | `docker compose pull` reports no matching manifest | The published image targets 64-bit `amd64` and `arm64`. Check the host architecture; for a source build use the checkout, not the release bundle. |
-| An older Android client cannot load a page with a large attachment | The Android client shipped with v1.0.5 rejects files larger than 64 MiB on a message page. Open that timeline in the current Web app or use a client that supports the file size. |
+| A large attachment is visible in the Web app but not on a v1.0.5 client | The legacy Default feed omits files over 64 MiB so older clients can still receive the next messages. Open the current Web app to download the original. |
 
 ## Native apps
 

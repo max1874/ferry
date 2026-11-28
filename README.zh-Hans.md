@@ -95,7 +95,7 @@ scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 | 提示端口已占用 | 在 `.env` 中更改 `FERRY_PORT`，重建容器，使用新端口访问。 |
 | 提示容器有多个 IP，或代理返回 `421 invalid_host` | 多网络容器需设置 `FERRY_LISTEN_HOST`。私网 TLS 代理需配置完全匹配的 `FERRY_TRUSTED_ORIGIN` 并保留 `Host`。详见 [Docker 网络与代理配置](docs/docker-deployment.zh-Hans.md#监听地址选项)。 |
 | `docker compose pull` 提示没有匹配的镜像清单 | 发布镜像适用于 64 位 `amd64` 和 `arm64`。请检查主机架构；如需源码构建，要使用源码目录而非发布包。 |
-| 旧版 Android 客户端无法加载含大附件的消息页 | 随 v1.0.5 发布的 Android 客户端遇到单个文件超过 64 MiB 时会拒绝加载该页。请用当前 Web 版打开时间线，或使用支持该文件大小的客户端。 |
+| Web 版能看到大附件，但 v1.0.5 客户端看不到 | Default 的旧版消息接口会略过超过 64 MiB 的文件，让旧客户端仍能收到后续消息。要下载原文件，请打开当前 Web 版。 |
 
 ## 原生 App
 

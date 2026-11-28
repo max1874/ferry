@@ -600,6 +600,12 @@ paths:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: |
+        On the unscoped /api/v1/messages route, device requests without history,
+        live_only, after_edit or after_favorite get the upstream v1.0.5 Default feed.
+        It returns the original message fields and omits files over 64 MiB before
+        pagination. Use /api/v1/timelines/default/messages for full Default rows.
+        Scoped routes, integration tokens and extended queries retain fork metadata
+        and the full file-size range. Retractions keep their independent cursor.
         Omit history for the existing ascending forward feed. With history, use only
         history, limit and (on older pages) before, each once. Results and all four
         high-water marks are one consistent snapshot of the selected timeline,

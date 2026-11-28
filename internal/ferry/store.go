@@ -588,8 +588,10 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 	return sequence, nil
 }
 
-const messageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
-    m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
+const baseMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id,
+    m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at`
+
+const messageColumns = baseMessageColumns + `,
     COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn
 
 const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
@@ -783,6 +785,10 @@ type rowScanner interface {
 }
 
 func scanMessage(row rowScanner, extra ...any) (Message, string, error) {
+	return scanMessageRow(row, true, extra...)
+}
+
+func scanMessageRow(row rowScanner, extended bool, extra ...any) (Message, string, error) {
 	var (
 		message        Message
 		kind           string
@@ -807,10 +813,9 @@ func scanMessage(row rowScanner, extra ...any) (Message, string, error) {
 		&fileSize,
 		&blobName,
 		&message.CreatedAt,
-		&message.EditSequence,
-		&message.EditedBy,
-		&message.BatchID,
-		aiMarkupScanner{&message},
+	}
+	if extended {
+		columns = append(columns, &message.EditSequence, &message.EditedBy, &message.BatchID, aiMarkupScanner{&message})
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err
