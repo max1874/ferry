@@ -44,7 +44,7 @@ In sidebar **Search**, choose **Images** and leave the query blank to find the t
 
 [Search by filename](images/features/search.png) · [See stars from another browser](images/features/favorites.png). Removing a shared star keeps the message.
 
-To browse without a query, use the **funnel in the timeline itself**. It lists individual matches from the whole timeline, including items older than the loaded chat. **Go to message** opens that original; **All messages** restores your place and draft. There is no selection or clear-history action in the filtered view. Back in chat, the down-arrow above the composer returns to the latest message without sending anything.
+To browse without a query, use the **funnel in the timeline itself**. It lists individual matches from the whole timeline, including items older than the loaded chat. **Go to message** opens that original; **All** restores your place and draft. There is no selection or clear-history action in the filtered view. Back in chat, the down-arrow above the composer returns to the latest message without sending anything.
 
 [![Timeline filter in the Web chat toolbar for browsing messages by type](images/features/timeline-filter.png)](images/features/timeline-filter.png)
 

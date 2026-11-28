@@ -89,7 +89,7 @@ class FerryClientTest {
     @Test fun searchDialogOffersTheFilterTypesAndSendsEachWithOrWithoutATerm() = runBlocking {
         assertEquals(listOf(SearchKind.ALL, SearchKind.MEDIA, SearchKind.GIF, SearchKind.LINK, SearchKind.VOICE, SearchKind.MUSIC, SearchKind.DOCUMENT),
             SearchKind.search)
-        assertEquals(listOf("All messages", "Media", "GIFs", "Links", "Voice", "Music", "Files"), SearchKind.search.map { it.filterLabel })
+        assertEquals(listOf("All", "Media", "GIFs", "Links", "Voice", "Music", "Files"), SearchKind.search.map { it.filterLabel })
         assertEquals(SearchKind.filters.toSet(), SearchKind.search.toSet()); assertEquals(SearchKind.ALL, SearchQuery().kind)
         val prompt = "Enter a search term or choose a type."
         assertEquals(prompt, SearchQuery().validation); assertEquals(prompt, SearchQuery(" \t ", SearchKind.ALL).validation)

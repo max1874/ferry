@@ -132,7 +132,7 @@ test('Search offers the timeline filter categories and narrows a text query by a
   await openChatView(page, 'search');
   state.search = () => hits([]);
   const query = page.locator('#search-query'), kind = page.locator('#search-kind');
-  await submit(page); await status(page, 'Enter text or choose a type other than All messages.');
+  await submit(page); await status(page, 'Enter text or choose a type other than All.');
   assert.deepEqual(searches, []);
   for (const [value, label] of filter) {
     await query.fill('crossing'); await kind.selectOption(value); await submit(page); await status(page, 'No matching messages');

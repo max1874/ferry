@@ -173,7 +173,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     // The same categories and wire values as the timeline filter. Only All without a tag needs text.
     if (!SEARCH_KINDS.includes(kind.value) || (!q && !tag && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
       status.textContent = !SEARCH_KINDS.includes(kind.value) ? "Choose a message type from the list." :
-        !q ? "Enter text or choose a type other than All messages." : "Search text must be 256 UTF-8 bytes or fewer.";
+        !q ? "Enter text or choose a type other than All." : "Search text must be 256 UTF-8 bytes or fewer.";
       query.focus();
       return;
     }

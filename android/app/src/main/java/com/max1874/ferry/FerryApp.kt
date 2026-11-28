@@ -570,7 +570,7 @@ private fun FilteredTimeline(panel: ChatSearch, state: FerryUiState, model: Ferr
     Column(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(filterTitle(panel.query, state), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(model::closeSearch) { Text("All messages") }
+            TextButton(model::closeSearch) { Text("All") }
         }
         val status = panel.error ?: when {
             panel.locating != null -> "Finding the original message…"

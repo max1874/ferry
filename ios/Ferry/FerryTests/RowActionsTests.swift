@@ -65,7 +65,7 @@ extension FerryTests {
 
     func testSearchOffersTheChatFilterKindsWithOrWithoutText() async throws {
         XCTAssertEqual(HistoryFilter.search, [.all, .media, .gif, .link, .voice, .music, .document])
-        XCTAssertEqual(HistoryFilter.search.map(\.filterLabel), ["All messages", "Media", "GIFs", "Links", "Voice", "Music", "Files"])
+        XCTAssertEqual(HistoryFilter.search.map(\.filterLabel), ["All", "Media", "GIFs", "Links", "Voice", "Music", "Files"])
         XCTAssertEqual(Set(HistoryFilter.search), Set(HistoryFilter.chatFilters))
         let client = FerryClient(session: URLSession(configuration: configuration()))
         let endpoint = try ServerEndpoint("http://127.0.0.1:8080"), origin = endpoint.origin

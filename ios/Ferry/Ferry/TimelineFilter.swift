@@ -5,7 +5,7 @@ import SwiftUI
 struct FilteredTimeline: View {
     let model: AppModel
     let kind: HistoryFilter
-    /// One tag available in the open timeline, from the filter's `Tags` section. `kind` is then All messages.
+    /// One tag available in the open timeline, from the filter's `Tags` section. `kind` is then All.
     var tag: String? = nil
     let close: () -> Void
     let jump: (MessagePayload) -> Void
@@ -41,7 +41,7 @@ struct FilteredTimeline: View {
                 HStack {
                     Text(verbatim: title).font(.headline)
                     Spacer()
-                    Button("All messages", action: close).buttonStyle(.borderless)
+                    Button("All", action: close).buttonStyle(.borderless)
                 }
                 Text(status).font(.footnote).foregroundStyle(issue == nil ? Color.secondary : Color.red)
                 if changed || (issue != nil && before == 0) {

@@ -120,7 +120,7 @@ struct TimelineView: View {
     @State private var pendingFiles: [URL] = []
     @State private var pickerSession: UUID?
     @State private var filter: HistoryFilter?
-    /// A tag filter shows with `filter` set to All messages.
+    /// A tag filter shows with `filter` set to All.
     @State private var tagFilter: String?
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
@@ -396,7 +396,7 @@ struct TimelineView: View {
             .disabled(model.timelineBefore == nil)
             .accessibilityValue(tagFilter.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? filter?.filterLabel ?? HistoryFilter.all.filterLabel)
             .accessibilityIdentifier("timeline-filter")
-            // Favorites and Search don't apply to a filter's results; they return with All messages.
+            // Favorites and Search don't apply to a filter's results; they return with All.
             if filter == nil {
                 Button("Favorites", systemImage: "star") { tool = .favorites }
                     .disabled(model.timelineBefore == nil)

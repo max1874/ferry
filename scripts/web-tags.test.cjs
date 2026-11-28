@@ -487,7 +487,7 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   assert.deepEqual(await select.locator('option').evaluateAll(os => os.map(o => `${o.textContent}|${o.value ? 'id' : ''}`)), ['Any tag|', 'Work|id']);
   await select.selectOption({label: 'Work'}); await page.locator('#search-submit').click();
   await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 2);
-  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All messages · Tag: Work');
+  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All · Tag: Work');
   assert.deepEqual(await shownIn('#search-results'), [gamma, beta]);
   assert.deepEqual(Object.fromEntries(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query)), {q: '', kind: 'all', tag: work, before: '0', limit: '50'});
   assert.deepEqual(await messagePills(page, 'gamma note', '#search-results'), [['Work', 'blue']]);
@@ -495,11 +495,11 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   // Combined with text.
   await page.locator('#search-query').fill('beta'); await page.locator('#search-submit').click();
   await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 1);
-  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All messages · Tag: Work · “beta”');
+  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All · Tag: Work · “beta”');
   assert.deepEqual(await shownIn('#search-results'), [beta]);
   // Without a tag the text is required again, and no tag is sent.
   await select.selectOption({label: 'Any tag'}); await page.locator('#search-query').fill(''); await page.locator('#search-submit').click();
-  assert.equal(await page.locator('#search-status').innerText(), 'Enter text or choose a type other than All messages.');
+  assert.equal(await page.locator('#search-status').innerText(), 'Enter text or choose a type other than All.');
   await page.locator('#search-query').fill('note'); await page.locator('#search-submit').click();
   await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 3);
   assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).has('tag'), false);

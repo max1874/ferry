@@ -8,15 +8,15 @@ enum class SearchKind(val wire: String, val label: String) {
     MEDIA("media", "Media"), GIF("gif", "GIFs"), VOICE("voice", "Voice"), MUSIC("music", "Music"), DOCUMENT("document", "Files");
 
     companion object {
-        /** The chat filter, in menu order; All messages restores the chat. */
+        /** The chat filter, in menu order; All restores the chat. */
         val filters = listOf(MEDIA, GIF, LINK, VOICE, MUSIC, DOCUMENT, ALL)
-        /** The search dialog offers the filter's types, All messages first as the default. The server
+        /** The search dialog offers the filter's types, All first as the default. The server
          * still accepts the legacy text, image and file wire values; no client view offers them. */
         val search = listOf(ALL) + filters.filterNot { it == ALL }
     }
 }
 
-internal val SearchKind.filterLabel: String get() = if (this == SearchKind.ALL) "All messages" else label
+internal val SearchKind.filterLabel: String get() = if (this == SearchKind.ALL) "All" else label
 
 data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL, val tag: String? = null) {
     val term = text.trim()

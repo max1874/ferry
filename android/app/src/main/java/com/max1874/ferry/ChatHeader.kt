@@ -108,7 +108,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     TagFilterItems(state, model) { filters = false }
                 }
             }
-            // Favorites and Search don't apply to a filter's results; they return with All messages.
+            // Favorites and Search don't apply to a filter's results; they return with All.
             if (filter == null) {
                 IconButton(model::openFavorites, Modifier.semantics { contentDescription = "Favorites" }, enabled = canBrowse && state.bulkRecall == null) {
                     StrokeIcon(starIconPaths, LocalContentColor.current, size = 20.dp)

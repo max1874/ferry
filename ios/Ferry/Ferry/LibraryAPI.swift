@@ -10,12 +10,12 @@ nonisolated enum HistoryFilter: String, CaseIterable, Sendable {
         case .media: "Media"; case .gif: "GIFs"; case .voice: "Voice"; case .music: "Music"; case .document: "Files"
         }
     }
-    /// The Search sheet's types: the chat filter's categories and labels, All messages first and default.
+    /// The Search sheet's types: the chat filter's categories and labels, All first and default.
     /// Each also narrows a text query; the server needs `q` only for `all`.
     static let search: [Self] = [.all] + chatFilters.filter { $0 != .all }
-    /// The chat filter, in menu order; All messages restores the chat.
+    /// The chat filter, in menu order; All restores the chat.
     static let chatFilters: [Self] = [.media, .gif, .link, .voice, .music, .document, .all]
-    var filterLabel: String { self == .all ? "All messages" : label }
+    var filterLabel: String { self == .all ? "All" : label }
 }
 
 nonisolated struct HistoryResults: Decodable, Sendable {
