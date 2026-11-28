@@ -99,7 +99,7 @@ To erase its Ferry history instead, use **Clear history** and [confirm the timel
 
 ## Navigate the Web app
 
-At the top of **Settings**, use **Profile & appearance** for your avatar and theme, **Timeline & sending** for previews and keyboard behavior, or **Access & integrations** for passwords and tokens. These shortcuts move within the same page; you can also scroll or use your browser’s Find command. The local app lock affects only this browser. The shared password determines how new devices join the server.
+At the top of **Settings**, choose **Profile** for your avatar and theme, **Timeline** for previews and keyboard behavior, or **Access** for passwords and tokens. These shortcuts move within the same page; you can also scroll or use your browser’s Find command. The local app lock affects only this browser. The shared password determines how new devices join the server.
 
 **Collapse sidebar** sits to the right of your profile name. In the compact sidebar, **Expand sidebar** takes the avatar’s place. To open your profile from there, expand first and select your avatar, or choose **Settings → Local profile** without expanding.
 

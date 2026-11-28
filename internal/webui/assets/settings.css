@@ -1,44 +1,46 @@
 #settings-page { padding-block-start: clamp(24px, 5vw, 56px); overflow-wrap: anywhere; }
 #settings-page > .devices-content { container: settings / inline-size; }
-.settings-head h1 { margin: 0; font-size: 2rem; letter-spacing: -.035em; }
-.settings-index { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .5rem; }
-.settings-index a, .settings-detail summary { width: fit-content; padding-block: .4rem; color: inherit; font-size: .875rem; text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: .2em; }
-.settings-index a:hover, .settings-detail summary:hover { text-decoration-color: currentColor; }
 #settings-page :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
+.settings-head, .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.settings-head h1 { margin: 0; font-size: 2rem; letter-spacing: -.035em; }
+.settings-index { display: flex; max-width: 100%; padding: 3px; background: var(--soft); border: 1px solid var(--border); border-radius: 10px; }
+.settings-index a { display: grid; place-items: center; min-width: 0; padding: .45rem .75rem; color: inherit; border-radius: 7px; font-size: .875rem; text-decoration: none; }
+.settings-index a:hover, .settings-index a:focus-visible { background: var(--hover); text-decoration: underline; text-underline-offset: .2em; }
 
-.settings-group { margin-block-start: 2rem; }
-.settings-group > h2 { margin: 0 0 .5rem; scroll-margin-block-start: 1rem; font-size: 1.375rem; font-weight: 650; letter-spacing: -.025em; }
-.settings-scope { margin: -.25rem 0 .875rem; color: var(--muted); font-size: .875rem; line-height: 1.5; }
-.settings-group > .access-settings { gap: 1rem; margin: 0; padding: 1.125rem .25rem; background: none; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+/* A frame per task, a divider per section, and one rail for every kind of field. */
+.settings-group { margin-block-start: 2rem; background: var(--soft); border: 1px solid var(--border); border-radius: 16px; }
+.settings-group-head, .settings-group > .access-settings { padding: 1rem clamp(.75rem, 3cqi, 1.5rem); }
+.settings-group-head h2 { margin: 0; scroll-margin-block-start: 1rem; font-size: 1.25rem; letter-spacing: -.025em; }
+.settings-group-head span { color: var(--muted); font-size: .8125rem; }
+.settings-group > .access-settings { gap: 1rem; margin: 0; padding-block: 1.25rem; background: var(--base); border: 0; border-block-start: 1px solid var(--border); border-radius: 0; }
+.settings-group > .access-settings:last-child { border-radius: 0 0 15px 15px; }
 .settings-group h3, .settings-group h4 { margin: 0; font-size: 1.0625rem; line-height: 1.35; }
 .settings-group h4 { font-size: .9375rem; }
 .settings-group .panel-copy { align-content: start; }
-.settings-split, .settings-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .75rem; }
-.settings-fields { align-content: start; min-width: 0; }
+.settings-split, .settings-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .875rem; }
+.settings-fields { min-width: 0; }
 .settings-group .settings-split + .settings-split { padding-top: 1rem; border-top: 1px solid var(--border); }
 .settings-group .settings-split :is(label, .secondary) { font-size: .875rem; }
 .settings-group .settings-split .secondary { justify-self: start; text-align: start; }
 .settings-split .secondary:disabled { opacity: .55; cursor: default; }
-.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: var(--muted); }
+.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: color-mix(in srgb, var(--muted) 70%, var(--border)); }
 .settings-choice select { min-width: 0; width: 100%; font-weight: 400; }
+.settings-group .settings-buttons { gap: .375rem; }
 .settings-with-preview .appearance-preview { width: min(18rem, 100%); padding: .625rem; }
 .settings-with-preview figcaption { margin-bottom: .35rem; }
-.settings-group .settings-buttons { gap: .375rem; }
-.settings-detail summary { cursor: pointer; }
+.settings-detail summary { width: fit-content; padding-block: .35rem; cursor: pointer; font-size: .8125rem; font-weight: 600; }
 .settings-detail p + p { margin-top: .5rem; }
-.profile-identity, .password-row { display: flex; flex-wrap: wrap; align-items: start; gap: .75rem; }
-.profile-identity .settings-fields { flex: 1 1 13rem; }
-.password-row { align-items: end; gap: .5rem; }
+#expand-profile-photo { justify-self: start; margin-top: .375rem; }
+.password-row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 .password-row label { min-width: 0; flex: 1 1 9rem; }
 
-/* Base the columns on space remaining beside the rail, not the viewport. */
-@container settings (min-width: 38rem) {
-  .settings-group .settings-split { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); column-gap: 2rem; }
-  .settings-fields .settings-choice { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); align-items: center; gap: .75rem; }
-  .settings-group .settings-with-preview { grid-template-rows: auto 1fr; row-gap: .5rem; }
+/* Below this width the same fields stack, with live previews after the controls. */
+@container settings (min-width: 35rem) {
+  .settings-group .settings-split { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 2rem; }
+  .settings-group .settings-with-preview { grid-template-rows: auto 1fr; row-gap: .75rem; }
   .settings-with-preview > .settings-fields { grid-area: 1 / 2 / span 2; }
 }
 @media (pointer: coarse) {
-  .settings-index a, .settings-detail summary { min-height: 44px; padding-block: .8rem; }
-  .settings-group .settings-split :is(.secondary, select, input:not([type=checkbox]), .settings-checks label) { min-height: 44px; }
+  .settings-index a, .settings-detail summary, .settings-group .settings-split :is(.secondary, select, input:not([type=checkbox]), .settings-checks label) { min-height: 44px; }
+  .settings-detail summary { align-content: center; }
 }

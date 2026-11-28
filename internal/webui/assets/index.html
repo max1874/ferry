@@ -430,34 +430,31 @@
         <header class="settings-head">
           <h1 id="settings-title" tabindex="-1">Settings</h1>
           <nav class="settings-index" aria-label="On this page">
-            <a href="#settings-personal">Profile &amp; appearance</a>
-            <a href="#settings-timeline">Timeline &amp; sending</a>
-            <a href="#settings-access">Access &amp; integrations</a>
+            <a href="#settings-personal" aria-label="Profile &amp; appearance">Profile</a>
+            <a href="#settings-timeline" aria-label="Timeline &amp; sending">Timeline</a>
+            <a href="#settings-access" aria-label="Access &amp; integrations">Access</a>
           </nav>
         </header>
 
         <section class="settings-group" aria-labelledby="settings-personal">
-          <h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2>
-          <p class="settings-scope">Saved in this browser profile for this Ferry server.</p>
+          <header class="settings-group-head"><h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2><span>This browser</span></header>
           <section class="access-settings settings-split" id="local-profile" aria-labelledby="profile-title">
             <div class="panel-copy">
               <h3 id="profile-title" tabindex="-1">Local profile</h3>
-              <p>Your name and photo stay in this browser. They don’t change your connected device’s name or the sender shown on messages.</p>
-            </div>
-            <div class="profile-identity">
+              <p>Doesn’t change device or sender names.</p>
               <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
                 <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
               </button>
-              <div class="settings-fields">
-                <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
-                <div class="panel-copy">
-                  <div class="settings-buttons">
-                    <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint">Choose photo</button>
-                    <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
-                    <button class="secondary" id="remove-photo" type="button">Remove photo</button>
-                  </div>
-                  <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
+            </div>
+            <div class="settings-fields">
+              <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
+              <div class="panel-copy">
+                <div class="settings-buttons">
+                  <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint">Choose photo</button>
+                  <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
+                  <button class="secondary" id="remove-photo" type="button">Remove photo</button>
                 </div>
+                <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
               </div>
             </div>
           </section>
@@ -502,27 +499,21 @@
         </dialog>
 
         <section class="settings-group" aria-labelledby="settings-timeline">
-          <h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2>
-          <p class="settings-scope">These preferences apply across timelines in this browser only.</p>
+          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2><span>This browser · All timelines</span></header>
           <section class="access-settings settings-split settings-with-preview" aria-labelledby="display-title">
             <h3 id="display-title">Timeline content</h3>
             <div class="settings-fields">
               <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
+              <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
+              <label class="settings-choice">Supported links<select id="links" aria-describedby="preview-note"><option value="card">Automatic previews</option><option value="address">Address only</option></select></label>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="preview-note" checked>Show YouTube video previews</label></div>
               <div class="panel-copy">
-                <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-                <p id="images-hint">Images over 8 MiB are always shown as downloads.</p>
-              </div>
-              <div class="panel-copy">
-                <label class="settings-choice">Supported links<select id="links" aria-describedby="links-hint"><option value="card">Automatic previews</option><option value="address">Address only</option></select></label>
-                <p id="links-hint">Your Ferry server contacts the website to preview a visible public link. Address only keeps links clickable without requesting any previews.</p>
-              </div>
-              <div class="panel-copy">
-                <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Show YouTube video previews</label></div>
-                <p id="youtube-privacy">For visible videos, your Ferry server asks YouTube for details. Your browser requests thumbnails from i.ytimg.com and loads YouTube’s player only when you play a thumbnail.</p>
+                <p id="preview-note">Ferry contacts linked sites for previews; your browser loads YouTube thumbnails.</p>
                 <details class="settings-detail">
-                  <summary>What preview requests share</summary>
-                  <p>For a site preview, the site sees your server’s IP address and the requested path and query. For a YouTube thumbnail or player, YouTube sees your browser’s IP address and the video ID. Both browser requests can identify your Ferry origin (scheme, host and port), not the page path or query.</p>
-                  <p>Use the title or original link to watch on YouTube instead. Turn off video previews to show only the video link.</p>
+                  <summary>Preview limits &amp; privacy</summary>
+                  <p id="images-hint">Images over 8 MiB are download-only.</p>
+                  <p>For a visible link, the site sees your server’s IP address and the requested path and query. Choose Address only to skip preview requests.</p>
+                  <p>Ferry asks YouTube for video details. Your browser loads thumbnails from i.ytimg.com; the player loads only when you play a video. YouTube sees your IP address and the video ID. The referrer can identify your Ferry origin, not the page path or query.</p>
                 </details>
               </div>
             </div>
@@ -537,24 +528,24 @@
               <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
               <div class="panel-copy">
                 <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>
-                <p id="paste-hint">Pasting never sends. Text messages are searchable and limited to 64 KiB. For files, search finds the name, not the text inside.</p>
+                <p id="paste-hint">Pasting never sends. Files are searchable by name only.</p>
               </div>
               <div class="panel-copy">
                 <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
-                <p id="keyboard-hint">Shift+Enter adds a line. With Ctrl/⌘+Enter to send, Enter alone also adds a line.</p>
+                <p id="keyboard-hint">Shift+Enter always adds a line.</p>
               </div>
             </div>
           </section>
         </section>
 
         <section class="settings-group" aria-labelledby="settings-access">
-          <h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2>
+          <header class="settings-group-head"><h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2></header>
           <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
             <h3 id="authentication-title">Authentication</h3>
             <form class="settings-split" id="lock-settings" aria-labelledby="local-lock-title">
               <div class="panel-copy">
                 <h4 id="local-lock-title">Local app lock</h4>
-                <p>Locks Ferry in this browser only. It does not encrypt data or protect the server. Clearing site data removes the lock.</p>
+                <p>Locks this browser only, without encryption. Clearing site data removes the lock.</p>
               </div>
               <div class="settings-fields">
                 <p id="lock-state"></p>
@@ -570,7 +561,7 @@
             <form class="settings-split" id="shared-access-settings" aria-labelledby="access-password-title">
               <div class="panel-copy">
                 <h4 id="access-password-title">Shared access password</h4>
-                <p>When set, new devices need this password to join the server. It does not lock this browser.</p>
+                <p>If set, new devices need it to join this server.</p>
               </div>
               <div class="settings-fields">
                 <div class="password-row">
@@ -588,16 +579,17 @@
             <div class="settings-split">
               <div class="panel-copy">
                 <h4 id="api-tokens-title">API tokens</h4>
-                <p>Give scripts and apps read-only or read and write access to shared timelines. Manage tokens on the device that generated them.</p>
+                <p>Give apps access to shared timelines. Manage tokens on the issuing device.</p>
               </div>
               <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage API tokens</button>
             </div>
             <div class="settings-split" id="ai-settings">
               <div class="panel-copy">
-                <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
-                <p id="ai-description">Allow a connector to work with the shared Agent timeline. Enabling this does not generate a token or send a prompt.</p>
+                <h4>Agent timeline</h4>
+                <p id="ai-description">Allow a connector on the shared Agent timeline. Enabling this won’t issue a token or send a prompt.</p>
               </div>
               <div class="settings-fields">
+                <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
                 <output id="ai-status" role="status"></output>
                 <div class="settings-buttons">
                   <button class="secondary" id="ai-token" type="button" aria-haspopup="dialog" aria-controls="integration-dialog" hidden>Generate AI token</button>

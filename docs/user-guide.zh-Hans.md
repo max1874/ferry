@@ -99,7 +99,7 @@ env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817
 
 ## 使用 Web 导航
 
-在 **Settings** 顶部，选 **Profile & appearance** 可调整头像和主题，选 **Timeline & sending** 可设置预览和键盘操作，选 **Access & integrations** 可管理密码和令牌。这些快捷链接在同一页内跳转，也可以滚动浏览或使用浏览器的页内查找。本机应用锁只锁住当前浏览器；共享密码决定新设备如何加入服务器。
+在 **Settings** 顶部，选 **Profile** 可调整头像和主题，选 **Timeline** 可设置预览和键盘操作，选 **Access** 可管理密码和令牌。这些快捷链接在同一页内跳转，也可以滚动浏览或使用浏览器的页内查找。本机应用锁只锁住当前浏览器；共享密码决定新设备如何加入服务器。
 
 **Collapse sidebar**（收起侧栏）在个人资料名称右侧。侧栏收起后，头像的位置改为 **Expand sidebar**（展开侧栏）按钮。要打开本机资料，可先展开侧栏再点头像，也可直接进入 **Settings → Local profile**（设置 → 本机资料）。
 

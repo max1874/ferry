@@ -110,6 +110,58 @@ test('Settings keeps all six original sections on one grouped page, with languag
   assert.equal(await main.getByText(/Language\s*—\s*TO-DO/i).count(), 0);
 });
 
+test('Settings aligns desktop selects and keeps controls and preview privacy usable at 320px', async t => {
+  const {page} = await fixture(t, undefined, []);
+  await settings(page);
+  const main = page.locator('#settings-page');
+  const selects = ['theme', 'text-size', 'density', 'images', 'links', 'long-paste', 'enter-mode'];
+  // Inputs, checkboxes and leading actions use the same rail; the avatar is a preview.
+  const railControls = [...selects, 'profile-name', 'choose-profile-photo', 'group-files', 'auto-youtube-thumbnails',
+    'offer-long-paste', 'lock-new', 'lock-save', 'settings-password', 'save-access', 'manage-integrations', 'ai-enabled'];
+  const controls = [...railControls, 'expand-profile-photo', 'remove-photo'];
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({width, height:800});
+    if (width === 320) await page.locator('#sidebar-toggle[aria-expanded="false"]').waitFor();
+    const rail = await page.locator('#sidebar').boundingBox();
+    let column;
+    for (const id of controls) {
+      const select = selects.includes(id), field = main.locator(`${select ? 'select' : ''}#${id}`);
+      assert.ok(await field.isVisible(), `#${id} must be visible without opening another section at ${width}px`);
+      const box = await field.boundingBox(), left = box.x, right = left + box.width;
+      assert.ok(left >= rail.x + rail.width - 1 && right <= width + 1, `#${id} [${left}, ${right}] outside the usable ${width}px page`);
+      if (width === 1280 && railControls.includes(id)) {
+        column ??= {left, right};
+        assert.ok(Math.abs(left - column.left) <= 1, `#${id} must start on the control rail`);
+        if (select) assert.ok(Math.abs(right - column.right) <= 1, `#${id} must use the full menu width`);
+      }
+    }
+  }
+
+  const section = main.getByRole('region', {name:'Timeline content', exact:true});
+  const detail = section.locator('details'), summary = detail.locator(':scope > summary');
+  assert.equal(await detail.count(), 1);
+  assert.equal(await detail.evaluate(d => d.open), false);
+  const hostname = /i\.ytimg\.com/;
+  // The host belongs in the disclosure body, not in the summary or a duplicate paragraph beside it.
+  assert.equal(await section.getByText(hostname).and(section.locator(':visible:not(details)')).count(), 0);
+  // body has overflow-x:hidden; the viewport alone can mask overflow in Settings itself.
+  async function assertFits() {
+    for (const area of [page.locator('html'), page.locator('body'), main]) {
+      assert.ok(await area.evaluate(el => el.scrollWidth <= el.clientWidth), 'Settings must fit at 320px');
+    }
+  }
+  await assertFits();
+  // press() focuses its target. Tab away and back to prove the summary is in the keyboard order.
+  await summary.press('Shift+Tab'); await page.keyboard.press('Tab');
+  assert.ok(await summary.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  assert.equal(await detail.evaluate(d => d.open), true);
+  const explanation = await detail.innerText();
+  assert.match(explanation, hostname);
+  assert.match(explanation, /referrer[^.]*origin[^.]*not the page path or query/i);
+  await assertFits();
+});
+
 test('a local lock precedes every startup including a fresh tab and cache restore; another tab cannot keep a stale session', async t => {
   const {page,ctx,requests,context} = await fixture(t);
   await row(page,1).waitFor();
