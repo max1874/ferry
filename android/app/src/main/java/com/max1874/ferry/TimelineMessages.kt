@@ -1,5 +1,6 @@
 package com.max1874.ferry
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,7 +73,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                                 val pad = if (line.tile) columns - line.files.size else 0
                                 if (prepend) repeat(pad) { Spacer(Modifier.weight(1f)) }
                                 for (file in line.files) key(file.id) { Box(Modifier.weight(1f)) {
-                                    MessageRow(file, state, model, save, focus == file.id, grouped = true, tile = line.tile,
+                                    MessageRow(file, rememberRowState(state, listOf(file)), model, save, focus == file.id, grouped = true, tile = line.tile,
                                         thumbnailViewport = thumbnailViewport, history = history, onReveal = revealed.takeIf { reveal == file.id })
                                 } }
                                 if (!prepend) repeat(pad) { Spacer(Modifier.weight(1f)) }
@@ -196,34 +197,49 @@ private fun OriginIcon(message: FerryMessage) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val tip = rememberTooltipState()
-    LaunchedEffect(hovered) { if (hovered) tip.show() else tip.dismiss() }
+    val size = 16.dp
     // Hover shows the origin; touch holds belong to the message, not the tooltip.
-    TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } },
-        state = tip, enableUserInput = false, focusable = false) {
+    Box {
         DeviceIcon(message.senderKind, MaterialTheme.colorScheme.onSurfaceVariant,
-            Modifier.hoverable(source).semantics { contentDescription = label }, size = 16.dp)
+            Modifier.hoverable(source).semantics { contentDescription = label }, size = size)
+        // Each Material TooltipBox registers accessibility listeners (and, on Android 13+, queries the
+        // enabled services over binder) when it enters composition. Touch never hovers, so compose it only
+        // while hovered or still on screen, over an anchor with the icon's bounds. The icon itself stays put.
+        if (hovered || tip.isVisible) {
+            LaunchedEffect(hovered) { if (hovered) tip.show() else tip.dismiss() }
+            TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(), tooltip = { PlainTooltip { Text(label) } },
+                state = tip, enableUserInput = false, focusable = false) { Spacer(Modifier.size(size)) }
+        }
     }
 }
 
+// Reads the few state fields a file row needs, so that the body below (image, painter, card) skips
+// when anything else in the state changes.
 @Composable
-private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?, load: suspend () -> Unit, save: () -> Unit) {
+private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?, load: suspend () -> Unit, save: () -> Unit) =
+    AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
+        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save)
+
+@Composable
+private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
+                           automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean,
+                           load: suspend () -> Unit, save: () -> Unit) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     val gallery = LocalGallery.current
-    var tapped by remember(message.id, state.display.automaticImages) { mutableStateOf(false) }
-    val preview = file.canPreviewInline && (state.display.automaticImages || tapped)
-    val resolved = message.id in state.images
-    val bitmap = state.images[message.id]
-    val saveEnabled = state.downloadingMessageId == null
+    var tapped by remember(message.id, automatic) { mutableStateOf(false) }
+    val preview = file.canPreviewInline && (automatic || tapped)
     val imageSize = if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp)
     when {
         preview && bitmap != null -> {
-            Image(bitmap.asImageBitmap(), file.name, imageSize.clip(MaterialTheme.shapes.medium)
+            // One wrapper per bitmap: a new ImageBitmap would give Image a new painter and redraw it.
+            val image = remember(bitmap) { bitmap.asImageBitmap() }
+            Image(image, file.name, imageSize.clip(MaterialTheme.shapes.medium)
                 .then(if (interactive) Modifier.clickable(onClickLabel = "View image") { gallery?.invoke(message.id) ?: run { viewing = true } } else Modifier),
                 contentScale = if (tile) ContentScale.Crop else ContentScale.Fit)
             if (viewing && interactive) Dialog(onDismissRequest = { viewing = false }) {
                 Column(horizontalAlignment = Alignment.End) {
-                    Image(bitmap.asImageBitmap(), file.name, Modifier.fillMaxWidth().clickable { viewing = false }, contentScale = ContentScale.Fit)
+                    Image(image, file.name, Modifier.fillMaxWidth().clickable { viewing = false }, contentScale = ContentScale.Fit)
                     TextButton({ viewing = false; save() }, enabled = saveEnabled) { Text("Save file") }
                 }
             }
@@ -256,5 +272,5 @@ private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Bo
             }
         }
     }
-    if (state.downloadingMessageId == message.id) Text("Saving…", style = MaterialTheme.typography.labelSmall)
+    if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
 }

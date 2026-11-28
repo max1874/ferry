@@ -359,15 +359,15 @@ private fun TimelineScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
-                items(rows.asReversed(), key = { it.key }) { row ->
+                items(rows.asReversed(), key = { it.key }, contentType = ::timelineContentType) { row ->
                     when (row) {
-                        is TimelineEntry.Item -> MessageRow(row.message, state, model, onDownload, focusedResult == row.message.id, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
-                        is TimelineEntry.Batch -> BatchBubble(row, state, model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
+                        is TimelineEntry.Item -> MessageRow(row.message, rememberRowState(state, listOf(row.message)), model, onDownload, focusedResult == row.message.id, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
+                        is TimelineEntry.Batch -> BatchBubble(row, rememberRowState(state, row.members), model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
                             expanded = row.batch !in collapsed, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect },
                             toggle = { collapsed = if (row.batch in collapsed) collapsed - row.batch else collapsed + row.batch })
                     }
                 }
-                if (earlier) item(key = "timeline:earlier") {
+                if (earlier) item(key = "timeline:earlier", contentType = "timeline:earlier") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         state.timelinePage.error?.let { ErrorText(it) }
                         TextButton(model::loadEarlier, enabled = !state.timelinePage.loading) {
@@ -729,8 +729,11 @@ internal fun ErrorText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
 
-internal fun formatTime(value: String): String = runCatching {
-    DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
+// Immutable and thread-safe: parse the pattern once, not for every time label that composes.
+private val clockTime = DateTimeFormatter.ofPattern("HH:mm")
+
+internal fun formatTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String = runCatching {
+    clockTime.format(Instant.parse(value).atZone(zone))
 }.getOrDefault("")
 
 internal fun byteCount(value: Long): String {

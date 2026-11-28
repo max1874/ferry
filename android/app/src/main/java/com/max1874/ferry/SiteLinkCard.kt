@@ -110,7 +110,7 @@ private fun LinkDetails(message: FerryMessage.Text, link: MessageLink, ranges: L
         Column(Modifier.padding(12.dp)) {
             title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            image?.let { Image(it.asImageBitmap(), if (link.video == null) "Link preview image" else "YouTube thumbnail",
+            image?.let { bitmap -> Image(remember(bitmap) { bitmap.asImageBitmap() }, if (link.video == null) "Link preview image" else "YouTube thumbnail",
                 Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 195.dp)) }
         }
     }

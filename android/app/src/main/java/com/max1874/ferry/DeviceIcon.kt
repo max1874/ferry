@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.util.concurrent.ConcurrentHashMap
 
 private val devicePaths = mapOf(
     DeviceKind.IPHONE to listOf("M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"),
@@ -47,7 +48,7 @@ fun DeviceIcon(kind: DeviceKind, color: Color, modifier: Modifier = Modifier, si
 
 @Composable
 fun StrokeIcon(pathData: List<String>, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp) {
-    val paths = remember(pathData) { pathData.map { PathParser().parsePathString(it).toPath() } }
+    val paths = remember(pathData) { strokePaths(pathData) }
     Canvas(modifier.size(size)) {
         val factor = this.size.minDimension / 24f
         scale(factor, pivot = androidx.compose.ui.geometry.Offset.Zero) {
@@ -55,9 +56,21 @@ fun StrokeIcon(pathData: List<String>, color: Color, modifier: Modifier = Modifi
                 drawPath(
                     path = path,
                     color = color,
-                    style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    style = iconStroke,
                 )
             }
         }
     }
 }
+
+private val iconStroke = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+// Icons come from a small fixed set of read-only path lists. Parse each list once per process instead of in
+// every icon instance (one per chat row). Drawing never mutates a Path, so instances can share them.
+private const val MAX_PARSED_ICONS = 64
+private val parsedIcons = ConcurrentHashMap<List<String>, List<Path>>()
+
+internal fun strokePaths(pathData: List<String>): List<Path> = parsedIcons[pathData]
+    ?: pathData.map { PathParser().parsePathString(it).toPath() }.let { parsed ->
+        if (parsedIcons.size < MAX_PARSED_ICONS) parsedIcons.putIfAbsent(pathData, parsed) ?: parsed else parsed
+    }

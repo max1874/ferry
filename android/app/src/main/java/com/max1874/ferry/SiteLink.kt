@@ -55,6 +55,9 @@ private fun URI.ordinaryPublicPage(): Boolean {
 /** UTF-16 offsets point into the unchanged message. Parsing cannot resolve a host or fetch metadata. */
 internal fun messageLinks(text: String): List<MessageLink> {
     if (text.length > FerryJson.MAX_TEXT_BYTES) return emptyList()
+    // Every link starts with http:// or https://, so it contains "://". Most messages have none: skip
+    // tokenizing them, which allocates a match and a string per word.
+    if (!text.contains("://")) return emptyList()
     return buildList {
         for (match in token.findAll(text)) {
             val word = match.value

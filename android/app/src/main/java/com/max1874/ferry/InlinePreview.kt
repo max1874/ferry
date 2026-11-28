@@ -18,5 +18,7 @@ internal fun decodeInlinePreview(bytes: ByteArray): Bitmap? {
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     options.inSampleSize = previewSampleSize(options.outWidth, options.outHeight) ?: return null
     options.inJustDecodeBounds = false
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    // Start the GPU texture upload from this worker thread (asynchronous on RenderThread), instead of
+    // inside the first frame that draws the preview while the list scrolls.
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.apply { prepareToDraw() }
 }
