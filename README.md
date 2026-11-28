@@ -2,6 +2,14 @@
 
 [简体中文](README.zh-Hans.md) · [Quick start](#quick-start) · [Features](#features) · [Troubleshooting](#troubleshooting)
 
+<p align="center">
+  <img alt="Go 1.26" src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&amp;logoColor=white">
+  <img alt="iOS 26+" src="https://img.shields.io/badge/iOS-26%2B-111827?logo=apple">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&amp;logoColor=white">
+  <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-22c55e">
+  <img alt="No cloud account" src="https://img.shields.io/badge/cloud%20account-none-06b6d4">
+</p>
+
 Ferry is a chat for your own devices on a **trusted private network**. Send a link from your phone and copy it on your computer, or send a photo back at its original quality. One Go process serves the Web app and API and keeps the history and files on your server. A browser is enough: no cloud account, no automatic clipboard monitoring.
 
 [![Ferry Web sharing example files between a desktop and a phone browser](docs/images/features/showcase.en.png)](docs/demo.en.gif)

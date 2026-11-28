@@ -2,6 +2,14 @@
 
 [English](README.md) · [快速开始](#快速开始) · [功能](#功能) · [排错](#排错)
 
+<p align="center">
+  <img alt="Go 1.26" src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&amp;logoColor=white">
+  <img alt="iOS 26+" src="https://img.shields.io/badge/iOS-26%2B-111827?logo=apple">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&amp;logoColor=white">
+  <img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-22c55e">
+  <img alt="无需云账号" src="https://img.shields.io/badge/cloud%20account-none-06b6d4">
+</p>
+
 Ferry 是自己设备之间的聊天工具，运行在**可信私网**中。从手机发一个链接，在电脑上复制；也可以从电脑发回原画质照片。一个 Go 进程同时提供 Web 应用和 API，历史记录和原文件都保存在你的服务器上。设备只要有浏览器就能用：不需要云账号，也不会自动监视剪贴板。
 
 [![在电脑浏览器和手机浏览器之间用 Ferry Web 共享示例文件](docs/images/features/showcase.zh-Hans.png)](docs/demo.zh.gif)
