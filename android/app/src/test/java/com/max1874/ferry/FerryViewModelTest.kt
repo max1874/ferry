@@ -503,6 +503,59 @@ class FerryViewModelTest {
         assertNull(previewSampleSize(-1, -1))
     }
 
+    @Test fun playbackIsTapOnlyExclusiveAndStaleTicketsCannotStartAPlayer() = runTest {
+        val a = imageMessage().copy(file = FerryFile("voice.mp3", "audio/mpeg", 4, "/api/v1/files/m1"))
+        val b = a.copy(id = "m2", sequence = 2, file = FerryFile("clip.mkv", "video/x-matroska", 8, "/api/v1/files/m2"))
+        var late: Continuation<String>? = null
+        val posts = mutableListOf<String>(); val played = mutableListOf<String>()
+        val peer = FakeService().apply { playbackResult = { m -> posts += m.id; if (m == a) suspendCoroutine { late = it } else "second" } }
+        val model = connectedTimeline(peer, a, b)
+        val surface = PreviewSurface.Timeline
+        model.loadImage(a); model.loadImage(b); assertEquals(0, peer.attachmentCalls)
+        model.playAttachment(a, PreviewSurface.Search, { true }, played::add)
+        model.playAttachment(a, surface, { false }, played::add)
+        model.startRecallSelection(); model.playAttachment(a, surface, { true }, played::add)
+        assertTrue(posts.isEmpty() && played.isEmpty()); model.cancelBulkRecall()
+        val first = async { runCatching { model.playAttachment(a, surface, { true }, played::add) } }; runCurrent()
+        var released = false
+        val second = async { runCatching { model.playAttachment(b, surface, { true }) {
+            played += it; try { kotlinx.coroutines.awaitCancellation() } finally { released = true }
+        } } }; runCurrent()
+        late!!.resume("obsolete"); runCurrent(); assertTrue(first.await().isFailure)
+        assertEquals(listOf(a.id, b.id), posts); assertEquals(listOf("second"), played)
+        model.startRecallSelection(); runCurrent(); assertTrue(second.await().isFailure && released)
+        model.cancelBulkRecall(); runCurrent(); assertEquals(2, posts.size) // requires another tap
+        model.disconnect()
+    }
+
+    @Test fun coveredHistoryBackgroundLockAndRecallTearDownPlaybackWithoutResuming() = runTest {
+        val row = imageMessage().copy(file = FerryFile("clip", "video/mp4", 8, "/api/v1/files/m1"))
+        val peer = FakeService().apply {
+            playbackResult = { "stream" }; savedStars[row.id] = FavoriteChange(row.id, true, 1)
+            searchResult = { _, _ -> SearchPage(listOf(row), 0) }
+            historyRows = listOf(row); joinResult = { AccessClaim(device(), "token") }
+        }
+        val model = model(peer, this)
+        model.start() // As in MainActivity, first opening precedes join, not the next unlock.
+        model.updateServerAddress("http://ferry.local"); model.connect(); runCurrent()
+        var started = 0; var released = 0
+        fun play(surface: PreviewSurface) = async { runCatching { model.playAttachment(row, surface, { true }) {
+            started++; try { kotlinx.coroutines.awaitCancellation() } finally { released++ }
+        } } }
+        val chat = play(PreviewSurface.Timeline); runCurrent(); model.openFavorites(); runCurrent(); assertTrue(chat.await().isFailure)
+        val star = play(PreviewSurface.Favorites); runCurrent(); model.closeFavorites(); runCurrent(); assertTrue(star.await().isFailure)
+        model.openSearch(); model.updateSearch(SearchQuery("clip")); model.search(); runCurrent()
+        val hit = play(PreviewSurface.Search); runCurrent(); model.closeSearch(); runCurrent(); assertTrue(hit.await().isFailure)
+        model.openSettings(); model.changeLock("", "local"); runCurrent(); model.closeSettings()
+        val playing = play(PreviewSurface.Timeline); runCurrent(); model.setActive(false); runCurrent(); assertTrue(playing.await().isFailure)
+        model.setActive(true); runCurrent(); assertTrue(model.state.value.locked)
+        play(PreviewSurface.Timeline).await(); model.unlock("local"); runCurrent(); assertEquals(4, started)
+        val recalled = play(PreviewSurface.Timeline); runCurrent(); peer.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, listOf(row.id), 1) }
+        advanceTimeBy(2_000); runCurrent(); assertTrue(recalled.await().isFailure)
+        play(PreviewSurface.Timeline).await(); assertEquals(5, started); assertEquals(started, released)
+        model.disconnect()
+    }
+
     @Test fun aNonImageAttachmentIsNeverFetchedForDisplay() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
         val document = imageMessage().copy(file = FerryFile("notes.txt", "text/plain", 4, "/api/v1/files/m1"))
@@ -1386,6 +1439,8 @@ class FerryViewModelTest {
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
+        var playbackResult: suspend (FerryMessage.File) -> String = { error("unexpected playback") }
+        override suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File) = playbackResult(message)
         var searchResult: suspend (SearchQuery, Long) -> SearchPage = { _, _ -> error("unexpected search") }
         override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long) = searchResult(query, before)
         var attachmentCalls = 0

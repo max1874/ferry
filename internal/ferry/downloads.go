@@ -275,14 +275,15 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only generic binary uploads use the filename fallback; a suffix must not
-// override an explicit non-audio type. Never reflect upload MIME parameters.
-func playbackAudioType(file *FileInfo) string {
+// override an explicit media type. Never reflect upload MIME parameters.
+func playbackMediaType(file *FileInfo) string {
 	mediaType, _, err := mime.ParseMediaType(file.MediaType)
 	if err != nil {
 		return ""
 	}
 	switch mediaType {
-	case "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav", "audio/ogg", "audio/flac", "audio/webm":
+	case "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav", "audio/ogg", "audio/flac", "audio/webm",
+		"video/mp4", "video/webm", "video/ogg", "video/quicktime", "video/x-matroska":
 		return mediaType
 	case "audio/m4a", "audio/x-m4a":
 		return "audio/mp4"
@@ -296,6 +297,8 @@ func playbackAudioType(file *FileInfo) string {
 		return "audio/ogg"
 	case "audio/x-flac":
 		return "audio/flac"
+	case "video/x-m4v":
+		return "video/mp4"
 	case "application/octet-stream":
 		switch strings.ToLower(path.Ext(file.Name)) {
 		case ".m4a":
@@ -312,6 +315,16 @@ func playbackAudioType(file *FileInfo) string {
 			return "audio/flac"
 		case ".weba":
 			return "audio/webm"
+		case ".mp4", ".m4v":
+			return "video/mp4"
+		case ".webm":
+			return "video/webm"
+		case ".ogv":
+			return "video/ogg"
+		case ".mov", ".qt":
+			return "video/quicktime"
+		case ".mkv":
+			return "video/x-matroska"
 		}
 	}
 	return ""

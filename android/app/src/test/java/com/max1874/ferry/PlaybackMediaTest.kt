@@ -1,0 +1,88 @@
+package com.max1874.ferry
+
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackMediaTest {
+    @Test fun matchesServerTypesAndBinaryFallbackWithoutTrustingAnExplicitNonMediaSuffix() {
+        val file = FerryFile("unnamed", "application/octet-stream", FerryJson.MAX_FILE_BYTES, "unused")
+        val types = mapOf(PlaybackKind.Audio to "audio/mp4 audio/mpeg audio/aac audio/wav audio/ogg audio/flac audio/webm audio/m4a audio/x-m4a audio/mp3 audio/x-mp3 audio/x-aac audio/wave audio/x-wav audio/vnd.wave audio/opus audio/x-flac",
+            PlaybackKind.Video to "video/mp4 video/x-m4v video/webm video/ogg video/quicktime video/x-matroska")
+        for ((kind, values) in types) for (type in values.split(' ')) assertEquals(type, kind, file.copy(mediaType = "${type.uppercase()}; codecs=custom").playbackKind)
+        for ((kind, values) in mapOf(PlaybackKind.Audio to "mp3 m4a aac wav ogg oga opus flac weba", PlaybackKind.Video to "mp4 m4v webm ogv mov qt mkv")) {
+            for (ext in values.split(' ')) assertEquals(ext, kind, file.copy(name = "test.${ext.uppercase()}").playbackKind)
+        }
+        for (other in listOf(file, file.copy(name = "mp4"), file.copy(name = "x.mp4.exe"), file.copy(name = "page.mp4", mediaType = "text/html"),
+            file.copy(name = "x.ogg", mediaType = "audio/unknown"), file.copy(name = "empty.mp3", size = 0))) assertNull(other.playbackKind)
+    }
+
+    private val url = URL("https://ferry.invalid:42817/api/v1/downloads/${"A".repeat(43)}?play=1")
+    private val length = PlaybackDataSource.BLOCK_SIZE + 10
+    private fun byteAt(p: Int) = ((p * 7) % 251).toByte()
+    private open inner class RangeConnection : HttpURLConnection(url) {
+        val start get() = getRequestProperty("Range").substringAfter('=').substringBefore('-').toInt()
+        val end get() = getRequestProperty("Range").substringAfter('-').toInt()
+        var disconnected = false
+        override fun getHeaderField(name: String) = if (name == "Content-Range") "bytes $start-$end/$length" else null
+        override fun getContentLengthLong() = (end - start + 1).toLong()
+        override fun getInputStream() = ByteArrayInputStream(ByteArray(end - start + 1) { byteAt(it + start) })
+        override fun getResponseCode() = 206
+        override fun connect() = Unit
+        override fun disconnect() { disconnected = true }
+        override fun usingProxy() = false
+    }
+
+    @Test fun nativeReaderSeeksBothWaysReusesNearbyBytesAndNeverSendsABearerOrFollowsRedirects() {
+        val calls = mutableListOf<RangeConnection>()
+        val reader = PlaybackDataSource(url.toString(), length.toLong()) { assertEquals(url.toString(), it.toString()); RangeConnection().also(calls::add) }
+        assertTrue(calls.isEmpty()); assertEquals(length.toLong(), reader.size)
+        val buffer = ByteArray(12)
+        for (p in listOf(2, 80, PlaybackDataSource.BLOCK_SIZE - 2, length - 3, 0)) {
+            val n = minOf(length - p, 7)
+            assertEquals(n, reader.readAt(p.toLong(), buffer, 1, 7)); assertArrayEquals(ByteArray(n) { byteAt(p + it) }, buffer.copyOfRange(1, 1 + n))
+        }
+        assertEquals(0, reader.readAt(length.toLong(), buffer, 0, 0)); assertEquals(-1, reader.readAt(length.toLong(), buffer, 0, 1))
+        assertEquals(listOf(0, PlaybackDataSource.BLOCK_SIZE, 0), calls.map { it.start })
+        for (c in calls) {
+            assertEquals("GET", c.requestMethod); assertNull(c.getRequestProperty("Authorization")); assertEquals("identity", c.getRequestProperty("Accept-Encoding"))
+            assertFalse(c.instanceFollowRedirects); assertFalse(c.useCaches); assertTrue(c.disconnected)
+        }
+        reader.close(); assertThrows(IOException::class.java) { reader.readAt(0, buffer, 0, 1) }; assertEquals(3, calls.size)
+    }
+
+    @Test fun invalidOrExpiredRangeNeverSuppliesMediaBytesOrExposesTheTicketInTheError() {
+        for (fault in listOf("redirect", "expired", "not partial", "wrong range", "wrong length", "short", "transport")) {
+            val c = object : RangeConnection() {
+                override fun getResponseCode() = when (fault) { "redirect" -> 302; "expired" -> 404; "not partial" -> 200; else -> 206 }
+                override fun getHeaderField(name: String) = if (fault == "wrong range") "bytes 2-5/6" else super.getHeaderField(name)
+                override fun getContentLengthLong() = if (fault == "wrong length") 7L else super.getContentLengthLong()
+                override fun getInputStream() = when (fault) { "short" -> byteArrayOf(42).inputStream(); "transport" -> throw IOException(url.toString()); else -> super.getInputStream() }
+            }
+            PlaybackDataSource(url.toString(), length.toLong()) { c }.use { reader ->
+                val buffer = ByteArray(4)
+                val error = assertThrows(IOException::class.java) { reader.readAt(0, buffer, 0, 4) }
+                assertFalse(error.toString().contains(url.path)); assertNull(error.cause); assertArrayEquals(ByteArray(4), buffer); assertTrue(c.disconnected)
+            }
+        }
+    }
+
+    @Test fun closingInterruptsAnOutstandingReadAndDoesNotReopen() = runBlocking {
+        val started = CountDownLatch(1); val closed = CountDownLatch(1)
+        val c = object : RangeConnection() {
+            override fun getResponseCode(): Int { started.countDown(); check(closed.await(2, TimeUnit.SECONDS)); throw IOException("interrupted") }
+            override fun disconnect() { closed.countDown(); super.disconnect() }
+        }
+        val reader = PlaybackDataSource(url.toString(), length.toLong()) { c }
+        val pending = async(Dispatchers.IO) { runCatching { reader.readAt(0, ByteArray(4), 0, 4) } }
+        assertTrue(started.await(2, TimeUnit.SECONDS)); reader.close(); assertTrue(pending.await().exceptionOrNull() is IOException)
+    }
+}

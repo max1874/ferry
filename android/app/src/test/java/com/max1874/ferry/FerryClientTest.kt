@@ -245,6 +245,37 @@ class FerryClientTest {
         assertTrue(runCatching { FerryJson.message(JSONObject(base).put("batch_id", "BAD").toString().toByteArray()) }.exceptionOrNull() is FerryProtocolException)
     }
 
+    @Test fun playbackIssuesOnlyAnAuthenticatedPostAndAcceptsOnlyASameOriginCanonicalTicket() = runBlocking {
+        val endpoint = ServerEndpoint.parse("https://ferry.local:42817")
+        val message = FerryMessage.File(id, 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+            FerryFile("clip.M4V", "application/octet-stream", 42, "/api/v1/files/$id"))
+        val device = "A".repeat(43)
+        val ticket = "B".repeat(42) + "A"
+        val path = "/api/v1/downloads/$ticket"
+        var returned = path
+        var status = 201
+        val posts = mutableListOf<FakeConnection>()
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            assertEquals("${endpoint.origin}/api/v1/files/$id/link", url.toString())
+            FakeConnection(status, JSONObject().put("url", returned).toString().toByteArray(), "application/json").also(posts::add)
+        })
+        assertEquals("${endpoint.origin}$path?play=1", client.playbackUrl(endpoint, device, message))
+        val post = posts.single()
+        assertEquals("POST", post.requestMethod); assertEquals("Bearer $device", post.getRequestProperty("Authorization"))
+        assertTrue(!post.instanceFollowRedirects && !post.useCaches); assertEquals(0, post.sent.size())
+        for (bad in listOf("", "//other.test$path", "https://ferry.local:42817$path", "/api/v1/downloads/$device", "$path?play=1",
+            "$path#x", "$path/../other", path.replace("/downloads/", "/files/"), "$path%2f", path.dropLast(1) + "B")) {
+            returned = bad
+            assertTrue(runCatching { client.playbackUrl(endpoint, device, message) }.exceptionOrNull() is FerryProtocolException)
+        }
+        returned = path
+        for (code in listOf(200, 301, 401, 503)) { status = code; assertTrue(runCatching { client.playbackUrl(endpoint, device, message) }.isFailure) }
+        val count = posts.size
+        for (bad in listOf(message.copy(id = "../other"), message.copy(file = message.file.copy(downloadUrl = "//other.test")),
+            message.copy(file = message.file.copy(mediaType = "text/plain")))) assertTrue(runCatching { client.playbackUrl(endpoint, device, bad) }.isFailure)
+        assertEquals(count, posts.size)
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

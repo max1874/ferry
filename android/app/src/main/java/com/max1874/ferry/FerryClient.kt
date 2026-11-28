@@ -32,6 +32,7 @@ interface FerryService {
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String? = null): FerryMessage
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
+    suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
 }
 
@@ -215,6 +216,14 @@ class FerryClient(
         if (written != size) throw FerryProtocolException("Downloaded file size does not match the message.")
     }
 
+    override suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String {
+        FerryJson.requireId(message.id)
+        val path = "/api/v1/files/${message.id}"
+        require(message.file.downloadUrl == path && message.file.playbackKind != null)
+        val bytes = jsonRequest(endpoint.url("$path/link"), "POST", token, limit = 4096, expectedStatus = 201)
+        return FerryJson.playbackUrl(bytes, endpoint, token)
+    }
+
     // Inline preview only. Refuse over-budget metadata before making a request.
     override suspend fun attachment(
         endpoint: ServerEndpoint,
@@ -251,6 +260,7 @@ class FerryClient(
         body: ByteArray? = null,
         headers: Map<String, String> = emptyMap(),
         limit: Int = FerryJson.MAX_JSON_BYTES,
+        expectedStatus: Int? = null,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
         val cancellation = disconnectOnCancellation(connection)
@@ -262,7 +272,9 @@ class FerryClient(
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
-            readJsonResponse(connection, limit)
+            readJsonResponse(connection, limit).also {
+                if (expectedStatus != null && connection.responseCode != expectedStatus) throw FerryProtocolException("Unexpected Ferry response status.")
+            }
         } finally {
             cancellation?.dispose()
             connection.disconnect()

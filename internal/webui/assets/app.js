@@ -449,7 +449,7 @@ function syncLinkPreviews() {
     else if (!searchPage.hidden) root = document.querySelector('#search-results');
     else if (!favoritesPage.hidden) root = document.querySelector('#favorites-results');
   }
-  FerryAudio.check();
+  FerryMedia.check();
   FerryLinkPreview.setActiveView(localAI.ordinary && preferences.links === 'card' ? root : null);
 }
 document.addEventListener('visibilitychange', () => {
@@ -1119,7 +1119,7 @@ function checkedMessages() {
 function renderRecallToolbar() {
   updateComposer();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
-  if (selectingMessages) { FerryAudio.check(); batches.syncSelection(); }
+  if (selectingMessages) { FerryMedia.check(); batches.syncSelection(); }
   const clear = document.querySelector('#clear-history');
   clear.hidden = !timelines.managed || selectingMessages;
   clear.disabled = Boolean(editor);
@@ -1240,7 +1240,7 @@ function messageFilePath(message) {
   return path;
 }
 
-function fileCard(message, audio = false) {
+function fileCard(message, mediaKind = null) {
   const link = document.createElement("button");
   link.className = "file-card";
   link.type = "button";
@@ -1250,7 +1250,7 @@ function fileCard(message, audio = false) {
   });
   const icon = document.createElement("span");
   icon.className = "file-icon";
-  if (audio) icon.append(createIcon([FerryExport.audioIconPath], 'device-icon'));
+  if (mediaKind) icon.append(createIcon([mediaKind === 'video' ? FerryExport.videoIconPath : FerryExport.audioIconPath], 'device-icon'));
   else icon.textContent = "FILE";
   const copy = document.createElement("span");
   copy.className = "file-copy";
@@ -1262,6 +1262,11 @@ function fileCard(message, audio = false) {
   meta.textContent = formatSize(message.file.size);
   copy.append(title, meta);
   link.append(icon, copy);
+  if (mediaKind === 'video') {
+    link.title = `Download ${message.file.name}`;
+    link.setAttribute('aria-label', link.title);
+    link.append(createIcon(ACTION_ICON_PATHS.save, 'file-download-icon'));
+  }
   return link;
 }
 
@@ -1295,9 +1300,9 @@ function displayFile(body, message) {
   const eligible = canPreviewImage(message.file.media_type, message.file.size);
   if (eligible) galleryFiles.set(body, message);
   if (eligible && preferences.images === 'auto') return preview(false);
-  const audio = FerryAudio.matches(message.file);
-  body.append(fileCard(message, audio));
-  if (audio) body.append(FerryAudio.player(message));
+  const kind = FerryMedia.kind(message.file);
+  body.append(fileCard(message, kind));
+  if (kind) body.append(FerryMedia.player(message, kind));
   if (eligible) {
     const tap = document.createElement('button');
     tap.className = 'secondary preview-image'; tap.type = 'button'; tap.textContent = 'Preview image';

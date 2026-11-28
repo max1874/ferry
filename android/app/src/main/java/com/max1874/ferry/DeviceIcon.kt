@@ -24,6 +24,8 @@ private val devicePaths = mapOf(
 )
 
 internal val selectIconPaths = listOf("M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8", "M8 11l4 4 9-10")
+internal val musicIconPaths = listOf("M9 18V6l11-3v12", "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0", "M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0")
+internal val videoIconPaths = listOf("M3 5h18v14H3z", "M10 8l6 4-6 4z")
 val fileIconPaths = listOf("M14 3v4a1 1 0 0 0 1 1h4", "M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2z")
 
 @Composable

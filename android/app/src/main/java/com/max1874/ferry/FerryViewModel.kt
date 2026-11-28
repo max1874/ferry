@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +138,7 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var exportJob: Job? = null
     private var downloadJob: Job? = null
+    private var playbackJob: Job? = null // owned by the tapped row, not viewModelScope
     private var bulkRecallJob: Job? = null
     private var lockJob: Job? = null
     private var accessJob: Job? = null
@@ -615,6 +617,33 @@ class FerryViewModel(
         PreviewSurface.Search -> message in search?.hits.orEmpty() // Search already invalidates recalled and superseded versions.
     }
 
+    /** Only a tap enters this scope. Losing the row, foreground or session disposes both the
+     * ticket POST and native player; neither the URL nor player belongs in saved UI state. */
+    internal suspend fun playAttachment(message: FerryMessage.File, surface: PreviewSurface, visible: () -> Boolean,
+                                        play: suspend (String) -> Unit): Unit = coroutineScope {
+        val current = generation
+        fun allowed(s: FerryUiState) = active && generation == current && s.bulkRecall == null && message.id !in s.recalling && s.owns(surface, message)
+        if (!visible() || !allowed(state.value) || message.file.playbackKind == null) return@coroutineScope
+        val server = endpoint ?: return@coroutineScope
+        val credential = token ?: return@coroutineScope
+        val owner = checkNotNull(coroutineContext[Job])
+        playbackJob?.cancel()
+        playbackJob = owner
+        val guard = launch(start = CoroutineStart.UNDISPATCHED) { state.first { !allowed(it) }; owner.cancel() }
+        try {
+            val url = service.playbackUrl(server, credential, message)
+            currentCoroutineContext().ensureActive()
+            if (playbackJob === owner && visible() && allowed(state.value)) play(url)
+        } catch (error: FerryApiException) {
+            currentCoroutineContext().ensureActive()
+            if (playbackJob === owner && allowed(state.value) && isUnauthorized(error)) handle(error, current, authenticated = true)
+            throw error
+        } finally {
+            guard.cancel()
+            if (playbackJob === owner) playbackJob = null
+        }
+    }
+
     private suspend fun <T> loadLinkPart(memory: PreviewMemory<T>, message: FerryMessage.Text, url: String,
         surface: PreviewSurface, visible: () -> Boolean, fetch: suspend (MessageLink, () -> Boolean) -> T): T? {
         val current = generation
@@ -1028,6 +1057,7 @@ class FerryViewModel(
 
     fun setActive(value: Boolean, keepOpening: Boolean = false) {
         active = value
+        if (!value) playbackJob?.cancel()
         if (value) {
             if (!state.value.lockConfigured && hasOpeningLock()) {
                 mutableState.update { it.copy(lockConfigured = true) }; sealOpening(keepOpening = false)
@@ -1218,6 +1248,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        playbackJob?.cancel()
         generation++
         metadata.clear(); videoImages.clear()
         pick = null; pickUris = null

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestPlaybackAudioType(t *testing.T) {
+func TestPlaybackMediaType(t *testing.T) {
 	for _, tc := range []struct{ canonical, aliases, extensions string }{
 		{"audio/mp4", "audio/m4a audio/x-m4a", ".m4a"},
 		{"audio/mpeg", "audio/mp3 audio/x-mp3", ".mp3"},
@@ -17,16 +17,21 @@ func TestPlaybackAudioType(t *testing.T) {
 		{"audio/ogg", "audio/opus", ".ogg .oga .opus"},
 		{"audio/flac", "audio/x-flac", ".flac"},
 		{"audio/webm", "", ".weba"},
+		{"video/mp4", "video/x-m4v", ".mp4 .m4v"},
+		{"video/webm", "", ".webm"},
+		{"video/ogg", "", ".ogv"},
+		{"video/quicktime", "", ".mov .qt"},
+		{"video/x-matroska", "", ".mkv"},
 	} {
 		for _, mediaType := range strings.Fields(tc.canonical + " " + tc.aliases) {
-			file := FileInfo{Name: "unlabelled.bin", MediaType: strings.ToUpper(mediaType) + "; codecs=custom"}
-			if got := playbackAudioType(&file); got != tc.canonical {
+			file := FileInfo{Name: "misleading.weba", MediaType: strings.ToUpper(mediaType) + "; codecs=custom"}
+			if got := playbackMediaType(&file); got != tc.canonical {
 				t.Errorf("%q: got %q, want %q", file.MediaType, got, tc.canonical)
 			}
 		}
 		for _, ext := range strings.Fields(tc.extensions) {
 			file := FileInfo{Name: "recording" + strings.ToUpper(ext), MediaType: "application/octet-stream"}
-			if got := playbackAudioType(&file); got != tc.canonical {
+			if got := playbackMediaType(&file); got != tc.canonical {
 				t.Errorf("%q: got %q, want %q", file.Name, got, tc.canonical)
 			}
 		}
@@ -34,12 +39,13 @@ func TestPlaybackAudioType(t *testing.T) {
 	for _, file := range []FileInfo{
 		{Name: "page.mp3", MediaType: "text/html"},
 		{Name: "song.mp3.html", MediaType: "application/octet-stream"},
-		{Name: "movie.mp4", MediaType: "application/octet-stream"},
-		{Name: "movie.weba", MediaType: "video/webm"},
+		{Name: "movie.mp4", MediaType: "text/html"},
+		{Name: "movie.mp4", MediaType: "video/unknown"},
+		{Name: "movie.avi", MediaType: "application/octet-stream"},
 		{Name: "recording", MediaType: "audio/unknown"},
 		{Name: "recording", MediaType: "audio/mp4; malformed"},
 	} {
-		if got := playbackAudioType(&file); got != "" {
+		if got := playbackMediaType(&file); got != "" {
 			t.Errorf("%q %q: unexpectedly playable as %q", file.Name, file.MediaType, got)
 		}
 	}
@@ -61,10 +67,19 @@ func (d *downloadTest) byteRequest(t *testing.T, method, url, byteRange string) 
 }
 
 func TestDownloadLinkAudioPlayback(t *testing.T) {
+	checkPlaybackDownload(t, "Recording.M4A", "application/octet-stream", "audio/mp4")
+}
+
+func TestDownloadLinkVideoPlayback(t *testing.T) {
+	checkPlaybackDownload(t, "Clip.m4v", "video/x-m4v", "video/mp4")
+}
+
+func checkPlaybackDownload(t *testing.T, name, storedType, playbackType string) {
+	t.Helper()
 	d := newDownloadTest(t, "ordinary file")
-	a := newExportTestTimeline(t, d, d.phone.Token, "Audio")
-	const name, body = "Recording.M4A", "0123456789"
-	m, err := d.store.CreateFileForDevice(withTimeline(t.Context(), a), d.owner.Device, name, "application/octet-stream", strings.NewReader(body))
+	a := newExportTestTimeline(t, d, d.phone.Token, "Media")
+	const body = "0123456789"
+	m, err := d.store.CreateFileForDevice(withTimeline(t.Context(), a), d.owner.Device, name, storedType, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +99,7 @@ func TestDownloadLinkAudioPlayback(t *testing.T) {
 		assertStatus(t, w, tc.code)
 		h := w.Result().Header
 		disp, params, err := mime.ParseMediaType(h.Get("Content-Disposition"))
-		if err != nil || disp != "attachment" || params["filename"] != name || h.Get("Content-Type") != "audio/mp4" || h.Get("Accept-Ranges") != "bytes" || h.Get("Content-Length") != tc.length || h.Get("Content-Range") != tc.span || w.Body.String() != tc.body {
+		if err != nil || disp != "attachment" || params["filename"] != name || h.Get("Content-Type") != playbackType || h.Get("Accept-Ranges") != "bytes" || h.Get("Content-Length") != tc.length || h.Get("Content-Range") != tc.span || w.Body.String() != tc.body {
 			t.Errorf("%s %s: headers %v, body %q", tc.method, tc.byteRange, h, w.Body.String())
 		}
 		d.state(t, u, "pending")
@@ -99,7 +114,7 @@ func TestDownloadLinkAudioPlayback(t *testing.T) {
 	// The original byte URL still ignores Range probes and counts full GETs.
 	w = d.byteRequest(t, "GET", u, "bytes=0-0")
 	assertStatus(t, w, http.StatusOK)
-	if w.Body.String() != body || w.Result().Header.Get("Content-Type") != "application/octet-stream" {
+	if w.Body.String() != body || w.Result().Header.Get("Content-Type") != storedType {
 		t.Fatal("playback altered ordinary downloads")
 	}
 	d.state(t, u, "pending")
@@ -107,13 +122,17 @@ func TestDownloadLinkAudioPlayback(t *testing.T) {
 	d.state(t, u, "sent")
 }
 
-func TestDownloadLinkRefusesNonAudioPlayback(t *testing.T) {
-	d := newDownloadTest(t, "private notes")
-	u := d.link(t)
+func TestDownloadLinkRefusesNonMediaPlayback(t *testing.T) {
+	d := newDownloadTest(t, "ordinary file")
+	m, err := d.store.CreateFileForDevice(t.Context(), d.owner.Device, "clip.mp4", "text/html", strings.NewReader("private notes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := d.linkAt(t, m.File.DownloadURL+"/link")
 	w := d.byteRequest(t, "GET", u+"?play=1", "bytes=0-")
 	assertStatus(t, w, http.StatusUnsupportedMediaType)
 	if errorCode(t, w) != "unsupported_media_type" || strings.Contains(w.Body.String(), "private notes") || w.Result().Header.Get("Content-Disposition") != "" {
-		t.Fatalf("unexpected non-audio response: %v, %q", w.Result().Header, w.Body.String())
+		t.Fatalf("unexpected non-media response: %v, %q", w.Result().Header, w.Body.String())
 	}
 	d.state(t, u, "pending")
 }

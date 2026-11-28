@@ -416,13 +416,14 @@ const FerryExport = (() => {
   // The export manifest has original names and sizes, not media types. Name
   // hints select a glyph; only verified, size-bounded raster bytes reach img.
   const audioIconPath = 'M9 17V5l10-2v12 M9 8l10-2 M9 17a3 2 0 1 1-6 0 3 2 0 1 1 6 0 M19 15a3 2 0 1 1-6 0 3 2 0 1 1 6 0';
+  const videoIconPath = 'M3 5h18v14H3z M10 9l5 3-5 3z';
   const fileKinds = [
     [/\.(png|jpe?g|gif|webp|avif|bmp|heic|tiff?|svg)$/i, 'Image', 'M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M15 8h.01'],
     [/\.(txt|md|log|csv|json|xml|ya?ml)$/i, 'Text', 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5'],
     [/\.(pdf|docx?|xlsx?|pptx?|od[tps]|rtf)$/i, 'Document', 'M5 3h9l5 5v13H5z M14 3v6h5 M8 14h8 M8 17h5'],
     [/\.(zip|7z|rar|tar|gz|bz2|xz)$/i, 'Archive', 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4'],
     [/\.(mp3|m4a|wav|ogg|oga|opus|flac|aac|weba)$/i, 'Audio', audioIconPath],
-    [/\.(mp4|m4v|mov|webm|mkv|avi)$/i, 'Video', 'M3 5h18v14H3z M10 9l5 3-5 3z'],
+    [/\.(mp4|m4v|mov|qt|webm|mkv|ogv|avi)$/i, 'Video', videoIconPath],
   ];
   const otherFile = [null, 'File', 'M5 3h9l5 5v13H5z M14 3v6h5'];
 
@@ -730,5 +731,5 @@ const FerryExport = (() => {
       return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
     }};
   }
-  return {manager, zipURL, handOffZIP, ticketFor, bounded, audioIconPath};
+  return {manager, zipURL, handOffZIP, ticketFor, bounded, audioIconPath, videoIconPath};
 })();

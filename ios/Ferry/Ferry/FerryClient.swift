@@ -17,6 +17,7 @@ protocol FerryServicing: Sendable {
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func download(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> TransferFile
     func imagePreview(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> Data
+    func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
 }
 

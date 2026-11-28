@@ -11,6 +11,8 @@ struct MessageRow: View {
     let previewMemory: LinkPreviewMemory
     let loadPreview: (String) async throws -> LinkPreviewPayload
     let loadFile: () async -> TransferFile?
+    let playback: AttachmentPlayback
+    let playbackTicket: @MainActor () async throws -> URL
     let recalling: Bool
     let recall: () async -> Void
     let favorite: Bool
@@ -149,15 +151,21 @@ struct MessageRow: View {
                     .onScrollVisibilityChange(threshold: 0.01) { imageVisible = $0 }
                     .task(id: active && imageVisible) { if active && imageVisible { await loadImage() } }
             }
+        } else if let kind = file.playbackKind {
+            VStack(alignment: .leading, spacing: 6) {
+                fileButton(file, symbol: kind == .audio ? "music.note" : "film")
+                AttachmentPlayer(playback: playback, messageID: message.id, name: file.name, kind: kind,
+                                 active: active && !selection.active && !recalling, ticket: playbackTicket)
+            }
         } else { fileButton(file) }
     }
 
-    private func fileButton(_ file: FileInfo) -> some View {
+    private func fileButton(_ file: FileInfo, symbol: String = "doc.fill") -> some View {
         let preview = isImage && !showingImage && !saving.busy
         return Button {
             if preview { revealImage = true } else { saving.toggle(load: loadFile) }
         } label: {
-            FileCard(file: file, symbol: preview ? "photo" : "doc.fill") {
+            FileCard(file: file, symbol: preview ? "photo" : symbol) {
                 if inBatch { batchChoice.opacity(selection.active ? 1 : 0) }
             }
         }.buttonStyle(.plain)
@@ -212,7 +220,9 @@ extension MessageRow {
         self.init(message: message, active: visible && model.isActive && !model.localLock.locked,
                   image: model.images[message.id], loadImage: { await model.loadImage(for: message) },
                   previewMemory: model.previewMemory, loadPreview: { [session = model.sessionID] url in try await model.linkPreview(for: message, url: url, session: session) },
-                  loadFile: { await model.fileForSaving(message) }, recalling: model.retracting.contains(message.id),
+                  loadFile: { await model.fileForSaving(message) }, playback: model.playback,
+                  playbackTicket: { [session = model.sessionID] in try await model.playbackURL(for: message, session: session) },
+                  recalling: model.retracting.contains(message.id),
                   recall: { await model.retract(message) }, favorite: model.favorites[message.id]?.favorite == true,
                   setFavorite: { await model.favorite(message, value: $0) }, edit: { try await model.edit($0, text: $1) },
                   selection: selection, history: history, inBatch: inBatch, highlighted: highlighted)

@@ -907,8 +907,9 @@ paths:
     get:
       description: |
         Only the device that issued the ticket can read its in-memory status.
-        All responses are no-store. HEAD and Range probes do not change state.
-        While any full GET is active the state is streaming, including retries.
+        All responses are no-store. Playback requests (even full GETs), HEAD and
+        Range probes do not change state. While any full download GET is active
+        the state is streaming, including retries.
         Once all finish, sent means the server wrote the complete file at least
         once, not that the browser saved it. Failed means none succeeded; the
         byte URL can still be retried within its original five minutes.
@@ -950,7 +951,13 @@ paths:
       - name: play
         in: query
         schema: { type: string, enum: ['1'] }
-        description: Request seekable audio bytes. Keeps the same grant checks, expiry and attachment disposition; never counts as a completed download.
+        description: |
+          Request seekable original audio or video bytes with a canonical playback MIME type.
+          Supported video types are video/mp4 (including video/x-m4v), video/webm,
+          video/ogg, video/quicktime and video/x-matroska. Only application/octet-stream
+          uses the filename extension to determine the type. Playback keeps the same
+          grant checks, expiry, no-store, nosniff and attachment disposition and does
+          not change download status.
       - name: Range
         in: header
         schema: { type: string }
@@ -968,9 +975,9 @@ paths:
           description: Original file bytes, sent as an attachment
           content:
             "*/*": {}
-        "206": { description: Requested audio byte range when play=1. }
+        "206": { description: Requested media byte range when play=1. }
         "404": { $ref: "#/components/responses/Error" }
-        "415": { $ref: "#/components/responses/Error", description: Unsupported audio attachment for playback. }
+        "415": { $ref: "#/components/responses/Error", description: Attachment type is not supported for playback. }
         "416": { description: Unsatisfiable playback range. }
     head:
       security: []
@@ -978,9 +985,9 @@ paths:
       parameters: [{ $ref: '#/components/parameters/Ticket' }]
       responses:
         "200": { description: Current file headers only. }
-        "206": { description: Headers for the requested audio range. }
+        "206": { description: Headers for the requested media range when play=1. }
         "404": { description: Invalid or expired grant, revoked issuer, removed timeline or unavailable file. }
-        "415": { description: Unsupported audio attachment for playback. }
+        "415": { description: Attachment type is not supported for playback. }
         "416": { description: Unsatisfiable playback range. }
   /api/v1/timelines/{timeline_id}/interactions:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]

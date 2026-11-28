@@ -734,9 +734,9 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 
 	mediaType := message.File.MediaType
 	if playback {
-		mediaType = playbackAudioType(message.File)
+		mediaType = playbackMediaType(message.File)
 		if mediaType == "" {
-			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "audio playback is not supported for this file")
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "playback is not supported for this file")
 			return false
 		}
 	}

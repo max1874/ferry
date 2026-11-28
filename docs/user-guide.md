@@ -147,6 +147,10 @@ Open a message image to browse the eligible attachments already displayed in tha
 
 To change your Web avatar, open **Settings → Local profile → Choose photo**. Use a PNG or JPEG up to 2 MiB and 4096 pixels on each side. Drag (or use the arrow keys), then adjust **Zoom** and **Angle** until the subject fits the frame. The dimmed surround shows the area beyond the avatar; **Reset** lets you start over. **Save** stores the 128 × 128 pixel crop in this browser for this Ferry origin; **Cancel** or locking Ferry discards the draft. Neither the source nor the result is uploaded. Viewing the saved avatar doesn’t open the attachment gallery.
 
+### Play or save an attached recording
+
+Tap **Play** on a supported audio or video attachment to stream it from your Ferry server. Playback and saving are separate: use the file card or its save action to keep the original, even if playback fails. MP4 with H.264 video and AAC audio is a good choice across devices. Other containers, including WebM, MOV and MKV, depend on the codecs your browser or phone can decode; Ferry does not convert them. Update the server as well as the client for seekable playback.
+
 ### Follow a video link or play it here (Web)
 
 With cards and YouTube previews on, visible supported links can fetch a published title and optional description via Ferry, and a thumbnail directly from YouTube. A title opens the original video; only activating a thumbnail loads the privacy-enhanced player in the card. Scrolling the player out of view, leaving the view, locking Ferry or switching previews off removes it. Returning does not restart playback. When available, the description sits below the media and is limited to two lines. No playable thumbnail? Use the original address. A video can open on YouTube but still refuse to play inside Ferry on your LAN. Publisher rules, origin/referrer checks, browser settings and network access all affect playback. **Address only** suppresses all previews. See [Privacy](../PRIVACY.md) for who sees your IP and when the player can see the Ferry origin.

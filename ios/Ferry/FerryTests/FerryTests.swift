@@ -704,6 +704,7 @@ protocol ScriptedServiceAPI: FerryServicing {
 }
 
 extension ScriptedServiceAPI {
+    func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL { throw FerryClient.ClientError.invalidResponse }
     func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot {
         try JSONDecoder().decode(HistorySnapshot.self, from: Data(#"{"messages":[],"has_more":false,"next_before":0,"favorite_changes":[],"next_cursor":0,"next_edit_cursor":0,"next_favorite_cursor":0,"next_retraction_cursor":0}"#.utf8))
     }

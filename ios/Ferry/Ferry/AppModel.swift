@@ -37,6 +37,7 @@ final class AppModel {
     var messages: [MessagePayload] { timelineIDs.compactMap { records[$0] } }
     var latestSequence: Int64? { timelineIDs.last.flatMap { records[$0]?.sequence } }
     let localLock: LocalLock
+    let playback = AttachmentPlayback()
     private(set) var files: [SelectedFile] = []
     var selectedFile: SelectedFile? { files.first }
     private(set) var favorites: [String: FavoriteChange] = [:]
@@ -207,6 +208,7 @@ final class AppModel {
         if retracted.contains(id) { return }
         guard !retracting.contains(id) else { throw TransferIssue("Recall is already in progress.") }
         let current = generation
+        if playback.owner?.messageID == id { playback.stop() }
         retracting.insert(id)
         defer { if current == generation { retracting.remove(id) } }
         try await foreground { try await $0.retract(endpoint: $1, token: $2, id: id) }
@@ -217,6 +219,7 @@ final class AppModel {
     private func removeMessages(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         let removed = Set(ids)
+        if let playing = playback.owner, removed.contains(playing.messageID) { playback.stop() }
         retracted.formUnion(removed)
         timelineIDs.removeAll { removed.contains($0) }
         for id in removed {
@@ -316,6 +319,7 @@ final class AppModel {
             if phase == .connected || phase == .offline { startPolling() }
             else { Task { await start() } }
         } else {
+            playback.stop()
             foregroundJobs.values.forEach { $0() }
             refreshTicket = nil; earlierTicket = nil
             pageReads = []; overlappingEdits = [:]
@@ -380,6 +384,19 @@ final class AppModel {
         for id in Array(images.keys) where !timeline.contains(id) { images.removeValue(forKey: id) }
     }
 
+    func playbackURL(for message: MessagePayload, session: UUID) async throws -> URL {
+        guard let file = message.file, file.playbackKind != nil else { throw FerryClient.ClientError.invalidResponse }
+        func stillListed() -> Bool {
+            session == generation && !retracting.contains(message.id) && records[message.id]?.file == file
+        }
+        let url = try await foreground { client, endpoint, token in
+            guard stillListed() else { throw CancellationError() }
+            return try await client.playbackURL(endpoint: endpoint, token: token, id: message.id, file: file)
+        }
+        guard stillListed() else { throw CancellationError() }
+        return url
+    }
+
     /// Only the native save picker retains this file; the timeline never caches it.
     func fileForSaving(_ message: MessagePayload) async -> TransferFile? {
         guard let file = message.file else { return nil }
@@ -402,6 +419,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        playback.stop()
         foregroundJobs.values.forEach { $0() }
         timelineBefore = nil; refreshTicket = nil; earlierTicket = nil; needsHistoryUpgrade = false; stoppingQueue = false
         unknownStarRevision = 0

@@ -122,7 +122,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     } else MessageText(message, state.display, viewport, Modifier.fillMaxWidth(), interactive, surface, model)
                 }
                 is FerryMessage.File -> Box {
-                    Column { Attachment(message, state, tile, interactive, thumbnailViewport, load = { model.loadImage(message, surface) }, save = { save(id, message.file) }) }
+                    Column {
+                        val kind = remember(message.file) { message.file.playbackKind }
+                        Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) }, save = { save(id, message.file) })
+                        if (kind != null) InlinePlayback(message, kind, model, surface,
+                            interactive && !recalling && !confirm && menu == null && state.activePreviewSurface == surface, thumbnailViewport)
+                    }
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
                         Box(Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd)) {
@@ -185,7 +190,7 @@ private fun OriginIcon(message: FerryMessage) {
 }
 
 @Composable
-private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, load: suspend () -> Unit, save: () -> Unit) {
+private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?, load: suspend () -> Unit, save: () -> Unit) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     var tapped by remember(message.id, state.display.automaticImages) { mutableStateOf(false) }
@@ -221,10 +226,12 @@ private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Bo
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
             Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StrokeIcon(fileIconPaths, MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
+                    StrokeIcon(when (kind) { PlaybackKind.Audio -> musicIconPaths; PlaybackKind.Video -> videoIconPaths; null -> fileIconPaths },
+                        MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
                     Column(Modifier.padding(start = 8.dp)) {
                         Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(byteCount(file.size), style = MaterialTheme.typography.bodySmall)
+                        if (kind != null) Text("Save original", style = MaterialTheme.typography.labelSmall)
                         if (tapToLoad) Text("Tap to load image", style = MaterialTheme.typography.labelSmall)
                         if (preview && resolved) Text("Preview unavailable", style = MaterialTheme.typography.labelSmall)
                     }
