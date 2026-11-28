@@ -1,6 +1,6 @@
 // A document owns exactly one timeline. Switching opens a fresh document; no
 // mutable "last selected room" for another tab, a queued file or a late callback.
-function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, ordinary, disabledRoom, onListChange}) {
+function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, draftState, ordinary, disabledRoom, onListChange}) {
   const $ = id => document.getElementById(id);
   const ids = new URLSearchParams(location.search).getAll('timeline');
   const id = !ids.length ? 'default' : ids.length === 1 ? ids[0] : '';
@@ -17,7 +17,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const summary = $('timeline-confirm-summary'), feedback = $('timeline-confirm-status');
   const pickerStatus = $('timeline-picker-status'), switchStatus = $('timeline-switch-status'), problem = $('timeline-problem-status');
   const addButton = $('timeline-new'), renameButton = $('timeline-rename'), removeButton = $('timeline-remove');
-  let rooms = [], refreshing = null, lastCheck = 0, expectedName = null;
+  let rooms = [], refreshing = null, lastCheck = 0, expectedName = null, leaveReview = 0;
   let supported = false, ready = false, name = '', leaving = false, visit = null, writing = false, removing = false, proof = null;
 
   function label(value) {
@@ -33,6 +33,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     }
   }
   function endVisit() {
+    ++leaveReview;
     visit?.abort(); visit = null; proof = expectedName = null; writing = removing = false;
     field.value = input.value = ''; field.disabled = apply.disabled = true;
     $('timeline-cancel').disabled = false;
@@ -138,9 +139,27 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     }
     ready = true; renderRooms(); onReadyChange();
   }
-  function mayLeave(status) {
-    if (busy()) { status.textContent = 'Wait for the current transfer or change to finish, or cancel it first.'; return false; }
-    return !dirty() || window.confirm('Leave this timeline and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.');
+  // The clean path proceeds synchronously. On the dirty path, consent belongs
+  // to one initiating control, session and snapshot of the work being lost.
+  async function reviewLeave(status, eligible, proceed) {
+    const review = ++leaveReview, identity = session();
+    const current = () => review === leaveReview && identity && !identity.aborted && identity === session() &&
+      !leaving && !document.hidden && eligible();
+    const idle = () => {
+      if (!busy()) return true;
+      status.textContent = 'Wait for the current transfer or change to finish, or cancel it first.'; return false;
+    };
+    if (!current() || !idle()) return;
+    if (dirty()) {
+      const before = draftState();
+      const accepted = await requestConfirmation({title: 'Leave this timeline?',
+        message: 'Leave this timeline and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.',
+        action: 'Discard and leave', destructive: true});
+      if (accepted !== true || !current() || !idle()) return;
+      const now = draftState();
+      if (before.length !== now.length || before.some((item, i) => item !== now[i])) return;
+    }
+    return proceed();
   }
   function navigate(target) {
     if (!validID(target) || leaving || !session()) return;
@@ -150,11 +169,9 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   window.addEventListener('beforeunload', event => {
     if (supported && !leaving && (dirty() || busy())) { event.preventDefault(); event.returnValue = ''; }
   });
-  $('timeline-retry').onclick = () => {
-    if (!session() || !mayLeave(problem)) return;
-    leaving = true; location.reload();
-  };
-  $('timeline-default').onclick = () => { if (mayLeave(problem)) navigate('default'); };
+  const problemOpen = () => !ready && !$('timeline-problem').hidden;
+  $('timeline-retry').onclick = () => reviewLeave(problem, problemOpen, () => { leaving = true; location.reload(); });
+  $('timeline-default').onclick = () => reviewLeave(problem, () => problemOpen() && id !== 'default', () => navigate('default'));
 
   function listed(target) { return rooms.some(room => room.id === target); }
   function canChangeRoom() {
@@ -218,8 +235,9 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     const target = select.value;
     // Until navigation succeeds the document still owns its original timeline.
     select.value = ready ? id : ''; delete switchStatus.dataset.error; switchStatus.textContent = '';
-    if (!supported || !session() || leaving || visit || !rooms.some(room => room.id === target) || (ready && target === id)) return;
-    if (mayLeave(switchStatus)) navigate(target);
+    const option = rooms.find(room => room.id === target), inMenu = menu.open;
+    return reviewLeave(switchStatus, () => supported && !visit && inMenu === menu.open && select.value === (ready ? id : '') &&
+      option && rooms.some(room => room.id === target && room.name === option.name) && !(ready && target === id), () => navigate(target));
   };
   manage.onclick = switcher.onclick = () => {
     if (!supported || !session() || leaving || visit || menu.open) return;
@@ -254,12 +272,16 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   renameButton.onclick = () => editName(true);
   $('timeline-picker-close').onclick = () => { if (!writing) backToActions(); };
   input.oninput = syncControls;
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault();
-    const newName = input.value.trim(), rename = expectedName !== null;
-    if (!visit || !menu.open || form.hidden || !session() || leaving || document.hidden || writing || !rooms.length || !newName || submit.disabled ||
-        (rename ? !canChangeRoom() || name !== expectedName : !mayLeave(pickerStatus))) return;
-    const signal = visit.signal;
+    const newName = input.value.trim(), rename = expectedName !== null, signal = visit?.signal;
+    const eligible = () => signal && !signal.aborted && signal === visit?.signal && menu.open && !form.hidden && session() &&
+      !leaving && !document.hidden && !writing && rooms.length && newName && newName === input.value.trim() && !submit.disabled;
+    if (!eligible()) return;
+    if (!rename) return reviewLeave(pickerStatus, eligible, () => writeName(newName, false, signal));
+    if (canChangeRoom() && name === expectedName) return writeName(newName, true, signal);
+  };
+  async function writeName(newName, rename, signal) {
     stopRefresh(); writing = true; syncControls(); pickerStatus.textContent = rename ? 'Renaming timeline…' : 'Adding timeline…';
     try {
       const room = rename ? await json(detailPath, {method: 'PATCH', body: {name: newName, expected_name: expectedName}, signal}) :
@@ -285,7 +307,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     } finally {
       if (!signal.aborted) { writing = false; syncControls(); if (!leaving) input.focus(); }
     }
-  };
+  }
 
   function updateConfirm() { apply.disabled = !proof || (proof.remove && !canChangeRoom()) || writing || field.value !== proof.phrase; }
   field.oninput = updateConfirm;
@@ -352,7 +374,12 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   });
   // Disarm destructive consent on backgrounding. A name draft can wait for the
   // user to return; disconnect/lock, unlike a tab change, wipes both dialogs.
-  document.addEventListener('visibilitychange', () => { if (document.hidden && !writing && confirm.open) cancelReview(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    ++leaveReview;
+    if (!writing && confirm.open) cancelReview();
+  });
+  window.addEventListener('pagehide', () => { ++leaveReview; });
   return {connect, disconnect, route, refresh, listed, id,
     bindingChanged({enabled, timeline_id: target}) {
       if (!rooms.length || leaving) return; // connect() will read the catalog after initial classification.
@@ -362,10 +389,12 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
         if (enabled && !listed(target)) { stopRefresh(); void refresh(true); }
       }
     },
-    openManaged(target, status) {
-      if (!supported || !session() || leaving || visit || !hex.test(target) || !listed(target)) return false;
+    // Synchronous boolean: only an already-open room may switch views in place.
+    openManaged(target, status, settingsCurrent) {
+      const eligible = () => supported && !visit && hex.test(target) && listed(target) && settingsCurrent();
+      if (!session() || leaving || document.hidden || !eligible()) return false;
       if (ready && target === id) return true;
-      if (mayLeave(status)) navigate(target);
+      void reviewLeave(status, eligible, () => navigate(target));
       return false;
     },
     // A poll may observe our own DELETE before its cleanup ACK arrives. The

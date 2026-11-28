@@ -3,8 +3,10 @@ package webui
 import (
 	"bytes"
 	"image/png"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -235,7 +237,28 @@ func TestPageOffersSeparatePhotoAndFilePickers(t *testing.T) {
 	}
 }
 
-func TestComposerInterceptsOnlyImagesOrOptedInOversizedPastes(t *testing.T) {
+func TestEmbeddedScriptsAvoidNativeDialogs(t *testing.T) {
+	// beforeunload is a platform navigation safeguard, not an application dialog.
+	nativeCall := regexp.MustCompile(`(^|[^.$\w])((window|globalThis)\s*\.\s*)?(alert|confirm|prompt)\s*\(`)
+	err := fs.WalkDir(assets, "assets", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".js") {
+			return err
+		}
+		script, err := assets.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if nativeCall.Match(script) {
+			t.Errorf("%s calls a native dialog; use Ferry's app dialog instead", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEditableComposerOffersFilesOnlyForImagesOrOptedInOversizedPastes(t *testing.T) {
 	handler := Handler()
 	app := httptest.NewRecorder()
 	handler.ServeHTTP(app, httptest.NewRequest(http.MethodGet, "/app.js", nil))
@@ -245,7 +268,7 @@ func TestComposerInterceptsOnlyImagesOrOptedInOversizedPastes(t *testing.T) {
 
 	javascript := app.Body.String()
 	for _, contract := range []string{
-		`textInput.addEventListener("paste", (event) => {`,
+		`textInput.addEventListener("paste",`,
 		`const image = pastedImage(event)`,
 		`if (image) {`,
 		`event.preventDefault()`,
@@ -255,7 +278,7 @@ func TestComposerInterceptsOnlyImagesOrOptedInOversizedPastes(t *testing.T) {
 			t.Errorf("app.js does not contain pasted-image contract %q", contract)
 		}
 	}
-	pasteStart := strings.Index(javascript, `textInput.addEventListener("paste", (event) => {`)
+	pasteStart := strings.Index(javascript, `textInput.addEventListener("paste",`)
 	if pasteStart < 0 {
 		t.Fatal("paste handler start is missing")
 	}
@@ -264,18 +287,20 @@ func TestComposerInterceptsOnlyImagesOrOptedInOversizedPastes(t *testing.T) {
 		t.Fatal("paste handler end is missing")
 	}
 	pasteHandler := javascript[pasteStart : pasteStart+pasteEnd]
-	// Non-image paste retains the browser default unless both the local offer
-	// and the actual clipboard byte threshold pass, and the user accepts.
+	// On a live, editable composer, small and opted-out text pastes retain the
+	// browser default. Other contexts can reject paste up front. In Ask mode
+	// oversized input must suppress the default before the wait.
 	textPath := strings.Index(pasteHandler, `stageAttachments([image]);`)
 	if textPath < 0 {
 		t.Fatal("missing image handling")
 	}
 	textHandler := pasteHandler[textPath:]
-	intercept := strings.Index(textHandler, `event.preventDefault();`)
-	for _, guard := range []string{`!preferences['offer-long-paste']`, `getData('text/plain')`, `new Blob([text]).size <= 65536`, `!window.confirm(`} {
-		if i := strings.Index(textHandler, guard); i < 0 || i >= intercept {
-			t.Errorf("text paste intercepted before %s", guard)
+	for _, step := range []string{`!preferences['offer-long-paste']`, `getData('text/plain')`, `new Blob([text]).size <= 65536`, `event.preventDefault();`, `requestConfirmation(`} {
+		_, rest, ok := strings.Cut(textHandler, step)
+		if !ok {
+			t.Fatalf("oversized text paste path missing or out of order: %s", step)
 		}
+		textHandler = rest
 	}
 }
 

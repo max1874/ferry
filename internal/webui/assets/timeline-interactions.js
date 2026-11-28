@@ -4,7 +4,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
   const normalHint = input.placeholder;
-  let pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
+  let abandonReview = 0, pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
   const menus = new Map(); // Only mounted chat rows that actually offered actions.
   // /pick belongs only to an opaque reply button, never to the composer.
   const catalogue = c => c.cap?.commands.filter(e => e.command !== '/pick') || [];
@@ -127,6 +127,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
   }
   function sync() {
     const c = context(), ready = canSend(c), literal = input.value.startsWith('/') && !isCommandDraft(c, input.value);
+    if (!c.active || document.hidden || pending?.busy) ++abandonReview;
     bar.hidden = c.ordinary || !c.active;
     input.placeholder = c.cap ? c.hint : normalHint;
     const label = !c.files && c.cap && literal ? 'Send as text' : 'Send';
@@ -190,10 +191,14 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
     if (!p?.unknown || p.busy || !current(p) || !context().active || document.hidden) return;
     p.busy = true; feedback = 'Checking receipt…'; changed(); void exchange(p);
   };
-  fresh.onclick = () => {
-    const p = pending;
-    if (!p?.unknown || p.busy || !current(p) || !context().active || document.hidden ||
-        !window.confirm('The previous turn may already have run. Leave it unresolved and start a new draft? Nothing will be resent.')) return;
+  fresh.onclick = async () => {
+    const p = pending, draft = input.value, review = ++abandonReview;
+    const eligible = () => p?.unknown && !p.busy && current(p) && context().active && !document.hidden;
+    if (!eligible()) return;
+    const accepted = await requestConfirmation({title: 'Start a new draft?',
+      message: 'The previous turn may already have run. Leave it unresolved and start a new draft? Nothing will be resent.',
+      action: 'Start new draft', destructive: true});
+    if (accepted !== true || review !== abandonReview || !eligible() || input.value !== draft) return;
     pending = null; feedback = 'Previous outcome unknown. Nothing was resent.';
     if (p.draft !== undefined && input.value === p.draft) prefill('');
     changed(); input.focus({preventScroll:true});
@@ -215,6 +220,6 @@ function createTimelineInteractions({context, input, send, prefill, accepted, cu
       if (new Blob([text]).size > 65536) { feedback = 'Text exceeds 64 KiB. Shorten the message.'; changed(); return; }
       return submit({kind:isCommandDraft(c,text) ? 'command' : 'prompt', text}, text);
     },
-    get busy() { return !!pending?.busy; }, get unresolved() { return !!pending?.unknown; },
+    get busy() { return !!pending?.busy; }, get unresolved() { return pending?.unknown ? pending.id : null; },
   };
 }

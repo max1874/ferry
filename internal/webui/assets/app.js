@@ -127,14 +127,14 @@ let previewChip = null;
 let previewURL = "";
 let sendProgress = "";
 let sendResult = "";
-let activeView = "timeline";
+let activeView = "timeline", confirmationVisit = Symbol();
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
 const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true});
 const contextActions = batches.context;
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
-  session: () => currentDevice && authController.signal, put: putFavorite, reveal: openFavoriteMessage,
+  session: () => currentDevice && authController.signal, actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
   latest: id => rendered.get(id)?.message || timelineEdits.pending(id), searchRow: id => messageSearch.row(id),
   checkOriginals: timelineEdits.commit,
   fetchPage: (before, signal) => readCurrentOriginals(`/api/v1/messages?history=favorites&limit=${RESULT_PAGE_SIZE}${before ? `&before=${before}` : ''}`, signal),
@@ -163,12 +163,15 @@ const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved),
+  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, interactions.unresolved, !recovery.hidden,
+    ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
   onListChange: () => localAI.syncOpen(),
   onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
+    invalidateConfirmation();
     // The ACK is a count, not a set of IDs. A post-clear send can already be
     // on screen. Invalidate snapshots, then consume recalls from all four
     // existing cursors; don't let a read started before the ACK race this one.
@@ -207,7 +210,12 @@ const localAI = createLocalAI({
   settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   listed: timelines.listed, bindingChanged: timelines.bindingChanged,
-  openRoom(id, status) { if (timelines.openManaged(id, status)) selectView('timeline'); },
+  openRoom(id, status) {
+    const visit = confirmationVisit, revision = localAI.bridgeRevision;
+    const current = () => visit === confirmationVisit && activeView === 'settings' && !settingsPage.hidden &&
+      localAI.bridgeTimeline === id && localAI.bridgeRevision === revision && localAI.disabledRoom !== id;
+    if (timelines.openManaged(id, status, current)) selectView('timeline');
+  },
   changed() {
     serverNotice.textContent = localAI.managed ? 'Shared on Ferry. The AI connector receives submitted turns and may forward them to a connected service.' :
       localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
@@ -300,6 +308,7 @@ function preserveUnsent() {
 }
 
 function resetRoomContent() {
+  invalidateConfirmation();
   authGeneration++; authController.abort(); authController = new AbortController();
   activeWrites.clear(); interactions.reset(); localAI.invalidate();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
@@ -473,12 +482,29 @@ function syncLinkPreviews() {
   FerryLinkPreview.setActiveView(localAI.ordinary && preferences.links === 'card' ? root : null);
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { localAI.invalidate(); interactions.closeMenu(); imageGallery?.close(); }
+  if (document.hidden) { invalidateConfirmation(); localAI.invalidate(); interactions.closeMenu(); imageGallery?.close(); }
   else { resumeUncoveredFigures(); if (currentDevice && (!localAI.ordinary || activeView === 'settings')) void localAI.refresh(); }
   updateComposer(); syncLinkPreviews();
 });
 
+// A background row may remain mounted after navigation. Consent belongs to a
+// visit to its actual surface, not just an ID that still exists in the feed.
+function invalidateConfirmation() {
+  confirmationVisit = Symbol();
+  cancelConfirmation();
+}
+// Room switches and retries replace this document rather than calling selectView.
+window.addEventListener('beforeunload', invalidateConfirmation);
+function confirmationScope(origin) {
+  const page = {timeline: conversationElement, favorites: favoritesPage, search: searchPage, settings: settingsPage}[activeView];
+  return localGate.open && currentDevice && !authController.signal.aborted && deviceToken &&
+    (storageError || deviceToken === readStoredToken()) && !document.hidden && (activeView === 'settings' || timelines.ready) &&
+    page?.contains(origin) && origin.isConnected && !origin.closest('[hidden], [inert], fieldset:disabled, details:not([open])') &&
+    !document.querySelector('dialog[open]') && confirmationVisit;
+}
+
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  invalidateConfirmation();
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   batches.clearActions();
   settingsPage.hidden = true;
@@ -534,7 +560,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 
 function selectView(view) {
   if (!localGate.open) return;
-  if (view !== activeView) imageGallery?.close();
+  if (view !== activeView) { invalidateConfirmation(); imageGallery?.close(); }
   if (activeView === 'settings') integrations.close();
   if (activeView === 'settings' && view !== 'settings') {
     browserSettings.suspend();
@@ -603,6 +629,7 @@ function selectView(view) {
 
 async function showApp(device, headers) {
   if (!localGate.open) return;
+  invalidateConfirmation();
   imageGallery?.close();
   FerryLinkPreview.reset();
   batches.clearActions();
@@ -943,7 +970,7 @@ function renderMessage(message) {
   const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
   star.classList.add("favorite-action");
   star.addEventListener("click", () => favorites.toggle(row, star));
-  actions.append(star, retractControl(message.id));
+  actions.append(star, retractControl(row));
   article.append(actions);
   rendered.set(message.id, row);
   timelineEdits.forget(message.id); // The mounted row now holds the confirmed version.
@@ -1110,11 +1137,15 @@ async function recallMessage(id, signal = authController.signal) {
   removeMessage(id);
 }
 
-function retractControl(id) {
-  const button = actionButton("Delete", ACTION_ICON_PATHS.recall);
+function retractControl(row) {
+  const {id} = row.message, button = actionButton("Delete", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
-    if (selectingMessages || !window.confirm("Recall this message from all devices? Copies and downloads already saved will remain.")) return;
-    const generation = authGeneration;
+    const scope = confirmationScope(row.article), message = row.message, generation = authGeneration;
+    const eligible = () => scope && confirmationScope(row.article) === scope && !selectingMessages && !button.disabled &&
+      rendered.get(id) === row && row.message === message && !retracted.has(id);
+    if (!eligible() || await requestConfirmation({title: 'Delete message?',
+      message: 'This removes the message from all devices. Copies, downloads and backups outside Ferry will remain.',
+      action: 'Delete message', destructive: true, returnFocus: row.article}) !== true || !eligible()) return;
     button.disabled = true;
     setRecallResult();
     setActionLabel(button, "Recalling…");
@@ -1213,14 +1244,20 @@ messagesElement.addEventListener("change", (event) => {
 });
 
 recallSelectedButton.addEventListener("click", async () => {
-  if (!selectingMessages || recallingSelection) return;
-  // Freeze IDs, not row positions: polling can add or remove rows between DELETEs.
-  const ids = Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
+  const visit = confirmationScope(recallSelectedButton), generation = authGeneration;
+  if (!visit || !selectingMessages || recallingSelection) return;
+  // Freeze IDs, not row positions. A poll or selection change while the
+  // dialog is open can make even an unchanged count describe different items.
+  const selectedIDs = () => Array.from(checkedMessages(), choice => choice.closest('.message').dataset.messageId);
+  const ids = selectedIDs();
   if (!ids.length) return;
-  const scope = `${ids.length} selected ${ids.length === 1 ? "message" : "messages"}`;
-  const generation = authGeneration;
-  if (!window.confirm(`Recall ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`) ||
-      generation !== authGeneration || !selectingMessages || activeView !== 'timeline') return;
+  const scope = `${ids.length} selected ${ids.length === 1 ? 'message' : 'messages'}`;
+  if (await requestConfirmation({title: 'Delete selected messages?',
+    message: `This removes ${scope} from all devices. Copies, downloads and backups outside Ferry will remain.`,
+    action: 'Delete selected', destructive: true}) !== true || confirmationScope(recallSelectedButton) !== visit ||
+    !selectingMessages || recallingSelection) return;
+  const stillSelected = new Set(selectedIDs());
+  if (ids.length !== stillSelected.size || !ids.every(id => stillSelected.has(id) && rendered.has(id))) return;
   recallingSelection = true;
   for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = true;
   setRecallResult();
@@ -2017,9 +2054,14 @@ function createSharedAccessSettings() {
     if (!view.aborted && active()) await request(view, {signal: view});
   }
   async function change(removing) {
-    if (!active() || pendingWrite || required === null) return;
+    if (!active() || pendingWrite || required === null || document.querySelector('dialog[open]')) return;
     if (removing) {
-      if (!required || !window.confirm('Remove the shared access password? New devices will be able to join without a password. This does not change the local app lock.')) return;
+      const owner = visit, scope = confirmationScope(remove), draft = field.value;
+      const eligible = () => owner && owner === visit && !owner.signal.aborted && scope && confirmationScope(remove) === scope &&
+        required === true && !pendingWrite && !remove.disabled && remove.form === form && field.form === form && field.value === draft;
+      if (!eligible() || await requestConfirmation({title: 'Remove shared access password?',
+        message: 'New devices will be able to join without a password. This does not change the local app lock.',
+        action: 'Remove password', destructive: true}) !== true || !eligible()) return;
     } else if (!field.value) return;
     const body = JSON.stringify({password: removing ? '' : field.value});
     clear();
@@ -2107,7 +2149,8 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress || voice.busy || (!total && !text.trim())) return;
+  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress ||
+    voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
   if (!total && !localAI.ordinary) { await interactions.sendDraft(); return; }
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";
@@ -2168,24 +2211,49 @@ textInput.addEventListener("input", () => {
   resizeComposer();
 });
 
-textInput.addEventListener("paste", (event) => {
+textInput.addEventListener("paste", async (event) => {
+  if (event.defaultPrevented || !event.cancelable) return;
+  const scope = confirmationScope(textInput);
+  if (!scope || sendProgress) { event.preventDefault(); return; }
   const image = pastedImage(event);
+  // A queued attachment disables text entry, not the existing image queue.
+  if (!image && (textInput.disabled || textInput.readOnly)) { event.preventDefault(); return; }
   if (image) {
     event.preventDefault();
     stageAttachments([image]);
     return;
   }
-  if (!currentDevice || sendProgress || !preferences['offer-long-paste']) return;
+  if (!preferences['offer-long-paste']) return;
   const text = event.clipboardData?.getData('text/plain');
   if (!text || new Blob([text]).size <= 65536) return;
-  if (preferences['long-paste'] === 'ask' && !window.confirm('Queue the pasted text as a .txt file? Search can find its filename, not the text inside it. Cancel keeps it as text.')) return;
+  // ClipboardEvent owns the data only during dispatch. Suppress the default
+  // now; never re-read the system clipboard or replay a paste/Send later.
   event.preventDefault();
+  if (preferences['long-paste'] === 'ask') {
+    const {value, selectionStart: start, selectionEnd: end, selectionDirection: direction} = textInput;
+    const queue = await requestConfirmation({title: 'Queue pasted text as a file?',
+      message: 'Search can find the .txt filename, not the text inside it. Nothing is sent until you choose Send.',
+      action: 'Queue .txt file', cancelLabel: 'Keep as text', returnFocus: textInput,
+      // Closing a modal can reset a textarea's selection to 0..0 on focus.
+      // Validate the original range *before* the browser restores focus.
+      isCurrent: () => textInput.selectionStart === start && textInput.selectionEnd === end});
+    if ((queue !== false && queue !== true) || confirmationScope(textInput) !== scope || document.activeElement !== textInput ||
+      textInput.disabled || textInput.readOnly || sendProgress ||
+      attachmentQueue.childElementCount || !preferences['offer-long-paste'] || preferences['long-paste'] !== 'ask' || textInput.value !== value) return;
+    textInput.setSelectionRange(start, end, direction);
+    if (queue === false) {
+      // Textareas normalize newlines; compute the caret in their native units.
+      textInput.setRangeText(text.replace(/\r\n?/g, '\n'), start, end, 'end');
+      textInput.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertFromPaste', data: text}));
+      return;
+    }
+  }
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   stageAttachments([new File([text], `Pasted-${stamp}.txt`, {type: 'text/plain;charset=utf-8'})]);
 });
 
 textInput.addEventListener("keydown", (event) => {
-  if (interactions.keydown(event)) return;
+  if (document.querySelector('dialog[open]') || interactions.keydown(event)) return;
   if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
       (preferences['enter-mode'] === 'enter' || event.ctrlKey || event.metaKey)) {
     event.preventDefault();

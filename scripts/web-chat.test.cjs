@@ -1,6 +1,7 @@
 // Run: go build -o ./ferry-test ./cmd/ferry && FERRY_BIN=./ferry-test node --test scripts/web-chat.test.cjs
 // Requires an installed Playwright-compatible Chromium driver and its browser. No live Ferry data is used.
 const { test } = require('node:test');
+const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 const {clickMessageAction, openMessageActions} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
@@ -752,10 +753,10 @@ test('filtered group actions save, favorite and recall just those originals acro
   assert.deepEqual(await peer.locator('#favorites-results article').evaluateAll(els => els.map(e => e.dataset.messageId).sort()), [...selected].sort());
   await page.bringToFront(); await page.locator('#favorites-button').click(); await page.locator('#favorites-results .file-batch article').nth(1).waitFor();
   const countBefore = requests.length;
-  page.once('dialog', d => d.dismiss()); await apply('favorites','Unfavorite group');
-  page.once('dialog', d => d.dismiss()); await apply('favorites','Delete group');
+  await Promise.all([decideConfirmation(page, false), apply('favorites','Unfavorite group')]);
+  await Promise.all([decideConfirmation(page, false), apply('favorites','Delete group')]);
   assert.equal(requests.length, countBefore); assert.equal(await page.locator('#favorites-results article').count(),2);
-  let prompt; page.once('dialog', d => { prompt = d.message(); return d.accept(); }); await apply('favorites','Delete group');
+  const [prompt] = await Promise.all([decideConfirmation(page), apply('favorites','Delete group')]);
   await peer.locator('#favorites-status').filter({hasText:'No favorites'}).waitFor(); assert.match(prompt,/\b2\b/);
   assert.deepEqual(requests.filter(r => r.method() === 'DELETE').map(r => new URL(r.url()).pathname.split('/').pop()).sort(), [...selected].sort());
   await peer.locator('#timeline-button').click(); const kept = peer.locator(`#messages article[data-message-id="${all[1]}"]`);
@@ -1077,9 +1078,9 @@ test('favorites synchronize across joined browsers and removing a star keeps the
   await page.locator('#favorites-button').click();
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor();
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'shared-favorites.png')});
-  await peer.reload();
-  peer.once('dialog', dialog => dialog.accept());
-  await clickMessageAction(row(peer, 'keep-me.txt'), 'Remove from favorites');
+  await peer.bringToFront(); await peer.reload();
+  await Promise.all([decideConfirmation(peer), clickMessageAction(row(peer, 'keep-me.txt'), 'Remove from favorites')]);
+  await page.bringToFront();
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor({state: 'detached'});
   await page.locator('#timeline-button').click();
   await openMessageActions(file);
@@ -1190,9 +1191,7 @@ test('shared password: empty and cancel never write; only confirmed removal open
   await field.press('Enter');
   // The handler itself must reject an empty submit even without native validation.
   await page.locator('#shared-access-settings').dispatchEvent('submit');
-  let prompt;
-  page.once('dialog', d => { prompt = d.message(); return d.dismiss(); });
-  await remove.click();
+  const [prompt] = await Promise.all([decideConfirmation(page, false), remove.click()]);
   assert.match(prompt, /new devices.*join without a password/i);
   assert.match(prompt, /does not change the local app lock/i);
   assert.deepEqual(writes, []);
@@ -1213,7 +1212,7 @@ test('shared password: empty and cancel never write; only confirmed removal open
   await tryJoin('synthetic-replacement', 201); await newcomer.locator('#composer').waitFor();
 
   await page.bringToFront(); await remove.waitFor();
-  page.once('dialog', d => d.accept()); await remove.click();
+  await Promise.all([decideConfirmation(page), remove.click()]);
   await page.getByRole('button', {name:'Set shared password'}).waitFor();
   assert.equal(await remove.isVisible(), false); assert.equal(await save.isDisabled(), true);
   assert.equal(await field.getAttribute('placeholder'), '');
@@ -1232,9 +1231,13 @@ test('shared password: empty and cancel never write; only confirmed removal open
 test('real paste queues an intact UTF-8 file only on request and modified Enter remains explicit', async t => {
   const {page,peer,errors}=await startFixture(t); const body='á'.repeat(32768)+'!';
   // Use Chromium's real clipboard/paste path, not updating the composer's value directly.
-  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await page.bringToFront(); await page.context().grantPermissions(['clipboard-read','clipboard-write']);
   await page.evaluate(s=>navigator.clipboard.writeText(s),body);
   const posts=[];page.on('request',r=>{if(r.method()==='POST' && /\/messages\/(file|text)$/.test(r.url()))posts.push(r.url());});
+  const draft = page.locator('#text'); await draft.fill('before|after'); await draft.evaluate(el => el.setSelectionRange(6,7));
+  await Promise.all([decideConfirmation(page, false), page.keyboard.press('Control+v')]);
+  assert.equal(await draft.inputValue(), 'before'+body+'after'); assert.equal(await page.locator('.file-chip').count(),0); assert.deepEqual(posts,[]);
+  await draft.fill('');
   await page.locator('#settings-button').click();await page.locator('#long-paste').selectOption('queue'); await page.locator('#enter-mode').selectOption({index:1}); await page.locator('#timeline-button').click();
   await page.locator('#text').focus();await page.keyboard.press('Control+v');await page.locator('#attachment-queue .file-name').filter({hasText:/\.txt$/i}).waitFor();assert.deepEqual(posts,[]);assert.equal(await peer.locator('article.message').count(),0);
   await page.locator('#send').click();const remote=peer.locator('.file-title');await remote.waitFor();const name=await remote.innerText();const dl=peer.waitForEvent('download');await row(peer,name).getByRole('button',{name:new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))}).click();assert.equal(await readFile(await(await dl).path(),'utf8'),body);
@@ -1285,7 +1288,7 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   await page.locator('#file').setInputFiles({name: 'remove-this-file.txt', mimeType: 'text/plain', buffer: Buffer.from('sample')});
   await page.locator('#send').click();
   await row(peer, 'remove-this-file.txt').waitFor();
-  await row(page, 'remove this text').waitFor();
+  await page.bringToFront(); await row(page, 'remove this text').waitFor();
   await row(page, 'remove this text').locator('.message-body').click({button:'right'});
   await row(page, 'remove this text').getByRole('button',{name:'Copy'}).waitFor();
   assert.equal(await page.getByRole('checkbox').count(), 0);
@@ -1294,11 +1297,9 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   for (const text of ['remove this text', 'remove-this-file.txt']) {
     await row(page, text).getByRole('checkbox').check();
   }
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.locator('#recall-selected').click();
+  await Promise.all([decideConfirmation(page, false), page.locator('#recall-selected').click()]);
   assert.equal(await page.locator('article.message').count(), 3);
-  page.once('dialog', dialog => dialog.accept());
-  await page.locator('#recall-selected').click();
+  await Promise.all([decideConfirmation(page), page.locator('#recall-selected').click()]);
   for (const client of [page, peer]) {
     for (const text of ['remove this text', 'remove-this-file.txt']) {
       await row(client, text).waitFor({state: 'detached'});

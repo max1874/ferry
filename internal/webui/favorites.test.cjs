@@ -1,5 +1,6 @@
 // Real Web UI, deterministic timeline pages and independently delivered PUT replies.
 const {test} = require('node:test');
+const {decideConfirmation} = require('./confirmation-test.cjs');
 const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -13,12 +14,8 @@ const row = (p,id) => p.locator(`#messages article[data-message-id="${id}"]`);
 const hit = (p,id) => p.locator(`#favorites-results [data-message-id="${id}"]`);
 const starName = on => on ? 'Remove from favorites' : 'Add to favorites';
 async function answerRemoval(page, accept, click) {
-  const [dialog] = await Promise.all([page.waitForEvent('dialog', {timeout:5000}).then(async dialog => {
-    if (accept) await dialog.accept(); else await dialog.dismiss();
-    return dialog;
-  }), click()]);
-  assert.equal(dialog.type(), 'confirm');
-  assert.match(dialog.message(), /for all devices.*stay in the timeline/i);
+  const [message] = await Promise.all([decideConfirmation(page, accept), click()]);
+  assert.match(message, /for all devices.*stay in the timeline/i);
 }
 function toggle(p,id,on,accept = true) {
   const click = () => clickMessageAction(row(p,id), starName(on));
@@ -153,12 +150,9 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   const held = deferred(); let feed = pageOf([msg(1), msg(2)], 2, [], 0);
   const {page, polls, writes} = await fixture(t, {list: () => feed, put: n => [held.promise,
     {status:503, json:{error:{message:'Try again'}}}, {json:change('m2',false,5)}, {json:change('m1',false,0)}][n-1]});
-  const dialogs = [], unexpectedPrompt = d => { dialogs.push(d.message()); return d.dismiss(); };
-  page.on('dialog', unexpectedPrompt);
   await toggle(page,'m1',false);
+  assert.equal(await page.locator('#app-confirm-dialog').isVisible(), false, 'adding a favorite needs no confirmation');
   assert.equal(await (await star(page,'m1',false)).isDisabled(), true);
-  page.off('dialog', unexpectedPrompt);
-  assert.deepEqual(dialogs, []);
   feed = pageOf([], 2, [change('m2',true,2),change('m1',false,3)], 3);
   await poll(page); await star(page,'m2',true);
   held.resolve({json:change('m1',true,1)});

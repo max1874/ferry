@@ -81,7 +81,7 @@ function createGroupActions(list) {
         if (current()) note.textContent = `Could not save group: ${error.message}`;
       } finally { if (current()) finish(); }
     }
-    async function change(mode, targets) {
+    async function change(mode, targets, retryButton) {
       if (!current() || busy) return;
       const deleting = mode === 'delete', favorite = mode === 'favorite';
       // Freeze the exact visible originals before asking. A collapsed details
@@ -89,8 +89,21 @@ function createGroupActions(list) {
       const frozen = targets.filter(item => live(item) && (deleting || !!item.before?.favorite !== favorite));
       const count = frozen.length, scope = `${count} ${count === 1 ? 'file' : 'files'}`;
       if (!count) { start('No remaining files need this change.'); finish(); return; }
-      if (deleting && !window.confirm(`Recall ${scope} in this group from all devices? Copies, downloads and backups outside Ferry will remain.`)) return;
-      if (mode === 'unfavorite' && !window.confirm(`Remove ${scope} from favorites for all devices? The files will stay in the timeline.`)) return;
+      if (deleting || mode === 'unfavorite') {
+        const surface = confirmationScope(list), previousFeedback = feedback;
+        const eligible = () => surface && confirmationScope(list) === surface && current() && !busy && feedback === previousFeedback &&
+          !(list === messagesElement && selectingMessages);
+        const sameTargets = () => frozen.every(item => live(item) && (deleting || favorites.version(item.id) === item.before)) &&
+          (retryButton ? retryButton.isConnected : list.contains(line) && line.querySelectorAll('article.message').length === items.length &&
+            items.every(item => line.contains(item.article)));
+        if (!eligible() || !sameTargets()) return;
+        const accepted = await requestConfirmation({title: deleting ? 'Delete group files?' : 'Remove group favorites?',
+          message: deleting ? `This removes ${scope} in this group from all devices. Copies, downloads and backups outside Ferry will remain.` :
+            `This removes ${scope} from favorites for all devices. The ${count === 1 ? 'file' : 'files'} will stay in the timeline.`,
+          action: deleting ? 'Delete files' : 'Remove favorites', destructive: true, returnFocus: retryButton || line.firstElementChild});
+        if (accepted !== true || !eligible()) return;
+        if (!sameTargets()) { start('The group changed. Review the remaining files before trying again.'); finish(); return; }
+      }
       if (!current()) return;
       const note = start((deleting ? `Recalling ${scope}…` : `Updating favorites for ${scope}…`) + ' Keep this view open.');
       const failures = [];
@@ -126,7 +139,7 @@ function createGroupActions(list) {
           const retry = document.createElement('button'); retry.className = 'secondary'; retry.type = 'button';
           retry.textContent = deleting ? 'Retry failed deletions' : 'Retry failed favorites';
           retry.addEventListener('click', () => {
-            if (current() && note === feedback) void change(mode, remaining.map(({item}) => ({...item, before: favorites.version(item.id)})));
+            if (current() && note === feedback) void change(mode, remaining.map(({item}) => ({...item, before: favorites.version(item.id)})), retry);
           });
           note.append(` ${remaining.length} not confirmed.`, errors, retry);
         }

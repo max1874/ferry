@@ -1,5 +1,6 @@
 // Real embedded UI with controlled same-origin metadata and anonymous CDN responses.
 const {test} = require('node:test');
+const {decideConfirmation} = require('./confirmation-test.cjs');
 const {clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
@@ -382,7 +383,7 @@ test('an edit cancels both lanes; recall disposes the image and unlock admits on
   assert.equal(await row.getByText('Obsolete').count(),0); assert.deepEqual(await row.locator('a').allTextContents(),[video,title]);
   const blob=await row.locator('img').getAttribute('src'); await row.locator('img').click();
   await page.frameLocator('iframe').locator('video').waitFor(); const playing = page.frames().find(f=>f.url()===embed);
-  page.once('dialog',d=>d.accept()); await clickMessageAction(row,'Delete'); await row.waitFor({state:'detached'});
+  await Promise.all([decideConfirmation(page), clickMessageAction(row,'Delete')]); await row.waitFor({state:'detached'});
   assert.ok(playing.isDetached());
   assert.ok((await recorded(page,'revoked')).includes(blob));
   await page.locator('#settings-button').click(); await page.locator('#lock-new').fill('local-only'); await page.locator('#lock-save').click(); await page.locator('#lock-status').filter({hasText:'saved'}).waitFor();

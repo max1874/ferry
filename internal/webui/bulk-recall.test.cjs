@@ -1,6 +1,7 @@
 // Browser-side failure/race tests. No server build, stored credentials or live Ferry data.
 // node --test internal/webui/bulk-recall.test.cjs (uses the same driver options as the Web journey tests)
 const { test } = require('node:test');
+const { decideConfirmation } = require('./confirmation-test.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -171,14 +172,11 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   await select.click();
   assert.equal(await recall.isDisabled(), true);
   for (const id of ['a', 'b', 'c']) await row(page, id).getByText(`Text ${id}`).click();
-  page.once('dialog', d => d.dismiss());
-  await recall.click();
+  await Promise.all([decideConfirmation(page, false), recall.click()]);
   assert.equal(await page.getByRole('checkbox', {checked: true}).count(), 3);
   assert.deepEqual(requests, []);
 
-  let prompt;
-  page.once('dialog', d => { prompt = d.message(); return d.accept(); });
-  await recall.click();
+  const [prompt] = await Promise.all([decideConfirmation(page), recall.click()]);
   assert.match(prompt, /3 selected messages from all devices/);
   assert.equal(await recall.isDisabled(), true);
   // While the first DELETE is pending a peer recalls c and sends d. Neither
@@ -197,20 +195,32 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   assert.equal(await row(page, 'd').getByRole('checkbox').isChecked(), false);
 
   fail = false;
-  page.once('dialog', d => d.accept());
-  await recall.click();
+  await Promise.all([decideConfirmation(page), recall.click()]);
   await page.getByText('Recalled 1 of 1.').waitFor();
   assert.deepEqual(requests, ['a', 'b', 'a']);
   assert.equal(await row(page, 'a').count(), 0);
   assert.equal(await row(page, 'd').count(), 1);
 });
 
+test('peer recall while the individual delete prompt is open cannot delete a different or vanished row', async t => {
+  const {page, feed, requests} = await fixture(t, id => ({json:{retracted_id:id}}));
+  const a = row(page, 'a');
+  await a.press('Shift+F10'); await a.getByRole('button', {name:'Delete'}).click();
+  const dialog = page.locator('#app-confirm-dialog'); await dialog.waitFor();
+  assert.deepEqual(requests, []);
+  feed.retracted_ids = ['a']; feed.messages = [message('d')];
+  await a.waitFor({state:'detached'}); await row(page, 'd').waitFor();
+  // A late activation must be harmless, including if the prompt was invalidated.
+  await page.locator('#app-confirm-accept').evaluate(button => button.click());
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(requests, []); assert.equal(await row(page, 'd').count(), 1);
+});
+
 test('a revoked device stops the confirmed queue', async t => {
   const { page, requests } = await fixture(t, () => ({status: 401, json: {}}));
   await page.getByRole('button', {name: 'Select messages'}).click();
   for (const id of ['a', 'b']) await row(page, id).getByRole('checkbox').check();
-  page.once('dialog', d => d.accept());
-  await page.locator('#recall-selected').click();
+  await Promise.all([decideConfirmation(page), page.locator('#recall-selected').click()]);
   await page.getByText('This device is no longer connected.').waitFor();
   assert.deepEqual(requests, ['a']);
 });

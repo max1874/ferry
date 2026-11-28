@@ -4,7 +4,7 @@
 
 > **v1.0.5：**点击消息下方的垃圾桶图标，确认后撤回该条消息。下文的约定和界面设计描述的是这个版本。
 >
-> **当前源码：**从消息菜单撤回一条消息，或用 **Select messages**（选择消息）批量撤回。Web 端的 **Clear history**（清空历史）作用于整条选中的时间线，包括尚未加载的消息。若服务器返回 `timeline_cleanup_incomplete`，说明撤回已记录，但文件清理尚未完成。清空时间线前请参阅[用户指南](user-guide.zh-Hans.md)。
+> **当前源码：**从消息菜单撤回一条消息，或用 **Select messages**（选择消息）批量撤回。Web 端选择 **Delete**（删除）会打开 Ferry 自己的对话框，焦点默认在 **Cancel**（取消）上；按 Esc 可保留消息。**Clear history**（清空历史）作用于整条选中的时间线，包括尚未加载的消息。若服务器返回 `timeline_cleanup_incomplete`，说明撤回已记录，但文件清理尚未完成。清空时间线前请参阅[用户指南](user-guide.zh-Hans.md)。
 
 ## 约定与验收 — 2026-11-01
 
@@ -33,4 +33,4 @@ Max 要求支持撤回已发送内容。Max 已确认：可信空间内任意已
 
 仅改变消息行和撤回确认：复制或打开收到的内容，以及移除误发送内容。沿用导航、输入框、字体、颜色、间距与正常发送行为。在所有已连接设备上，Recall 是内容下方消息操作行里的可见垃圾桶图标，紧挨 Copy（布局及 2026-11-01 的决定见 [DESIGN.zh-Hans.md](../DESIGN.zh-Hans.md)）。请求中禁用并显示 Recalling…；失败时保留消息，通过现有错误区提示重试。撤空后显示现有空状态。删除消息不自动滚动到底部。
 
-iOS 使用原生确认面板，其中 Recall 为破坏性按钮，另有 Cancel，参考 Apple [Action sheets](https://developer.apple.com/design/human-interface-guidelines/action-sheets#Best-practices) 中 Mail 丢弃草稿的例子：删除项用 destructive 角色，Cancel 取消。说明对所有设备生效及已保存副本的边界。使用可见入口，遵循 [Context menus](https://developer.apple.com/design/human-interface-guidelines/context-menus#Best-practices) 中上下文菜单操作也要出现在主界面的规则。不增加触感或导航结构；点击区域尺寸见 DESIGN.zh-Hans.md。Android 使用 Material 确认框；Web 使用浏览器确认框。
+iOS 使用原生确认面板，其中 Recall 为破坏性按钮，另有 Cancel，参考 Apple [Action sheets](https://developer.apple.com/design/human-interface-guidelines/action-sheets#Best-practices) 中 Mail 丢弃草稿的例子：删除项用 destructive 角色，Cancel 取消。说明对所有设备生效及已保存副本的边界。使用可见入口，遵循 [Context menus](https://developer.apple.com/design/human-interface-guidelines/context-menus#Best-practices) 中上下文菜单操作也要出现在主界面的规则。不增加触感或导航结构；点击区域尺寸见 DESIGN.zh-Hans.md。Android 使用 Material 确认框；v1.0.5 的 Web 端使用浏览器确认框。

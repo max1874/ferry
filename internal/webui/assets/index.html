@@ -20,6 +20,7 @@
     <script src="/voice-recorder.js" defer></script>
     <script src="/message-results.js" defer></script>
     <script src="/search.js" defer></script>
+    <script src="/confirmation.js" defer></script>
     <script src="/favorites.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/timeline-example.js" defer></script>
@@ -140,6 +141,14 @@
     </aside>
     <button id="sidebar-shade" type="button" tabindex="-1" aria-label="Close sidebar" hidden></button>
 
+    <dialog class="timeline-dialog" id="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">
+      <h2 id="app-confirm-title"></h2>
+      <p id="app-confirm-message"></p>
+      <div class="timeline-buttons">
+        <button class="secondary" id="app-confirm-cancel" type="button" autofocus>Cancel</button>
+        <button class="secondary" id="app-confirm-accept" type="button"></button>
+      </div>
+    </dialog>
     <dialog class="timeline-dialog" id="timeline-confirm-dialog" aria-labelledby="timeline-confirm-title" aria-describedby="timeline-confirm-summary">
       <h2 id="timeline-confirm-title"></h2>
       <p id="timeline-confirm-summary" role="status"></p>

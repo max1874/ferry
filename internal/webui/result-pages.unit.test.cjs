@@ -12,7 +12,7 @@ const range = (start,n) => Array.from({length:n}, (_,i)=>start-i);
 const history = (ns, high, next = 0) => ({messages:ns.map(msg), has_more:next !== 0, next_before:next,
   favorite_changes:ns.map(n=>star(n,n)),next_cursor:10000,next_edit_cursor:10,next_retraction_cursor:10,next_favorite_cursor:high});
 const feed = (c, n) => ({favorite_changes:c, next_favorite_cursor:n});
-function fixture(afterRead = () => {}) {
+function fixture(afterRead = () => {}, requestConfirmation = async () => true) {
   const elements = new Map(), lists = new Map(), reads = [], searches = [], writes = [], jumps = [];
   const chat = new Map(), recalled = new Set();
   let session = new AbortController();
@@ -29,8 +29,8 @@ function fixture(afterRead = () => {}) {
     return {rows, add(message,go) { const row = {message,go,article:el(),controls:el()}; rows.set(message.id,row); return row; },
       remove:id=>rows.delete(id),clear:()=>rows.clear(),preferenceChanged(){}};
   }
-  const win = Object.assign(el(),{confirm:()=>true,scrollY:0,innerHeight:600});
-  const ctx = vm.createContext({AbortController,TextEncoder,createResultList,
+  const win = Object.assign(el(),{scrollY:0,innerHeight:600});
+  const ctx = vm.createContext({AbortController,TextEncoder,createResultList,requestConfirmation,
     document:{querySelector:key=>key==='dialog[open]' ? null : get(key),createElement:el,documentElement:get('root'),body:get('body')},
     window:win,ACTION_ICON_PATHS:{favorite:[]},createIcon:el,setActionLabel:(b,v)=>b.label=v,
     editVersion:m=>m?.edit_sequence || 0,paintTextMessage(article,m){article.text=m.text;}});
@@ -81,6 +81,24 @@ test('favorite pages retain older rows and exact continuation across live stars,
   v.updateRow(edit.id,edit); assert.equal(rows.get('m42').article.text,'after snapshot');
   f.ack(star(42,154,false)); rows.get('m42').star.fire('click'); await turn();
   assert.deepEqual(f.writes,[['m42',false]]); assert.ok(!rows.has('m42')); assert.equal(v.query(),'&after_favorite=152');
+});
+
+test('a pending unstar cannot remove a newer star on the same search row',async()=>{
+  const decisions = [];
+  const f = fixture(undefined, () => { const d = deferred(); decisions.push(d); return d.promise; });
+  const v = f.favorites;
+  v.seedHistory(history([],3),true); f.submit('message'); f.searches[0].resolve(history([3],3)); await turn();
+  const button = f.hits.get('m3').star;
+  button.fire('click'); assert.equal(decisions.length,1); assert.deepEqual(f.writes,[]);
+  decisions[0].resolve(false); await turn(); assert.deepEqual(f.writes,[]);
+  assert.equal(button.label,'Remove from favorites');
+  button.fire('click'); assert.equal(decisions.length,2);
+  // The visible state ends up identical, but the peer's re-star is a different version.
+  v.readPage(feed([star(3,4,false),star(3,5,true)],5),200,false);
+  decisions[1].resolve(true); await turn(); assert.deepEqual(f.writes,[]);
+  assert.equal(v.version('m3').sequence,5); assert.equal(button.label,'Remove from favorites');
+  f.ack(star(3,6,false)); button.fire('click'); assert.equal(decisions.length,3);
+  decisions[2].resolve(true); await turn(); assert.deepEqual(f.writes,[['m3',false]]);
 });
 
 test('a compacted edit racing Favorites admission rejects the whole page and retries its original boundary',async()=>{

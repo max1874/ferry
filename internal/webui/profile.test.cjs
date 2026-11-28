@@ -1,5 +1,6 @@
 // Real browser, disposable same-origin storage and controlled API responses only.
 const {test} = require('node:test');
+const {decideConfirmation} = require('./confirmation-test.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -112,9 +113,9 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
   await page.locator('#remove-access').waitFor();
   for (const input of [field, shared]) assert.equal(await input.getAttribute('placeholder'), '********');
   await auth.scrollIntoViewIfNeeded(); await screenshot(page, `authentication-${width}`);
-  page.once('dialog', dialog => dialog.dismiss()); await page.locator('#remove-access').click();
+  await Promise.all([decideConfirmation(page, false), page.locator('#remove-access').click()]);
   assert.equal(await shared.getAttribute('placeholder'), '********');
-  page.once('dialog', dialog => dialog.accept()); await page.locator('#remove-access').click();
+  await Promise.all([decideConfirmation(page), page.locator('#remove-access').click()]);
   await seen(page, 'access-settings-status', 'No password'); assert.equal(await field.getAttribute('placeholder'), '********');
   await timeline.click(); assert.ok(await page.getByRole('checkbox').isChecked()); assert.deepEqual(await positions(), before);
   await page.locator('#favorites-button').click();

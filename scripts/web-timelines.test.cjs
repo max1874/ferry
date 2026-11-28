@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
 const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
+const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 
 const name = 'Harbor trip', phrase = 'Delete all', removePhrase = 'Delete timeline';
 const catalog = '/api/v1/timelines', selector = '#sidebar #timeline-chooser select#timeline-select';
@@ -82,12 +83,15 @@ async function chosen(p, label, compact = false) {
   }, {selector, label});
   await p.locator('#composer').waitFor();
 }
-async function create(p) {
+async function create(p, dirty = false) {
   const menu = await manager(p); await menu.locator('#timeline-new').click();
   assert.equal(await p.locator('dialog#timeline-picker').count(), 0);
   const input = menu.getByRole('textbox', {name:'New timeline name', exact:true});
   await focused(input); await input.fill(name);
-  await menu.getByRole('button', {name:'Add and open', exact:true}).click(); await chosen(p, name);
+  const discard = dirty && decideConfirmation(p);
+  await menu.getByRole('button', {name:'Add and open', exact:true}).click();
+  if (dirty) assert.match(await discard, /discard unsent/i);
+  await chosen(p, name);
   const id = room(p); assert.match(id, /^[0-9a-f]{32}$/); return id;
 }
 async function choose(p, id, label, {compactFrom} = {}) {
@@ -273,9 +277,7 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
   await page.locator('#file').setInputFiles(file('unsent.bin', Buffer.from('never publish')));
   await page.locator('#attachment-queue .file-name').filter({hasText:'unsent.bin'}).waitFor();
   assert.equal(await page.locator('#text').inputValue(), 'Do not move this draft');
-  let discardPrompt;
-  page.once('dialog', d => { discardPrompt = d.message(); return d.accept(); });
-  const id = await create(page); assert.match(discardPrompt, /discard unsent/i);
+  const id = await create(page, true);
   assert.equal(await page.locator('#text').inputValue(), '');
   assert.equal(await page.locator('#attachment-queue li').count(), 0); assert.ok(await page.locator('#send').isDisabled());
   assert.equal(room(home), 'default'); assert.equal(room(peer), 'default');

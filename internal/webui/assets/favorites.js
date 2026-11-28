@@ -1,6 +1,6 @@
 // The live feed, a PUT acknowledgement and a history page have different scopes.
 // Only the opening chat snapshot and the ordered feed own the poll cursor.
-function createFavorites({rows, recalled, messagesElement, put, session, reveal, fetchPage, latest, searchRow, checkOriginals}) {
+function createFavorites({rows, recalled, messagesElement, put, session, actionScope = session, reveal, fetchPage, latest, searchRow, checkOriginals}) {
   const page = document.querySelector('#favorites-page'), list = document.querySelector('#favorites-results');
   const status = document.querySelector('#favorites-status'), more = document.querySelector('#favorites-more');
   const versions = new Map(), pending = new Set(), results = createResultList(list);
@@ -260,7 +260,15 @@ function createFavorites({rows, recalled, messagesElement, put, session, reveal,
       (rows.get(id) === row || results.rows.get(id) === row || searchRow(id) === row);
     if (!current() || button.disabled) return;
     const before = versions.get(id), favorite = !before?.favorite;
-    if (!favorite && !window.confirm('Remove this favorite for all devices? The message will stay in the timeline.')) return;
+    if (!favorite) {
+      // A chat row stays mounted behind Search/Favorites, sometimes for the
+      // same original. Never accept a click or a late decision for that copy.
+      const scope = actionScope(row.article);
+      if (!scope || await requestConfirmation({title: 'Remove from favorites?',
+        message: 'The star will be removed for all devices. The message will stay in the timeline.',
+        action: 'Remove favorite', destructive: true, returnFocus: rows.get(id) === row ? row.article : button}) !== true ||
+        actionScope(row.article) !== scope) return;
+    }
     if (!current() || button.disabled || versions.get(id) !== before) return;
     row.article.querySelector('.favorite-error')?.remove();
     try { await set(id, favorite, before, signal); }

@@ -49,14 +49,15 @@ function fixture({room=A, capability=true} = {}) {
   const document=Object.assign(new Element(),{hidden:false,body:get('body'),documentElement:get('html'),createElement:tag=>new Element(tag),
     createElementNS:(_,tag)=>new Element(tag),getElementById:get,querySelector:s=>s.startsWith('#')?get(s.slice(1)):null,querySelectorAll:()=>[]});
   Object.defineProperty(document,'activeElement',{get:()=>focused});
-  const location={origin:'http://ferry.test',protocol:'http:',search:room==='default'?'':'?timeline='+room,assign:url=>f.navigation.push(url)};
-  const window=Object.assign(new Element(),{innerHeight:640,innerWidth:320,scrollY:0,scrollTo:noop,confirm:()=>f.confirm});
+  const location={origin:'http://ferry.test',protocol:'http:',search:room==='default'?'':'?timeline='+room,assign:url=>f.navigation.push(url),reload:()=>f.navigation.push('reload')};
+  const window=Object.assign(new Element(),{innerHeight:640,innerWidth:320,scrollY:0,scrollTo:noop});
   const idle={reset:noop,clear:noop,close:noop,add:noop,sync:noop,refresh:noop,scrolled:noop,syncSelection:noop,clearActions:noop,viewChanged:noop,
     updateRow:noop,preferenceChanged:noop,invalidate:noop,forget:noop,poll:noop,leave:noop,stop:noop,cleared:noop,query:()=>'',row:()=>null};
-  const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,get,document,
+  const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,prompts:[],get,document,
     rooms:[{id:'default',name:'Default'},{id:B,name:'Agent'},{id:A,name:'Agent (2)'}]};
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,navigator:{},
+    requestConfirmation:async options=>{f.prompts.push(options); return f.confirm;},cancelConfirmation:noop,
     devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},localStorage:{getItem:k=>storage.get(k)??null},
     FerryMedia:{check:noop,kind:()=>null},FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
@@ -84,6 +85,8 @@ function fixture({room=A, capability=true} = {}) {
   });
 }
 const post = f=>f.requests.filter(r=>r.method==='POST');
+const choose = (f,id) => {const s=f.get('timeline-select'); s.value=id; return s.fire('change');};
+const confirmLater = f => {const answer=deferred(); f.confirm=answer.promise; return answer;};
 function message(fields={}) {return {id:'m',sequence:1,kind:'text',sender_name:'AI connector',text:'https://youtu.be/dQw4w9WgXcQ',agent:true,
   reply_markup:{inline_keyboard:[[{text:'Details',callback_data:'opaque-1'},{text:'Shorter',callback_data:'opaque-2'}]]},...fields};}
 
@@ -189,7 +192,7 @@ test('confirmed disable freezes the current Agent with its text and files; re-en
   toggle.checked=true; await toggle.fire('change'); await turn();
   assert.deepEqual(listed(),['','default',B,A]); assert.equal(f.get('ai-open').hidden,false);
   assert.equal(f.run('timelines.ready'),false); await f.get('ai-open').fire('click'); assert.deepEqual(f.navigation,[]);
-  f.confirm=true; await f.get('ai-open').fire('click'); assert.deepEqual(f.navigation,['/?timeline='+A]);
+  f.confirm=true; await f.get('ai-open').fire('click'); await turn(); assert.deepEqual(f.navigation,['/?timeline='+A]);
   assert.deepEqual(f.requests.filter(r=>r.method!=='GET').map(r=>[r.p,r.method]),[[settings,'PUT'],[settings,'PUT']]);
 });
 
@@ -210,6 +213,76 @@ test('catalog and descriptor changes in either order fence stale Open and select
   // Even if we leave Settings, a later authoritative marked row is visible on the existing catalog refresh.
   agent.protected=true; f.run(`activeView='timeline'`); await f.run('timelines.refresh(true)');
   assert.deepEqual(select.options.map(o=>o.value),['default',B,A]); assert.equal(open.hidden,true);
+});
+
+test('a pending room switch keeps the original selection; later consent cannot discard replacement work or outlive its target or session',async()=>{
+  for(const boundary of ['removed','selection','new choice','busy','text','file','view','background','reconnect','valid']) {
+    const f=fixture({room:'default'}); await f.open(); await f.type('local draft');
+    const answer=confirmLater(f), switching=choose(f,B);
+    assert.equal(f.get('timeline-select').value,'default'); assert.deepEqual(f.navigation,[]);
+    assert.match(f.prompts.at(-1).message,/discard unsent/i);
+    if(boundary==='removed') {f.rooms=f.rooms.filter(r=>r.id!==B); await f.run('timelines.refresh(true)');}
+    if(boundary==='selection') f.get('timeline-select').value=A;
+    if(boundary==='new choice') {f.confirm=null; await choose(f,A);} // Shared dialog won't queue a second prompt.
+    if(boundary==='busy') f.run(`activeWrites.add('new write')`);
+    if(boundary==='text') await f.type('replacement draft');
+    if(boundary==='file') f.get('attachment-queue').append(f.document.createElement('li'));
+    if(boundary==='background') {
+      f.document.hidden=true; await f.document.fire('visibilitychange'); f.document.hidden=false; await f.document.fire('visibilitychange');
+    }
+    if(boundary==='reconnect') {f.run('showAccess()'); await f.open(); await f.type('local draft');}
+    answer.resolve(true);
+    if(boundary==='view') f.run(`selectView('devices'); selectView('timeline')`); // A settled answer can no longer be cancelled.
+    await switching;
+    assert.deepEqual(f.navigation,boundary==='valid'?['/?timeline='+B]:[],boundary); assert.deepEqual(post(f),[]);
+  }
+});
+
+test('Add and open needs consent for the same form visit and name before creating anything',async()=>{
+  for(const boundary of ['cancel','dismissed','name','reopen','valid']) {
+    const f=fixture({room:'default'}); await f.open(); await f.type('keep this');
+    await f.get('timeline-manage').fire('click'); await f.get('timeline-new').fire('click');
+    const input=f.get('timeline-name'), fill=async value=>{input.value=value; await input.fire('input');};
+    const created='c'.repeat(32);
+    f.handle=r=>r.method==='POST' ? Response.json({id:created,name:r.body.name},{status:201}) : null;
+    await fill('Test room'); const answer=confirmLater(f), submit=f.get('timeline-create').fire('submit');
+    assert.match(f.prompts.at(-1).message,/discard unsent/i); assert.deepEqual(post(f),[]);
+    if(boundary==='name') await fill('Changed name');
+    if(boundary==='reopen') {await f.get('timeline-picker-close').fire('click'); await f.get('timeline-new').fire('click'); await fill('Test room');}
+    answer.resolve(boundary==='dismissed'?null:boundary!=='cancel'); await submit;
+    assert.deepEqual(f.navigation,boundary==='valid'?['/?timeline='+created]:[],boundary);
+    assert.deepEqual(post(f),boundary==='valid'?[{method:'POST',p:base+'/timelines',body:{name:'Test room'}}]:[]);
+  }
+});
+
+test('retry and return to Default from a missing timeline each require a fresh discard decision',async()=>{
+  for(const [id,expected] of [['timeline-retry','reload'],['timeline-default','/']]) {
+    const f=fixture(); await f.open(); await f.type('for local recovery'); f.run('timelines.contentMissing()');
+    const action=f.get(id); await action.fire('click'); assert.deepEqual(f.navigation,[]);
+    assert.equal(f.get('timeline-drafts').querySelector('textarea').value,'for local recovery');
+    f.confirm=true; await action.fire('click'); assert.deepEqual(f.navigation,[expected]); assert.equal(f.prompts.length,2);
+    assert.deepEqual(post(f),[]);
+  }
+});
+
+test('Settings Open for the already-current room returns to chat without reviewing or discarding its draft',async()=>{
+  const f=fixture(); await f.open(); await f.type('keep here');
+  f.run(`activeView='settings';settingsPage.hidden=false`); await f.status(); await f.get('ai-open').fire('click');
+  assert.equal(f.run('activeView'),'timeline'); assert.deepEqual(f.navigation,[]); assert.deepEqual(f.prompts,[]);
+  assert.equal(f.get('text').value,'keep here'); assert.deepEqual(post(f),[]);
+});
+
+test('Settings Open stays in Settings while reviewing and cannot navigate under a new binding, revision or view',async()=>{
+  for(const boundary of ['binding','revision','view']) {
+    const f=fixture({room:'default'}); await f.open(); await f.type('do not move');
+    f.run(`activeView='settings';settingsPage.hidden=false`); await f.status();
+    const answer=confirmLater(f); await f.get('ai-open').fire('click');
+    assert.match(f.prompts.at(-1).message,/discard unsent/i); assert.equal(f.run('activeView'),'settings');
+    if(boundary==='binding') {f.state=descriptor({timeline_id:B}); await f.status();}
+    if(boundary==='revision') {f.state=descriptor({revision:'changed'}); await f.status();}
+    if(boundary==='view') f.run(`selectView('timeline')`);
+    answer.resolve(true); await turn(); assert.deepEqual(f.navigation,[],boundary); assert.deepEqual(post(f),[]);
+  }
 });
 
 test('slash completion only prefills; IME, incompatible drafts, queued files and stale menu selections never submit',async()=>{
@@ -295,6 +368,29 @@ test('a missing receipt is still ambiguous; only deliberate abandonment allows a
   await f.get('interaction-new').fire('click');assert.equal(f.get('text').value,'');assert.ok(f.get('send').disabled);assert.equal(post(f).length,1);
 });
 
+test('abandoning an unknown receipt cannot clear a new draft, a reconciled receipt, or a later chat visit',async()=>{
+  for(const boundary of ['draft','receipt','receipt still missing','view']) {
+    const f=fixture(); await f.open(); f.handle=r=>{if(r.method==='POST') throw Error('dropped');};
+    await f.type('submitted draft'); await f.send(); const id=post(f)[0].body.id;
+    const answer=confirmLater(f), abandon=f.get('interaction-new').fire('click');
+    assert.match(f.prompts.at(-1).message,/may already have run/);
+    if(boundary==='draft') await f.type('different draft');
+    if(boundary==='receipt') {
+      f.handle=r=>r.p===root+'/interactions/'+id?Response.json({id,state:'completed'}):null;
+      await f.get('interaction-check').fire('click'); await turn(); await f.type('next draft');
+    }
+    if(boundary==='receipt still missing') {
+      f.handle=()=>Response.json({error:{message:'No receipt'}},{status:404}); await f.get('interaction-check').fire('click'); await turn();
+    }
+    if(boundary==='view') f.run(`selectView('devices'); selectView('timeline')`);
+    answer.resolve(true); await abandon;
+    assert.equal(f.get('text').value,{draft:'different draft',receipt:'next draft'}[boundary] || 'submitted draft');
+    assert.equal(f.get('interaction-check').hidden,boundary==='receipt');
+    assert.match(f.get('interaction-feedback').textContent,boundary==='receipt'?/Receipt: completed/:/Outcome unknown/);
+    assert.equal(post(f).length,1);
+  }
+});
+
 test('switch PUT is explicit, losing its ACK never replays, and Open uses the existing dirty/busy guard',async()=>{
   const f=fixture({room:'default'});f.state=descriptor({enabled:false,online:false,timeline_id:'',timeline_name:''});await f.open();
   f.run(`activeView='settings';settingsPage.hidden=false`);await f.status();assert.equal(f.get('ai-status').textContent,'Off');
@@ -303,7 +399,7 @@ test('switch PUT is explicit, losing its ACK never replays, and Open uses the ex
   f.get('ai-enabled').checked=true;await f.get('ai-enabled').fire('change');await turn();assert.equal(f.get('ai-open').hidden,true);
   await f.status();assert.equal(f.get('ai-enabled').checked,true);assert.equal(f.get('ai-open').textContent,'Open Agent');
   await f.type('unsent');await f.get('ai-open').fire('click');assert.deepEqual(f.navigation,[]);assert.equal(f.get('text').value,'unsent');
-  f.confirm=true;await f.get('ai-open').fire('click');assert.deepEqual(f.navigation,['/?timeline='+A]);
+  f.confirm=true;await f.get('ai-open').fire('click');await turn();assert.deepEqual(f.navigation,['/?timeline='+A]);
   assert.deepEqual(f.requests.filter(r=>r.method==='PUT'),[{p:settings,method:'PUT',body:{enabled:true,revision:'binding-01'}}]);
 });
 

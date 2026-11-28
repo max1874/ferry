@@ -1,5 +1,6 @@
 // Real Chromium controls and local persistence; controlled API responses, no live data.
 const {test} = require('node:test');
+const {decideConfirmation} = require('./confirmation-test.cjs');
 const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -238,10 +239,24 @@ test('shared password fails closed on malformed reads and failed writes; retry r
   await retry.click(); await remove.waitFor(); assert.equal(writes, 1);
   assert.equal(requests.includes('PUT /api/v1/settings/access'), false, 'retry must not replay a write');
   await page.route(api, route => route.fulfill({status:401}), {times:1});
-  page.once('dialog', d => d.accept()); await form.locator('#remove-access').click();
+  await Promise.all([decideConfirmation(page), remove.click()]);
   await page.locator('#access-error').filter({hasText:/no longer connected/}).waitFor();
   assert.equal(await page.locator('#settings-page').isVisible(), false);
   assert.equal(await next.getAttribute('placeholder'), ''); assert.equal(await remove.evaluate(el => el.hidden), true);
+});
+
+test('leaving and reopening Settings cannot authorize an old password removal', async t => {
+  const {page,state,requests} = await fixture(t, undefined, []);
+  state.password = true;
+  const remove = page.locator('#remove-access'), dialog = page.locator('#app-confirm-dialog');
+  await settings(page); await remove.click(); await dialog.waitFor();
+  // Simulate application navigation (an actual pointer cannot click behind a modal).
+  await page.locator('#timeline-button').dispatchEvent('click');
+  await settings(page); await remove.waitFor();
+  await page.locator('#app-confirm-accept').evaluate(button => button.click());
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(state.password); assert.equal(requests.includes('PUT /api/v1/settings/access'), false);
+  assert.equal(await page.locator('#settings-password').getAttribute('placeholder'), '********');
 });
 
 test('shared password ignores obsolete reads, serializes reopen after PUT, and clears on cross-tab lock', async t => {
@@ -418,9 +433,9 @@ test('local profile, appearance, access and media settings apply to real views a
   await actions.getByRole('button',{name:'Edit'}).click(); await row(page,1).locator('.edit-cancel').click();
   const fileActions = await openMessageActions(row(page,2));
   assert.equal(await fileActions.getByRole('button',{name:'Edit'}).count(),0);
-  page.once('dialog',d=>d.dismiss()); await clickMessageAction(row(page,1),'Delete');
+  await Promise.all([decideConfirmation(page, false), clickMessageAction(row(page,1),'Delete')]);
   assert.equal(requests.some(x=>x.startsWith('DELETE')),false);
-  page.once('dialog',d=>d.accept()); await clickMessageAction(row(page,1),'Delete'); await row(page,1).waitFor({state:'detached'});
+  await Promise.all([decideConfirmation(page), clickMessageAction(row(page,1),'Delete')]); await row(page,1).waitFor({state:'detached'});
   const other = await (await context()).newPage(); await other.goto(origin); await row(other,1).waitFor();
   assert.equal(await other.locator('.sidebar-brand #sidebar-name').innerText(),'Ferry'); await other.getByText('Repository handbook',{exact:true}).waitFor();
 });
@@ -441,9 +456,13 @@ test('paste uses the actual pasted UTF-8 bytes; Ask/Queue never send and opting 
   const exact = 'é'.repeat(32768), long = exact+'x';
   const draft = page.locator('#text'); await draft.fill('draft'); await draft.press('End');
   assert.equal(await paste(page,exact),true); assert.equal(await draft.inputValue(),'draft'+exact);
-  await draft.fill('keep'); await draft.press('End');
-  page.once('dialog',d=>d.dismiss()); assert.equal(await paste(page,long),true); assert.equal(await draft.inputValue(),'keep'+long);
-  await draft.fill('original'); page.once('dialog',d=>d.accept()); assert.equal(await paste(page,long),false);
+  await draft.fill('keep|replace|tail'); await draft.evaluate(el => el.setSelectionRange(5,12));
+  const [, cancelDefault] = await Promise.all([decideConfirmation(page, false), paste(page,long)]);
+  assert.equal(cancelDefault,false); assert.equal(await draft.inputValue(),'keep|'+long+'|tail');
+  assert.equal(await page.locator('.file-chip').count(),0);
+  await draft.fill('original');
+  const [, acceptDefault] = await Promise.all([decideConfirmation(page), paste(page,long)]);
+  assert.equal(acceptDefault,false); assert.equal(await draft.inputValue(),'original');
   assert.deepEqual(files,[]); assert.deepEqual(posted,[]);
   await page.locator('#send').click(); await page.locator('.file-chip').waitFor({state:'detached'});
   assert.match(files[0][0], /\.txt$/); assert.deepEqual(files[0].slice(1),[long,undefined]); assert.equal(await draft.inputValue(),'original');
@@ -452,6 +471,26 @@ test('paste uses the actual pasted UTF-8 bytes; Ask/Queue never send and opting 
   await settings(page); await page.locator('#offer-long-paste').uncheck(); assert.equal(await page.locator('#long-paste').isDisabled(),true); await timeline(page);
   await draft.fill(''); assert.equal(await paste(page,long),true); await page.locator('#send').click(); await status(page,'#status','exceeds 64 KiB');
   assert.equal(await draft.inputValue(),long); assert.deepEqual(posted,[]);
+});
+
+test('a pending long paste cannot overwrite a changed draft or follow the user past disconnect', async t => {
+  const {page,files,posted} = await fixture(t);
+  const field = page.locator('#text'), dialog = page.locator('#app-confirm-dialog'), long = 'x'.repeat(65537);
+  await field.fill('private draft'); assert.equal(await paste(page,long), false); await dialog.waitFor();
+  assert.equal(await field.inputValue(), 'private draft'); assert.equal(await page.locator('.file-chip').count(), 0);
+  await field.evaluate(el => { el.value = 'revised draft'; el.dispatchEvent(new Event('input', {bubbles:true})); });
+  await page.locator('#app-confirm-cancel').click(); await dialog.waitFor({state:'hidden'});
+  assert.equal(await field.inputValue(), 'revised draft'); assert.equal(await page.locator('.file-chip').count(), 0);
+
+  assert.equal(await paste(page,long), false); await dialog.waitFor();
+  await page.evaluate(() => {
+    localStorage.removeItem('ferry_device_token');
+    dispatchEvent(new StorageEvent('storage',{key:'ferry_device_token',storageArea:localStorage}));
+  });
+  await dialog.waitFor({state:'hidden'}); await page.locator('#access-form').waitFor();
+  // Unlike an explicit Keep-as-text choice in an unchanged draft, invalidation does not insert.
+  assert.equal(await field.inputValue(), ''); assert.equal(await page.locator('.file-chip').count(), 0);
+  assert.deepEqual(files,[]); assert.deepEqual(posted,[]);
 });
 
 test('physical Enter, modified Enter, Shift and composing key events preserve intentional multiline input', async t => {
@@ -487,7 +526,7 @@ test('only authoritative send members group; jumps open originals and recall sel
   assert.deepEqual(await flat(),[2,3,4,5].map(id));
   await settings(page); await page.locator('#group-files').check(); await timeline(page);
   assert.equal(await row(page,2).getByRole('checkbox').isChecked(),true);
-  page.once('dialog',d=>d.accept()); await page.locator('#recall-selected').click(); await status(page,'#recall-result','Recalled 1 of 1');
+  await Promise.all([decideConfirmation(page), page.locator('#recall-selected').click()]); await status(page,'#recall-result','Recalled 1 of 1');
   assert.deepEqual(requests.filter(s=>s.startsWith('DELETE')),[`DELETE /api/v1/messages/${id(2)}`]);
   assert.deepEqual(await flat(),[3,4,5].map(id));
 });

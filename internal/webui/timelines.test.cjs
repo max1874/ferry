@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {clickMessageAction} = require('./test-actions.cjs');
+const {decideConfirmation} = require('./confirmation-test.cjs');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const origin = 'http://ferry.test', api = '/api/v1/', catalog = `${api}timelines`;
 const A = 'a'.repeat(32), B = 'b'.repeat(32), rev = 'c'.repeat(32), msg = 'e'.repeat(32);
@@ -182,24 +183,24 @@ test('both rails open the same manager; cancelling returns keyboard focus throug
 for (const width of [1280,320]) test(`${width}px: cancel restores the native selection and draft; choosing again opens the room without moving another tab`, async t => {
   const f = await fixture(t,{width}), p = f.page; await waitText(p,'#messages','Only Default');
   const peer = await f.open(''); await waitText(peer,'#messages','Only Default');
-  await p.locator('#text').fill('Only in Default'); await p.locator('#file').setInputFiles({name:'only-here.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
+  await p.bringToFront(); await p.locator('#text').fill('Only in Default'); await p.locator('#file').setInputFiles({name:'only-here.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
   const compact = width === 320;
   if (compact) {
-    await p.bringToFront(); await switcher(p,'Default').press('Enter'); await focused(select(p));
+    await switcher(p,'Default').press('Enter'); await focused(select(p));
     for (const id of ['timeline-rename','timeline-remove']) {
       const action = menu(p).locator('#'+id); assert.ok(await action.isVisible()); assert.ok(await action.isDisabled());
     }
   }
-  const prompts = [];
-  p.on('dialog', d => { prompts.push(d.type()); return prompts.length === 1 ? d.dismiss() : d.accept(); });
-  await choose(p,A); assert.deepEqual(prompts,['confirm']);
+  const cancel = decideConfirmation(p,false);
+  await choose(p,A); assert.match(await cancel,/discard unsent/i);
   if (compact) { assert.ok(await menu(p).isVisible()); await focused(select(p)); }
   assert.deepEqual(await selected(p),['default','Default']); assert.equal(new URL(p.url()).search,'');
   assert.equal(await p.locator('#text').inputValue(),'Only in Default'); assert.equal(await p.locator('#attachment-queue li').count(),1);
   assert.ok(!f.calls.some(c => c.p === scope(A)+'messages'));
+  const accept = decideConfirmation(p);
   if (compact) await p.keyboard.press('w'); // Native select type-ahead chooses Work, without an Open step.
   else await choose(p,A);
-  await waitText(p,'#messages','Only Work'); assert.deepEqual(prompts,['confirm','confirm']); assert.equal(new URL(p.url()).search,'?timeline='+A);
+  assert.match(await accept,/discard unsent/i); await waitText(p,'#messages','Only Work'); assert.equal(new URL(p.url()).search,'?timeline='+A);
   if (compact) {
     await switcher(p,'Work').waitFor(); assert.equal(await p.locator('#sidebar-toggle').getAttribute('aria-expanded'),'false');
     await waitText(p,'#composer-timeline','Timeline: Work'); assert.ok(await select(p).isHidden());
@@ -278,7 +279,6 @@ test('rename updates the current room in place only after its ACK, preserving un
   await p.locator('#text').fill('Keep this draft');
   await p.locator('#file').setInputFiles({name:'unsent.txt',mimeType:'text/plain',buffer:Buffer.from('local')});
   await clickMessageAction(row,'Edit'); await row.locator('.edit-text').fill('Not published');
-  const prompts = []; p.on('dialog', d => { prompts.push(d.type()); return d.dismiss(); });
   const staleCatalog = await holdNextJSON(p,catalog);
   await select(p).focus(); await staleCatalog.started();
   await manage(p).click(); await menu(p).locator('#timeline-rename').click();
@@ -292,7 +292,7 @@ test('rename updates the current room in place only after its ACK, preserving un
   f.rooms.set(A,'Port calls'); ack.resolve({json:{id:A,name:'Port calls'}});
   await waitText(p,'#timeline-current','Current timeline: Port calls');
   await staleCatalog.release(); await assertRoomLabels(p,'Port calls');
-  assert.equal(new URL(p.url()).search,'?timeline='+A); assert.deepEqual(prompts,[]);
+  assert.equal(new URL(p.url()).search,'?timeline='+A); assert.ok(await p.locator('#app-confirm-dialog').isHidden());
   assert.equal(await p.locator('#text').inputValue(),'Keep this draft');
   assert.equal(await p.locator('#attachment-queue .file-name').textContent(),'unsent.txt');
   assert.equal(await row.locator('.edit-text').inputValue(),'Not published');
@@ -384,9 +384,11 @@ test('peer clear leaves an unpublished edit available for local copy only, separ
   assert.equal(await peer.locator('#timeline-drafts textarea').count(),0);
 
   // Even with an empty composer, leaving this recovered edit needs a decision.
-  await p.locator('#text').fill(''); p.once('dialog',d=>d.dismiss()); await choose(p,'default');
+  await p.locator('#text').fill('');
+  const cancel = decideConfirmation(p,false); await choose(p,'default'); assert.match(await cancel,/discard unsent/i);
   assert.equal(await recovery.inputValue(),'my unpublished\ncorrection'); assert.deepEqual(await selected(p),[A,'Work']);
-  p.once('dialog',d=>d.accept()); await choose(p,'default'); await waitText(p,'#messages','Only Default');
+  const accept = decideConfirmation(p); await choose(p,'default'); assert.match(await accept,/discard unsent/i);
+  await waitText(p,'#messages','Only Default');
   assert.equal(await p.locator('#text').inputValue(),''); assert.equal(await p.locator('#timeline-drafts textarea').count(),0);
   assert.deepEqual(f.calls.filter(c=>['POST','PUT'].includes(c.method)).map(c=>c.p),[api+'access/join',catalog+'/'+A+'/clear']);
 });
@@ -477,7 +479,8 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   held.resolve({status:201,json:{}}); assert.equal(await p.locator('#timeline-drafts textarea').inputValue(),'recover this');
   assert.deepEqual(await p.locator('#timeline-drafts a').allTextContents(),['Save queued file: one','Save queued file: two']);
   assert.equal(await p.locator('#messages article').count(),0); assert.ok(await p.locator('#composer').isHidden());
-  p.once('dialog',d=>d.dismiss()); await p.locator('#timeline-default').click(); assert.ok(await p.locator('#timeline-problem').isVisible());
+  const cancel = decideConfirmation(p,false); await p.locator('#timeline-default').click(); assert.match(await cancel,/discard unsent/i);
+  assert.ok(await p.locator('#timeline-problem').isVisible());
   assert.equal(await select(p).inputValue(),''); assert.ok(await p.locator('#timeline-remove').isDisabled());
   assert.equal(f.calls.filter(c=>c.p.endsWith('messages/file')).length,1); assert.ok(!f.calls.some(c=>c.p === api+'messages'));
 });
