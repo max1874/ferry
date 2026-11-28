@@ -21,7 +21,7 @@ const FerryMedia = (() => {
       if (/\.(?:mp4|m4v|webm|mov|qt|ogv|mkv)$/i.test(file.name)) return 'video';
     }
     if (/^audio\/(?:mpeg|mp3|x-mp3|mp4|m4a|x-m4a|aac|x-aac|wav|wave|x-wav|vnd\.wave|ogg|opus|flac|x-flac|webm)$/.test(type)) return 'audio';
-    if (/^video\/(?:mp4|x-m4v|webm|ogg|quicktime|x-matroska)$/.test(type)) return 'video';
+    if (/^video\/(?:mp4|x-m4v|webm|ogg|quicktime|(?:x-)?matroska)$/.test(type)) return 'video';
     return null;
   }
 

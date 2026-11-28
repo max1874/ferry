@@ -11,7 +11,7 @@ extension FerryTests {
         for type in ["mp4", "m4a", "x-m4a", "mpeg", "mp3", "x-mp3", "aac", "x-aac", "wav", "wave", "x-wav", "vnd.wave", "ogg", "opus", "flac", "x-flac", "webm"] {
             XCTAssertEqual(kind("audio/" + type, "movie.webm"), .audio)
         }
-        for type in ["mp4", "x-m4v", "webm", "ogg", "quicktime", "x-matroska"] {
+        for type in ["mp4", "x-m4v", "webm", "ogg", "quicktime", "matroska", "x-matroska"] {
             XCTAssertEqual(kind("VIDEO/" + type.uppercased() + "; codecs=example", "song.ogg"), .video)
         }
         for ext in ["mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "weba"] {

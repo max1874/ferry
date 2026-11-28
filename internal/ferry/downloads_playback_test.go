@@ -21,7 +21,7 @@ func TestPlaybackMediaType(t *testing.T) {
 		{"video/webm", "", ".webm"},
 		{"video/ogg", "", ".ogv"},
 		{"video/quicktime", "", ".mov .qt"},
-		{"video/x-matroska", "", ".mkv"},
+		{"video/x-matroska", "video/matroska", ".mkv"},
 	} {
 		for _, mediaType := range strings.Fields(tc.canonical + " " + tc.aliases) {
 			file := FileInfo{Name: "misleading.weba", MediaType: strings.ToUpper(mediaType) + "; codecs=custom"}

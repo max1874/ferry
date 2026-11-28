@@ -306,6 +306,9 @@ func canonicalPlaybackType(mediaType string) string {
 		return "audio/flac"
 	case "video/x-m4v":
 		return "video/mp4"
+	case "video/matroska":
+		// Keep the existing player-facing MIME for both spellings; downloads keep the upload type.
+		return "video/x-matroska"
 	}
 	return ""
 }

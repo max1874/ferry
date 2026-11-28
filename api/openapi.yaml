@@ -971,7 +971,7 @@ paths:
         description: |
           Request seekable original audio or video bytes with a canonical playback MIME type.
           Supported video types are video/mp4 (including video/x-m4v), video/webm,
-          video/ogg, video/quicktime and video/x-matroska. Only application/octet-stream
+          video/ogg, video/quicktime and video/x-matroska (also accepts video/matroska). Only application/octet-stream
           uses the filename extension to determine the type. Playback keeps the same
           grant checks, expiry, no-store, nosniff and attachment disposition and does
           not change download status.

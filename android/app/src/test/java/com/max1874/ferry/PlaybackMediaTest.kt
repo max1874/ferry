@@ -16,7 +16,7 @@ class PlaybackMediaTest {
     @Test fun matchesServerTypesAndBinaryFallbackWithoutTrustingAnExplicitNonMediaSuffix() {
         val file = FerryFile("unnamed", "application/octet-stream", FerryJson.MAX_FILE_BYTES, "unused")
         val types = mapOf(PlaybackKind.Audio to "audio/mp4 audio/mpeg audio/aac audio/wav audio/ogg audio/flac audio/webm audio/m4a audio/x-m4a audio/mp3 audio/x-mp3 audio/x-aac audio/wave audio/x-wav audio/vnd.wave audio/opus audio/x-flac",
-            PlaybackKind.Video to "video/mp4 video/x-m4v video/webm video/ogg video/quicktime video/x-matroska")
+            PlaybackKind.Video to "video/mp4 video/x-m4v video/webm video/ogg video/quicktime video/matroska video/x-matroska")
         for ((kind, values) in types) for (type in values.split(' ')) assertEquals(type, kind, file.copy(mediaType = "${type.uppercase()}; codecs=custom").playbackKind)
         for ((kind, values) in mapOf(PlaybackKind.Audio to "mp3 m4a aac wav ogg oga opus flac weba", PlaybackKind.Video to "mp4 m4v webm ogv mov qt mkv")) {
             for (ext in values.split(' ')) assertEquals(ext, kind, file.copy(name = "test.${ext.uppercase()}").playbackKind)

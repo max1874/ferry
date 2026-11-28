@@ -11,7 +11,7 @@ extension FileInfo {
         case "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mpeg", "audio/mp3", "audio/x-mp3",
              "audio/aac", "audio/x-aac", "audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave",
              "audio/ogg", "audio/opus", "audio/flac", "audio/x-flac", "audio/webm": return .audio
-        case "video/mp4", "video/x-m4v", "video/webm", "video/ogg", "video/quicktime", "video/x-matroska": return .video
+        case "video/mp4", "video/x-m4v", "video/webm", "video/ogg", "video/quicktime", "video/matroska", "video/x-matroska": return .video
         case "application/octet-stream":
             guard let dot = name.lastIndex(of: ".") else { return nil }
             switch name[dot...].lowercased() {

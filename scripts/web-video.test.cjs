@@ -9,7 +9,7 @@ const path = require('node:path');
 const {startFixture} = require('./web-test-fixture.cjs');
 const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
 
-const mp4 = 'Signal.mp4', webm = 'Signal.webm', bad = 'Truncated.mp4', wav = 'Tone.wav';
+const mp4 = 'Signal.mp4', webm = 'Signal.webm', mkv = 'Signal.mkv', bad = 'Truncated.mp4', wav = 'Tone.wav';
 const controls = '.video-player video[controls][playsinline]';
 const row = (page, name, list = '#messages') => page.locator(`${list} article.message`).filter({
   has: page.locator('.file-title').and(page.getByText(name, {exact:true})),
@@ -47,8 +47,9 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
     if (/\/(?:files|downloads)\//.test(new URL(r.url()).pathname)) transfers.push(r);
   });
   page.on('download', d => downloads.push(d.suggestedFilename()));
-  for (const name of [bad, wav, webm, mp4]) {
-    await peer.locator('#file').setInputFiles(path.join(dir, name));
+  for (const name of [bad, wav, webm, mkv, mp4]) {
+    const file = path.join(dir, name);
+    await peer.locator('#file').setInputFiles(name === mkv ? {name, mimeType:'video/matroska', buffer:await readFile(file)} : file);
     await peer.locator('#send').click(); await row(peer, name).waitFor();
   }
   await page.bringToFront(); await row(page, mp4).waitFor(); await page.reload();
@@ -57,7 +58,7 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
     await card.locator('.video-toggle').waitFor();
     assert.ok(await card.locator(controls).evaluate(v => v.paused && !v.currentSrc && !v.hasAttribute('src')));
   }
-  for (const name of [mp4, webm, bad]) await idle(row(page, name));
+  for (const name of [mp4, webm, mkv, bad]) await idle(row(page, name));
   await clickMessageAction(row(page, mp4), 'Add to favorites');
   await row(page, mp4).locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
   for (const view of ['search', 'favorites']) {
@@ -77,7 +78,7 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
     assert.equal(await d.failure(), null);
     assert.deepEqual(await readFile(await d.path()), await readFile(path.join(dir, name)));
   }
-  for (const name of [mp4, webm, bad]) await save(name);
+  for (const name of [mp4, webm, mkv, bad]) await save(name);
 
   async function activate(name, type) {
     const card = row(page, name), id = await card.getAttribute('data-message-id');
@@ -124,8 +125,9 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
   assert.ok(await el.evaluate(released), 'Starting audio releases the video');
   await activate(webm, 'video');
   assert.ok(await oldAudio.evaluate(released), 'Starting video releases the audio');
+  await activate(mkv, 'video');
   await activate(bad, 'video'); await save(bad);
-  assert.deepEqual(downloads, [mp4, webm, bad, bad], 'Playback never initiates a download');
-  assert.equal(transfers.filter(r => r.method() === 'POST').length, 8, 'One ticket per explicit play or save');
+  assert.deepEqual(downloads, [mp4, webm, mkv, bad, bad], 'Playback never initiates a download');
+  assert.equal(transfers.filter(r => r.method() === 'POST').length, 10, 'One ticket per explicit play or save');
   assert.deepEqual(errors, []);
 });

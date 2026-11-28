@@ -37,6 +37,7 @@ if __name__ == "__main__":
         sys.exit("PyAV needs a VP8 or VP9 encoder for the required WebM upload")
     clip(dest / "Signal.mp4", "libx264")
     clip(dest / "Signal.webm", vp)
+    clip(dest / "Signal.mkv", "libx264")
     (dest / "Truncated.mp4").write_bytes((dest / "Signal.mp4").read_bytes()[:64])
     with wave.open(str(dest / "Tone.wav"), "wb") as wav:
         wav.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
