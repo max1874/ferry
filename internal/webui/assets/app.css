@@ -382,6 +382,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .video-toggle { inset: 0; width: 100%; border-radius: 12px; background: #191919; }
 .video-toggle::before { width: 48px; height: 48px; color: #191919; background: #fff; font-size: 21px; }
 .media-toggle:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
+/* The same circle becomes Pause while audio plays: two bars drawn in place, no glyph metrics. */
+.audio-toggle.is-playing::before { content: ''; background:
+  linear-gradient(var(--on-contrast), var(--on-contrast)) 11px 10px / 3px 12px no-repeat,
+  linear-gradient(var(--on-contrast), var(--on-contrast)) 18px 10px / 3px 12px no-repeat, var(--contrast); }
 @media (max-width: 420px) {
   /* Keep the native seek bar usable on a narrow phone with the sidebar open. */
   .media-bar audio::-webkit-media-controls-time-remaining-display { display: none; }

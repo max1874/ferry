@@ -40,8 +40,24 @@ const FerryMedia = (() => {
     note.setAttribute('role', 'status');
     bar.append(media, gate); root.append(bar, note);
     let resumeAt = 0;
+    // Audio keeps this one button as its play/pause control, over the native one, so the
+    // control never moves. Video hands over to the native controls once it opens.
+    const label = () => {
+      const pause = kind === 'audio' && active?.root === root && media.hasAttribute('src') && !media.paused;
+      gate.classList.toggle('is-playing', pause);
+      gate.setAttribute('aria-label', `${pause ? 'Pause' : 'Play'} ${message.file.name}`); gate.title = gate.getAttribute('aria-label');
+    };
     gate.addEventListener('click', async () => {
-      if (!visible(root) || active?.root === root || !currentDevice || !localGate.open || !timelines.ready) return;
+      if (!visible(root) || !currentDevice || !localGate.open || !timelines.ready) return;
+      if (active?.root === root) {
+        if (kind !== 'audio' || !media.hasAttribute('src')) return; // Still opening.
+        // paused flips synchronously; media events confirm it a task later (and cover native controls).
+        if (media.paused) {
+          const started = media.play(); label();
+          await started.catch(() => { note.textContent = 'Press play to start.'; label(); });
+        } else { media.pause(); label(); }
+        return;
+      }
       active?.stop();
       const request = new AbortController(), session = authController.signal;
       function stop() {
@@ -49,7 +65,7 @@ const FerryMedia = (() => {
         active = null;
         request.abort(); session.removeEventListener('abort', stop);
         if (media.hasAttribute('src')) { media.pause(); media.removeAttribute('src'); media.load(); }
-        media.inert = true; gate.hidden = false; note.textContent = '';
+        media.inert = true; gate.hidden = false; note.textContent = ''; label();
       }
       const failed = () => { stop(); note.textContent = `Cannot play this ${kind}. Try again or download the original.`; };
       active = {root, stop}; session.addEventListener('abort', stop, {once: true});
@@ -69,9 +85,10 @@ const FerryMedia = (() => {
         media.addEventListener('timeupdate', () => { if (media.currentTime > 0) resumeAt = media.currentTime; }, options);
         media.addEventListener('ended', () => { resumeAt = 0; }, options);
         media.addEventListener('playing', () => { note.textContent = ''; }, options);
-        const focusPlayer = document.activeElement === gate;
+        for (const type of ['play', 'pause', 'ended', 'emptied']) media.addEventListener(type, label, options);
+        const focusPlayer = document.activeElement === gate && kind === 'video';
         media.src = `${ticket}?play=1${resumeAt ? `#t=${resumeAt}` : ''}`;
-        media.inert = false; gate.hidden = true; note.textContent = '';
+        media.inert = false; gate.hidden = kind === 'video'; note.textContent = '';
         if (focusPlayer) media.focus({preventScroll: true});
         await media.play();
       } catch (error) {

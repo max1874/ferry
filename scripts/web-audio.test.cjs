@@ -78,12 +78,20 @@ function ticketResponse(rowID) {
   return r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/files/${rowID}/link`);
 }
 
-// Only the initial activation is app-owned. Observe the network and media clock;
-// never set currentTime, call play()/pause() or dispatch simulated media events.
+// Activation and the in-place play/pause button are app-owned. Observe the network and media
+// clock; never set currentTime, call play()/pause() or dispatch simulated media events.
+// The control's place inside its player bar; page scrolling must not count as moving.
+const place = gate => gate.evaluate(g => {
+  const bar = g.parentElement.getBoundingClientRect(), r = g.getBoundingClientRect();
+  return [r.x - bar.x, r.y - bar.y, r.width, r.height];
+});
+
 async function play(page, row, transfers) {
   const id = await row.getAttribute('data-message-id');
-  const start = transfers.length;
-  const [res] = await Promise.all([page.waitForResponse(ticketResponse(id)), row.locator('button.audio-toggle').click()]);
+  const start = transfers.length, gate = row.locator('button.audio-toggle');
+  await gate.scrollIntoViewIfNeeded();
+  const idle = await place(gate);
+  const [res] = await Promise.all([page.waitForResponse(ticketResponse(id)), gate.click()]);
   assert.equal(res.status(), 201);
   assert.ok(/^Bearer \S+$/.test((await res.request().allHeaders()).authorization), 'Ticket requires the joined device bearer');
   const {url} = await res.json();
@@ -92,7 +100,10 @@ async function play(page, row, transfers) {
   const audio = row.locator(controls), element = await audio.elementHandle();
   await page.waitForFunction(({a, src}) => a.currentSrc === src && !a.paused && !a.error &&
     a.currentTime > 0 && Number.isFinite(a.duration), {a:element, src}, {timeout:10000});
-  assert.ok(await row.locator('button.audio-toggle').isHidden(), 'Native controls take over after activation');
+  // The same button stays in place as Pause; the native bar beside it keeps seek and volume.
+  assert.ok(await gate.isVisible(), 'Play becomes Pause in place');
+  assert.deepEqual(await place(gate), idle, 'The play/pause control does not move');
+  assert.match(await gate.getAttribute('aria-label'), /^Pause /);
   assert.ok(Math.abs(await audio.evaluate(a => a.duration) - seconds) < 0.25, 'Decoded duration matches the generated clip');
   const first = await audio.evaluate(a => a.currentTime);
   await page.waitForFunction(({a, first}) => !a.paused && a.currentTime >= first + 1.25,
@@ -198,6 +209,12 @@ test('audio cards stay local and idle until Play; Chromium plays, pauses, seeks 
     assert.ok(backPaused && back < forward - 0.1, 'Native Left seeks backward while paused');
     await audio.press('Space');
     assert.equal((await snap())[0], false, 'Native Space resumes');
+    // The in-place button pauses and resumes the same element without another ticket.
+    const gate = row.locator('button.audio-toggle'), box = await place(gate);
+    await gate.click(); await page.waitForFunction(a => a.paused, element);
+    assert.match(await gate.getAttribute('aria-label'), /^Play /); assert.deepEqual(await place(gate), box);
+    await gate.click(); await page.waitForFunction(a => !a.paused, element);
+    assert.match(await gate.getAttribute('aria-label'), /^Pause /); assert.deepEqual(await place(gate), box);
     if (!index) {
       await checkWidth(page);
       if (process.env.FERRY_SCREENSHOTS) {
