@@ -139,6 +139,23 @@ let activeView = "timeline", confirmationVisit = Symbol();
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
+// Live connector work in the managed timeline. Never a message: it only
+// mirrors the connector's latest snapshot and decorates the reply it became.
+const agentProgress = createAgentProgress({
+  context: () => ({room: timelines.id, signal: authController.signal,
+    active: !!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() && !document.hidden &&
+      !!deviceToken && (!!storageError || readStoredToken() === deviceToken) && localAI.capability?.can_operate === true}),
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  list: document.querySelector('#agent-progress'), row: id => rendered.get(id),
+  paintText(host, text) {
+    // The same address-only projection as final Agent replies, never HTML.
+    renderMessageLinks(host, {text}, {links: 'address'});
+    host.querySelector('.message-text').formatAnswer?.(text);
+  },
+  atBottom: () => nearChatBottom(), changed: () => updateJumpToBottom(),
+  toBottom: () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'}),
+  replyArrived: () => void loadMessages(),
+});
 const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true,
   articleAction: article => interactions.quoteAction(rendered.get(article.dataset.messageId)),
 });
@@ -423,6 +440,7 @@ function storeToken(token) {
 }
 
 function resetTimeline(supportsHistory = true) {
+  agentProgress.reset();
   resetTimelineFilter(); restoreChatPosition = null;
   historyError = ''; initialNeedsBottom = false; touchY = null;
   pager.reset(supportsHistory);
@@ -582,6 +600,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   connectionElement.textContent = passwordRequired ? "Password required" : "Connect";
   accessError.textContent = message;
   connectionError = "";
+  agentProgress.sync(); // No session: stop watching, keep any reply decorations.
 }
 
 function chatVisible() { return !conversationElement.hidden && !messagesElement.hidden; }
@@ -603,7 +622,7 @@ function syncTimelineSurface() {
   if (wasHidden && !composerShell.hidden) resizeComposer();
   updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
   for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
-  syncLinkPreviews();
+  syncLinkPreviews(); agentProgress.sync();
 }
 
 filterSelect.addEventListener('change', () => {
@@ -897,7 +916,7 @@ function updateComposer() {
   sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!interactions.quoteDraft);
-  interactions.sync();
+  interactions.sync(); agentProgress.sync();
   updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
 }
 
@@ -1074,6 +1093,7 @@ function renderMessage(message) {
     favorites.updateRow(message.id);
   }
   batches.add(row);
+  if (message.agent === true) agentProgress.decorate(row);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
@@ -2040,6 +2060,7 @@ function pollServer() {
     loadMessages();
     void timelines.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
+    agentProgress.sync();
   } else if (deviceToken) {
     loadSession();
   }

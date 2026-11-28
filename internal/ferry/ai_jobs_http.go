@@ -255,10 +255,12 @@ func (s *server) aiResult(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
-	s.aiWrite(w, r, true, func(ctx context.Context, tx *sql.Tx, timeline, generation string) (any, int, error) {
-		id, err := s.store.aiPublish(ctx, tx, timeline, generation, p)
-		return map[string]string{"message_id": id}, 200, err
-	})
+	body, status, err := s.aiPublishCommitted(r.Context(), p)
+	if err != nil {
+		s.aiJobError(w, err)
+		return
+	}
+	writeJSON(w, status, body)
 }
 func (s *server) aiMenu(w http.ResponseWriter, r *http.Request) {
 	var client, revision, id string

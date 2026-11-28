@@ -10,12 +10,14 @@
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
     <link rel="stylesheet" href="/app.css">
     <link rel="stylesheet" href="/agent-rich.css">
+    <link rel="stylesheet" href="/agent-progress.css">
     <link rel="stylesheet" href="/timeline-example.css">
     <link rel="stylesheet" href="/turn-activity.css">
     <link rel="stylesheet" href="/settings.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/link-preview.js" defer></script>
     <script src="/agent-rich.js" defer></script>
+    <script src="/agent-progress.js" defer></script>
     <script src="/site-preview.js" defer></script>
     <script src="/file-limit.js" defer></script>
     <script src="/export.js" defer></script>
@@ -262,6 +264,7 @@
         </div>
       </nav>
       <div class="messages" id="messages"></div>
+      <div class="messages" id="agent-progress" hidden></div>
       <section id="timeline-filter-panel" aria-label="Filtered timeline" hidden>
         <div class="timeline-filter-summary">
           <p id="timeline-filter-status" role="status"></p>

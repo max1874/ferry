@@ -8,7 +8,7 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
 const source = name => readFileSync(join(__dirname,'assets',name),'utf8');
-const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','turn-activity','reply-quote','timeline-interactions','app'].map(f=>source(f+'.js')).join('\n');
+const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','turn-activity','reply-quote','timeline-interactions','agent-progress','app'].map(f=>source(f+'.js')).join('\n');
 const A = 'a'.repeat(32), B = 'b'.repeat(32), base = '/api/v1', root = `${base}/timelines/${A}`, settings = base+'/settings/local-ai';
 const descriptor = (fields = {}) => ({timeline_id:A,timeline_name:'Agent (2)',revision:'binding-01',enabled:true,online:true,can_operate:true,
   commands:[{command:'help',description:'Help'},{command:'status',description:'Status'}],...fields});
@@ -53,7 +53,7 @@ function fixture({room=A, capability=true, timers={}} = {}) {
   const window=Object.assign(new Element(),{innerHeight:640,innerWidth:320,scrollY:0,scrollTo:noop});
   const idle={reset:noop,clear:noop,close:noop,add:noop,sync:noop,refresh:noop,scrolled:noop,syncSelection:noop,clearActions:noop,viewChanged:noop,
     updateRow:noop,preferenceChanged:noop,invalidate:noop,forget:noop,poll:noop,leave:noop,stop:noop,cleared:noop,query:()=>'',row:()=>null};
-  const f={requests:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,prompts:[],get,document,
+  const f={requests:[],watches:[],navigation:[],previewCards:[],state:descriptor(),confirm:false,prompts:[],get,document,
     rooms:[{id:'default',name:'Default'},{id:B,name:'Agent'},{id:A,name:'Agent (2)'}]};
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,FormData,navigator:{},
@@ -67,6 +67,12 @@ function fixture({room=A, capability=true, timers={}} = {}) {
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{
       const p=new URL(url).pathname, body=o.body instanceof FormData ? o.body : o.body ? JSON.parse(o.body) : undefined;
+      // The live progress long-poll runs beside every managed flow; log it separately.
+      if(p.endsWith('/ai/progress')) {
+        assert.equal(o.headers.get('Authorization'),'Bearer test-device'); assert.equal(o.method,undefined);
+        const w={url:new URL(url),signal:o.signal}; f.watches.push(w);
+        return f.watch ? f.watch(w) : new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}));
+      }
       const r={p,method:o.method||'GET',body}; f.requests.push(r);
       assert.equal(new URL(url).origin,location.origin); assert.equal(o.headers.get('Authorization'),'Bearer test-device');
       assert.equal(o.mode,'same-origin'); assert.equal(o.redirect,'error');
@@ -592,4 +598,55 @@ test('AI issuance checks local proof and fences stale settings, navigation and l
     assert.equal(post(f).length,boundary==='valid'?1:0); assert.ok(!JSON.stringify(f.requests).includes('correct'));
     assert.equal(!!f.el('secret').value,boundary==='valid'); assert.equal(f.el('secret').type,'password');
   }
+});
+
+const live = f => f.watches.filter(w => !w.signal.aborted && !w.done);
+const settle = async (n = 4) => { for (let i = 0; i < n; i++) await turn(); };
+
+test('live progress: one long-poll, only for an operator viewing the managed timeline', async () => {
+  const f = fixture(); await f.open(); await settle();
+  assert.equal(live(f).length, 1); assert.equal(live(f)[0].url.pathname, root + '/ai/progress'); assert.equal(live(f)[0].url.search, '');
+  f.run('pollServer(); updateComposer(); syncTimelineSurface(); agentProgress.sync()'); await settle();
+  assert.equal(live(f).length, 1, 'never two loops');
+  f.document.hidden = true; await f.document.fire('visibilitychange'); await settle();
+  assert.equal(live(f).length, 0, 'a hidden tab stops watching');
+  f.document.hidden = false; await f.document.fire('visibilitychange'); await settle();
+  assert.equal(live(f).length, 1);
+  f.run(`activeView='settings'; syncTimelineSurface()`); await settle();
+  assert.equal(live(f).length, 0, 'leaving the timeline stops watching');
+  for (const opts of [{room: B}, {room: 'default'}, {capability: false}]) {
+    const g = fixture(opts); await g.open(); await settle(); assert.equal(g.watches.length, 0, JSON.stringify(opts));
+  }
+  const viewer = fixture(); viewer.state = descriptor({can_operate: false}); await viewer.open(); await settle();
+  assert.equal(viewer.watches.length, 0, 'only operators watch');
+});
+
+test('live progress: passes the cursor back, shows the live bubble and decorates the published reply', async () => {
+  const f = fixture(), E = 'e'.repeat(32), S = 'c'.repeat(32), M = 'd'.repeat(32), answers = [];
+  const tool = {type: 'tool', name: 'bash', input: 'ls -la', output: 'a', status: 'done'};
+  f.watch = w => new Promise((resolve, reject) => {
+    w.signal.addEventListener('abort', () => reject(w.signal.reason), {once: true});
+    answers.push(r => { w.done = true; resolve(r); });
+  });
+  await f.open(); await settle();
+  answers.shift()(Response.json({epoch: E, revision: 4, turns: [{source: S, state: 'working', sequence: 1,
+    blocks: [{type: 'thinking', text: 'hmm'}, tool]}]}));
+  await settle();
+  const list = f.get('agent-progress'), bubble = list.children[0];
+  assert.equal(list.hidden, false); assert.equal(bubble.dataset.source, S); assert.equal(bubble.attrs['aria-live'], 'off');
+  const blocks = bubble.children[1].children;
+  assert.deepEqual(blocks.map(b => b.dataset.kind), ['thinking', 'tool']);
+  await new Promise(r => setTimeout(r, 300)); await settle();
+  assert.equal(live(f).length, 1); assert.equal(live(f)[0].url.search, `?epoch=${E}&after=4`);
+  answers.shift()(Response.json({epoch: E, revision: 5, turns: [{source: S, state: 'completed', message_id: M, sequence: 2,
+    blocks: [{type: 'thinking', text: 'hmm'}, tool, {type: 'text', text: 'Final'}]}]}));
+  await settle();
+  assert.equal(list.children.length, 0); assert.equal(list.hidden, true);
+  const row = f.row(message({id: M, text: 'Final', reply_markup: undefined}));
+  const activity = row.children.find(el => el.className === 'agent-activity');
+  assert.ok(activity, 'the reply row carries its activity');
+  assert.equal(activity.children[0].textContent, 'Activity · 1 tool');
+  assert.deepEqual(activity.children[1].children.map(b => b.dataset.kind), ['thinking', 'tool'], 'the final text is the reply itself');
+  const ordinary = f.row(message({id: 'f'.repeat(32), agent: false, text: 'peer', reply_markup: undefined}));
+  assert.ok(!ordinary.children.some(el => el.className === 'agent-activity'));
 });

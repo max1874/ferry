@@ -1118,6 +1118,40 @@ paths:
         "401": { $ref: '#/components/responses/Error' }
         "403": { $ref: '#/components/responses/Error' }
         "404": { $ref: '#/components/responses/Error' }
+  /api/v1/timelines/{timeline_id}/ai/progress:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    get:
+      security: [{ deviceBearer: [ai_operator] }]
+      summary: Watch live connector progress in the managed timeline (long-poll)
+      description: |
+        Device bearer only: integration tokens are refused. Requires current operator permission and the
+        enabled managed timeline. Without a cursor, answers at once. With epoch and after from the previous
+        answer, waits up to 25 seconds for a change (or until the request ends), then answers with the
+        current state, possibly unchanged; a different epoch or revision answers at once. A working turn is
+        listed only while its job is still claimed by a live connector; one that leaves claimed without a
+        publication disappears. A published turn stays completed with its reply message_id for 120 seconds.
+        Progress lives only in server memory and is lost on restart (a new epoch). The response never
+        contains job IDs, leases, client IDs or owner devices.
+      parameters:
+        - name: epoch
+          in: query
+          schema: { $ref: '#/components/schemas/AIID' }
+          description: The previous response's epoch. Supply together with after, or neither.
+        - name: after
+          in: query
+          schema: { type: integer, minimum: 0 }
+          description: The previous response's revision, in decimal without sign or leading zeros.
+      responses:
+        "200":
+          description: Current progress of this timeline's turns, in display order.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIProgressView' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed or unpaired epoch/after, or another query parameter.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error', description: 'ai_forbidden — not a current AI operator; insufficient_scope — an integration token.' }
+        "404": { $ref: '#/components/responses/TimelineNotFound', description: 'timeline_not_found — the timeline does not exist or is not the managed timeline.' }
+        "409": { $ref: '#/components/responses/Error', description: 'ai_disabled — AI compatibility is off.' }
   /api/v1/ai/claim:
     post:
       security: [{ aiBridgeBearer: [] }]
@@ -1306,6 +1340,43 @@ paths:
         "413": { $ref: '#/components/responses/Error' }
         "415": { $ref: '#/components/responses/Error' }
         "429": { $ref: '#/components/responses/Error' }
+  /api/v1/ai/progress:
+    post:
+      security: [{ aiBridgeBearer: [] }]
+      summary: Replace the optional live progress snapshot of a claimed turn
+      description: |
+        Only a claimed turn-lane job (prompt, action or /continue) of the current generation and fresh client,
+        with the exact lease and a still-valid source, accepts progress; otherwise 409 ai_stale, including for
+        every snapshot after publication. Each request is a full snapshot that replaces the stored one when its
+        sequence is greater; the response reports the latest stored sequence. Progress never renews the
+        heartbeat or lease, never changes the job and is not a publication: publish the answer with /ai/result.
+        Every AI operator who can open the managed timeline can watch it live, including tool inputs and
+        outputs; send only what those people may see and redact secrets. Kept only in server memory, never in
+        the database, history, search, exports or backups, and lost on restart. Servers without this operation
+        refuse it (403 insufficient_scope or 404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIProgressUpdate' }
+      responses:
+        "200":
+          description: Accepted; the latest stored sequence for this job, which may be newer than the request's.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sequence]
+                additionalProperties: false
+                properties:
+                  sequence: { $ref: '#/components/schemas/AIProgressSequence' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'ai_stale — the generation, client, lease, job state, lane or source is no longer current; ai_disabled — AI compatibility is off.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
   /api/v1/ai/menu:
     post:
       security: [{ aiBridgeBearer: [] }]
@@ -1462,7 +1533,7 @@ components:
     aiBridgeBearer:
       type: http
       scheme: bearer
-      description: Dedicated AI token for a compatible connector (scope ai_bridge), bound to the immutable ID of the managed timeline. Only claim, attachment, attachment/check, result and menu operations accept this token; no device or API token qualifies for them.
+      description: Dedicated AI token for a compatible connector (scope ai_bridge), bound to the immutable ID of the managed timeline. Only claim, attachment, attachment/check, result, progress and menu operations accept this token; no device or API token qualifies for them.
   schemas:
     AIID:
       type: string
@@ -1694,6 +1765,63 @@ components:
         inline_keyboard: { $ref: '#/components/schemas/AIPrivateKeyboard' }
       if: { required: [error], properties: { error: { const: true } } }
       then: { properties: { inline_keyboard: { maxItems: 0 } } }
+    AIProgressSequence:
+      type: integer
+      minimum: 1
+      maximum: 9007199254740991
+    AIProgressString:
+      type: string
+      description: At most 32768 UTF-8 bytes; may be empty. All strings of one snapshot together are at most 262144 UTF-8 bytes. JSON Schema string lengths count characters, not bytes.
+      not: { pattern: 'ferry_int_[A-Za-z0-9_-]{43}' }
+    AIProgressBlock:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, text]
+          properties:
+            type: { type: string, enum: [thinking, text], description: 'thinking is reasoning shown collapsed; text is answer prose.' }
+            text: { $ref: '#/components/schemas/AIProgressString' }
+        - type: object
+          additionalProperties: false
+          required: [type, name, input, status]
+          properties:
+            type: { type: string, const: tool }
+            name: { type: string, minLength: 1, description: '1–128 UTF-8 bytes without control characters.', not: { pattern: '[\u0000-\u001f\u007f-\u009f]|ferry_int_[A-Za-z0-9_-]{43}' } }
+            input: { $ref: '#/components/schemas/AIProgressString' }
+            output: { $ref: '#/components/schemas/AIProgressString', description: Omitted while there is no output; an empty string is an empty output. }
+            status: { type: string, enum: [running, done, error] }
+    AIProgressUpdate:
+      type: object
+      additionalProperties: false
+      required: [client_id, generation, id, lease, sequence, blocks]
+      properties:
+        client_id: { $ref: '#/components/schemas/AIID' }
+        generation: { $ref: '#/components/schemas/AIGeneration' }
+        id: { $ref: '#/components/schemas/AIID', description: Leased turn job ID. }
+        lease: { $ref: '#/components/schemas/AIID' }
+        sequence: { $ref: '#/components/schemas/AIProgressSequence', description: Increase it for every snapshot of this job; an older or equal one is ignored. }
+        blocks: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/AIProgressBlock' }, description: The whole current snapshot in display order. }
+    AIProgressTurn:
+      type: object
+      additionalProperties: false
+      required: [source, state, sequence, blocks]
+      properties:
+        source: { $ref: '#/components/schemas/AIID', description: 'Message ID of the turn''s source (the submitted prompt or recorded choice), not the job ID.' }
+        state: { type: string, enum: [working, completed] }
+        message_id: { $ref: '#/components/schemas/AIID', description: The published reply message; present only when completed. }
+        sequence: { $ref: '#/components/schemas/AIProgressSequence' }
+        blocks: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/AIProgressBlock' } }
+      if: { properties: { state: { const: completed } } }
+      then: { required: [message_id] }
+      else: { not: { required: [message_id] } }
+    AIProgressView:
+      type: object
+      additionalProperties: false
+      required: [epoch, revision, turns]
+      properties:
+        epoch: { $ref: '#/components/schemas/AIID', description: Random per server process. A new epoch means the server restarted and earlier progress is gone. }
+        revision: { type: integer, minimum: 0, description: 'Increases on every progress change for this timeline within an epoch. Pass it back as after; do not compare across epochs.' }
+        turns: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/AIProgressTurn' } }
     BridgeScopeBinding:
       description: Only an AI token (ai_bridge) has an immutable bound timeline_id; API tokens (read or read_write) never do.
       if: { required: [scope], properties: { scope: { const: ai_bridge } } }

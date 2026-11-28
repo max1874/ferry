@@ -306,8 +306,5 @@ func (s *server) receiveArtifacts(ctx context.Context, c *http.ResponseControlle
 	if err != nil {
 		return nil, 0, err
 	}
-	return s.aiTransaction(ctx, true, func(ctx context.Context, tx *sql.Tx, timeline, generation string) (any, int, error) {
-		id, err := s.store.aiPublish(ctx, tx, timeline, generation, p, files...)
-		return map[string]string{"message_id": id}, 200, err
-	})
+	return s.aiPublishCommitted(ctx, p, files...)
 }
