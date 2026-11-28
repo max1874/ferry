@@ -21,10 +21,11 @@ type exportPage struct {
 }
 
 type exportItem struct {
-	ID       string      `json:"id"`
-	Sequence int64       `json:"sequence"`
-	Entry    string      `json:"entry"`
-	File     *exportFile `json:"file,omitempty"`
+	ID        string      `json:"id"`
+	Sequence  int64       `json:"sequence"`
+	Entry     string      `json:"entry"`
+	File      *exportFile `json:"file,omitempty"`
+	ExpiresAt string      `json:"expires_at,omitempty"`
 }
 
 type exportFile struct {
@@ -123,7 +124,7 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 }
 
 func transcriptItem(m Message, favorite bool) exportItem {
-	item := exportItem{ID: m.ID, Sequence: m.Sequence}
+	item := exportItem{ID: m.ID, Sequence: m.Sequence, ExpiresAt: m.ExpiresAt}
 	header := "[" + m.CreatedAt + "] " + m.SenderName
 	if favorite {
 		header += " [★]"

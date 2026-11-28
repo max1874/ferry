@@ -83,6 +83,7 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	s.registerTimelineRoutes(api)
+	s.registerTagRoutes(api)
 	api.HandleFunc("GET /api/v1/settings/local-ai", s.localAISettings)
 	api.HandleFunc("PUT /api/v1/settings/local-ai", s.updateLocalAISettings)
 	api.route("POST /api/v1/ai/claim", connectorOnly, s.aiClaim)
@@ -539,6 +540,15 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tagCursor, includeTags := query["after_tag"]
+	var afterTag int64
+	if includeTags {
+		afterTag, err = strconv.ParseInt(tagCursor[0], 10, 64)
+		if len(tagCursor) != 1 || err != nil || afterTag < 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_tag must be a non-negative integer")
+			return
+		}
+	}
 	values, liveOnly := query["live_only"]
 	if liveOnly && (len(values) != 1 || values[0] != "1") {
 		writeError(w, http.StatusBadRequest, "invalid_request", "live_only must be 1 when supplied")
@@ -548,7 +558,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	var messages any
 	var nextCursor int64
 	unscopedDevice := r.PathValue("timeline_id") == "" && r.Context().Value(integrationContextKey{}) == nil
-	if unscopedDevice && !liveOnly && !includeEdits && !includeFavorites {
+	if unscopedDevice && !liveOnly && !includeEdits && !includeFavorites && !includeTags {
 		messages, nextCursor, err = s.store.listUpstreamMessages(r.Context(), deviceID, after, limit)
 	} else {
 		var full []Message
@@ -579,6 +589,21 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		page["favorite_changes"] = changes
 		page["next_favorite_cursor"] = next
+	}
+	if includeTags {
+		revision, err := s.store.currentTagsRevision(r.Context())
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		changes, next, err := s.store.tagChanges(r.Context(), afterTag, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		page["tag_changes"] = changes
+		page["next_tag_cursor"] = next
+		page["tags_revision"] = revision
 	}
 	if includeEdits {
 		edits, next, err := s.store.ListEdits(r.Context(), afterEdit, limit)
@@ -670,10 +695,10 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text")
+		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text and an optional expires_in from 60 to 31536000 seconds")
 		return
 	}
-	message, err := s.store.CreateTextForDevice(r.Context(), currentDevice(r), string(request.Text))
+	message, err := s.store.createTextForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -692,6 +717,11 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "X-Ferry-Batch-ID must be one 32-character lowercase hexadecimal value")
 		return
 	}
+	expiresIn, err := parseExpiresInHeader(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "X-Ferry-Expires-In must be one decimal integer from 60 to 31536000")
+		return
+	}
 	if err := setFileDeadlines(w, true); err != nil {
 		s.internalError(w, err)
 		return
@@ -701,7 +731,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
-	message, err := s.store.createBatchFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), file)
+	message, err := s.store.createExpiringBatchFile(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), expiresIn, file)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -829,14 +859,16 @@ func hasMediaType(value, expected string) bool {
 }
 
 type textRequest struct {
-	Text strictString
+	Text      strictString
+	ExpiresIn int64
 }
 
 func decodeTextRequest(source io.Reader) (textRequest, error) {
 	var request textRequest
-	err := decodeStrictObject(source, map[string]func(*json.Decoder) error{
-		"text": func(decoder *json.Decoder) error { return decoder.Decode(&request.Text) },
-	})
+	err := decodeStrictObjectOptional(source, map[string]func(*json.Decoder) error{
+		"text":       func(decoder *json.Decoder) error { return decoder.Decode(&request.Text) },
+		"expires_in": func(decoder *json.Decoder) error { return decodeExpiresIn(decoder, &request.ExpiresIn) },
+	}, map[string]bool{"expires_in": true})
 	return request, err
 }
 
@@ -858,6 +890,12 @@ func decodeAccessSettingsRequest(source io.Reader) (accessSettingsRequest, error
 }
 
 func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) error) error {
+	return decodeStrictObjectOptional(source, fields, nil)
+}
+
+// Every field is required unless listed in optional; unknown and duplicate
+// fields are still rejected.
+func decodeStrictObjectOptional(source io.Reader, fields map[string]func(*json.Decoder) error, optional map[string]bool) error {
 	decoder := json.NewDecoder(source)
 	opening, err := decoder.Token()
 	if err != nil {
@@ -889,7 +927,13 @@ func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) 
 	if err != nil {
 		return err
 	}
-	if closing != json.Delim('}') || len(seen) != len(fields) {
+	required := 0
+	for key := range seen {
+		if !optional[key] {
+			required++
+		}
+	}
+	if closing != json.Delim('}') || required != len(fields)-len(optional) {
 		return fmt.Errorf("request does not contain the exact required fields")
 	}
 	var extra any

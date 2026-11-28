@@ -70,6 +70,8 @@ type Message struct {
 	File            *FileInfo  `json:"file,omitempty"`
 	Agent           bool       `json:"agent,omitempty"`
 	ReplyMarkup     *aiMarkup  `json:"reply_markup,omitempty"`
+	ExpiresAt       string     `json:"expires_at,omitempty"`
+	Tags            []string   `json:"tags,omitempty"`
 }
 
 type Device struct {

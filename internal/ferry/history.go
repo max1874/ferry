@@ -22,9 +22,17 @@ type historyCursors struct {
 	NextFavoriteCursor   int64 `json:"next_favorite_cursor"`
 }
 
+// Tag marks are separate from the four content cursors: tags_revision names
+// the server-wide catalog, not this timeline.
+type historyTagMarks struct {
+	NextTagCursor int64  `json:"next_tag_cursor"`
+	TagsRevision  string `json:"tags_revision"`
+}
+
 type historyPage struct {
 	messagePage
 	historyCursors
+	historyTagMarks
 }
 
 type pageReader interface {
@@ -117,8 +125,10 @@ func (s *Store) history(ctx context.Context, q historyQuery) (historyPage, error
 	// The first read pins the snapshot, including writes by a second SQLite
 	// connection. These are whole-timeline marks, not maxima of this page.
 	err = tx.QueryRowContext(ctx, `SELECT message_cursor, edit_cursor, favorite_cursor,
-		(SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id)
-		FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&page.NextCursor, &page.NextEditCursor, &page.NextFavoriteCursor, &page.NextRetractionCursor)
+		(SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id),
+		tag_cursor, (SELECT revision FROM tag_catalog WHERE singleton=1)
+		FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&page.NextCursor, &page.NextEditCursor, &page.NextFavoriteCursor, &page.NextRetractionCursor,
+		&page.NextTagCursor, &page.TagsRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return historyPage{}, ErrTimelineNotFound
 	}

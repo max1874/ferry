@@ -134,6 +134,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		{"devices", "last_seen_at", "ALTER TABLE devices ADD COLUMN last_seen_at TEXT"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
+		{"messages", "expires_at", "ALTER TABLE messages ADD COLUMN expires_at TEXT CHECK(expires_at IS NULL OR length(expires_at) = 20)"},
 	}
 	for _, column := range columns {
 		exists, err := columnExists(ctx, transaction, column.table, column.name)
@@ -147,6 +148,12 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		}
 	}
 	if err := migrateTimelines(ctx, transaction); err != nil {
+		return err
+	}
+	if err := migrateMessageCleanup(ctx, transaction); err != nil {
+		return err
+	}
+	if err := migrateTags(ctx, transaction); err != nil {
 		return err
 	}
 	key, err := migrateAISchema(ctx, transaction)
@@ -428,17 +435,22 @@ func scanDevice(row rowScanner) (Device, error) {
 }
 
 func (s *Store) CreateText(ctx context.Context, senderName, text string) (Message, error) {
-	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text)
+	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text, 0)
 }
 
 func (s *Store) CreateTextForDevice(ctx context.Context, device Device, text string) (Message, error) {
+	return s.createTextForDevice(ctx, device, text, 0)
+}
+
+// expiresIn is zero or validated seconds; the message then expires that long after creation.
+func (s *Store) createTextForDevice(ctx context.Context, device Device, text string, expiresIn int64) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createText(ctx, device.ID, device.Name, device.Kind, text)
+	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn)
 }
 
-func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string) (Message, error) {
+func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -449,15 +461,20 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 	if !validDeviceKind(senderKind) {
 		return Message{}, fmt.Errorf("%w: invalid sender kind", ErrInvalid)
 	}
+	if expiresIn != 0 && !validCleanupSeconds(expiresIn) {
+		return Message{}, fmt.Errorf("%w: invalid expiry", ErrInvalid)
+	}
 	id, err := newID()
 	if err != nil {
 		return Message{}, err
 	}
-	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	created := time.Now().UTC()
+	createdAt := created.Format(time.RFC3339Nano)
+	expiresAt := expiresAtFor(created, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at)
-		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?`,
-		[]any{id, senderName, senderKind, requesterID, text, createdAt}, requesterID, senderName, senderKind)
+		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at, expires_at)
+		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, '')`,
+		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt}, requesterID, senderName, senderKind)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert text message: %w", err)
 	}
@@ -470,11 +487,12 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 		SenderDeviceID: requesterID,
 		CreatedAt:      createdAt,
 		Text:           &text,
+		ExpiresAt:      expiresAt,
 	}, nil
 }
 
 func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType string, source io.Reader) (Message, error) {
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, source)
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
@@ -482,6 +500,10 @@ func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName
 }
 
 func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, source io.Reader) (Message, error) {
+	return s.createExpiringBatchFile(ctx, device, fileName, mediaType, clientBatch, 0, source)
+}
+
+func (s *Store) createExpiringBatchFile(ctx context.Context, device Device, fileName, mediaType, clientBatch string, expiresIn int64, source io.Reader) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
@@ -489,10 +511,10 @@ func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fil
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, source)
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batch string, source io.Reader) (Message, error) {
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batch string, expiresIn int64, source io.Reader) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -504,6 +526,9 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	mediaType = normalizeMediaType(mediaType)
 	if !validDeviceKind(senderKind) {
 		return Message{}, fmt.Errorf("%w: invalid sender kind", ErrInvalid)
+	}
+	if expiresIn != 0 && !validCleanupSeconds(expiresIn) {
+		return Message{}, fmt.Errorf("%w: invalid expiry", ErrInvalid)
 	}
 
 	id, err := newID()
@@ -540,11 +565,13 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		return Message{}, fmt.Errorf("close blob: %w", err)
 	}
 
-	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	created := time.Now().UTC()
+	createdAt := created.Format(time.RFC3339Nano)
+	expiresAt := expiresAtFor(created, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at, batch_id)
-		SELECT t.id, ?, 'file', ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, '')`,
-		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batch}, requesterID, senderName, senderKind)
+		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at, batch_id, expires_at)
+		SELECT t.id, ?, 'file', ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, '')`,
+		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batch, expiresAt}, requesterID, senderName, senderKind)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert file message: %w", err)
 	}
@@ -558,6 +585,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,
 		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 		File: &FileInfo{
 			Name:        fileName,
 			MediaType:   mediaType,
@@ -606,7 +634,7 @@ const baseMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_ki
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at`
 
 const messageColumns = baseMessageColumns + `,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn + messageLifecycleColumns
 
 const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
 const messageFrom = ` FROM messages m` + messageJoins
@@ -838,7 +866,8 @@ func scanMessageRow(row rowScanner, extended bool, extra ...any) (Message, strin
 		&message.CreatedAt,
 	}
 	if extended {
-		columns = append(columns, &message.EditSequence, &message.EditedBy, &message.BatchID, aiMarkupScanner{&message})
+		columns = append(columns, &message.EditSequence, &message.EditedBy, &message.BatchID, aiMarkupScanner{&message},
+			expiresAtScanner{&message}, messageTagsScanner{&message})
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err

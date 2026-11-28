@@ -125,6 +125,7 @@ func searchAttachmentKind(name, mediaType string) string {
 type searchQuery struct {
 	text   string
 	kind   string
+	tag    string
 	before int64
 	limit  int
 }
@@ -150,11 +151,11 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 		return searchQuery{}, errors.New("invalid search query encoding")
 	}
 	for key, values := range q {
-		if (key != "q" && key != "kind" && key != "before" && key != "limit") || len(values) != 1 || (key != "q" && values[0] == "") {
-			return searchQuery{}, errors.New("expected only q, kind, before and limit, each at most once")
+		if (key != "q" && key != "kind" && key != "tag" && key != "before" && key != "limit") || len(values) != 1 || (key != "q" && values[0] == "") {
+			return searchQuery{}, errors.New("expected only q, kind, tag, before and limit, each at most once")
 		}
 	}
-	query := searchQuery{text: strings.TrimSpace(q.Get("q")), kind: q.Get("kind")}
+	query := searchQuery{text: strings.TrimSpace(q.Get("q")), kind: q.Get("kind"), tag: q.Get("tag")}
 	if !q.Has("kind") {
 		query.kind = "all"
 	}
@@ -164,8 +165,11 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 	if !utf8.ValidString(query.text) || len(query.text) > 256 {
 		return searchQuery{}, errors.New("q must be valid UTF-8 and at most 256 bytes after trimming")
 	}
-	if query.text == "" && query.kind == "all" {
-		return searchQuery{}, errors.New("a non-empty q or a kind filter is required")
+	if q.Has("tag") && !validID(query.tag) {
+		return searchQuery{}, errors.New("tag must be a tag ID")
+	}
+	if query.text == "" && query.kind == "all" && query.tag == "" {
+		return searchQuery{}, errors.New("a non-empty q, a kind filter or a tag is required")
 	}
 	if query.before, err = parseNonNegativeInt64(q.Get("before"), 0); err != nil {
 		return searchQuery{}, errors.New("before must be a non-negative integer")
@@ -183,6 +187,18 @@ func (s *Store) search(ctx context.Context, q searchQuery) (messagePage, error) 
 		filter += ` AND ferry_contains_folded(COALESCE(m.text_body, m.file_name), ?)`
 		args = append(args, searchFold(q.text))
 	}
+	if q.tag != "" {
+		// The tag must exist, but need not be shared here (no matches then).
+		exists, err := s.tagExists(ctx, q.tag)
+		if err != nil {
+			return messagePage{}, err
+		}
+		if !exists {
+			return messagePage{}, errTagNotFound
+		}
+		filter += ` AND EXISTS (SELECT 1 FROM message_tags mt WHERE mt.message_id = m.id AND mt.tag_id = ?)`
+		args = append(args, q.tag)
+	}
 	return readMessagePage(ctx, s.db, q.before, q.limit, false, filter, args...)
 }
 
@@ -194,6 +210,10 @@ func (s *server) searchMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.store.search(r.Context(), q)
+	if errors.Is(err, errTagNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return

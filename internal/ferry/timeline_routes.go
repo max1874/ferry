@@ -12,6 +12,8 @@ func (s *server) registerTimelineRoutes(api *protectedAPI) {
 	api.route("GET /api/v1/timelines/{timeline_id}", readContent, s.timelineDetail)
 	api.HandleFunc("POST /api/v1/timelines/{timeline_id}/clear", s.clearTimeline)
 	api.HandleFunc("DELETE /api/v1/timelines/{timeline_id}", s.deleteTimeline)
+	api.HandleFunc("GET /api/v1/timelines/{timeline_id}/retention", s.timelineRetention)
+	api.HandleFunc("PUT /api/v1/timelines/{timeline_id}/retention", s.updateTimelineRetention)
 	api.HandleFunc("POST /api/v1/timelines/{timeline_id}/interactions", s.inTimeline(s.aiInvoke))
 	api.HandleFunc("GET /api/v1/timelines/{timeline_id}/interactions/{id}", s.inTimeline(s.aiReceipt))
 	api.HandleFunc("GET /api/v1/timelines/{timeline_id}/ai/progress", s.inTimeline(s.aiProgressGet))
@@ -30,6 +32,7 @@ func (s *server) registerTimelineRoutes(api *protectedAPI) {
 		{"PUT", "/messages/{message_id}/text", writeContent, s.editText},
 		{"POST", "/messages/{message_id}/link-preview", deviceOnly, s.linkPreview},
 		{"PUT", "/messages/{message_id}/favorite", writeContent, s.updateFavorite},
+		{"POST", "/messages/tags", writeContent, s.assignTags},
 		{"POST", "/messages/text", writeContent, s.createText},
 		{"POST", "/messages/file", writeContent, s.createFile},
 		{"GET", "/files/{message_id}", readContent, s.downloadFile},

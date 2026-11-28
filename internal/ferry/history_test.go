@@ -48,7 +48,7 @@ func TestHistorySnapshotAndForwardHandoff(t *testing.T) {
 		t.Helper()
 		w := authenticatedRequest(t, h, "GET", path, "", b.Token)
 		assertStatus(t, w, 200)
-		assertJSONKeys(t, w.Body.Bytes(), path, []string{"messages", "favorite_changes", "has_more", "next_before", "next_cursor", "next_edit_cursor", "next_favorite_cursor", "next_retraction_cursor"})
+		assertJSONKeys(t, w.Body.Bytes(), path, []string{"messages", "favorite_changes", "has_more", "next_before", "next_cursor", "next_edit_cursor", "next_favorite_cursor", "next_retraction_cursor", "next_tag_cursor", "tags_revision"})
 		var page historyPage
 		decodeResponse(t, w, &page)
 		if page.Messages == nil || page.FavoriteChanges == nil || len(page.Messages) != len(want) || w.Header().Get("Cache-Control") != "no-store" {

@@ -45,8 +45,8 @@ func (s *Store) renameTimeline(ctx context.Context, deviceID, id, name, expected
 	if err := requireCatalogWriter(ctx, tx, deviceID); err != nil {
 		return entry, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL`+catalogWithBinding+`WHERE t.id=?`, id).
-		Scan(&entry.ID, &entry.Name, &entry.Protected)
+	err = tx.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`WHERE t.id=?`, id).
+		Scan(&entry.ID, &entry.Name, &entry.Protected, &entry.RetentionSeconds)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return timelineEntry{}, ErrTimelineNotFound

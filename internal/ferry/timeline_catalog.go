@@ -31,9 +31,10 @@ var (
 )
 
 type timelineEntry struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Protected bool   `json:"protected,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Protected        bool   `json:"protected,omitempty"`
+	RetentionSeconds int64  `json:"retention_seconds,omitempty"` // auto-cleanup age; omitted when off
 }
 
 type timelineInfo struct {
@@ -56,7 +57,7 @@ func (s *Store) timelineAvailable(ctx context.Context, id string) (bool, error) 
 const catalogWithBinding = ` FROM timelines t LEFT JOIN ai_binding b ON b.timeline_id=t.id `
 
 func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL`+catalogWithBinding+`
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`
 		WHERE b.timeline_id IS NULL OR b.enabled=1 ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
 	if err != nil {
 		return nil, err
@@ -65,7 +66,7 @@ func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
 	entries := make([]timelineEntry, 0)
 	for rows.Next() {
 		var e timelineEntry
-		if err := rows.Scan(&e.ID, &e.Name, &e.Protected); err != nil {
+		if err := rows.Scan(&e.ID, &e.Name, &e.Protected, &e.RetentionSeconds); err != nil {
 			return nil, err
 		}
 		entries = append(entries, e)
@@ -77,8 +78,8 @@ func (s *Store) catalogDetail(ctx context.Context, id string) (timelineInfo, err
 	var info timelineInfo
 	err := s.db.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,t.revision,
 		(SELECT COUNT(*) FROM messages m WHERE m.timeline_id=t.id AND NOT EXISTS
-		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id))`+catalogWithBinding+`WHERE t.id=?`, id).
-		Scan(&info.ID, &info.Name, &info.Protected, &info.Revision, &info.MessageCount)
+		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id)),COALESCE(t.retention_seconds,0)`+catalogWithBinding+`WHERE t.id=?`, id).
+		Scan(&info.ID, &info.Name, &info.Protected, &info.Revision, &info.MessageCount, &info.RetentionSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return info, ErrTimelineNotFound
 	}
