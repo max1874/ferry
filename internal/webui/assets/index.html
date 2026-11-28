@@ -10,6 +10,7 @@
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
     <link rel="stylesheet" href="/app.css">
     <link rel="stylesheet" href="/timeline-example.css">
+    <link rel="stylesheet" href="/settings.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/link-preview.js" defer></script>
     <script src="/site-preview.js" defer></script>
@@ -404,28 +405,55 @@
         </section>
       </div>
     </main>
-    <main class="devices-page" id="settings-page" hidden>
+    <main class="devices-page" id="settings-page" aria-labelledby="settings-title" hidden>
       <div class="devices-content">
-        <header class="devices-head"><p>This browser</p><h1>Settings</h1></header>
-        <section class="access-settings" id="local-profile" aria-labelledby="profile-title">
-          <div class="panel-copy">
-            <h2 id="profile-title" tabindex="-1">Local profile</h2>
-            <p>Shown in this browser only. This does not rename your connected device or change the sender shown on messages.</p>
-          </div>
-          <div class="profile-identity">
-            <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
-              <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
-            </button>
-            <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
-          </div>
-          <div class="panel-copy">
-            <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
-            <div class="settings-buttons">
-              <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint">Choose photo</button>
-              <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
-              <button class="secondary" id="remove-photo" type="button">Remove photo</button>
+        <header class="settings-head">
+          <h1 id="settings-title" tabindex="-1">Settings</h1>
+          <nav class="settings-index" aria-label="On this page">
+            <a href="#settings-personal">Profile &amp; appearance</a>
+            <a href="#settings-timeline">Timeline &amp; sending</a>
+            <a href="#settings-access">Access &amp; integrations</a>
+          </nav>
+        </header>
+
+        <section class="settings-group" aria-labelledby="settings-personal">
+          <h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2>
+          <p class="settings-scope">Saved in this browser profile for this Ferry server.</p>
+          <section class="access-settings settings-split" id="local-profile" aria-labelledby="profile-title">
+            <div class="panel-copy">
+              <h3 id="profile-title" tabindex="-1">Local profile</h3>
+              <p>Your name and photo stay in this browser. They don’t change your connected device’s name or the sender shown on messages.</p>
             </div>
-          </div>
+            <div class="profile-identity">
+              <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
+                <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
+              </button>
+              <div class="settings-fields">
+                <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off"></label>
+                <div class="panel-copy">
+                  <div class="settings-buttons">
+                    <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint">Choose photo</button>
+                    <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
+                    <button class="secondary" id="remove-photo" type="button">Remove photo</button>
+                  </div>
+                  <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="access-settings settings-split settings-with-preview" aria-labelledby="appearance-title">
+            <h3 id="appearance-title">Appearance</h3>
+            <div class="settings-fields">
+              <label class="settings-choice">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+              <label class="settings-choice">Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
+              <label class="settings-choice">Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+              <p>Interface language: English</p>
+            </div>
+            <figure class="appearance-preview" aria-labelledby="appearance-preview-label">
+              <figcaption id="appearance-preview-label">Preview</figcaption>
+              <div class="appearance-samples"><span>Meet at the ferry?</span><span>See you at the pier.</span></div>
+            </figure>
+          </section>
         </section>
         <dialog id="photo-editor" aria-labelledby="crop-title">
           <h2 id="crop-title">Edit profile photo</h2>
@@ -452,140 +480,157 @@
             </div>
           </div>
         </dialog>
-        <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
-          <h2 id="authentication-title">Authentication</h2>
-          <form id="lock-settings" aria-labelledby="local-lock-title">
-            <div class="panel-copy">
-              <h3 id="local-lock-title">Local app lock</h3>
-              <p>Locks Ferry in this browser only. It does not encrypt data or protect the server. Clearing site data removes the lock.</p>
+
+        <section class="settings-group" aria-labelledby="settings-timeline">
+          <h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2>
+          <p class="settings-scope">These preferences apply across timelines in this browser only.</p>
+          <section class="access-settings settings-split settings-with-preview" aria-labelledby="display-title">
+            <h3 id="display-title">Timeline content</h3>
+            <div class="settings-fields">
+              <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
+              <div class="panel-copy">
+                <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
+                <p id="images-hint">Images over 8 MiB are always shown as downloads.</p>
+              </div>
+              <div class="panel-copy">
+                <label class="settings-choice">Supported links<select id="links" aria-describedby="links-hint"><option value="card">Automatic previews</option><option value="address">Address only</option></select></label>
+                <p id="links-hint">Your Ferry server contacts the website to preview a visible public link. Address only keeps links clickable without requesting any previews.</p>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Show YouTube video previews</label></div>
+                <p id="youtube-privacy">For visible videos, your Ferry server asks YouTube for details. Your browser requests thumbnails from i.ytimg.com and loads YouTube’s player only when you play a thumbnail.</p>
+                <details class="settings-detail">
+                  <summary>What preview requests share</summary>
+                  <p>For a site preview, the site sees your server’s IP address and the requested path and query. For a YouTube thumbnail or player, YouTube sees your browser’s IP address and the video ID. Both browser requests can identify your Ferry origin (scheme, host and port), not the page path or query.</p>
+                  <p>Use the title or original link to watch on YouTube instead. Turn off video previews to show only the video link.</p>
+                </details>
+              </div>
             </div>
-            <p id="lock-state"></p>
-            <div class="password-row">
-              <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
-              <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
-              <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
+            <figure class="appearance-preview timeline-example" aria-labelledby="timeline-example-caption">
+              <figcaption id="timeline-example-caption">Sample send · 2 photos</figcaption>
+              <div id="timeline-example"></div>
+            </figure>
+          </section>
+          <section class="access-settings settings-split" aria-labelledby="composer-title">
+            <h3 id="composer-title">Writing and sending</h3>
+            <div class="settings-fields">
+              <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
+              <div class="panel-copy">
+                <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>
+                <p id="paste-hint">Pasting never sends. Text messages are searchable and limited to 64 KiB. For files, search finds the name, not the text inside.</p>
+              </div>
+              <div class="panel-copy">
+                <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
+                <p id="keyboard-hint">Shift+Enter adds a line. With Ctrl/⌘+Enter to send, Enter alone also adds a line.</p>
+              </div>
             </div>
-            <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
-            <output id="lock-status" role="status"></output>
-          </form>
-          <form id="shared-access-settings" aria-labelledby="access-password-title">
-            <div class="panel-copy">
-              <h3 id="access-password-title">Shared access password</h3>
-              <p>Required for new devices to join the server when set. It does not lock this browser.</p>
-            </div>
-            <div class="password-row">
-              <label>Shared password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password" required disabled></label>
-              <button class="secondary" id="remove-access" type="button" aria-label="Remove shared password" hidden>Remove</button>
-            </div>
-            <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
-            <output id="access-settings-status" role="status"></output>
-            <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
-          </form>
+          </section>
         </section>
-        <section class="access-settings" aria-labelledby="integrations-title">
-          <h2 id="integrations-title">Integrations</h2>
-          <div class="panel-copy">
-            <h3 id="api-tokens-title">API tokens</h3>
-            <p>Give scripts and apps read or write access. Manage tokens on the device that generated them.</p>
-            <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage API tokens</button>
-          </div>
-          <div class="panel-copy" id="ai-settings">
-            <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
-            <p id="ai-description">Connect an AI connector to the Agent timeline.</p>
-            <output id="ai-status" role="status"></output>
-            <div class="settings-buttons">
-              <button class="secondary" id="ai-token" type="button" aria-haspopup="dialog" aria-controls="integration-dialog" hidden>Generate AI token</button>
-              <button class="secondary" id="ai-open" type="button" hidden>Open Agent</button>
-              <button class="secondary" id="ai-refresh" type="button" hidden>Refresh status</button>
-            </div>
-          </div>
-          <output id="integrations-notice" role="status"></output>
-          <dialog class="timeline-dialog" id="integration-dialog" aria-labelledby="integration-heading">
-            <header>
-              <h2 id="integration-heading" tabindex="-1">Manage API tokens</h2>
-              <button class="secondary" id="integration-close" type="button" autofocus>Close</button>
-            </header>
-            <div id="integration-scopes" class="panel-copy">
-              <p><strong>Read only</strong> can read and search messages across all shared timelines and read files and export manifests directly.</p>
-              <p><strong>Read and write</strong> can also post text and files, edit text, add or remove shared favorites, and recall individual messages.</p>
-              <p>Neither scope can manage devices, settings or timelines, or issue download tickets.</p>
-            </div>
-            <div id="integration-catalog" hidden>
-              <ul id="integration-list" aria-label="Named tokens"></ul>
-              <div class="settings-buttons">
-                <button class="secondary" id="integration-new" type="button">Generate API token</button>
-                <button class="secondary" id="integration-refresh" type="button">Refresh list</button>
+
+        <section class="settings-group" aria-labelledby="settings-access">
+          <h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2>
+          <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
+            <h3 id="authentication-title">Authentication</h3>
+            <form class="settings-split" id="lock-settings" aria-labelledby="local-lock-title">
+              <div class="panel-copy">
+                <h4 id="local-lock-title">Local app lock</h4>
+                <p>Locks Ferry in this browser only. It does not encrypt data or protect the server. Clearing site data removes the lock.</p>
               </div>
-            </div>
-            <form id="integration-form" autocomplete="off" aria-labelledby="integration-heading" hidden>
-              <div id="integration-fields" class="panel-copy">
-                <label>Token name<input id="integration-name" maxlength="64" placeholder="e.g. Reading list" required></label>
-                <label>Access scope<select id="integration-scope" aria-describedby="integration-scopes"><option value="read">Read only</option><option value="read_write">Read and write</option></select></label>
-              </div>
-              <p id="integration-review"></p>
-              <div id="integration-proof" class="panel-copy" hidden>
-                <label>Current local app password<input id="integration-password" type="password" autocomplete="off" maxlength="256" aria-describedby="integration-proof-hint" disabled></label>
-                <p id="integration-proof-hint">Checked only in this browser. Not sent to Ferry.</p>
-              </div>
-              <div class="settings-buttons">
-                <button class="secondary" id="integration-cancel" type="button">Cancel</button>
-                <button class="secondary" id="integration-apply" type="submit" aria-describedby="integration-review">Generate API token</button>
+              <div class="settings-fields">
+                <p id="lock-state"></p>
+                <div class="password-row">
+                  <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
+                  <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
+                  <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
+                </div>
+                <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
+                <output id="lock-status" role="status"></output>
               </div>
             </form>
-            <div id="integration-reveal" hidden>
-              <label>New token<input id="integration-secret" readonly autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="integration-reveal-hint"></label>
-              <p id="integration-reveal-hint">Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.</p>
-              <div class="settings-buttons">
-                <button class="secondary" id="integration-show" type="button" aria-controls="integration-secret" hidden>Show token</button>
-                <button class="secondary" id="integration-copy" type="button">Copy token</button>
-                <button class="secondary" id="integration-done" type="button">Done</button>
+            <form class="settings-split" id="shared-access-settings" aria-labelledby="access-password-title">
+              <div class="panel-copy">
+                <h4 id="access-password-title">Shared access password</h4>
+                <p>When set, new devices need this password to join the server. It does not lock this browser.</p>
+              </div>
+              <div class="settings-fields">
+                <div class="password-row">
+                  <label>Shared password<input id="settings-password" type="password" maxlength="256" autocomplete="new-password" required disabled></label>
+                  <button class="secondary" id="remove-access" type="button" aria-label="Remove shared password" hidden>Remove</button>
+                </div>
+                <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
+                <output id="access-settings-status" role="status"></output>
+                <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
+              </div>
+            </form>
+          </section>
+          <section class="access-settings" aria-labelledby="integrations-title">
+            <h3 id="integrations-title">Integrations</h3>
+            <div class="settings-split">
+              <div class="panel-copy">
+                <h4 id="api-tokens-title">API tokens</h4>
+                <p>Give scripts and apps read-only or read and write access to shared timelines. Manage tokens on the device that generated them.</p>
+              </div>
+              <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage API tokens</button>
+            </div>
+            <div class="settings-split" id="ai-settings">
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
+                <p id="ai-description">Allow a connector to work with the shared Agent timeline. Enabling this does not generate a token or send a prompt.</p>
+              </div>
+              <div class="settings-fields">
+                <output id="ai-status" role="status"></output>
+                <div class="settings-buttons">
+                  <button class="secondary" id="ai-token" type="button" aria-haspopup="dialog" aria-controls="integration-dialog" hidden>Generate AI token</button>
+                  <button class="secondary" id="ai-open" type="button" hidden>Open Agent</button>
+                  <button class="secondary" id="ai-refresh" type="button" hidden>Refresh status</button>
+                </div>
               </div>
             </div>
-            <output id="integration-status" role="status"></output>
-          </dialog>
-        </section>
-        <section class="access-settings" aria-labelledby="appearance-title">
-          <h2 id="appearance-title">Appearance</h2>
-          <figure class="appearance-preview" aria-labelledby="appearance-preview-label">
-            <figcaption id="appearance-preview-label">Preview</figcaption>
-            <div class="appearance-samples"><span>Meet at the ferry?</span><span>See you at the pier.</span></div>
-          </figure>
-          <label>Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-          <label>Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
-          <label>Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
-        </section>
-        <section class="access-settings" aria-labelledby="display-title">
-          <h2 id="display-title">Timeline content</h2>
-          <figure class="appearance-preview timeline-example" aria-labelledby="timeline-example-caption">
-            <figcaption id="timeline-example-caption">Sample send · 2 photos</figcaption>
-            <div id="timeline-example"></div>
-          </figure>
-          <div class="panel-copy">
-            <label>Inline images<select id="images"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-            <p>Images over 8 MiB are always shown as downloads.</p>
-          </div>
-          <div class="panel-copy">
-            <label>Supported links<select id="links"><option value="card">Automatic previews</option><option value="address">Address only</option></select></label>
-            <p>For visible public links, your Ferry server contacts the site for a title, description or image. The site sees your server’s IP address and the requested path and query. Address only turns off all link preview requests.</p>
-          </div>
-          <div class="panel-copy">
-            <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-privacy" checked>Show YouTube video previews</label></div>
-            <p id="youtube-privacy">For visible videos, Ferry asks YouTube for video details. Your browser requests the thumbnail from i.ytimg.com, sharing your IP address and the video ID. Playing a thumbnail loads YouTube’s embedded player. Both browser requests can identify your Ferry server’s origin (scheme, host and port), not its page path or query. Use the title or original link to watch on YouTube instead. Turn previews off to show just the video link.</p>
-          </div>
-          <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
-        </section>
-        <section class="access-settings" aria-labelledby="composer-title">
-          <h2 id="composer-title">Writing and sending</h2>
-          <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
-          <div class="panel-copy">
-            <label>Pasted text over 64 KiB<select id="long-paste"><option value="ask">Ask before queuing a .txt file</option><option value="queue">Queue a .txt file directly</option></select></label>
-            <p>Send is always manual. Search can find a .txt filename, but not the text inside the file. Text messages are searchable and limited to 64 KiB.</p>
-          </div>
-          <label>Physical keyboard<select id="enter-mode"><option value="enter">Enter sends · Shift+Enter adds a line</option><option value="modifier">Ctrl/⌘+Enter sends · Enter adds a line</option></select></label>
-        </section>
-        <section class="access-settings" aria-labelledby="general-title">
-          <h2 id="general-title">General</h2>
-          <label>Language — TO-DO<select disabled><option>English</option></select></label>
+            <output id="integrations-notice" role="status"></output>
+            <dialog class="timeline-dialog" id="integration-dialog" aria-labelledby="integration-heading">
+              <header>
+                <h2 id="integration-heading" tabindex="-1">Manage API tokens</h2>
+                <button class="secondary" id="integration-close" type="button" autofocus>Close</button>
+              </header>
+              <div id="integration-scopes" class="panel-copy">
+                <p><strong>Read only</strong> can read and search messages across all shared timelines and read files and export manifests directly.</p>
+                <p><strong>Read and write</strong> can also post text and files, edit text, add or remove shared favorites, and recall individual messages.</p>
+                <p>Neither scope can manage devices, settings or timelines, or issue download tickets.</p>
+              </div>
+              <div id="integration-catalog" hidden>
+                <ul id="integration-list" aria-label="Named tokens"></ul>
+                <div class="settings-buttons">
+                  <button class="secondary" id="integration-new" type="button">Generate API token</button>
+                  <button class="secondary" id="integration-refresh" type="button">Refresh list</button>
+                </div>
+              </div>
+              <form id="integration-form" autocomplete="off" aria-labelledby="integration-heading" hidden>
+                <div id="integration-fields" class="panel-copy">
+                  <label>Token name<input id="integration-name" maxlength="64" placeholder="e.g. Reading list" required></label>
+                  <label>Access scope<select id="integration-scope" aria-describedby="integration-scopes"><option value="read">Read only</option><option value="read_write">Read and write</option></select></label>
+                </div>
+                <p id="integration-review"></p>
+                <div id="integration-proof" class="panel-copy" hidden>
+                  <label>Current local app password<input id="integration-password" type="password" autocomplete="off" maxlength="256" aria-describedby="integration-proof-hint" disabled></label>
+                  <p id="integration-proof-hint">Checked only in this browser. Not sent to Ferry.</p>
+                </div>
+                <div class="settings-buttons">
+                  <button class="secondary" id="integration-cancel" type="button">Cancel</button>
+                  <button class="secondary" id="integration-apply" type="submit" aria-describedby="integration-review">Generate API token</button>
+                </div>
+              </form>
+              <div id="integration-reveal" hidden>
+                <label>New token<input id="integration-secret" readonly autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="integration-reveal-hint"></label>
+                <p id="integration-reveal-hint">Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.</p>
+                <div class="settings-buttons">
+                  <button class="secondary" id="integration-show" type="button" aria-controls="integration-secret" hidden>Show token</button>
+                  <button class="secondary" id="integration-copy" type="button">Copy token</button>
+                  <button class="secondary" id="integration-done" type="button">Done</button>
+                </div>
+              </div>
+              <output id="integration-status" role="status"></output>
+            </dialog>
+          </section>
         </section>
         <p class="preferences-notice" id="preferences-status" role="status"></p>
       </div>

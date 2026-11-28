@@ -78,17 +78,35 @@ const allHidden = async p => {
   for (const s of ['#app-shell','#access','#conversation','#sidebar','#settings-page']) assert.equal(await p.locator(s).isVisible(), false, s);
 };
 
-test('writing preferences and the unavailable interface language belong to distinct Settings sections', async t => {
-  const {page} = await fixture(t);
+test('Settings keeps all six original sections on one grouped page, with language as information only', async t => {
+  const {page} = await fixture(t, undefined, []);
   await settings(page);
-  const writing = page.getByRole('region', {name:'Writing and sending', exact:true});
-  const general = page.getByRole('region', {name:'General', exact:true});
+  const main = page.locator('#settings-page');
+  const groups = [
+    [/^Profile & appearance$/i, [['Local profile','profile-title'], ['Appearance','appearance-title']]],
+    [/^Timeline & sending$/i, [['Timeline content','display-title'], ['Writing and sending','composer-title']]],
+    [/^Access & integrations$/i, [['Authentication','authentication-title'], ['Integrations','integrations-title']]],
+  ];
+  for (const [name, sections] of groups) {
+    const group = main.getByRole('region', {name});
+    for (const [title, id] of sections) {
+      const section = group.getByRole('region', {name:title, exact:true});
+      assert.equal(await section.getByRole('heading', {name:title, exact:true}).getAttribute('id'), id);
+    }
+  }
+  // A hidden mobile or desktop copy is still a duplicate: event handlers and label/ARIA references use these IDs.
+  assert.deepEqual(await main.locator('[id]').evaluateAll(els => els.map(e => e.id).filter((id, i, ids) => ids.indexOf(id) !== i)), []);
+  const writing = main.getByRole('region', {name:'Writing and sending', exact:true});
   assert.equal(await writing.getByLabel('Offer .txt for long pasted text').isChecked(), true);
   assert.equal(await writing.getByLabel('Physical keyboard').isEnabled(), true);
-  assert.equal(await writing.getByText('Language — TO-DO', {exact:true}).count(), 0);
-  const language = general.getByRole('combobox', {name:'Language — TO-DO'});
-  assert.equal(await language.isDisabled(), true);
-  assert.deepEqual(await language.locator('option:checked').allTextContents(), ['English']);
+  assert.equal(await writing.getByText(/interface language/i).count(), 0);
+  const note = main.getByText(/^Interface language:\s*English$/i);
+  assert.ok(await note.isVisible());
+  assert.ok(await note.evaluate(el => {
+    const control = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"], [role="combobox"]';
+    return !el.closest(control) && !el.querySelector(control);
+  }), 'The language note must not act like a setting');
+  assert.equal(await main.getByText(/Language\s*—\s*TO-DO/i).count(), 0);
 });
 
 test('a local lock precedes every startup including a fresh tab and cache restore; another tab cannot keep a stale session', async t => {

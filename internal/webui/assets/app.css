@@ -484,8 +484,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .access-settings input[type=file] { height: auto; padding: 10px; border-radius: 10px; }
 .access-settings { min-width: 0; }
 .preferences-notice:not(:empty) { position: sticky; bottom: 10px; width: fit-content; padding: 8px 16px; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
-.profile-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
-.profile-identity label { flex: 1 1 12rem; min-width: 0; }
 #expand-profile-photo { padding: 0; border: 0; border-radius: var(--profile-radius); background: transparent; }
 #expand-profile-photo:enabled { cursor: zoom-in; }
 #profile-preview { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: var(--profile-radius); }
@@ -514,12 +512,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   #crop-stage { grid-column: 1; grid-row: 1 / span 5; align-self: center; width: min(100%, 76vh); }
   #photo-editor > :not(#crop-stage) { grid-column: 2; }
 }
-#authentication-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-#authentication-settings form + form { padding-top: 16px; border-top: 1px solid var(--focus-border); }
-#authentication-settings h3, #api-tokens-title { margin: 0; font-size: 15px; }
-#ai-settings { border-top: 1px solid var(--border); padding-top: 10px; }
-#ai-settings label { min-height: 40px; font-size: 15px; }
-#ai-description, #ai-status { color: var(--contrast); overflow-wrap: anywhere; }
 #integration-dialog { width: min(34rem, calc(100vw - 24px)); }
 #integration-dialog[open], #integration-catalog, #integration-form, #integration-reveal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 #integration-dialog header, #integration-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -535,9 +527,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 #integration-secret { font-family: ui-monospace, monospace; }
 #integration-dialog p:empty { display: none; }
 #local-gate h1 { text-align: center; }
-.password-row { display: flex; align-items: end; gap: 8px; }
-.password-row label { flex: 1; min-width: 0; }
-.password-row button { min-height: 48px; }
 #lock-save:disabled, #save-access:disabled { opacity: .55; cursor: default; }
 .appearance-preview { margin: 0; padding: 13px 16px; background: var(--base); border: 1px solid var(--border); border-radius: 14px; }
 .appearance-preview figcaption { margin-bottom: 10px; color: var(--muted); font-size: 12px; }

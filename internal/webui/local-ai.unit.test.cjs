@@ -320,7 +320,7 @@ async function tokenFixture(tokens=[], fields={}) {
 
 test('Settings embeds a native AI compatibility checkbox alongside, not inside, API token controls',()=>{
   const html=source('index.html'); const section=html.match(/<section[^>]+aria-labelledby="integrations-title"[\s\S]*?<\/section>/)[0];
-  assert.match(section,/<h3[^>]*>API tokens<\/h3>/); assert.match(section,/>Manage API tokens<\/button>/);
+  assert.match(section,/<h([1-6])\b[^>]*>API tokens<\/h\1>/); assert.match(section,/>Manage API tokens<\/button>/);
   assert.match(section,/<label><input type="checkbox" id="ai-enabled"[^>]*>AI compatibility<\/label>/);
   assert.match(section,/>Generate AI token<\/button>/); assert.match(section,/>Refresh status<\/button>/);
   assert.doesNotMatch(html,/This device ID|FERRY_AI_OPERATOR_DEVICE_IDS|AI integrations|<option value="ai_bridge"/i);
@@ -330,7 +330,8 @@ test('shipped UI copy is connector-neutral, including setup, composer and status
   for (const file of readdirSync(join(__dirname,'assets')).filter(f=>/\.(?:html|js|css)$/.test(f))) {
     assert.ok(!/\b(?:pi(?:-ferry)?|telegram|openai|anthropic|chatgpt|claude|gemini)\b/i.test(source(file).replace(/\bMath\.PI\b/g,'')), `Provider-specific text in ${file}`);
   }
-  assert.match(source('index.html'),/>Connect an AI connector to the Agent timeline\.<\/p>/);
+  const description=source('index.html').match(/<p id="ai-description">([^<]+)<\/p>/)[1];
+  assert.match(description,/\bconnector\b/i); assert.match(description,/\bAgent timeline\b/);
 });
 
 test('AI setup confirms fixed connector scope and binding; masked show-once, explicit copy, then filtered management',async()=>{

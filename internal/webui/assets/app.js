@@ -1907,7 +1907,19 @@ async function openDevices() {
   try { await loadDevices(); } catch (error) { if (!signal.aborted) status.textContent = error.message; }
 }
 
-settingsButton.addEventListener('click', () => selectView('settings'));
+settingsButton.addEventListener('click', event => {
+  selectView('settings');
+  // Bring keyboard users to the heading without moving a pointer user's reading position.
+  if (!settingsPage.hidden) document.getElementById('settings-title').focus({preventScroll: event.detail !== 0});
+});
+// These links move the reading position only. Native fragment navigation would add a Back entry.
+for (const link of settingsPage.querySelectorAll('.settings-index a')) link.addEventListener('click', event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  const heading = document.getElementById(link.hash.slice(1));
+  heading.focus({preventScroll: true});
+  heading.scrollIntoView({block: 'start'});
+});
 document.querySelector('#profile-button').addEventListener('click', () => {
   if (!localGate.open || !currentDevice) return;
   // Re-entering Settings would clear password drafts and re-read shared policy.

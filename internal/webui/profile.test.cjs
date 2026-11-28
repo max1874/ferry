@@ -85,11 +85,11 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
   await page.keyboard.press('Tab'); assert.ok(await page.locator('#profile-name').evaluate(e => e.matches(':focus')));
   await seen(page, 'access-settings-status', 'No password');
   const auth = page.getByRole('region', {name:'Authentication', exact:true});
-  await auth.getByRole('heading', {name:'Authentication', level:2}).waitFor();
+  await auth.getByRole('heading', {name:'Authentication', level:3}).waitFor();
   assert.equal(await auth.locator('form').count(), 2);
   for (const title of ['Local app lock', 'Shared access password']) {
     const form = auth.getByRole('form', {name:title, exact:true});
-    await form.getByRole('heading', {name:title, level:3}).waitFor();
+    await form.getByRole('heading', {name:title, level:4}).waitFor();
     assert.equal(await form.locator('input').count(), 1);
     const input = form.locator('input[type=password]');
     assert.ok(await input.isEditable()); assert.equal(await input.inputValue(), '');

@@ -55,6 +55,8 @@ Opening a conversation must show the latest **50** messages without replaying ea
 
 ## Web sidebar acceptance (current source)
 
+Web Settings stays searchable on one page. Group profile and appearance, timeline and sending, and access and integrations by task. Section shortcuts must work with keyboard and touch without changing the current timeline, submitting a form or discarding an in-progress setting. Clearly distinguish this browser’s preferences and lock from server-wide access and connector settings.
+
 - On desktop, toggling between the full sidebar and compact icons must keep the current view and timeline. Reopening Ferry in the same browser must restore the choice. At viewport widths of **640 px or less**, the compact sidebar must expand as a temporary overlay, without changing the saved desktop choice.
 - In the expanded sidebar, place the collapse toggle to the right of the profile name, separate from the avatar that opens Local profile. In compact mode, the expand toggle replaces the avatar. To reach the profile, expand first and select the avatar, or use **Settings → Local profile**.
 - In both layouts, all navigation destinations, the profile and timeline controls must remain reachable by keyboard and touch. Icon-only controls need accessible names; the toggle must indicate whether the sidebar is expanded.

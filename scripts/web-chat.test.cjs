@@ -137,7 +137,7 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
     }
   }
   if (customizable) assert.notEqual(surfaces[0], surfaces[1], 'The picker changes with the theme');
-  assert.ok(await page.getByRole('combobox', {name:'Language — TO-DO'}).isDisabled());
+  assert.equal(await page.locator('#settings-page').getByRole('combobox', {name:/language/i}).count(), 0);
   await page.setViewportSize({width:320,height:600});
   await page.locator('#search-button').click();
   await search.focus();
@@ -150,6 +150,59 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
   assert.deepEqual(errors, []);
 });
 
+test('Settings shortcuts move within a named timeline without submitting or losing an unfinished setting', async t => {
+  const {page, errors} = await startFixture(t, undefined, undefined, {contextOptions:{hasTouch:true, reducedMotion:'reduce'}});
+  await page.bringToFront();
+  await page.locator('#timeline-manage').click(); await page.locator('#timeline-new').click();
+  await page.locator('#timeline-name').fill('Settings journey'); await page.locator('#timeline-add').click();
+  await page.locator('#timeline-select option:checked').filter({hasText:'Settings journey'}).waitFor({state:'attached'});
+  const url = page.url(), selected = new URL(url).searchParams.get('timeline');
+  assert.match(selected, /^[a-f0-9]{32}$/);
+  const writes = [];
+  page.on('request', req => {
+    if (!['GET','HEAD','OPTIONS'].includes(req.method())) writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
+  });
+  await page.locator('#settings-button').click();
+  const main = page.locator('#settings-page'), nav = main.getByRole('navigation');
+  const draft = main.locator('#settings-password'); await draft.fill('unsaved fixture');
+  const destinations = [['settings-personal', /^Profile & appearance$/i], ['settings-timeline', /^Timeline & sending$/i],
+    ['settings-access', /^Access & integrations$/i]];
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({width, height:812});
+    await page.waitForFunction(w => innerWidth === w && (w > 640 || document.querySelector('#sidebar').getBoundingClientRect().width === 56), width);
+    assert.ok(await main.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${width}px overflow`);
+    for (const [id, name] of destinations) {
+      const jump = nav.getByRole('link', {name});
+      assert.equal(await main.getByRole('heading', {name}).getAttribute('id'), id);
+      assert.ok(await jump.evaluate(el => {
+        const b = el.getBoundingClientRect(), n = el.closest('nav').getBoundingClientRect();
+        const label = document.createRange(); label.selectNodeContents(el);
+        const lines = [...label.getClientRects()];
+        return b.left >= Math.max(0, n.left) - 1 && b.right <= Math.min(document.documentElement.clientWidth, n.right) + 1 && lines.length &&
+          lines.every(r => r.width > 0 && r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1);
+      }), `${width}px: show the whole ${name} shortcut, including its label`);
+      if (width === 320) await jump.tap();
+      else {
+        // press() focuses its target. Tab back to the shortcut to prove that it is actually in the keyboard order.
+        await jump.press('Shift+Tab'); await page.keyboard.press('Tab');
+        assert.ok(await jump.evaluate(el => el.matches(':focus-visible')));
+        await page.keyboard.press('Enter');
+      }
+      await page.waitForFunction(({id, keyboard}) => {
+        const el = document.getElementById(id), b = el.getBoundingClientRect();
+        return (!keyboard || document.activeElement === el) && b.top >= 0 && b.bottom <= innerHeight &&
+          el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2));
+      }, {id, keyboard:width !== 320}, {timeout:5000});
+      assert.equal(page.url(), url, 'A shortcut must not rewrite the URL, including its fragment');
+      assert.equal(await page.locator('#timeline-select').inputValue(), selected);
+      assert.equal(await draft.inputValue(), 'unsaved fixture');
+      assert.equal(await main.locator(':is(#profile-name, #theme, #images, #enter-mode, #lock-new, #manage-integrations):visible').count(), 6,
+        'All six sections must still expose their controls without another activation');
+    }
+  }
+  assert.deepEqual(writes, []); assert.deepEqual(errors, []);
+});
+
 test('dropdowns prefer below, even when there is more room above or the inline edge must flip', async t => {
   const {page} = await startFixture(t);
   await page.bringToFront();
@@ -159,7 +212,8 @@ test('dropdowns prefer below, even when there is more room above or the inline e
   await page.locator('#settings-button').click();
   for (const width of [940, 320]) {
     await page.setViewportSize({width, height:600});
-    for (const [id, spaceBelow] of [['theme', 160], ['enter-mode', 160], ['theme', 12]]) {
+    await page.waitForFunction(w => innerWidth === w && (w > 640 || document.querySelector('#sidebar').getBoundingClientRect().width === 56), width);
+    for (const [id, spaceBelow] of [['links', 160], ['enter-mode', 160], ['links', 12]]) {
       const control = page.locator(`#${id}`);
       await control.evaluate((s, gap) => window.scrollBy(0, s.getBoundingClientRect().bottom - innerHeight + gap), spaceBelow);
       await control.click();
@@ -189,7 +243,7 @@ test('a joined browser manages an integration with optional fresh local proof; i
   const apiStatus = async bearer => (await page.request.get(new URL('/api/v1/export', page.url()).href,
     {headers: bearer ? {Authorization: `Bearer ${bearer}`} : {}})).status();
   await page.locator('#settings-button').click(); await open();
-  await el('status').filter({hasText:'No integration tokens yet.'}).waitFor();
+  await el('status').filter({hasText:'No API tokens yet.'}).waitFor();
   assert.equal(await apiStatus(null), 401);
   await el('new').click(); await el('name').fill('Archive reader');
   assert.ok(await el('password').isHidden()); assert.equal(await el('scope').inputValue(), 'read');
