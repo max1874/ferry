@@ -537,19 +537,27 @@ test('preview candidates use bounded original bytes; unsupported and oversized f
   const downloads = []; page.on('download', d => downloads.push(d));
   await prepare(page); await wait(page, '6 attachments');
   const files = page.locator('#export-files button');
-  for (const file of (await files.all()).slice(0, -1)) {
-    await file.focus(); assert.ok(await file.locator('small').isVisible());
+  assert.ok(await page.locator('#export-transcript small').isVisible());
+  assert.equal(await files.nth(4).locator('small').textContent(), 'Image · 0 B');
+  for (const file of await files.all()) {
+    assert.ok(await file.locator('small').isVisible());
     assert.equal(await file.locator('svg[aria-hidden=true]').count(), 1);
   }
+  for (const file of (await files.all()).slice(0, -1)) await file.hover();
+  await files.last().focus();
+  await files.last().dispatchEvent('pointermove', {pointerType: 'touch', movementX: 2});
+  assert.equal(await files.last().getAttribute('aria-busy'), null);
   assert.equal(await page.locator('#export-files img').count(), 0); assert.deepEqual(requests, []);
-  await files.last().hover(); await files.last().focus();
+  await files.last().hover();
   const image = files.last().locator('img'); await image.waitFor();
   assert.equal(await image.evaluate(img => img.naturalWidth), 64);
   const url = await image.getAttribute('src');
   await page.addScriptTag({content: `const revoke = URL.revokeObjectURL; URL.revokeObjectURL = s => {
     if (s === ${JSON.stringify(url)}) document.body.dataset.revoked = 'yes'; revoke(s);
   };`});
-  await files.first().focus(); await image.waitFor({state: 'detached'});
+  await files.first().hover(); await image.waitFor({state: 'detached'});
+  assert.ok(await files.last().evaluate(b => b.matches(':focus')));
+  assert.ok(await files.last().locator('small').isVisible());
   assert.equal(await page.locator('body').getAttribute('data-revoked'), 'yes');
   assert.deepEqual(requests, [original]); assert.deepEqual(downloads, []);
 });
@@ -567,7 +575,8 @@ test('laying out a download row under a stationary pointer is not a request to p
   await prepare.press('Enter'); await button.waitFor();
   // Confirm actual hit testing, not just coincident coordinates calculated before a reflow.
   await page.waitForFunction(() => document.querySelector('#export-files button')?.matches(':hover'));
-  assert.equal(await button.locator('small').isVisible(), false);
+  assert.ok(await button.locator('small').isVisible());
+  assert.equal(await button.locator('img').count(), 0);
   assert.deepEqual(requests, []);
   await page.mouse.move(x + 4, y); await button.locator('img').waitFor();
   assert.deepEqual(requests, [item.file.download_url]);
@@ -589,7 +598,8 @@ test('wrong length, excessive dimensions, corrupt image and redirect fall back t
     URL.revokeObjectURL = url => { document.body.dataset.released = url; revoke(url); };`});
   for (const item of state.items) {
     const button = page.getByRole('button', {name: `Download ${item.file.name}`, exact: true});
-    await button.focus(); await page.locator('.export-item.is-previewing:not([aria-busy])').waitFor();
+    await Promise.all([page.waitForRequest(r => new URL(r.url()).pathname === item.file.download_url), button.hover()]);
+    await button.and(page.locator(':not([aria-busy])')).waitFor();
     assert.ok(await button.locator('small').isVisible()); assert.equal(await button.locator('img').count(), 0);
   }
   assert.deepEqual(requests, state.items.map(item => item.file.download_url));

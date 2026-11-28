@@ -432,7 +432,6 @@ const FerryExport = (() => {
       const {button, controller, image, url} = preview;
       preview = null;
       controller.abort();
-      button.classList.remove('is-previewing');
       button.removeAttribute('aria-busy');
       if (image) { image.removeAttribute('src'); image.remove(); }
       if (url) URL.revokeObjectURL(url);
@@ -454,11 +453,9 @@ const FerryExport = (() => {
       const thumbnail = id && canPreviewImage(type, size);
       button.classList.toggle('has-thumbnail', !!thumbnail);
       async function show() {
-        if (!current() || preview?.button === button) return;
+        if (!thumbnail || !current() || preview?.button === button) return;
         release();
         const visit = preview = {button, controller: new AbortController()};
-        button.classList.add('is-previewing');
-        if (!thumbnail) return;
         button.setAttribute('aria-busy', 'true');
         try {
           const blob = await bounded(visit.controller.signal, async s =>
@@ -483,10 +480,9 @@ const FerryExport = (() => {
       }
       function leave() { if (preview?.button === button) release(); }
       // Layout alone can fire pointerenter (e.g. the list opens under the
-      // stationary pointer). Only actual pointer movement or focus is intent.
-      button.onpointermove = e => { if (e.pointerType !== 'touch' && (e.movementX || e.movementY)) void show(); };
-      button.onfocus = show;
-      button.onpointerleave = button.onblur = leave;
+      // stationary pointer). Neither layout, keyboard focus nor touch is a hover gesture.
+      button.onpointermove = e => { if (e.pointerType !== 'touch' && !e.buttons && (e.movementX || e.movementY)) void show(); };
+      button.onpointerleave = button.onpointercancel = leave;
       button.onkeydown = e => {
         if (e.key === 'Escape') leave();
         if (e.repeat && e.key === 'Enter') e.preventDefault();
@@ -644,8 +640,7 @@ const FerryExport = (() => {
       }
       async function downloadOne(button, file) {
         if (!current() || individual.hasAttribute('aria-disabled')) return;
-        // Keep keyboard focus: disabling and refocusing the native fieldset
-        // would abort this item's preview and start a second read after handoff.
+        // Keep keyboard focus on the chosen download while its handoff is pending.
         individual.setAttribute('aria-disabled', 'true');
         zip.disabled = true;
         button.after(status); // Any manual handoff link follows the file the user chose.

@@ -719,6 +719,7 @@ test('narrow panel layout keeps Settings, Devices and the attachment choices wit
 
 test('individual export previews only the hovered image; Enter downloads exactly the chosen original', async t => {
   const {page, peer, errors} = await startFixture(t);
+  await page.setViewportSize({width: 1280, height: 1280}); // Keep the list in view during hover and capture.
   await page.locator('#export-button').click(); // No visible timeline image on this client.
   const transfers = [], downloads = [];
   page.on('request', req => {
@@ -741,7 +742,9 @@ test('individual export previews only the hovered image; Enter downloads exactly
   await page.bringToFront(); await page.locator('#export-prepare').click();
   const image = page.getByRole('button', {name: 'Download pier.png', exact: true});
   const notes = page.getByRole('button', {name: 'Download README', exact: true});
-  await notes.focus(); await notes.getByText('File · 5 B').waitFor();
+  await notes.getByText('File · 5 B').waitFor();
+  await image.getByText(`Image · ${bytes.length} B`).waitFor();
+  if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-individual').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-sizes.png')});
   assert.deepEqual(transfers, []); assert.deepEqual(downloads, []);
   assert.notEqual(await notes.locator('svg path').getAttribute('d'), await image.locator('svg path').getAttribute('d'));
   await image.hover(); const thumb = image.locator('img'); await thumb.waitFor();
@@ -750,10 +753,10 @@ test('individual export previews only the hovered image; Enter downloads exactly
   await notes.hover(); await thumb.waitFor({state: 'detached'});
   assert.equal(transfers.length, 1); const [[method, originalPath]] = transfers;
   assert.equal(method, 'GET'); assert.match(originalPath, /^\/api\/v1\/files\/[a-f0-9]{32}$/); assert.deepEqual(downloads, []);
-  await image.focus(); await thumb.waitFor();
+  await image.focus(); assert.equal(await thumb.count(), 0);
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   assert.equal(download.suggestedFilename(), 'pier.png'); assert.deepEqual(await readFile(await download.path()), bytes);
-  assert.deepEqual(transfers.filter(([, p]) => p === originalPath), [['GET', originalPath], ['GET', originalPath]], 'One preview per visit, not another read after activating the download');
+  assert.deepEqual(transfers.filter(([, p]) => p === originalPath), [['GET', originalPath]], 'Keyboard focus and Enter must not fetch a second preview');
   assert.deepEqual(transfers.filter(([m]) => m === 'POST'), [['POST', originalPath + '/link']]);
   assert.equal(downloads.length, 1); assert.deepEqual(errors, []);
 });

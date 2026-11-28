@@ -387,12 +387,11 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .export-band, #export-individual, #export-files, #export-files li { display: grid; grid-template-columns: minmax(0, 1fr); }
 .export-band { gap: 12px; padding: 20px 22px; }
 #export-downloads > .export-band, #export-footer { border-top: 1px solid var(--focus-border); }
-/* Reserve the detail line and thumbnail slot so a preview never moves another download under the pointer. */
+/* Reserve thumbnail space so hovering never moves another download under the pointer. */
 #export-individual .export-item { position: relative; width: 100%; min-width: 0; border-radius: 12px; }
 .export-item .action-icon { flex: none; }
 .export-item-copy { min-width: 0; }
-.export-item small { display: block; visibility: hidden; color: var(--muted); }
-.export-item.is-previewing small { visibility: visible; }
+.export-item small { display: block; color: var(--muted); }
 .export-item.has-thumbnail { min-height: 60px; padding-inline-end: 76px; }
 .export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
 #export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }

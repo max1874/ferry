@@ -97,7 +97,7 @@ Compared with [upstream Ferry](https://github.com/max1874/ferry) at `b19c349`. L
 - Export a readable `conversation.txt` with dates, senders, current text, last editors, stars and links to the original attachments in `files/`.
 - [Update an existing export folder](docs/images/fork/export.png). Even after reopening Ferry, it skips verified copies, keeps unrelated files and preserves earlier `conversa.txt` exports. Use a browser with writable folder access or the Android folder picker. The iOS source also includes a folder exporter.
 - **Web:** download just the conversation text, without attachments.
-- **Web:** choose an original by filename in the download list; the icon shows the file type. Hover or focus it to see details and a preview for supported images.
+- **Web:** choose an original by filename in the download list; the icon shows the file type. File sizes appear immediately. Hover over a supported image to preview it.
 - **Web:** [download the entire conversation as one ZIP](docs/images/fork/export-browser.png), even without a folder picker. It includes the transcript and all remaining attachments.
 - **Web:** download just one group as a ZIP: up to 200 original files shown in that view, without the transcript or other files.
 - Neither ZIP is compressed or left on the server, even temporarily. These are readable copies, not backups for restoring Ferry.
