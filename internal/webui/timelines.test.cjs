@@ -2,7 +2,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {clickMessageAction} = require('./test-actions.cjs');
+const {clickMessageAction, clickChatAction} = require('./test-actions.cjs');
 const {decideConfirmation} = require('./confirmation-test.cjs');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const origin = 'http://ferry.test', api = '/api/v1/', catalog = `${api}timelines`;
@@ -347,25 +347,82 @@ test('a failed catalog refresh reports inline; a later refresh updates labels wi
 
 test('clear reviews full server count, exact case and spacing, no Enter submission; cancel/late detail and conflict cannot authorize a write', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
-  const clear = p.locator('#clear-history'), confirm = p.locator('#timeline-confirm');
+  const clear = () => clickChatAction(p, '#clear-history'), confirm = p.locator('#timeline-confirm');
   const held = deferred(); f.intercept = call => call.p === catalog+'/'+A ? held.promise : null;
-  await clear.click(); await p.locator('#timeline-cancel').click(); held.resolve({json:{id:A,name:'Work',revision:rev,message_count:5}});
+  await clear(); await p.locator('#timeline-cancel').click(); await p.locator('#chat-more:focus').waitFor(); held.resolve({json:{id:A,name:'Work',revision:rev,message_count:5}});
   assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); assert.equal(await confirm.isDisabled(),true);
-  f.intercept = null; await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages');
+  f.intercept = null; await clear(); await waitText(p,'#timeline-confirm-summary','82 messages');
   assert.match(await p.locator('#timeline-confirm-summary').innerText(), /Work.+timeline itself stays/);
   assert.equal(await p.locator('label[for="timeline-confirmation"] strong').innerText(), phrase);
   for (const bad of [removePhrase,'delete all','Delete All',' Delete all','Delete all ','Delete  all']) { await fillProof(p,bad); assert.ok(await confirm.isDisabled()); await p.keyboard.press('Enter'); }
   await fillProof(p); assert.equal(await confirm.isEnabled(),true); await p.keyboard.press('Enter'); await confirm.press('Enter');
-  await p.keyboard.press('Escape'); assert.deepEqual(mutations(f),[]);
-  await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
+  await p.keyboard.press('Escape'); await p.locator('#chat-more:focus').waitFor(); assert.deepEqual(mutations(f),[]);
+  await clear(); await waitText(p,'#timeline-confirm-summary','82 messages'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   f.intercept = c => c.p.endsWith('/clear') ? {status:409,json:{error:{message:'Revision changed'}}} : null;
   await fillProof(p); await confirm.click(); await waitText(p,'#timeline-confirm-status','Revision changed'); assert.ok(await confirm.isDisabled());
   assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A+'/clear','POST',{confirmation:phrase,revision:rev}]]);
   await p.locator('#timeline-cancel').click(); f.intercept = null;
-  await p.locator('#text').fill('unsent stays here'); await clear.click(); await fillProof(p); await confirm.click();
+  await p.locator('#text').fill('unsent stays here'); await clear(); await fillProof(p); await confirm.click();
   await waitText(p,'#recall-result','Cleared 82'); await p.locator('#messages article').waitFor({state:'detached'});
   assert.equal(await p.locator('#text').inputValue(),'unsent stays here');
   assert.equal(mutations(f).length,2); assert.deepEqual(await selected(p),[A,'Work']);
+});
+
+test('chat bar: Favorites, Search, then More options with Select messages and Clear history; keyboard, Escape and outside presses', async t => {
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
+  const bar = p.getByRole('group',{name:'Timeline controls'}), more = bar.getByRole('button',{name:'More options',exact:true});
+  const menu = p.getByRole('menu',{name:'More options'}), focusedID = () => p.evaluate(() => document.activeElement?.id);
+  const ids = () => bar.getByRole('button').evaluateAll(es => es.map(e => e.id));
+  assert.deepEqual(await bar.getByRole('button').evaluateAll(es => es.map(e => [e.id, e.getAttribute('aria-label'), e.title, e.textContent.trim()])),
+    [['chat-favorites','Favorites','Favorites',''],['chat-search','Search','Search',''],['chat-more','More options','More options','']]);
+  for (const [shortcut, item] of [['#chat-favorites','#favorites-button'],['#chat-search','#search-button']]) {
+    assert.equal(await p.locator(`${shortcut} svg`).innerHTML(), await p.locator(`${item} svg`).innerHTML(), `${shortcut} reuses the sidebar icon`);
+  }
+  const x = await Promise.all(['#timeline-filter','#chat-favorites','#chat-search','#chat-more'].map(async s => (await p.locator(s).boundingBox()).x));
+  assert.deepEqual([...x].sort((a,b) => a-b), x, 'Filter, then Favorites, Search and More options');
+  assert.deepEqual(await more.evaluate(e => ['aria-haspopup','aria-expanded','aria-controls'].map(a => e.getAttribute(a))), ['menu','false','chat-more-menu']);
+  assert.ok(await menu.isHidden());
+
+  await more.focus(); await p.keyboard.press('Enter'); await menu.waitFor();
+  assert.equal(await more.getAttribute('aria-expanded'),'true'); assert.equal(await focusedID(),'select-messages');
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Select messages','Clear history']);
+  assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(es => es.map(e => e.querySelector('svg.action-icon') !== null)), [true,true]);
+  const box = await menu.boundingBox(), vp = p.viewportSize();
+  assert.ok(box.x >= 0 && box.x+box.width <= vp.width && box.y >= (await bar.boundingBox()).y, 'Menu opens below the bar, on screen');
+  for (const [key, id] of [['ArrowDown','clear-history'],['ArrowDown','select-messages'],['ArrowUp','clear-history'],['Home','select-messages'],['End','clear-history']]) {
+    await p.keyboard.press(key); assert.equal(await focusedID(), id, key);
+  }
+  await p.keyboard.press('Escape'); await menu.waitFor({state:'hidden'});
+  assert.equal(await focusedID(),'chat-more'); assert.equal(await more.getAttribute('aria-expanded'),'false');
+  assert.equal(await p.locator('#conversation').isVisible(), true, 'Escape closes only the menu');
+  await p.keyboard.press('ArrowUp'); await menu.waitFor(); assert.equal(await focusedID(),'clear-history');
+  await p.mouse.click(vp.width - 4, 400); await menu.waitFor({state:'hidden'}); // Not focusable: focus returns.
+  assert.equal(await focusedID(),'chat-more');
+  await more.click(); await menu.waitFor(); await p.locator('#text').click(); await menu.waitFor({state:'hidden'});
+  assert.equal(await focusedID(),'text', 'An outside control keeps the focus it took');
+  await more.click(); await p.keyboard.press('Tab'); await menu.waitFor({state:'hidden'});
+  assert.ok(!['chat-more','select-messages','clear-history'].includes(await focusedID()));
+  await more.click(); await more.click(); await menu.waitFor({state:'hidden'}); assert.equal(await focusedID(),'chat-more');
+
+  // Editing disables both items as before; the menu still opens and can be dismissed.
+  await clickMessageAction(p.locator('#messages article'),'Edit'); await p.locator('.edit-text').waitFor();
+  await more.click(); await menu.waitFor();
+  assert.ok(await p.locator('#select-messages').isDisabled()); assert.ok(await p.locator('#clear-history').isDisabled());
+  assert.equal(await focusedID(),'chat-more-menu'); await p.keyboard.press('ArrowDown'); assert.equal(await focusedID(),'chat-more-menu');
+  await p.keyboard.press('Escape'); await menu.waitFor({state:'hidden'}); assert.equal(await focusedID(),'chat-more');
+  await p.locator('.edit-cancel').click();
+
+  await clickChatAction(p,'#select-messages'); await menu.waitFor({state:'hidden'});
+  assert.deepEqual(await bar.getByRole('button').allTextContents(), ['Cancel','Delete']); assert.equal(await focusedID(),'cancel-selection');
+  await p.keyboard.press('Escape'); assert.equal(await focusedID(),'chat-more');
+  assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
+
+  // A category hides both items, so More options is not offered; the views stay one tap away.
+  f.intercept = c => c.p.endsWith('/search') ? {json:{messages:[],favorite_changes:[],has_more:false,next_before:0}} : null;
+  await p.locator('#timeline-filter').selectOption('media'); await waitText(p,'#timeline-filter-status','No matching');
+  assert.deepEqual(await ids(), ['chat-favorites','chat-search']);
+  await p.locator('#timeline-filter').selectOption('all'); await more.waitFor();
+  assert.deepEqual(mutations(f),[]);
 });
 
 test('peer clear leaves an unpublished edit available for local copy only, separate from the composer', async t => {
@@ -375,7 +432,7 @@ test('peer clear leaves an unpublished edit available for local copy only, separ
   await clickMessageAction(row,'Edit'); await row.locator('.edit-text').fill('my unpublished\ncorrection');
 
   const peer = await f.open(`?timeline=${A}`); await waitText(peer,'#messages','Only Work');
-  await peer.locator('#clear-history').click(); await fillProof(peer); await peer.locator('#timeline-confirm').click();
+  await clickChatAction(peer, '#clear-history'); await fillProof(peer); await peer.locator('#timeline-confirm').click();
   await waitText(peer,'#recall-result','Cleared 82');
   await p.bringToFront(); await poll(p); await row.waitFor({state:'detached'});
   const recovery = p.getByLabel('Unsent edit of a recalled message'); await recovery.waitFor();
@@ -431,7 +488,7 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
     return page(33,407,10,16,{messages:[localSend]});
   };
   await poll(p); await waitText(p,'#messages','before clear'); await p.locator('#text').fill('send this only on click');
-  await p.locator('#clear-history').click(); await fillProof(p); await p.locator('#timeline-confirm').click();
+  await clickChatAction(p, '#clear-history'); await fillProof(p); await p.locator('#timeline-confirm').click();
   // A peer published AFTER the server committed the clear, BEFORE this ACK.
   // Hold the next feed request: the ACK must neither wait for it nor rewind it.
   await poll(p); await reading.promise; await waitText(p,'#messages',newRow.text);
@@ -500,7 +557,7 @@ test('a late rename ACK after local lock cannot restore the manager or publish l
 });
 
 test('locking closes the confirmation, erases the phrase and does not submit', async t => {
-  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work'); await p.locator('#clear-history').click();
+  const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work'); await clickChatAction(p, '#clear-history');
   await fillProof(p); await lock(p);
   await p.locator('#local-gate').waitFor(); assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); assert.equal(await p.locator('#timeline-confirm-dialog').getAttribute('open'),null);
   assert.deepEqual(mutations(f),[]);
@@ -522,9 +579,9 @@ test('a removed deep link makes no content request; opening Default requires an 
 test('malformed detail never arms a deletion; losing the device session disarms an already typed confirmation', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   f.intercept = c => c.p === catalog+'/'+A ? {json:{id:A,name:'Work',message_count:82,revision:[rev]}} : null;
-  await p.locator('#clear-history').click(); await waitText(p,'#timeline-confirm-status','Invalid timeline detail');
+  await clickChatAction(p, '#clear-history'); await waitText(p,'#timeline-confirm-status','Invalid timeline detail');
   assert.ok(await p.locator('#timeline-confirmation').isDisabled()); await p.locator('#timeline-cancel').click();
-  f.intercept = null; await p.locator('#clear-history').click(); await fillProof(p);
+  f.intercept = null; await clickChatAction(p, '#clear-history'); await fillProof(p);
   f.intercept = c => c.p === scope(A)+'messages' ? {status:401,json:{}} : null;
   await poll(p); await waitText(p,'#access-error','no longer connected'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   assert.ok(await p.locator('#timeline-confirm-dialog').isHidden()); assert.deepEqual(mutations(f),[]);

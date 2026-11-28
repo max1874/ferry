@@ -82,9 +82,9 @@ test('compact filter matches action height and opens from its larger touch targe
   const {page, errors} = await startFixture(t, null, null, {contextOptions:{hasTouch:true, viewport:{width:320, height:690}}});
   await page.locator('#text').fill('Meet on the upper deck.'); await page.locator('#send').click();
   const box = id => page.locator(id).boundingBox();
-  await page.locator('#select-messages').waitFor();
+  await page.locator('#chat-more').waitFor();
   const badge = await box('.timeline-filter-control > svg'), target = await box(selector);
-  for (const id of ['#select-messages','#clear-history']) {
+  for (const id of ['#chat-favorites','#chat-search','#chat-more']) {
     const button = await box(id);
     assert.equal(badge.width, button.height); assert.equal(badge.height, button.height);
     assert.equal(badge.y + badge.height/2, button.y + button.height/2);
@@ -123,10 +123,11 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   });
   for (const width of [1280,320]) {
     await page.setViewportSize({width,height:width === 320 ? 640 : 840});
-    for (const id of [selector,'#select-messages','#clear-history']) await reachable(page,id);
+    for (const id of [selector,'#chat-favorites','#chat-search','#chat-more']) await reachable(page,id);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await choose('media'); await shown(page,f.media); await reachable(page,selector);
-    for (const id of [normal,'#composer','#select-messages','#clear-history']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
+    for (const id of [normal,'#composer','#chat-more','#select-messages','#clear-history']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
+    for (const id of ['#chat-favorites','#chat-search']) await reachable(page,id);
     const list = page.locator(results);
     assert.equal(await list.locator('.file-batch, .recall-choice, .favorite-action, .message-actions').count(), 0, 'Flat read-only results');
     await list.locator('article time').first().click({button:'right'});

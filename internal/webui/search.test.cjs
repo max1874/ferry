@@ -94,7 +94,7 @@ test('explicit local search: validate terms, render message bodies safely and pa
   await page.locator('#search-results .message-text a').scrollIntoViewIfNeeded();
   await page.locator('#search-results').getByText('Repository handbook',{exact:true}).waitFor();
   assert.equal(await page.locator('#search-results img').count(), 0);
-  await query.fill('next query'); await kind.selectOption('file');
+  await query.fill('next query'); await kind.selectOption('document');
   await page.locator('#search-more').click(); await status(page, 'Search busy');
   assert.equal(await page.locator(results).count(), 50);
   next = {json: {messages: [msg(22)], favorite_changes: [], has_more: true, next_before: 42}};
@@ -107,11 +107,36 @@ test('explicit local search: validate terms, render message bodies safely and pa
   assert.deepEqual(await page.locator(results).evaluateAll(els => els.map(el => el.dataset.messageId)), [...first, msg(22)].map(m => m.id));
   state.search = () => hits([]);
   await query.fill('');
-  for (const filter of ['link', 'image', 'file', 'text']) {
+  for (const filter of ['media', 'document', 'link', 'music', 'voice', 'gif']) {
     await kind.selectOption(filter); await submit(page); await status(page, 'No matching messages');
     assert.deepEqual(searches.at(-1), {q: '', kind: filter, before: '0', limit: '50'});
     assert.equal(await page.locator(results).count(), 0);
   }
+});
+
+test('Search offers the timeline filter categories and narrows a text query by any of them', async t => {
+  const {page, state, searches} = await fixture(t);
+  const options = sel => page.locator(`${sel} option`).evaluateAll(os => os.map(o => [o.value, o.textContent]));
+  const filter = await options('#timeline-filter');
+  assert.deepEqual(filter.map(([value]) => value), ['all', 'media', 'document', 'link', 'music', 'voice', 'gif']);
+  // The bar shortcut opens the same view as the sidebar item and focuses the query.
+  await page.getByRole('group', {name: 'Timeline controls'}).getByRole('button', {name: 'Search', exact: true}).click();
+  await page.locator('#search-query:focus').waitFor();
+  assert.equal(await page.locator('#search-button').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('#conversation').isVisible(), false);
+  assert.deepEqual(await options('#search-kind'), filter, 'Same wire values, labels and order as the filter');
+  state.search = () => hits([]);
+  const query = page.locator('#search-query'), kind = page.locator('#search-kind');
+  await submit(page); await status(page, 'Enter text or choose a type other than All messages.');
+  assert.deepEqual(searches, []);
+  for (const [value, label] of filter) {
+    await query.fill('crossing'); await kind.selectOption(value); await submit(page); await status(page, 'No matching messages');
+    assert.deepEqual(searches.at(-1), {q: 'crossing', kind: value, before: '0', limit: '50'});
+    assert.equal(await page.locator('#search-heading').textContent(), `Results: ${label} · “crossing”`);
+  }
+  await kind.evaluate(s => { s.options[1].value = 'image'; s.value = 'image'; }); // A value outside the list is never sent.
+  await submit(page); await status(page, 'Choose a message type from the list.');
+  assert.equal(searches.length, filter.length);
 });
 
 test('an unloaded old hit opens its current original in order without losing drafts or advancing poll cursors', async t => {
@@ -146,7 +171,7 @@ test('recalls and edits invalidate hits, including stale pages received after th
   const {page, state} = await fixture(t);
   const a = msg(10), b = msg(9), c = msg(8);
   state.search = q => q.before === '0' ? hits([a, b], true) : hits([c, msg(7)]);
-  await page.locator('#search-button').click(); await page.locator('#search-kind').selectOption('text'); await submit(page);
+  await page.locator('#search-button').click(); await page.locator('#search-kind').selectOption('link'); await submit(page);
   await status(page, '2 shown');
   state.feed = feed([], 250, {edited_messages: [edited(a, 'changed', 1)], next_edit_cursor: 1,
     retracted_ids: [b.id, c.id], next_retraction_cursor: 2});

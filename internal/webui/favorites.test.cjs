@@ -1,7 +1,7 @@
 // Real Web UI, deterministic timeline pages and independently delivered PUT replies.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
+const {openMessageActions, clickMessageAction, clickChatAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -175,7 +175,7 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   await page.keyboard.press('Escape');
   await page.locator('#text').fill('unsent');
   await page.locator('#file').setInputFiles({name:'queued.bin', mimeType:'text/plain', buffer:Buffer.from('bytes')});
-  await page.locator('#select-messages').click(); await row(page,'m2').getByRole('checkbox').check();
+  await clickChatAction(page, '#select-messages'); await row(page,'m2').getByRole('checkbox').check();
   await page.locator('#favorites-button').click(); await hit(page,'m1').locator('.go-to-message').click();
   await page.locator('#messages article[data-message-id="m1"]:focus').waitFor();
   assert.equal(await row(page,'m2').getByRole('checkbox').isChecked(), true);
@@ -359,4 +359,17 @@ test('a server without both extension fields remains usable and is not probed on
   await page.locator('#favorites-button').click(); await status(page,'does not support favorites');
   await poll(page); await page.locator('#timeline-button').click(); await row(page,'m2').waitFor();
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0',undefined]); assert.deepEqual(writes, []);
+});
+
+test('the chat bar Favorites shortcut opens the same view as the sidebar item', async t => {
+  const {page} = await fixture(t, {list:n => ({json:{messages:[msg(n)],next_cursor:n}})});
+  await row(page,'m1').waitFor();
+  const shortcut = page.getByRole('group', {name:'Timeline controls'}).getByRole('button', {name:'Favorites', exact:true});
+  assert.equal(await shortcut.getAttribute('title'), 'Favorites'); assert.equal(await shortcut.getAttribute('aria-controls'), 'favorites-page');
+  await shortcut.focus(); await page.keyboard.press('Enter'); await status(page,'does not support favorites');
+  assert.equal(await page.locator('#favorites-button').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('#conversation').isVisible(), false);
+  // The shortcut left the screen with the chat; focus moves to the current view's sidebar item.
+  assert.ok(await page.locator('#favorites-button').evaluate(el => el === document.activeElement));
+  await page.locator('#timeline-button').click(); await shortcut.waitFor();
 });

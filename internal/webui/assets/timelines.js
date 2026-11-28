@@ -364,7 +364,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     if (writing) return;
     endVisit();
     if (menu.open) removeButton.focus();
-    else $('clear-history').focus();
+    else $('chat-more').focus(); // Clear history lives in this closed menu.
   }
   $('timeline-cancel').onclick = cancelReview;
   confirm.addEventListener('cancel', event => { event.preventDefault(); cancelReview(); });

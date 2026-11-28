@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFile} = require('node:fs/promises');
 const path = require('node:path');
+const {clickChatAction} = require('./test-actions.cjs');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const id = n => n.toString(16).padStart(32, '0');
 const batch = id(12345), limit = 8 * 1024 * 1024;
@@ -150,7 +151,7 @@ for (const outgoing of [false, true]) test(`group checkbox ${outgoing ? 'follows
     const r = item.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY, r.width, r.height];
   }));
   const before = await geometry();
-  await page.locator('#select-messages').click();
+  await clickChatAction(page, '#select-messages');
   assert.deepEqual(await geometry(), before);
   assert.equal(await group.getByRole('checkbox').count(), 6);
   const all = group.getByRole('checkbox', {name: 'Select all 5 files in this group'});

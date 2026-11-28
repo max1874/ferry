@@ -62,7 +62,7 @@ function fixture({room=A, capability=true, timers={}} = {}) {
     FerryMedia:{check:noop,kind:()=>null},FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
-    createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMessageSearch:()=>idle,createFavorites:()=>idle,
+    createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMenuButton:button=>({button,sync:noop,close:noop}),createMessageSearch:()=>idle,createFavorites:()=>idle,
     createTimelineFilter:()=>({...idle,kind:'all',feedChanged:noop}),
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{

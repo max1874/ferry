@@ -244,9 +244,16 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
-#select-messages, #clear-history { display: inline-flex; align-items: center; gap: 6px; }
-#select-messages .action-icon, #clear-history .action-icon { width: 16px; height: 16px; flex: none; }
-#select-messages[hidden], #clear-history[hidden] { display: none; }
+/* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
+.chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
+#chat-more[aria-expanded="true"] { background: var(--soft); }
+.chat-more { position: relative; flex: none; }
+#chat-more-menu { position: absolute; z-index: 1; top: calc(100% + 6px); right: 0; display: grid; gap: 2px; min-width: 12rem; max-width: calc(100vw - 24px); padding: 5px; color: var(--contrast); background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
+#chat-more-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; background: transparent; border: 0; border-radius: 7px; font-size: 14px; text-align: start; white-space: nowrap; cursor: pointer; }
+#chat-more-menu button:enabled:is(:hover, :focus-visible) { background: var(--hover); }
+#chat-more-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+#chat-more-menu .action-icon { flex: none; }
+@media (pointer: coarse) { #chat-more-menu button { min-height: 44px; } }
 .timeline-filter-control { position: relative; flex: none; margin-inline-end: auto; }
 .timeline-filter-control > svg { position: absolute; z-index: 1; top: 50%; left: 12px; transform: translateY(-50%); pointer-events: none; color: var(--contrast); }
 #timeline-filter { width: 9.5rem; min-height: 38px; padding: 4px 10px 4px 38px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); color: var(--contrast); font: inherit; font-weight: 550; cursor: pointer; }
@@ -368,8 +375,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .video-player video { display: block; width: 100%; aspect-ratio: auto 16 / 9; max-height: min(60vh, 380px); object-fit: contain; background: #191919; border-radius: 12px; }
 .video-player video:fullscreen { max-height: none; height: 100%; border-radius: 0; }
 .file-download-icon { flex: none; width: 18px; height: 18px; margin-inline-start: auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-/* The enabled Play button covers the native disabled one until a ticket exists. */
-.media-toggle { position: absolute; inset: 0 auto 0 0; width: 50px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
+/* The enabled Play button covers the native disabled one until a ticket exists. It is as wide as
+   the 40px audio bar is tall, so its 32px circle is inset 4px on the left, as above and below. */
+.media-toggle { position: absolute; inset: 0 auto 0 0; width: 40px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
 .media-toggle::before { content: '▶'; display: grid; place-items: center; width: 32px; height: 32px; margin-inline: auto; border-radius: 50%; background: var(--contrast); color: var(--on-contrast); font-size: 13px; }
 .video-toggle { inset: 0; width: 100%; border-radius: 12px; background: #191919; }
 .video-toggle::before { width: 48px; height: 48px; color: #191919; background: #fff; font-size: 21px; }
@@ -701,7 +709,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   #app-shell { --content-left: 56px; }
   .sidebar { max-width: calc(100vw - 32px); }
   #composer-timeline { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #clear-history, #select-messages { padding-inline: 8px; }
   .conversation { padding: 72px 12px max(var(--chat-end-space, 132px), var(--composer-clearance, 0px)); }
   .devices-page { padding: 40px 16px 64px; }
   .devices-head { margin-bottom: 28px; }
@@ -731,10 +738,6 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   .recall-toolbar:not(.is-filtered) #timeline-filter { width: 44px; height: 44px; overflow: hidden; color: transparent; border-color: transparent; background: transparent; padding: 0; outline-offset: -1px; -webkit-tap-highlight-color: transparent; }
   .recall-toolbar:not(.is-filtered) #timeline-filter::picker-icon { visibility: hidden; }
   #timeline-filter option { color: var(--contrast); }
-  /* Icon-only beside the icon-only filter; the label stays the accessible name. */
-  #clear-history, #select-messages { width: 38px; height: 38px; padding: 0; justify-content: center; border-radius: 50%; }
-  #clear-history .tool-label, #select-messages .tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-  #clear-history .action-icon, #select-messages .action-icon { width: 18px; height: 18px; }
 }
 
 @media (max-height: 360px) {

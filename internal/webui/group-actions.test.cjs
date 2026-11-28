@@ -1,6 +1,7 @@
 // Synthetic app/API origin. Only the browser-managed ZIP GET reaches a loopback server.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
+const {clickChatAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const {readFile} = require('node:fs/promises');
 const path = require('node:path');
@@ -248,7 +249,7 @@ test('collapsed checkboxes track live individuals and do not change another grou
   const {page,api,poll} = await fixture(t,{files:[1,2,other(3),other(4)]});
   const [one,two] = await page.locator('#messages .file-batch').all();
   const first = one.locator('.batch-choice'), second = two.locator('.batch-choice');
-  await page.locator('#select-messages').click(); await first.check(); await two.locator('article input').first().check();
+  await clickChatAction(page, '#select-messages'); await first.check(); await two.locator('article input').first().check();
   assert.ok(await second.evaluate(el => el.indeterminate));
   await one.locator('summary strong').click(); api.feed.push(file(5)); await poll();
   await one.locator('summary strong').filter({hasText:'3 files'}).waitFor();

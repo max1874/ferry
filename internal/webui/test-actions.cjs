@@ -11,4 +11,11 @@ async function clickMessageAction(article, name) {
   await actions.getByRole('button', {name, exact: true}).click();
 }
 
-module.exports = {openMessageActions, clickMessageAction};
+// Select messages and Clear history are items of the chat bar's More options menu.
+async function clickChatAction(page, id) {
+  const more = page.locator('#chat-more');
+  if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+  await page.locator(`#chat-more-menu ${id}`).click();
+}
+
+module.exports = {openMessageActions, clickMessageAction, clickChatAction};

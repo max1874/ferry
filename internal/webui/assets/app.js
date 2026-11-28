@@ -7,6 +7,7 @@ const cancelSelectionButton = document.querySelector("#cancel-selection");
 const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
+const chatMenu = createMenuButton(document.querySelector("#chat-more"), document.querySelector("#chat-more-menu"));
 const sidebar = document.querySelector("#sidebar");
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
@@ -41,6 +42,7 @@ const favoritesButton = document.querySelector("#favorites-button");
 const favoritesPage = document.querySelector("#favorites-page");
 const searchButton = document.querySelector("#search-button");
 const searchPage = document.querySelector("#search-page");
+const chatShortcuts = [[document.querySelector("#chat-favorites"), favoritesButton], [document.querySelector("#chat-search"), searchButton]];
 const settingsButton = document.querySelector("#settings-button");
 const settingsPage = document.querySelector("#settings-page");
 const preferences = browserSettings.values;
@@ -1125,7 +1127,7 @@ function removeMessage(id) {
   else renderRecallToolbar();
   if (restoreFocus && activeView === 'timeline') {
     if (recovered) recovered.focus();
-    else (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({preventScroll: true});
+    else (selectingMessages ? cancelSelectionButton : rendered.size ? chatMenu.button : textInput).focus({preventScroll: true});
   }
 }
 
@@ -1307,6 +1309,8 @@ function renderRecallToolbar() {
   recallResult.hidden = messagesElement.hidden;
   selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
+  for (const [shortcut, item] of chatShortcuts) { shortcut.hidden = item.hidden || selectingMessages; shortcut.disabled = item.disabled; }
+  chatMenu.sync();
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
   const count = checkedMessages().length;
@@ -1339,7 +1343,7 @@ selectMessagesButton.addEventListener('click', () => {
 });
 function cancelMessageSelection() {
   resetMessageSelection();
-  selectMessagesButton.focus({preventScroll: true});
+  chatMenu.button.focus({preventScroll: true});
 }
 cancelSelectionButton.addEventListener('click', cancelMessageSelection);
 conversationElement.addEventListener('keydown', event => {
@@ -1412,7 +1416,7 @@ recallSelectedButton.addEventListener("click", async () => {
   setRecallResult(`Recalled ${ids.length - failed} of ${ids.length}.${failed ? ` ${failed} failed.` : ""}`, failed > 0);
   renderRecallToolbar();
   if (activeView === "timeline" && document.activeElement === document.body) {
-    const next = failed ? recallSelectedButton : (rendered.size ? selectMessagesButton : textInput);
+    const next = failed ? recallSelectedButton : (rendered.size ? chatMenu.button : textInput);
     next.focus({ preventScroll: true });
   }
 });
@@ -2147,6 +2151,12 @@ favoritesButton.addEventListener("click", () => selectView("favorites"));
 searchButton.addEventListener("click", () => {
   selectView("search");
   document.querySelector("#search-query").focus();
+});
+// The chat bar repeats two sidebar views; the sidebar items stay their only owners.
+for (const [shortcut, item] of chatShortcuts) shortcut.addEventListener("click", () => {
+  item.click();
+  // Search focuses its field. Otherwise focus would stay on a control that left with the chat.
+  if (shortcut.closest("[hidden]") && [shortcut, document.body].includes(document.activeElement)) item.focus({preventScroll: true});
 });
 exportButton.addEventListener("click", () => selectView("export"));
 window.addEventListener("storage", event => {

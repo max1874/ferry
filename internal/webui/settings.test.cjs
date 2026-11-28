@@ -1,7 +1,7 @@
 // Real Chromium controls and local persistence; controlled API responses, no live data.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {openMessageActions, clickMessageAction} = require('./test-actions.cjs');
+const {openMessageActions, clickMessageAction, clickChatAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -572,7 +572,7 @@ test('only authoritative send members group; jumps open originals and recall sel
   await page.locator(`article[data-message-id="${id(4)}"]:focus`).waitFor(); assert.equal(await header.getAttribute('aria-expanded'),'true');
   await header.click(); await page.locator('#search-button').click(); await page.locator('#search-query').fill('part-4'); await page.locator('#search-submit').click();
   await page.locator('#search-results .go-to-message').click(); await page.locator(`article[data-message-id="${id(4)}"]:focus`).waitFor();
-  await page.locator('#select-messages').click(); await row(page,2).getByRole('checkbox').check();
+  await clickChatAction(page, '#select-messages'); await row(page,2).getByRole('checkbox').check();
   await settings(page); await page.locator('#group-files').uncheck(); await timeline(page);
   assert.equal(await row(page,2).getByRole('checkbox').isChecked(),true);
   const flat = () => page.locator('#messages > article').evaluateAll(els=>els.map(el=>el.dataset.messageId));

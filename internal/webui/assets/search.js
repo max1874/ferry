@@ -16,6 +16,7 @@ function validSearchMessage(m) {
 }
 
 const RESULT_PAGE_SIZE = 50;
+const SEARCH_KINDS = ['all', 'media', 'document', 'link', 'music', 'voice', 'gif'];
 
 // Both result streams use the last presented creation sequence as an exclusive cursor.
 function validateResultPage(page, before, name) {
@@ -166,8 +167,10 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     if (!isActive()) return;
     leave();
     const q = query.value.trim(); // Preserve literal punctuation and internal spaces.
-    if ((!q && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
-      status.textContent = !q ? "Enter text or choose a type other than All." : "Search text must be 256 UTF-8 bytes or fewer.";
+    // The same categories and wire values as the timeline filter. Only All needs text.
+    if (!SEARCH_KINDS.includes(kind.value) || (!q && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
+      status.textContent = !SEARCH_KINDS.includes(kind.value) ? "Choose a message type from the list." :
+        !q ? "Enter text or choose a type other than All messages." : "Search text must be 256 UTF-8 bytes or fewer.";
       query.focus();
       return;
     }

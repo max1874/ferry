@@ -1,6 +1,7 @@
 // Real browser, disposable same-origin storage and controlled API responses only.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
+const {clickChatAction} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -67,7 +68,7 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
     assert.equal((await page.locator('#sidebar').boundingBox()).width, 56);
     assert.ok(await page.locator('#profile-button').isHidden());
   }
-  await page.locator('#select-messages').click(); await page.getByRole('checkbox').check();
+  await clickChatAction(page, '#select-messages'); await page.getByRole('checkbox').check();
   const positions = () => Promise.all(['#messages', '#recall-toolbar', '.recall-choice'].map(s => page.locator(s).boundingBox()));
   const before = await positions();
   // This fixture emulates a server without shared timelines, so no chooser is tabbable.

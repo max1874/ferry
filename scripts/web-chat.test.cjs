@@ -2,7 +2,7 @@
 // Requires an installed Playwright-compatible Chromium driver and its browser. No live Ferry data is used.
 const { test } = require('node:test');
 const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
-const {clickMessageAction, openMessageActions} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, openMessageActions, clickChatAction} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
 const { mkdtemp, open, readFile, rm } = require('node:fs/promises');
@@ -143,11 +143,11 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
   await page.locator('#search-button').click();
   await search.focus();
   if (customizable) await search.press('Enter');
-  await page.keyboard.press('i');
+  await page.keyboard.press('v');
   if (customizable) await page.keyboard.press('Enter');
-  assert.equal(await search.inputValue(), 'image');
+  assert.equal(await search.inputValue(), 'voice');
   await page.locator('#search-submit').click();
-  await page.getByRole('heading', {name:'Results: Images', exact:true}).waitFor();
+  await page.getByRole('heading', {name:'Results: Voice', exact:true}).waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -320,7 +320,7 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
   await page.locator('#text').fill('Unsent crossing');
   await page.locator('#file').setInputFiles({name:'draft.txt', mimeType:'text/plain', buffer:Buffer.from('unsent')});
   const queued = page.locator('#attachment-queue .file-name'); await queued.waitFor();
-  await page.locator('#select-messages').click();
+  await clickChatAction(page, '#select-messages');
   await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'})); await checked.check();
   await page.evaluate(() => window.scrollTo({top:240, behavior:'instant'}));
   const position = () => page.locator('#conversation').evaluate(el => {
@@ -1048,7 +1048,7 @@ test('full-history search finds an old original and a filename without losing th
   await page.locator('#search-more').click();
   await hits.filter({hasText: 'oldest reference'}).waitFor();
   assert.equal(await hits.count(), 52);
-  await page.locator('#search-kind').selectOption('file'); await query.press('Enter');
+  await page.locator('#search-kind').selectOption('document'); await query.press('Enter');
   await hits.filter({hasText: 'São Paulo.txt'}).waitFor();
   assert.equal(await hits.count(), 1);
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'history-search.png')});
@@ -1293,7 +1293,7 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   await row(page, 'remove this text').getByRole('button',{name:'Copy'}).waitFor();
   assert.equal(await page.getByRole('checkbox').count(), 0);
   await page.keyboard.press('Escape');
-  await page.locator('#select-messages').click();
+  await clickChatAction(page, '#select-messages');
   for (const text of ['remove this text', 'remove-this-file.txt']) {
     await row(page, text).getByRole('checkbox').check();
   }

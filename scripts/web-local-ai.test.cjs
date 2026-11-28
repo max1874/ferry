@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const path = require('node:path');
 const {startFixture, sendText} = require('./web-test-fixture.cjs');
+const {clickChatAction} = require('../internal/webui/test-actions.cjs');
 
 require('./web-reply-quote-cases.cjs')({enable, call, ok});
 const ID = () => randomBytes(16).toString('hex');
@@ -145,7 +146,7 @@ test('Manage timelines protects Default and the bound Agent; disabling hides onl
   assert.ok(await fresh.locator('#composer').isHidden()); await fresh.close();
   await page.bringToFront(); await setEnabled(true); assert.equal((await state()).timeline_id,id);
   await page.locator('#ai-open').click(); await row(page,first.text).waitFor();
-  await page.locator('#clear-history').click(); await page.locator('#timeline-confirmation').fill('Delete all');
+  await clickChatAction(page, '#clear-history'); await page.locator('#timeline-confirmation').fill('Delete all');
   await page.locator('#timeline-confirm').click(); await row(page,first.text).waitFor({state:'detached'});
   assert.equal(ok(await api(root),200).message_count,0); assert.equal((await state()).timeline_id,id);
   await page.locator('#timeline-select').selectOption(ordinary.id); await page.waitForURL(u=>u.searchParams.get('timeline')===ordinary.id);

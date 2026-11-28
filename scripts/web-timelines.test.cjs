@@ -4,7 +4,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
-const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, clickChatAction} = require('../internal/webui/test-actions.cjs');
 const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 
 const name = 'Harbor trip', phrase = 'Delete all', removePhrase = 'Delete timeline';
@@ -176,8 +176,19 @@ async function layout(p, width, height, currentName) {
   assert.ok(devices.y > height/2 && devices.y-exportButton.y > exportButton.y-favorites.y, 'Global navigation is separated at the bottom');
   assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','search-button','favorites-button','export-button']);
   assert.deepEqual(await rail.getByRole('navigation', {name:'Server and browser'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['device-button','settings-button']);
-  const selection = await inside(p.locator('#select-messages')), clear = await inside(p.locator('#clear-history'));
-  assert.ok(Math.abs(selection.y-clear.y) < Math.max(selection.height,clear.height)/2 && (right(selection) <= clear.x+1 || right(clear) <= selection.x+1), 'Clear history beside selection');
+  // The chat bar: the filter, then Favorites, Search and More options on one row.
+  const tools = ['#timeline-filter','#chat-favorites','#chat-search','#chat-more'], toolBoxes = [];
+  for (const id of tools) toolBoxes.push(await inside(p.locator(id)));
+  const middle = b => b.y+b.height/2;
+  for (let i=1; i<tools.length; i++) {
+    assert.ok(right(toolBoxes[i-1]) <= toolBoxes[i].x+1 && Math.abs(middle(toolBoxes[i])-middle(toolBoxes[0])) <= 1, `${width}px: ${tools[i]} follows ${tools[i-1]} on one row`);
+  }
+  const more = toolBoxes.at(-1);
+  await click(p, '#chat-more');
+  assert.deepEqual(await p.locator('#chat-more-menu [role="menuitem"]').evaluateAll(es => es.map(e => e.id)), ['select-messages','clear-history']);
+  for (const id of ['#select-messages','#clear-history']) { await inside(p.locator(id)); await uncovered(p.locator(id)); }
+  await screenshot(p, `chat-menu-${width}.png`);
+  await p.keyboard.press('Escape'); await p.locator('#chat-more-menu').waitFor({state:'hidden'}); await focused(p.locator('#chat-more'));
   await inside(p.locator('#composer')); assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth === innerWidth));
   if (!mobile) {
     assert.ok(await rail.locator('#timeline-switcher').isHidden());
@@ -197,7 +208,7 @@ async function layout(p, width, height, currentName) {
   } else {
     assert.ok(await rail.locator('#profile-button').isHidden());
     assert.deepEqual(await p.getByRole('combobox').evaluateAll(es => es.map(e => e.id)), ['timeline-filter'], 'Compact chat offers a content filter, not a second room switcher');
-    assert.ok(selection.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
+    assert.ok(more.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
   }
   const menu = await manager(p, mobile ? currentName : null, 'keyboard'); await inside(menu);
   if (mobile) { await inside(menu.locator('#timeline-select')); await uncovered(menu.locator('#timeline-select')); }
@@ -300,9 +311,9 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
   for (const [width,height] of [[1280,700],[640,600],[320,568]]) await layout(page, width, height, renamed);
   assert.equal(await page.locator('#composer-timeline').innerText(), `Timeline: ${renamed}`);
   await screenshot(page, 'rail-320-review.png');
-  await click(page, '#select-messages'); await article(page, b.text).getByRole('checkbox').check();
-  assert.equal(await page.locator('#selection-count').innerText(), '1 selected'); assert.ok(!await page.locator('#clear-history').isVisible());
-  await click(page, '#cancel-selection'); await page.locator('#clear-history').waitFor();
+  await clickChatAction(page, '#select-messages'); await article(page, b.text).getByRole('checkbox').check();
+  assert.equal(await page.locator('#selection-count').innerText(), '1 selected'); assert.ok(!await page.locator('#chat-more').isVisible());
+  await click(page, '#cancel-selection'); await page.locator('#chat-more').waitFor();
 
   // The local lock is global to this profile; a proof typed in another tab must
   // not survive locking it. Clearing Default must keep the renamed history intact.
@@ -322,7 +333,7 @@ test('two joined browsers and independent tabs isolate sends, search, stars and 
 
 async function confirmation(p, button, count, label = name) {
   if (button === '#timeline-remove') await manager(p);
-  await click(p, button);
+  if (button === '#clear-history') await clickChatAction(p, button); else await click(p, button);
   await p.locator('#timeline-confirmation:enabled').waitFor();
   const dialog = p.locator('dialog#timeline-confirm-dialog:modal'); await focused(dialog.locator('#timeline-cancel'));
   const summary = await dialog.locator('#timeline-confirm-summary').innerText();

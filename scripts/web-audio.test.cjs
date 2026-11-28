@@ -140,6 +140,21 @@ async function checkWidth(page) {
   assert.deepEqual(overflow, [], '320px: neither the bubble nor its player/controls overflow');
 }
 
+// Before playback the app's Play circle covers the native button. Its left inset
+// inside the 40px bar matches the top and bottom insets at every width.
+async function idleGate(page, row, width) {
+  await page.setViewportSize({width, height:812});
+  const gate = row.locator('button.audio-toggle'); await gate.scrollIntoViewIfNeeded();
+  const [left, top, bottom] = await gate.evaluate(g => {
+    const bar = g.parentElement.querySelector('audio').getBoundingClientRect(), r = g.getBoundingClientRect();
+    const dot = getComputedStyle(g, '::before'), size = parseFloat(dot.height);
+    const x = r.left + parseFloat(dot.marginLeft), y = r.top + (r.height - size) / 2; // Button content is centered vertically.
+    return [x - bar.left, y - bar.top, bar.bottom - (y + size)];
+  });
+  assert.ok(left > 0 && Math.abs(left - top) < 0.5 && Math.abs(top - bottom) < 0.5, `${width}px: Play insets ${left}/${top}/${bottom}`);
+  if (process.env.FERRY_SCREENSHOTS) await row.locator('.audio-player').screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `audio-idle-${width}.png`)});
+}
+
 test('audio cards stay local and idle until Play; Chromium plays, pauses, seeks and saves originals', async t => {
   const {tracks, plain} = await fixtures(t, true);
   const {page, peer, errors} = await startFixture(t);
@@ -162,6 +177,7 @@ test('audio cards stay local and idle until Play; Chromium plays, pauses, seeks 
   const other = fileRow(page, plain);
   assert.equal(await other.locator('.file-icon').innerText(), 'FILE');
   assert.equal(await other.locator('.file-icon svg, .audio-player, audio').count(), 0);
+  for (const width of [1280, 320]) await idleGate(page, fileRow(page, tracks[0]), width);
   await checkWidth(page);
   await page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/messages') && new URL(r.url()).searchParams.has('after'));
   assert.equal(transfers.length + senderTransfers.length, 0, 'Rendering must not mint tickets or read originals');
