@@ -36,7 +36,9 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
   }
   const canOperate = c => c.active && !c.blocked && c.cap?.can_operate && c.cap.online && !document.hidden;
   const canSend = c => canOperate(c) && !c.files && !pending;
-  const quote = createReplyQuote({context, currentRow, input, changed, available:c => canSend(c) && !composing});
+  // Ordinary timelines reply through the normal text send; files are not combined with a reply.
+  const quote = createReplyQuote({context, currentRow, input, changed,
+    available:c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c))});
   const mediaReady = c => !quote.state && canOperate(c) && c.files && c.cap.media_version === 1 && c.cap.timeline_id === c.room && /^[a-f0-9]{32}$/.test(c.room);
   const canSendMedia = c => mediaReady(c) && (!pending || pending.media && !pending.busy && !pending.unknown && !pending.uploadUnknown &&
     current(pending) && pending.revision === c.cap.revision && pending.media.current() && !pending.ids.some(recalled));
@@ -123,14 +125,14 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     const host = row.message.kind === 'file' ? row.article : row.body;
     if (entry.group.parentElement !== host) host.append(entry.group);
   }
-  function remove(id) {
-    quote.sourceChanged(id);
+  function remove(id, removed = true) {
+    quote.sourceChanged(id, removed);
     const entry = menus.get(id);
     if (entry?.group.contains(document.activeElement)) entry.row.article.focus({preventScroll:true});
     entry?.group.remove(); menus.delete(id);
   }
   function markup(row) {
-    const m = row.message, c = context(); remove(m.id);
+    const m = row.message, c = context(); remove(m.id, false);
     const rows = m.agent === true && m.reply_markup?.inline_keyboard;
     if (c.ordinary || !Array.isArray(rows) || rows.length === 0 || rows.length > 8) return;
     const group = document.createElement('fieldset'); group.className = 'reply-keyboard'; group.setAttribute('aria-label', 'Reply options');
@@ -168,7 +170,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     activity.sync(c);
     input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
     if (pending?.uploading && !sameSend(pending, c)) pending.uploading.stopped = true;
-    const label = !c.files && c.cap && literal ? 'Send as text' : 'Send';
+    const label = !c.ordinary && !c.files && c.cap && literal ? 'Send as text' : 'Send';
     send.setAttribute('aria-label', label); send.title = label;
     send.classList.toggle('literal-send', label === 'Send as text');
     if (!validQuote || !c.ordinary && !(c.files ? canSendMedia(c) : ready)) send.disabled = true;
@@ -331,10 +333,17 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
       const c = context(), draft = input.value;
       if (!quote.sync(c, !!pending)) { changed(); return; }
       if (!draft.trim() || !canSend(c) || composing) return;
-      const text = quote.state ? quote.compose(draft) : draft;
-      if (new Blob([text]).size > 65536) { draftNotice('Text exceeds 64 KiB. Shorten the message.'); changed(); return; }
-      return submit({kind:!quote.state && isCommandDraft(c,text) ? 'command' : 'prompt', text}, draft);
+      // The server derives the connector's reference text from reply_to.
+      const replyTo = quote.state ? quote.target() : '';
+      if (new Blob([draft]).size > 65536) { draftNotice('Text exceeds 64 KiB. Shorten the message.'); changed(); return; }
+      return submit({kind:!replyTo && isCommandDraft(c,draft) ? 'command' : 'prompt', text:draft, ...(replyTo ? {reply_to:replyTo} : {})}, draft);
     },
+    // Ordinary timelines: null without a reply, false while it has no valid target.
+    replyTarget() {
+      if (!quote.state) return null;
+      return quote.sync(context(), false) ? {id:quote.target(), key:quote.state.key} : false;
+    },
+    replySent(key) { quote.clear(key); },
     get busy() { return !!pending?.busy; }, get unresolved() { return pending?.unknown ? pending.id : null; },
   };
 }

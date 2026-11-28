@@ -12,20 +12,18 @@ module.exports = ({fixture, post, root, message, turn}) => {
     const choose = async (b = action()) => { assert.ok(b); await b.fire('click', {composedPath:() => [b,row]}); };
     return Object.assign(f, {action, choose, row});
   }
-  test('reply quote: no reads/writes on selection, blocks alternate sends, bounds Unicode and the combined prompt', async () => {
+  test('reply quote: no reads/writes on selection, blocks alternate sends, and names the original by ID', async () => {
     const f = await open(); const requestCount = f.requests.length;
-    const source = text + '🚢'.repeat(2000) + 'SECRET TAIL';
-    f.run(`receiveEdit({...testMessage,text:${JSON.stringify(source)},edit_sequence:2})`);
     await f.type('/stop'); await f.choose();
-    assert.equal(f.get('text').value,'/stop'); assert.equal(f.get('reply-excerpt').textContent,Array.from(source).slice(0,2000).join(''));
-    assert.match(f.get('reply-source').textContent,/first 2,000 characters/); assert.equal(f.get('interaction-menu').hidden,true);
+    assert.equal(f.get('text').value,'/stop'); assert.equal(f.get('reply-excerpt').textContent,text);
+    assert.match(f.get('reply-source').textContent,/^Replying to /); assert.equal(f.get('interaction-menu').hidden,true);
     assert.ok(f.get('attach').disabled); assert.ok(f.get('voice-record').disabled); assert.ok(f.get('interaction-commands').disabled);
     await f.type('é'.repeat(32768)); await f.send(); assert.match(f.get('interaction-feedback').textContent,/64 KiB/);
     await f.type('/stop'); assert.equal(f.get('send').title,'Send as text'); assert.equal(f.requests.length,requestCount);
     await f.send(); assert.equal(post(f).length,1);
     const [{p,body}] = post(f); assert.equal(p,root+'/interactions'); assert.equal(body.kind,'prompt');
-    assert.match(body.text,/^Operator reply:\n\/stop\n\nQuoted shared message #1 \(c{32}\).*\n> \/stop\r\n> Operator reply:\n> 🚢/u);
-    assert.ok(!body.text.includes('SECRET TAIL')); assert.deepEqual(Object.keys(body).sort(),['id','kind','revision','text']);
+    // The server derives the connector's reference text from reply_to.
+    assert.equal(body.text,'/stop'); assert.equal(body.reply_to,id); assert.deepEqual(Object.keys(body).sort(),['id','kind','reply_to','revision','text']);
     assert.ok(f.get('reply-quote').hidden); assert.equal(f.get('text').value,'');
   });
   test('reply quote: scope or source changes never send a replacement or downgrade to a bare command', async () => {
@@ -39,7 +37,7 @@ module.exports = ({fixture, post, root, message, turn}) => {
       if (fault==='signal') f.run('authController.abort(); authController = new AbortController()');
       if (fault==='row removed') f.row.remove(); // No sync before requestSubmit: check again at admission.
       await f.send(); assert.deepEqual(post(f),[],fault); assert.ok(f.get('send').disabled); assert.equal(f.get('text').value,'/stop');
-      assert.equal(f.get('reply-excerpt').textContent,''); assert.match(f.get('reply-note').textContent,/again or remove/);
+      assert.equal(f.get('reply-excerpt').textContent,''); assert.match(f.get('reply-note').textContent,/again or cancel/);
       await f.get('reply-remove').fire('click'); assert.equal(f.get('text').value,'/stop'); assert.ok(f.get('reply-quote').hidden);
     }
   });
@@ -60,7 +58,7 @@ module.exports = ({fixture, post, root, message, turn}) => {
     f.state.media_version=1; await f.status();
     f.get('attachment-queue').append(f.document.createElement('li')); f.run('updateComposer()'); await f.send();
     assert.ok(f.get('send').disabled); assert.equal(f.action(),null); assert.deepEqual(post(f),[]);
-    assert.equal(f.run(`interactions.quoteAction({message:{...testMessage,kind:'file'}})`),null);
+    assert.equal(f.run(`interactions.quoteAction({message:{...testMessage,sequence:0}})`),null);
   });
   test('reply quote: unresolved admission locks the quote; checking the receipt never replays or clears a later text draft', async () => {
     const f = await open(); await f.choose(); await f.type('send once');

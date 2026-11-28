@@ -119,6 +119,7 @@ const timelineEdits = createTimelineEdits(editVersion, id => {
   return hit?.agent ? undefined : hit;
 }, retracted);
 let supportsEdit = false;
+let supportsReplies = false; // X-Ferry-Replies from this session; older servers hide Reply.
 let editor = null;
 let sessionLoading = null;
 let currentDevice = null;
@@ -301,7 +302,8 @@ const interactions = createTimelineInteractions({
     hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
     active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() &&
       !!deviceToken && (!!storageError || readStoredToken() === deviceToken), visit:confirmationVisit,
-    blocked:!!(sendProgress || editor || selectingMessages || voice.busy), files:attachmentQueue.childElementCount, signal:authController.signal}),
+    blocked:!!(sendProgress || editor || selectingMessages || voice.busy), files:attachmentQueue.childElementCount, signal:authController.signal,
+    replies:supportsReplies}),
   input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
   request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
@@ -622,7 +624,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
-  currentDevice = null; interactions.reset(); localAI.reset(false); notifications.reset();
+  currentDevice = null; supportsReplies = false; interactions.reset(); localAI.reset(false); notifications.reset();
   sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
@@ -800,6 +802,7 @@ async function showApp(device, headers) {
   connectionElement.textContent = "Local";
   void sidebarUI.sync();
   accessError.textContent = "";
+  supportsReplies = headers.get('X-Ferry-Replies') === '1';
   interactions.reset(); localAI.reset(headers.get('X-Ferry-Local-AI') === '1');
   if (!localAI.ordinary) await localAI.refresh(); // Classify named drafts and links before opening history.
   if (currentDevice !== device || !localGate.open) return;
@@ -914,6 +917,72 @@ function focusTimelineMessage(id) {
   historyMotion.sync(); // Jump to this original, not to an older page.
 }
 
+// The quote block of a reply. The server resolves reply_to on every read; a
+// recalled or expired original arrives as {id, available:false}.
+function replyQuoteBlock(ref) {
+  const live = ref?.available === true && Number.isSafeInteger(ref.sequence) && ref.sequence > 0 && ['text','file'].includes(ref.kind);
+  const block = document.createElement(live ? 'button' : 'div');
+  block.className = 'reply-ref';
+  if (typeof ref?.id === 'string') block.dataset.replyId = ref.id;
+  if (!live) {
+    block.classList.add('is-unavailable');
+    block.textContent = 'Original message unavailable';
+    return block;
+  }
+  block.type = 'button';
+  const sender = document.createElement('span'), excerpt = document.createElement('span');
+  sender.className = 'reply-ref-sender'; excerpt.className = 'reply-ref-excerpt';
+  sender.textContent = replySender(ref); excerpt.textContent = replyExcerpt(ref);
+  block.append(sender, excerpt);
+  block.setAttribute('aria-label', `Go to original message from ${sender.textContent}: ${excerpt.textContent.slice(0, 80)}`);
+  block.addEventListener('click', () => void openQuotedMessage(ref));
+  return block;
+}
+
+// Every mounted quote of this original, in the chat and in result lists.
+function replyBlocks(id) {
+  return [...document.querySelectorAll('.reply-ref')].filter(block => block.dataset.replyId === id);
+}
+
+function markReplyUnavailable(id) {
+  for (const block of replyBlocks(id)) {
+    if (block.classList.contains('is-unavailable')) continue;
+    const focused = block === document.activeElement;
+    const next = replyQuoteBlock({id, available: false});
+    block.replaceWith(next);
+    if (focused) next.closest('article')?.focus({preventScroll: true});
+  }
+}
+
+function refreshReplyQuotes(original) {
+  for (const block of replyBlocks(original.id)) {
+    const excerpt = block.querySelector('.reply-ref-excerpt');
+    if (excerpt && original.kind === 'text') excerpt.textContent = replyExcerpt(original);
+  }
+}
+
+// Reuses Search/Favorites' jump: the original may be older than the loaded page.
+async function openQuotedMessage(ref) {
+  const signal = authController.signal, generation = authGeneration;
+  if (!currentDevice || signal.aborted) return;
+  if (retracted.has(ref.id)) return markReplyUnavailable(ref.id);
+  try {
+    if (!pager.liveOnly && rendered.has(ref.id)) focusTimelineMessage(ref.id);
+    else await openTimelineOriginal(ref.id, ref.sequence, signal, () => true);
+  } catch (error) {
+    if (signal.aborted || generation !== authGeneration || error.name === 'AbortError') return;
+    if (error.name === 'NotFoundError') return markReplyUnavailable(ref.id);
+    sendError = error.message; renderStatus();
+    return;
+  }
+  const article = rendered.get(ref.id)?.article;
+  if (!article) return;
+  article.classList.remove('jump-highlight');
+  void article.offsetWidth; // Restart the animation on a repeated jump.
+  article.classList.add('jump-highlight');
+  article.addEventListener('animationend', () => article.classList.remove('jump-highlight'), {once: true});
+}
+
 async function putFavorite(id, favorite, signal) {
   const response = await authenticatedFetch(`/api/v1/messages/${encodeURIComponent(id)}/favorite`, {
     method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({favorite}), signal,
@@ -986,8 +1055,8 @@ function updateComposer() {
   sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   expiryComposer.sync(!localAI.ordinary || selectingMessages);
-  conversationElement.classList.toggle('has-reply-quote', !!interactions.quoteDraft);
   interactions.sync(); agentProgress.sync();
+  conversationElement.classList.toggle('has-reply-quote', !!interactions.quoteDraft);
   updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
 }
 
@@ -1057,6 +1126,7 @@ function displayTextVersion(row, version) {
     reply_markup:version.reply_markup};
   favorites.updateRow(row.message.id);
   paintTextMessage(article, row.message);
+  refreshReplyQuotes(row.message);
   // Search and Favorites deliberately use only paintTextMessage. Only trusted
   // assistant metadata is eligible; neither text nor the sender name is markup.
   interactions.markup(row);
@@ -1108,6 +1178,7 @@ function messageFrame(message) {
   expiryBadges.attach(time, message.expires_at);
   attachTagPills(head, message);
   if (message.kind === 'text') {
+    if (message.reply_to) body.append(replyQuoteBlock(message.reply_to));
     const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
     text.className = 'message-text';
     body.append(text);
@@ -1172,6 +1243,7 @@ function renderMessage(message) {
 
 function removeMessage(id) {
   interactions.remove(id);
+  markReplyUnavailable(id);
   FerryLinkPreview.forget(id); FerryMedia.forget(id);
   messageSearch.invalidate(id); timelineFilter.invalidate(id);
   retracted.add(id);
@@ -1995,12 +2067,12 @@ jumpToBottom.addEventListener('click', () => {
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
 
 // Resolves to the stored message (or {} if its body is unreadable), false for a stale session.
-async function sendText(text, expiresIn = 0) {
+async function sendText(text, expiresIn = 0, replyTo = '') {
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(expiresIn ? { text, expires_in: expiresIn } : { text }),
+    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {}), ...(replyTo ? {reply_to: replyTo} : {})}),
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
@@ -2522,8 +2594,11 @@ composer.addEventListener("submit", async (event) => {
       if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
     } else {
       if (new Blob([text]).size > 65536) throw new Error('Text exceeds 64 KiB. Shorten the message or send a .txt file.');
-      const ack = await sendText(text, expiry);
+      const reply = interactions.replyTarget();
+      if (reply === false) return; // The preview explains; never send it as a plain message.
+      const ack = await sendText(text, expiry, reply?.id);
       if (!ack || generation !== authGeneration) return;
+      if (reply) interactions.replySent(reply.key);
       if (textInput.value === text) textInput.value = "";
       resizeComposer();
       expiryIgnored = expiry > 0 && typeof ack.expires_at !== 'string';

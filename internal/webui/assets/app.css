@@ -285,6 +285,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .message.is-current-device { align-items: flex-end; }
 .message-body { max-width: 90%; padding: 8px 16px; background: var(--soft); border: 1px solid var(--border); border-radius: 24px 24px 24px 8px; }
 .message.is-current-device .message-body { border-radius: 24px 24px 8px; }
+/* A reply's quote: a compact, clickable excerpt of the original inside the bubble. */
+.reply-ref { display: grid; gap: 1px; width: 100%; min-width: min(12rem, 60vw); margin: 0 0 6px; padding: 4px 10px; color: inherit; font: inherit; font-size: 13px; line-height: 1.35; text-align: start; background: var(--hover); border: 0; border-inline-start: 3px solid var(--muted); border-radius: 6px 12px 12px 6px; overflow-wrap: anywhere; }
+button.reply-ref { cursor: pointer; }
+button.reply-ref:hover { background: var(--border); }
+.reply-ref-sender { font-weight: 600; }
+.reply-ref-excerpt { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
+.reply-ref.is-unavailable { color: var(--muted); font-style: italic; }
+@keyframes jump-highlight { from { outline-color: var(--contrast); } to { outline-color: transparent; } }
+article.message.jump-highlight > .message-body { outline: 3px solid transparent; outline-offset: 2px; animation: jump-highlight 1.6s ease-out; }
 .device-icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-head { display: flex; align-items: center; gap: 5px; margin: 0 9px 6px; color: var(--faint); font-size: 11px; line-height: 1.2; }
 .message-source-icon { display: inline-flex; cursor: help; }
@@ -433,10 +442,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
 .composer.has-attachment { border-radius: 32px; }
 .has-reply-quote .composer { border-radius: 32px; }
-#reply-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; margin: 0 4px 6px; padding: 6px 10px; border-inline-start: 3px solid var(--focus-border); font-size: 13px; overflow-wrap: anywhere; }
-#reply-quote blockquote, #reply-note { grid-column: 1 / -1; }
-#reply-excerpt { margin: 0; max-height: min(5em, 12vh); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; }
-#reply-remove { min-height: 44px; }
+#reply-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; margin: 0 4px 6px; padding: 4px 4px 6px 10px; border-inline-start: 3px solid var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#reply-quote blockquote, #reply-note { grid-column: 1; }
+#reply-source { font-weight: 600; }
+#reply-excerpt { margin: 0; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
+#reply-remove { grid-column: 2; grid-row: 1 / span 3; display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
+#reply-remove svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #reply-note { color: var(--muted); }
 .conversation.interactive-chat.has-reply-quote { --chat-end-space: calc(24rem + env(safe-area-inset-bottom)); }
 #composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
