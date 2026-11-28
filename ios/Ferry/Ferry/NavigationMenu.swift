@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MenuChoice: Equatable {
-    case timeline(TimelineInfo), favorites, export, settings, changeServer
+    case timeline(TimelineInfo), manage(TimelineEdit), devices, export, settings, changeServer
 }
 
 /// Timeline selector first, then the destinations that used to live in Conversation tools.
@@ -14,7 +14,7 @@ struct NavigationMenu: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Timeline") {
+                Section {
                     let listed = model.timelines.isEmpty ? [model.timeline] : model.timelines
                     ForEach(listed) { timeline in
                         let selected = timeline.id == model.timeline.id
@@ -22,7 +22,11 @@ struct NavigationMenu: View {
                             if !selected { choose(.timeline(timeline)) }
                         } label: {
                             HStack {
-                                Text(verbatim: timeline.name).lineLimit(2)
+                                Label {
+                                    Text(verbatim: timeline.name).lineLimit(2)
+                                } icon: {
+                                    Image(systemName: timeline.protected ? "sparkles" : "bubble.left")
+                                }
                                 Spacer(minLength: 8)
                                 if timeline.protected {
                                     Text("Managed").font(.caption2.weight(.semibold))
@@ -38,12 +42,18 @@ struct NavigationMenu: View {
                         Text("Only Default is available on this server.").font(.footnote).foregroundStyle(.secondary)
                     }
                     if let error = model.timelineError { Text(error).font(.footnote).foregroundStyle(.red) }
+                } header: {
+                    HStack {
+                        Text("Timeline").accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !model.timelines.isEmpty { manageMenu }
+                    }
                 }
                 Section {
-                    Button("Favorites", systemImage: "star") { choose(.favorites) }.disabled(model.timelineBefore == nil)
-                    Button("Export chat", systemImage: "folder") { choose(.export) }
-                    Button("Settings", systemImage: "gearshape") { choose(.settings) }
-                    Button("Change server", systemImage: "network") { choose(.changeServer) }
+                    Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
+                    Button("Export chat", systemImage: "square.and.arrow.down") { choose(.export) }
+                    Button("Settings", systemImage: "slider.horizontal.3") { choose(.settings) }
+                    Button("Change server", systemImage: "server.rack") { choose(.changeServer) }
                 }
             }
             .navigationTitle("FerryDrop")
@@ -51,5 +61,118 @@ struct NavigationMenu: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// Add, Rename and Remove. Rename and Remove act on the open timeline only.
+    private var manageMenu: some View {
+        let editable = model.canEditTimeline
+        return Menu {
+            Button("Add timeline", systemImage: "plus") { choose(.manage(.add)) }
+            Button("Rename timeline", systemImage: "pencil") { choose(.manage(.rename)) }.disabled(!editable)
+            Button("Remove timeline", systemImage: "trash", role: .destructive) { choose(.manage(.remove)) }.disabled(!editable)
+            if !editable { Text("Default and the managed Agent timeline can’t be renamed or removed.") }
+        } label: {
+            Label("Manage timelines", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+        }
+        .accessibilityIdentifier("manage-timelines")
+    }
+}
+
+/// Add, Rename or Remove one timeline. The typed name and the removal phrase live only while it shows.
+struct TimelineEditorView: View {
+    let model: AppModel
+    /// View-owned queue preparation, which a removal must wait for as well.
+    let preparing: @MainActor () -> Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var name = ""
+    @State private var phrase = ""
+
+    private var editor: TimelineEditor? { model.timelineEditor }
+    private var busy: Bool { editor?.busy == true }
+    private var trimmed: String { TimelineJSON.trimmedName(name) }
+    private var nameReady: Bool {
+        guard let editor, !editor.busy, TimelineJSON.nameProblem(name) == nil else { return false }
+        return editor.mode == .add || trimmed != model.timeline.name
+    }
+
+    private var title: String {
+        switch editor?.mode {
+        case .add: "Add timeline"
+        case .rename: "Rename timeline"
+        case .remove: "Permanently remove timeline"
+        case nil: "Timeline"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let editor {
+                    if editor.mode == .remove { removal(editor) } else { naming(editor) }
+                    if let message = editor.message { Section { Text(message).accessibilityAddTraits(.updatesFrequently) } }
+                    if let error = editor.error { Section { Text(error).foregroundStyle(.red) } }
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { phrase = ""; model.closeTimelineEditor() }.disabled(busy)
+                }
+                ToolbarItem(placement: .confirmationAction) { confirmButton }
+            }
+        }
+        .interactiveDismissDisabled(busy)
+        .onChange(of: editor?.id, initial: true) {
+            name = editor?.mode == .rename ? model.timeline.name : ""
+            phrase = ""
+        }
+        .onChange(of: editor?.detail?.revision) { phrase = "" }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { phrase = "" } }
+        .onDisappear { phrase = "" }
+    }
+
+    @ViewBuilder private func naming(_ editor: TimelineEditor) -> some View {
+        let add = editor.mode == .add
+        Section {
+            Text(verbatim: add ? "All devices joined to this server can open this timeline."
+                 : "Change “\(model.timeline.name)” for all joined devices. Its history stays here.")
+            TextField(add ? "New timeline name" : "Timeline name", text: $name)
+                .autocorrectionDisabled().submitLabel(.done).disabled(editor.busy)
+                .onSubmit { if nameReady { model.saveTimelineName(name) } }
+                .accessibilityIdentifier("timeline-name")
+            if !name.isEmpty, let problem = TimelineJSON.nameProblem(name) {
+                Text(problem).font(.footnote).foregroundStyle(.red)
+            }
+        } header: { Text(add ? "New timeline name" : "Timeline name") }
+    }
+
+    @ViewBuilder private func removal(_ editor: TimelineEditor) -> some View {
+        if editor.reviewing { ProgressView { Text(verbatim: "Checking “\(model.timeline.name)”…") } }
+        if let detail = editor.detail {
+            Section {
+                Text(verbatim: "“\(detail.name)” — \(AppModel.messageCount(detail.messageCount)). This permanently removes the timeline itself and recalls its entire history from joined devices.")
+                Text("Copies, downloads and backups outside Ferry remain.").font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                TextField("Type \(TimelineJSON.removePhrase) exactly to confirm", text: $phrase)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(editor.busy)
+                    .accessibilityIdentifier("remove-timeline-phrase")
+            } header: { Text(verbatim: "Type \(TimelineJSON.removePhrase) exactly to confirm") }
+        }
+    }
+
+    @ViewBuilder private var confirmButton: some View {
+        if editor?.mode == .remove {
+            Button("Remove timeline", role: .destructive) {
+                let typed = phrase
+                phrase = ""
+                model.confirmRemoveTimeline(typed, preparing: preparing())
+            }
+            .disabled(editor?.detail == nil || busy || phrase != TimelineJSON.removePhrase)
+        } else {
+            Button(editor?.mode == .add ? "Add and open" : "Save name") { model.saveTimelineName(name) }
+                .disabled(!nameReady)
+        }
     }
 }

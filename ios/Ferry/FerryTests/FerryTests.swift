@@ -772,6 +772,21 @@ extension ScriptedServiceAPI {
     func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt {
         throw FerryClient.ClientError.invalidResponse
     }
+    func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws {
+        throw FerryClient.ClientError.invalidResponse
+    }
 }
 
 @MainActor

@@ -192,3 +192,86 @@ extension FerryClient {
         return file
     }
 }
+
+// ---- Manage timelines ----------------------------------------------------------------------------
+
+nonisolated enum TimelineEdit: Equatable, Sendable { case add, rename, remove }
+
+/// One Add, Rename or Remove dialog. Rename and Remove name the open timeline; a Remove confirms only
+/// its fetched detail. A sent write is `busy` until its reply, which is reported and never replayed.
+nonisolated struct TimelineEditor: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let mode: TimelineEdit
+    var target: TimelineInfo?
+    var detail: TimelineDetail?
+    var reviewing = false
+    var busy = false
+    var message: String?
+    var error: String?
+}
+
+extension TimelineJSON {
+    nonisolated static let removePhrase = "Delete timeline"
+    nonisolated static let maxNameBytes = 64
+
+    nonisolated static func trimmedName(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The server's rules: 1–64 UTF-8 bytes after trimming and no control characters.
+    nonisolated static func nameProblem(_ name: String) -> String? {
+        let trimmed = trimmedName(name)
+        if trimmed.isEmpty { return "Enter a timeline name." }
+        if trimmed.utf8.count > maxNameBytes { return "Use at most \(maxNameBytes) bytes for the name." }
+        if trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return "Remove control characters from the name."
+        }
+        return nil
+    }
+
+    /// The trimmed name, plus the last observed name for a rename.
+    nonisolated static func nameBody(_ name: String, expected: String?) throws -> Data {
+        if let problem = nameProblem(name) { throw TransferIssue(problem) }
+        var body = ["name": trimmedName(name)]
+        if let expected {
+            guard !expected.isEmpty else { throw TransferIssue("Reload the timeline before renaming it.") }
+            body["expected_name"] = expected
+        }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    nonisolated static func removeBody(revision: String) throws -> Data {
+        guard hex(revision) else { throw FerryClient.ClientError.invalidResponse }
+        return try JSONSerialization.data(withJSONObject: ["confirmation": removePhrase, "revision": revision])
+    }
+
+    /// A created or renamed ordinary timeline: never Default, never protected, with the name that was sent.
+    nonisolated static func created(_ data: Data, name: String) throws -> TimelineInfo {
+        guard let info = try? JSONDecoder().decode(TimelineInfo.self, from: data), !info.isDefault, !info.protected,
+              info.name == trimmedName(name) else { throw TransferIssue("Invalid timeline response.") }
+        return info
+    }
+}
+
+// Server-wide catalog writes: never scoped to the open timeline.
+extension FerryClient {
+    func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo {
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines"), method: "POST", token: token,
+                                        body: try TimelineJSON.nameBody(name, expected: nil))
+        return try TimelineJSON.created(try await SmallJSON.exchange(request, session: session, expecting: 201), name: name)
+    }
+
+    func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo {
+        guard TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(id)"), method: "PATCH", token: token,
+                                        body: try TimelineJSON.nameBody(name, expected: expectedName))
+        let room = try TimelineJSON.created(try await SmallJSON.exchange(request, session: session, expecting: 200), name: name)
+        guard room.id == id else { throw TransferIssue("Invalid timeline response.") }
+        return room
+    }
+
+    func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 {
+        guard TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(id)"), method: "DELETE", token: token,
+                                        body: try TimelineJSON.removeBody(revision: revision))
+        return try TimelineJSON.cleared(try await SmallJSON.exchange(request, session: session, expecting: 200), expected: id)
+    }
+}

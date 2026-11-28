@@ -21,7 +21,7 @@ nonisolated struct CameraRequest: Identifiable, Equatable, Sendable {
 }
 
 struct SystemCamera: CameraAccess {
-    static let unavailable = TransferIssue("This camera mode is unavailable. Use Attach file or choose Add photos or videos in the camera menu.")
+    static let unavailable = TransferIssue("This camera mode is unavailable. Use Attach file, then Photos or Files.")
 
     static func device(_ kind: CameraKind) -> UIImagePickerController.CameraDevice? {
         guard UIImagePickerController.isSourceTypeAvailable(.camera),

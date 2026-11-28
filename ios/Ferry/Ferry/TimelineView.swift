@@ -130,6 +130,7 @@ struct TimelineView: View {
         path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
             && filter == nil && galleryID == nil && !showingMenu && !confirmingChangeServer && model.clear == nil
             && model.pendingTimeline == nil && model.groups.document == nil && model.groups.showing(.timeline)?.phase != .confirming
+            && model.timelineEditor == nil && model.devices == nil
     }
     // Only what replaces or takes over the chat ends its players. The navigation menu, top-bar menus,
     // the storage popover and confirmation dialogs are transient; a row's own sheet stops the player itself.
@@ -160,6 +161,10 @@ struct TimelineView: View {
         Binding(get: { model.clear != nil }, set: { if !$0 { model.closeClearHistory() } })
     }
     private var showingGallery: Binding<Bool> { Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } }) }
+    private var editingTimeline: Binding<Bool> {
+        Binding(get: { model.timelineEditor != nil }, set: { if !$0 { model.closeTimelineEditor() } })
+    }
+    private var showingDevices: Binding<Bool> { Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } }) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -309,6 +314,11 @@ struct TimelineView: View {
             SystemCameraPicker(request: request, model: model).ignoresSafeArea().interactiveDismissDisabled()
         }
         .sheet(isPresented: reviewingClear) { ClearHistoryView(model: model) }
+        // A created timeline opens only after its editor has gone, through the usual switch flow.
+        .sheet(isPresented: editingTimeline, onDismiss: {
+            if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: prep.busy) }
+        }) { TimelineEditorView(model: model, preparing: { prep.busy }) }
+        .sheet(isPresented: showingDevices) { DevicesView(model: model) }
         .alert("Leave this timeline?", isPresented: leavingTimeline, presenting: model.pendingTimeline) { _ in
             Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: prep.busy) }
             Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
@@ -348,6 +358,9 @@ struct TimelineView: View {
             .disabled(model.timelineBefore == nil)
             .accessibilityValue(filter?.filterLabel ?? HistoryFilter.all.filterLabel)
             .accessibilityIdentifier("timeline-filter")
+            Button("Favorites", systemImage: "star") { closeFilter(); tool = .favorites }
+                .disabled(model.timelineBefore == nil)
+                .accessibilityIdentifier("open-favorites")
             Button("Search history", systemImage: "magnifyingglass") { closeFilter(); tool = .search }
                 .disabled(model.timelineBefore == nil)
             Menu {
@@ -390,7 +403,8 @@ struct TimelineView: View {
         menuChoice = nil
         switch choice {
         case .timeline(let target): model.requestTimeline(target, preparing: prep.busy)
-        case .favorites: closeFilter(); tool = .favorites
+        case .manage(let mode): model.openTimelineEditor(mode, preparing: prep.busy)
+        case .devices: model.openDevices()
         case .export: closeFilter(); tool = .export
         case .settings: path.append(.settings)
         case .changeServer:
@@ -482,17 +496,28 @@ struct TimelineView: View {
         if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }
     }
 
+    /// Photos and Files, each into the same queue. Only Send publishes them.
+    private var attachMenu: some View {
+        Menu {
+            Button("Photos", systemImage: "photo.on.rectangle") {
+                composerFocused = false; pickerSession = model.sessionID; pickingMedia = true
+            }
+            Button("Files", systemImage: "doc") { pickerSession = model.sessionID; importingFile = true }
+        } label: { Label("Attach file", systemImage: "plus").labelStyle(.iconOnly) }
+        .buttonStyle(.glass).controlSize(.large)
+        .disabled(addingDisabled)
+        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files. Only Send shares them.")
+        .accessibilityIdentifier("attach-file")
+    }
+
     private var cameraButton: some View {
         Menu {
             Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
             Button("Record Video", systemImage: "video") { openCamera(.video) }
-            Button("Add photos or videos", systemImage: "photo.on.rectangle") {
-                composerFocused = false; pickerSession = model.sessionID; pickingMedia = true
-            }
         } label: { Label("Camera", systemImage: "camera").labelStyle(.iconOnly) }
         .buttonStyle(.glass).controlSize(.large)
         .disabled(addingDisabled || !composerUncovered || !model.isActive || model.timelineBefore == nil)
-        .accessibilityLabel("Camera").accessibilityHint("Take a photo or video, or add them from Photos. Only Send shares them.")
+        .accessibilityLabel("Camera").accessibilityHint("Take a photo or video. Only Send shares it.")
         .accessibilityIdentifier("composer-camera")
     }
 
@@ -619,10 +644,7 @@ struct TimelineView: View {
             if model.timeline.protected { AgentBar(model: model) }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 6) {
-                    Button("Attach file", systemImage: "plus") { pickerSession = model.sessionID; importingFile = true }
-                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                        .disabled(addingDisabled)
-                        .accessibilityIdentifier("attach-file")
+                    attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil,
                                  hint: model.agentHint)

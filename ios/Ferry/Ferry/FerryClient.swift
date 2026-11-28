@@ -33,6 +33,12 @@ protocol FerryServicing: Sendable {
     // The managed timeline's interaction routes: one POST per explicit turn, and receipt reads that never dispatch.
     func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt
     func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt
+    // Server-wide timeline management and joined devices; the open timeline never scopes them.
+    func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo
+    func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo
+    func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice]
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws
 }
 
 struct FerryClient: FerryServicing {
@@ -209,5 +215,20 @@ struct FerryClient: FerryServicing {
 
     private var nativeDeviceKind: String {
         UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    }
+}
+
+// Joined identities (not presence) and their revocation. Server-wide routes only.
+extension FerryClient {
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] {
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/devices"), method: "GET", token: token)
+        return try DeviceJSON.list(try await SmallJSON.exchange(request, session: session, expecting: 200))
+    }
+
+    /// Revokes another device and every integration token it owns. The server refuses the current or last device with 409.
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws {
+        guard TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/devices/\(id)"), method: "DELETE", token: token)
+        _ = try await SmallJSON.exchange(request, session: session, expecting: 204)
     }
 }

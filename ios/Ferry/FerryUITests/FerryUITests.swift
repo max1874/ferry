@@ -52,6 +52,9 @@ final class FerryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'message-text' AND label == 'hello from iOS'")).firstMatch.waitForExistence(timeout: 10))
 
         app.buttons["attach-file"].tap()
+        let files = app.buttons["Files"].firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 3), "The attach menu offers Photos and Files")
+        files.tap()
         selectFixture(in: app)
         XCTAssertTrue(app.descendants(matching: .any)["selected-file"].waitForExistence(timeout: 5))
         app.buttons["send-message"].tap()
