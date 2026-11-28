@@ -86,7 +86,8 @@ function createFavorites({rows, recalled, messagesElement, put, session, actionS
     if (!old) addStar(results.add(message, () => open(id)));
     else if (editVersion(message) > editVersion(old.message)) {
       old.message = message;
-      paintTextMessage(old.article, message);
+      // File edits change only a chat-only reply keyboard, never the file preview.
+      if (message.kind === 'text') paintTextMessage(old.article, message);
     }
   }
 

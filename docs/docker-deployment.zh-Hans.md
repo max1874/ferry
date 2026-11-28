@@ -9,13 +9,13 @@
 
 源码构建可能需要下载 Go/Alpine 基础镜像和 Go 模块，无需设置 `COMPOSE_FILE` 或 `FERRY_IMAGE`。旧的 `compose.build.yaml` 兼容文件不再更改配置；即使 `.env` 中残留了 `FERRY_IMAGE`，源码部署也不会改用发布镜像。
 
-[本地 AI 设置](user-guide.zh-Hans.md#本地-ai)在运行中的 Web 应用内完成，不在 Compose 里配置。在已加入的设备上打开 **Settings → Integrations**，勾选 **AI compatibility**，再点 **Generate AI token**。将私有令牌文件交给 pi-ferry，不要把令牌写进 `.env`。AI 默认关闭；勾选后不需要重新构建或重启。Ferry 镜像不含模型服务器。
+[AI 兼容](user-guide.zh-Hans.md#ai-兼容)默认关闭。在有操作权限的已加入设备上打开 **Settings → Integrations**，勾选 **AI compatibility**，再点 **Generate AI token**。请只将令牌交给实现 [Ferry 通信协议](ai-connector-protocol.zh-Hans.md)且你信任的连接器，不要写进 `.env`。开启此功能不需要重新构建或重启。Compose 不会启动连接器或模型服务。浏览器向 Ferry 提交请求，连接器向 Ferry 轮询领取任务，并决定如何处理、在哪里处理。Ferry 仍须部署在可信私网内。
 
 **已有的设备限制：**如果部署中已有非空的 `FERRY_AI_OPERATOR_DEVICE_IDS`，升级时请保留原值。源码 Compose 会将其传给服务端：只有列出的已加入设备才能操作 AI。非空但格式错误时，所有设备都无权操作 AI；未设置或留空时，使用已加入设备的常规集成权限。该策略本身不会开启 AI。
 
-**手机通过局域网访问，连接器运行在 Docker 宿主机时：** 仅发布在私有局域网 IP 上的端口不能通过宿主机回环地址访问。将 `FERRY_HOST_IP` 设为具体的私有局域网 IP，并在源码部署的 Compose 命令中加上 `-f compose.yaml -f compose.ai-loopback.yaml`。启动前运行 `docker compose -f compose.yaml -f compose.ai-loopback.yaml config`，确认同一个 Ferry 端口只发布在所选私有地址和 `127.0.0.1` 上。手机使用前者，连接器使用后者。不要将模型端口发布到局域网。如果 Ferry 已发布在回环地址上（例如浏览器通过私网 TLS 代理访问），无需添加此覆盖文件。运行在另一个 bridge 容器中的连接器有自己的回环地址，不能直接用宿主机的这项端口映射。
+**手机通过局域网访问、宿主机上的连接器需要回环地址时（例如独立版 pi-ferry）：** 仅发布在私有局域网 IP 上的端口不能通过宿主机回环地址访问。将 `FERRY_HOST_IP` 设为具体的私有局域网 IP，并在源码部署的 Compose 命令中加上 `-f compose.yaml -f compose.ai-loopback.yaml`。启动前运行 `docker compose -f compose.yaml -f compose.ai-loopback.yaml config`，确认同一个 Ferry 端口只发布在所选私有地址和 `127.0.0.1` 上。手机使用前者，连接器使用后者。不要将模型端口发布到局域网。如果 Ferry 已发布在回环地址上（例如浏览器通过私网 TLS 代理访问），无需添加此覆盖文件。运行在另一个 bridge 容器中的连接器有自己的回环地址，不能直接用宿主机的这项端口映射。
 
-**连接器版本：** Compose 不会启动 Pi 或推理服务。要使用 16 个命令，请将支持 V2 的服务端与宿主机上配套的独立 `pi-ferry` 命令行工具一起使用。[本地模拟服务快速入门](user-guide.zh-Hans.md#本地-ai)使用私有令牌文件，在回环地址注册一个测试模型，无需配置 Telegram。V1 连接器仍可接入该服务端，但只能使用原有命令。
+**连接器版本：** 只有 V2 连接器的心跳有效时才会列出 16 个命令；V1 连接器只能使用原有的五个命令。文件轮次还须[与在线连接器协商媒体能力](ai-connector-protocol.zh-Hans.md#可选的媒体-v1)，只升级 Ferry 不会自动支持。如需尝试本地方案，可按[独立版 pi-ferry 示例](user-guide.zh-Hans.md#示例独立版-pi-ferry)使用私有令牌文件和回环地址上的测试模型。该命令行工具要求 Ferry 和模型服务均使用回环地址，不会回退到云服务，无需配置 Telegram。
 
 ## 监听地址选项
 

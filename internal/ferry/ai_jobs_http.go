@@ -42,17 +42,8 @@ func aiRead(w http.ResponseWriter, r *http.Request, required, optional aiFields)
 		writeError(w, 413, "payload_too_large", "request body is too large")
 		return false
 	}
-	if err == nil && len(optional) > 0 {
-		var keys map[string]json.RawMessage
-		err = json.Unmarshal(raw, &keys)
-		for k, decode := range optional {
-			if _, ok := keys[k]; ok {
-				required[k] = decode
-			}
-		}
-	}
 	if err == nil {
-		err = decodeStrictObject(bytes.NewReader(raw), required)
+		err = aiDecodeFields(raw, required, optional)
 	}
 	if err != nil {
 		writeError(w, 400, "invalid_request", "invalid local AI request fields")
@@ -61,10 +52,27 @@ func aiRead(w http.ResponseWriter, r *http.Request, required, optional aiFields)
 	return true
 }
 
+func aiDecodeFields(raw []byte, required, optional aiFields) error {
+	if len(optional) > 0 {
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			return err
+		}
+		for k, decode := range optional {
+			if _, ok := keys[k]; ok {
+				required[k] = decode
+			}
+		}
+	}
+	return decodeStrictObject(bytes.NewReader(raw), required)
+}
+
 func (s *server) aiJobError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errAIStale):
 		writeError(w, 409, "ai_stale", err.Error())
+	case errors.Is(err, errAIMediaUnavailable):
+		writeError(w, 409, "ai_media_unavailable", err.Error())
 	case errors.Is(err, errAIOffline):
 		writeError(w, 409, "ai_offline", err.Error())
 	case errors.Is(err, errAISessionBusy):
@@ -82,12 +90,21 @@ func (s *server) aiJobError(w http.ResponseWriter, err error) {
 
 // The middleware's initial principal check is not publication authority. Hold
 // the database writer reservation from live grant verification through commit.
-func (s *server) aiWrite(w http.ResponseWriter, r *http.Request, bridge bool, work func(context.Context, *sql.Tx, string, string) (any, int, error)) {
-	ctx := r.Context()
+type aiWork func(context.Context, *sql.Tx, string, string) (any, int, error)
+
+func (s *server) aiWrite(w http.ResponseWriter, r *http.Request, bridge bool, work aiWork) {
+	body, status, err := s.aiTransaction(r.Context(), bridge, work)
+	if err != nil {
+		s.aiJobError(w, err)
+		return
+	}
+	writeJSON(w, status, body)
+}
+
+func (s *server) aiTransaction(ctx context.Context, bridge bool, work aiWork) (any, int, error) {
 	tx, err := s.store.beginCatalogWrite(ctx)
 	if err != nil {
-		s.internalError(w, err)
-		return
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	timeline := timelineID(ctx)
@@ -101,37 +118,31 @@ func (s *server) aiWrite(w http.ResponseWriter, r *http.Request, bridge bool, wo
 		err = aiSweep(ctx, tx, generation)
 	}
 	if err != nil {
-		s.aiJobError(w, err)
-		return
+		return nil, 0, err
 	}
 	// A refused request must not roll back timeout fencing. Conversely, a
 	// late refusal (e.g. menu capacity after a source insert) must not commit
 	// partial work. Only keep the sweep when rejecting a domain predicate.
 	if _, err = tx.ExecContext(ctx, `SAVEPOINT ai_request`); err != nil {
-		s.internalError(w, err)
-		return
+		return nil, 0, err
 	}
 	body, status, err := work(ctx, tx, timeline, generation)
 	if err == nil {
 		err = tx.Commit()
-	} else if errors.Is(err, errAIStale) || errors.Is(err, errAIOffline) || errors.Is(err, errAICapacity) || errors.Is(err, errAISessionBusy) {
+	} else if errors.Is(err, errAIStale) || errors.Is(err, errAIOffline) || errors.Is(err, errAICapacity) || errors.Is(err, errAISessionBusy) || errors.Is(err, errAIMediaUnavailable) {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO ai_request`); rollbackErr != nil {
 			err = rollbackErr
 		} else if commitErr := tx.Commit(); commitErr != nil {
 			err = commitErr
 		}
 	}
-	if err != nil {
-		s.aiJobError(w, err)
-		return
-	}
-	writeJSON(w, status, body)
+	return body, status, err
 }
 func (s *server) aiInvoke(w http.ResponseWriter, r *http.Request) {
 	var q aiInvocation
 	// Distinguish a forbidden empty field from its absence.
 	var text, callback *strictString
-	if !aiRead(w, r, aiFields{"id": aiString(&q.ID), "kind": aiString(&q.Kind), "revision": aiString(&q.Revision)}, aiFields{"text": func(d *json.Decoder) error { text = new(strictString); return d.Decode(text) }, "callback_data": func(d *json.Decoder) error { callback = new(strictString); return d.Decode(callback) }}) {
+	if !aiRead(w, r, aiFields{"id": aiString(&q.ID), "kind": aiString(&q.Kind), "revision": aiString(&q.Revision)}, aiFields{"text": func(d *json.Decoder) error { text = new(strictString); return d.Decode(text) }, "callback_data": func(d *json.Decoder) error { callback = new(strictString); return d.Decode(callback) }, "file_ids": aiValue(&q.FileIDs)}) {
 		return
 	}
 	if (text != nil) == (callback != nil) || ((q.Kind == "action") != (callback != nil)) {
@@ -193,33 +204,47 @@ func (s *server) aiReceipt(w http.ResponseWriter, r *http.Request) {
 func (s *server) aiClaim(w http.ResponseWriter, r *http.Request) {
 	var client string
 	var busy bool
-	version := 1
-	if !aiRead(w, r, aiFields{"client_id": aiString(&client), "busy": aiValue(&busy)}, aiFields{"controls_version": aiValue(&version)}) {
+	version, media := 1, 0
+	if !aiRead(w, r, aiFields{"client_id": aiString(&client), "busy": aiValue(&busy)}, aiFields{"controls_version": aiValue(&version), "media_version": func(d *json.Decoder) error {
+		if err := aiValue(&media)(d); err != nil || media != 1 {
+			return ErrInvalid
+		}
+		return nil
+	}}) {
 		return
 	}
-	if !validID(client) || (version != 1 && version != 2) {
+	// A header lets newer connectors poll older strict-JSON servers without
+	// a speculative retry. Only the response confirms a media activation.
+	if h := r.Header.Values("X-Ferry-AI-Media"); len(h) != 0 {
+		if len(h) != 1 || h[0] != "1" {
+			s.domainError(w, ErrInvalid)
+			return
+		}
+		media = 1
+	}
+	if !validID(client) || (version != 1 && version != 2) || (media != 0 && version != 2) {
 		s.domainError(w, ErrInvalid)
 		return
 	}
 	s.aiWrite(w, r, true, func(ctx context.Context, tx *sql.Tx, _, generation string) (any, int, error) {
-		reply, err := s.store.aiNext(ctx, tx, generation, client, busy, version)
+		reply, err := s.store.aiNext(ctx, tx, generation, client, busy, version, media)
 		return reply, 200, err
 	})
 }
+func (p *aiPublication) fields() aiFields {
+	return aiFields{"client_id": aiString(&p.Client), "generation": aiString(&p.Generation), "id": aiString(&p.ID), "lease": aiString(&p.Lease), "text": aiString(&p.Text)}
+}
+
 func (s *server) aiResult(w http.ResponseWriter, r *http.Request) {
+	if hasMediaType(r.Header.Get("Content-Type"), "multipart/form-data") {
+		s.aiArtifactResult(w, r)
+		return
+	}
 	var p aiPublication
-	if !aiRead(w, r, aiFields{"client_id": aiString(&p.Client), "generation": aiString(&p.Generation), "id": aiString(&p.ID), "lease": aiString(&p.Lease), "text": aiString(&p.Text)}, aiFields{"inline_keyboard": aiValue(&p.Keyboard), "error": aiValue(&p.Error)}) {
+	if !aiRead(w, r, p.fields(), aiFields{"inline_keyboard": aiValue(&p.Keyboard), "error": aiValue(&p.Error)}) {
 		return
 	}
-	if !validID(p.Client) || !validID(p.Generation) || !validID(p.ID) || !validID(p.Lease) || (p.Error && len(p.Keyboard) > 0) {
-		s.domainError(w, ErrInvalid)
-		return
-	}
-	if err := aiValidateText(p.Text); err != nil {
-		s.domainError(w, err)
-		return
-	}
-	if err := p.Keyboard.validate(); err != nil {
+	if err := p.validate(false); err != nil {
 		s.domainError(w, err)
 		return
 	}

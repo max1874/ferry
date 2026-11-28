@@ -60,14 +60,16 @@ function createTimelineEdits(version, loaded, recalled, aheadLimit = 50) {
     const messages = [];
     for (const m of page.messages) {
       let best = m;
-      if (m?.kind === 'text' && !recalled.has(m.id) && !recalls.has(m.id)) {
+      const fileMenu = m?.kind === 'file' && m.agent === true;
+      if ((m?.kind === 'text' || fileMenu) && !recalled.has(m.id) && !recalls.has(m.id)) {
         for (const candidate of [loaded(m.id), ahead.get(m.id), edits.get(m.id)]) {
-          if (candidate?.id === m.id && candidate.kind === 'text' && typeof candidate.text === 'string' && version(candidate) > version(best)) best = candidate;
+          if (candidate?.id === m.id && candidate.kind === m.kind && (fileMenu ? candidate.agent === true : typeof candidate.text === 'string') &&
+              version(candidate) > version(best)) best = candidate;
         }
         if (version(best) < floor(m.id)) return false;
       }
       // Preserve the identity, placement and sender of the creation row.
-      if (apply) messages.push(best === m ? m : {...m, text: best.text, edit_sequence: version(best), edited_by: best.edited_by, reply_markup: best.reply_markup});
+      if (apply) messages.push(best === m ? m : {...m, ...(!fileMenu && {text:best.text}), edit_sequence: version(best), edited_by: best.edited_by, reply_markup: best.reply_markup});
     }
     if (apply) page.messages = messages;
     return true;

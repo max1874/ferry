@@ -19,9 +19,10 @@ const (
 
 // Only this projection of a menu crosses the chat boundary. The scanner
 // distinguishes a non-agent (SQL NULL) from an agent without live buttons.
-const aiMessageColumn = `, (SELECT CASE WHEN a.expires>unixepoch() AND a.version=COALESCE(e.sequence,0)
+const aiMessageColumn = `, COALESCE((SELECT CASE WHEN a.expires>unixepoch() AND a.version=COALESCE(e.sequence,0)
  AND m.history_starred IS NOT NULL AND EXISTS(SELECT 1 FROM ai_valid_sources v WHERE v.id=a.job)
- THEN a.markup ELSE '' END FROM ai_replies a WHERE a.message=m.id)`
+ THEN a.markup ELSE '' END FROM ai_replies a WHERE a.message=m.id),
+ (SELECT '' FROM ai_artifact_messages f WHERE f.message=m.id))`
 
 type aiMarkup struct {
 	Keyboard [][]aiButton `json:"inline_keyboard"`
@@ -148,7 +149,7 @@ func aiInstallMenu(ctx context.Context, tx *sql.Tx, message string, rows aiKeybo
 }
 
 // Both menu mutation and click require provenance, the current version and
-// a live source. A joined device editing an assistant message cannot gain
+// a live source. A joined device editing a connector reply cannot gain
 // authorship of a new menu (or have its edit silently overwritten).
 const aiNativeMenuGrant = `j.kind='command' AND j.lane<>'turn' AND EXISTS(SELECT 1 FROM ai_clients c WHERE c.client=j.client AND c.controls_version=2)`
 

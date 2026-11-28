@@ -107,7 +107,13 @@ const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 let historyError = '', touchY = null;
 let initialNeedsBottom = false;
 const retracted = new Set();
-const timelineEdits = createTimelineEdits(editVersion, id => rendered.get(id)?.message || messageSearch.row(id)?.message, retracted);
+const timelineEdits = createTimelineEdits(editVersion, id => {
+  const original = rendered.get(id)?.message;
+  if (original) return original;
+  // Search omits reply_markup: never reconcile an Agent original from a projection.
+  const hit = messageSearch.row(id)?.message;
+  return hit?.agent ? undefined : hit;
+}, retracted);
 let supportsEdit = false;
 let editor = null;
 let sessionLoading = null;
@@ -134,7 +140,9 @@ let activeView = "timeline", confirmationVisit = Symbol();
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Map();
-const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true});
+const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true,
+  articleAction: article => interactions.quoteAction(rendered.get(article.dataset.messageId)),
+});
 const contextActions = batches.context;
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
@@ -169,8 +177,8 @@ const recovery = document.querySelector('#timeline-recovery'), drafts = document
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved),
-  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, interactions.unresolved, !recovery.hidden,
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || interactions.unresolved || interactions.quoteDraft),
+  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, interactions.unresolved, interactions.quoteDraft, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
@@ -241,11 +249,18 @@ const localAI = createLocalAI({
 const interactions = createTimelineInteractions({
   context: () => ({room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
     hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
-    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible(),
+    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() &&
+      !!deviceToken && (!!storageError || readStoredToken() === deviceToken), visit:confirmationVisit,
     blocked:!!(sendProgress || editor || selectingMessages || voice.busy), files:attachmentQueue.childElementCount, signal:authController.signal}),
   input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
   request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
+  upload:uploadMediaFile, recalled:id => retracted.has(id),
+  captureFiles() {
+    const chips = Array.from(attachmentQueue.children);
+    return {files:chips.map(chip => queuedFiles.get(chip)), clear:() => chips.forEach(chip => chip.remove()),
+      current:() => attachmentQueue.childElementCount === chips.length && chips.every((chip,i) => attachmentQueue.children[i] === chip)};
+  },
   prefill(text) { textInput.value = text; resizeComposer(); updateComposer(); },
   accepted(draft) {
     if (draft !== undefined && textInput.value === draft) { textInput.value = ''; resizeComposer(); }
@@ -256,7 +271,7 @@ const interactions = createTimelineInteractions({
 
 function voiceSession() {
   return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
-    chatVisible() && !selectingMessages && !editor && !sendProgress && !interactions.unresolved &&
+    chatVisible() && !selectingMessages && !editor && !sendProgress && !interactions.attachmentsLocked &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
 const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
@@ -438,14 +453,16 @@ function setAttachmentError(message) {
 }
 
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!currentDevice || !timelines.ready || !chatVisible() || sendProgress || voice.busy || !files.length) return;
-  if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
+  if (!currentDevice || !timelines.ready || !chatVisible() || sendProgress || interactions.attachmentsLocked || voice.busy || !files.length) return;
+  if (fromDrop && localAI.ordinary && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
   let firstError = "";
   let rejected = 0;
   for (const file of files) {
-    const error = fileSizeError(file);
+    // Managed turns validate the whole selection before any upload; never
+    // silently make a smaller turn by filtering a file at picker/drop time.
+    const error = localAI.ordinary && fileSizeError(file);
     if (error) {
       if (!rejected) firstError = error;
       rejected++;
@@ -748,11 +765,13 @@ function readCurrentOriginals(path, signal) {
 }
 
 function staleSearchHit(m) {
-  return retracted.has(m.id) || Math.max(editVersion(rendered.get(m.id)?.message), timelineEdits.floor(m.id)) > editVersion(m);
+  // A file-menu edit does not change the filename or the search match.
+  return retracted.has(m.id) || m.kind === 'text' && Math.max(editVersion(rendered.get(m.id)?.message), timelineEdits.floor(m.id)) > editVersion(m);
 }
 
 async function openSearchMessage(id, sequence, signal) {
-  try { await openTimelineOriginal(id, sequence, signal, () => messageSearch.row(id)); }
+  const hit = messageSearch.row(id);
+  try { await openTimelineOriginal(id, sequence, signal, () => hit && messageSearch.row(id) === hit, editVersion(hit?.message)); }
   catch (error) {
     if (error.name === 'NotFoundError') messageSearch.invalidate(id);
     throw error;
@@ -872,9 +891,12 @@ function updateComposer() {
   composer.classList.toggle("has-attachment", count > 0);
   filterSelect.disabled = !canChangeFilter();
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready || messagesElement.hidden;
-  textInput.disabled = count > 0 || voice.busy;
+  textInput.disabled = (count > 0 && localAI.ordinary) || voice.busy;
+  attachButton.disabled = interactions.attachmentsLocked;
+  for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
+  conversationElement.classList.toggle('has-reply-quote', !!interactions.quoteDraft);
   interactions.sync();
   updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
 }
@@ -895,18 +917,27 @@ function editVersion(message) {
 }
 
 function receiveEdit(message, creationCursor = Infinity) {
-  if (message.kind !== "text" || typeof message.text !== "string" || !editVersion(message) || retracted.has(message.id)) return;
+  const fileMenu = message.kind === 'file' && message.agent === true;
+  if ((!fileMenu && !(message.kind === 'text' && typeof message.text === 'string')) || !editVersion(message) || retracted.has(message.id)) return;
   const row = rendered.get(message.id);
   if (!row) {
     if (timelineEdits.observe(message, creationCursor)) {
-      FerryLinkPreview.forget(message.id);
+      if (!fileMenu) FerryLinkPreview.forget(message.id);
       favorites.updateRow(message.id, message);
-      messageSearch.invalidate(message.id, editVersion(message));
-      timelineFilter.invalidate(message.id, editVersion(message));
+      if (!fileMenu) {
+        messageSearch.invalidate(message.id, editVersion(message)); timelineFilter.invalidate(message.id, editVersion(message));
+      }
     }
-  } else if (row.message.kind === "text" && editVersion(message) > editVersion(row.message)) {
-    displayTextVersion(row, message);
-    if (editor?.row === row) refreshEditor();
+  } else if (row.message.kind === message.kind && editVersion(message) > editVersion(row.message)) {
+    if (fileMenu) {
+      if (row.message.agent !== true) return;
+      // Only the keyboard is mutable, not the original file, player or batch.
+      row.message = {...row.message, edit_sequence:editVersion(message), edited_by:message.edited_by, reply_markup:message.reply_markup};
+      interactions.markup(row); favorites.updateRow(message.id);
+    } else {
+      displayTextVersion(row, message);
+      if (editor?.row === row) refreshEditor();
+    }
   }
 }
 
@@ -921,6 +952,10 @@ function renderPreviewText(body, message) {
     if (response.status === 401) showAccess('This device is no longer connected.');
     return response;
   });
+  // Progressive display only, after Ferry has applied its address-only policy.
+  if (!localAI.ordinary && message.kind === 'text' && message.agent === true) {
+    body.querySelector('.message-text').formatAnswer?.(message.text);
+  }
 }
 
 function displayTextVersion(row, version) {
@@ -934,7 +969,7 @@ function displayTextVersion(row, version) {
   paintTextMessage(article, row.message);
   // Search and Favorites deliberately use only paintTextMessage. Only trusted
   // assistant metadata is eligible; neither text nor the sender name is markup.
-  interactions.markup(row, row.message.agent === true ? row.message.reply_markup : null);
+  interactions.markup(row);
   article.querySelector(".recall-choice").setAttribute("aria-label", `Select message from ${row.message.sender_name}: ${version.text.slice(0, 80)}`);
 }
 
@@ -981,7 +1016,7 @@ function messageFrame(message) {
   }
   head.append(sourceIcon, time);
   if (message.kind === 'text') {
-    const text = document.createElement('p');
+    const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
     text.className = 'message-text';
     body.append(text);
     const marker = document.createElement('span');
@@ -1007,11 +1042,10 @@ function renderMessage(message) {
   actions.setAttribute('role', 'group');
   actions.setAttribute('aria-label', 'Message actions');
   if (message.kind === "text") {
-    const text = body.querySelector('.message-text');
     const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
     edit.classList.add("edit-action");
     edit.addEventListener("click", () => openEditor(row));
-    actions.append(copyControl(text), edit);
+    actions.append(copyControl(row), edit);
   } else if (message.kind === "file") {
     const save = actionButton("Save file", ACTION_ICON_PATHS.save);
     save.addEventListener("click", () => downloadMessageFile(message, article));
@@ -1035,7 +1069,10 @@ function renderMessage(message) {
   rendered.set(message.id, row);
   timelineEdits.forget(message.id); // The mounted row now holds the confirmed version.
   if (message.kind === "text") displayTextVersion(row, message);
-  else favorites.updateRow(message.id);
+  else {
+    if (message.agent === true) interactions.markup(row);
+    favorites.updateRow(message.id);
+  }
   batches.add(row);
   if (rendered.size === 1) renderRecallToolbar();
 }
@@ -1610,14 +1647,15 @@ function setActionLabel(button, label) {
   button.setAttribute("aria-label", label);
 }
 
-function copyControl(textElement) {
+function copyControl(row) {
   const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
   const show = (label, paths) => {
     button.replaceChildren(createIcon(paths, "action-icon"));
     setActionLabel(button, label);
   };
   button.addEventListener("click", () => {
-    const copied = copyToClipboard(textElement.textContent);
+    const textElement = row.body.querySelector('.message-text');
+    const copied = copyToClipboard(row.message.text);
     // The HTTP clipboard fallback uses a temporary textarea. Restore the
     // message as the keyboard location before making any manual selection.
     textElement.closest('article').focus({preventScroll: true});
@@ -1625,6 +1663,7 @@ function copyControl(textElement) {
       show("Copied", ACTION_ICON_PATHS.copied);
     } else {
       // Leave the text selected so the platform's copy shortcut still works.
+      textElement.showSourceForSelection?.(row.message.text);
       getSelection().selectAllChildren(textElement);
       show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy);
     }
@@ -1868,15 +1907,45 @@ async function sendText(text) {
   return true;
 }
 
+function uploadFile(file, batchID, signal) {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return authenticatedFetch('/api/v1/messages/file', {
+    method:'POST', body:form, headers:batchID ? {'X-Ferry-Batch-ID':batchID} : {}, signal,
+  });
+}
+
+async function uploadMediaFile(file, batch, identity) {
+  // Include the response body in the deadline; the short JSON receipt timeout
+  // would prematurely abandon a legitimate multi-MiB file on a slow LAN.
+  const controller = new AbortController(), abort = () => controller.abort();
+  identity.throwIfAborted(); identity.addEventListener('abort', abort, {once:true});
+  const timer = setTimeout(abort, 5 * 60 * 1000), {signal} = controller;
+  try {
+    const response = await uploadFile(file, batch, signal);
+    signal.throwIfAborted();
+    if (response.status === 401) { showAccess('This device is no longer connected.'); identity.throwIfAborted(); }
+    if (response.status !== 201) {
+      const error = await responseError(response); signal.throwIfAborted();
+      // Only known pre-commit Ferry upload rejections release this file for
+      // another explicit attempt. A proxy's own JSON error is not a receipt.
+      error.rejected = (response.status === 400 && error.code === 'invalid_request') ||
+        (response.status === 413 && error.code === 'payload_too_large');
+      throw error;
+    }
+    const ack = await response.json(); signal.throwIfAborted();
+    if (typeof ack?.id !== 'string' || !/^[a-f0-9]{32}$/.test(ack.id) || ack.kind !== 'file' || ack.agent ||
+      ack.is_current_device !== true || (batch ? typeof ack.batch_id !== 'string' || !/^[a-f0-9]{32}$/.test(ack.batch_id) : ack.batch_id !== undefined) ||
+      ack.file?.size !== file.size || ack.file.download_url !== `/api/v1/files/${ack.id}`) throw new Error('Invalid file upload receipt.');
+    return ack;
+  } finally { clearTimeout(timer); identity.removeEventListener('abort', abort); }
+}
+
 async function sendFile(file, batchID) {
   const sizeError = fileSizeError(file);
   if (sizeError) throw new Error(sizeError);
   const generation = authGeneration;
-  const form = new FormData();
-  form.append("file", file, file.name);
-  const response = await authenticatedFetch("/api/v1/messages/file", {
-    method: 'POST', body: form, headers: batchID ? {'X-Ferry-Batch-ID': batchID} : {}, signal: authController.signal,
-  });
+  const response = await uploadFile(file, batchID, authController.signal);
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
@@ -2247,7 +2316,11 @@ composer.addEventListener("submit", async (event) => {
   const text = textInput.value;
   if (!currentDevice || !timelines.ready || activeView !== 'timeline' || !chatVisible() || !localGate.open || sendProgress ||
     voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
-  if (!total && !localAI.ordinary) { await interactions.sendDraft(); return; }
+  if (!localAI.ordinary) {
+    if (total) { setAttachmentMenuOpen(false); await interactions.sendMedia(); }
+    else await interactions.sendDraft();
+    return;
+  }
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";
   sendProgress = "Sending…";
@@ -2319,7 +2392,7 @@ textInput.addEventListener("paste", async (event) => {
     stageAttachments([image]);
     return;
   }
-  if (!preferences['offer-long-paste']) return;
+  if (!preferences['offer-long-paste'] || interactions.quoteDraft) return;
   const text = event.clipboardData?.getData('text/plain');
   if (!text || new Blob([text]).size <= 65536) return;
   // ClipboardEvent owns the data only during dispatch. Suppress the default
@@ -2417,7 +2490,7 @@ document.addEventListener("keydown", (event) => {
 });
 attachmentQueue.addEventListener("click", event => {
   const button = event.target.closest(".remove-file");
-  if (!button || sendProgress) return;
+  if (!button || sendProgress || interactions.attachmentsLocked) return;
   const chip = button.closest(".file-chip");
   const next = chip.nextElementSibling || chip.previousElementSibling;
   chip.remove();

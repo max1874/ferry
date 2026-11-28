@@ -1,0 +1,4 @@
+#turn-activity { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; max-width: 100%; gap: 4px 8px; }
+#turn-status { font-weight: 600; color: var(--contrast); }
+#turn-check[aria-disabled="true"] { opacity: .6; cursor: progress; }
+#turn-picker { max-width: 100%; min-height: 44px; padding-inline: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: inherit; font: inherit; }

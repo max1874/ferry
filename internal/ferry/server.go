@@ -75,6 +75,8 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("GET /api/v1/settings/local-ai", s.localAISettings)
 	api.HandleFunc("PUT /api/v1/settings/local-ai", s.updateLocalAISettings)
 	api.route("POST /api/v1/ai/claim", connectorOnly, s.aiClaim)
+	api.route("POST /api/v1/ai/attachment", connectorOnly, s.aiAttachment)
+	api.route("POST /api/v1/ai/attachment/check", connectorOnly, s.aiAttachmentCheck)
 	api.route("POST /api/v1/ai/result", connectorOnly, s.aiResult)
 	api.route("POST /api/v1/ai/menu", connectorOnly, s.aiMenu)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
