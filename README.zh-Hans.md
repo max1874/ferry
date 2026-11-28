@@ -12,7 +12,7 @@
 
 Ferry 是自己设备之间的聊天工具，运行在**可信私网**中。从手机发一个链接，在电脑上复制；也可以从电脑发回原画质照片。一个 Go 进程同时提供 Web 应用和 API，历史记录和原文件都保存在你的服务器上。设备只要有浏览器就能用：不需要云账号，也不会自动监视剪贴板。
 
-[![在电脑浏览器和手机浏览器之间用 Ferry Web 共享示例文件](docs/images/features/showcase.zh-Hans.png)](docs/demo.zh.gif)
+[![同一段 Ferry 对话：桌面网页版正在播放视频，手机网页版显示共享照片。两个界面都分别呈现浅色和深色模式。](docs/images/features/showcase.zh-Hans.png)](docs/images/features/showcase.zh-Hans.png)
 
 [观看 Web 演示](docs/demo.zh.gif) · [试用交互演示](https://max1874.com/ferry/) · [浏览功能图解](docs/whats-new.zh-Hans.md)
 

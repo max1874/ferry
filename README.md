@@ -12,7 +12,7 @@
 
 Ferry is a chat for your own devices on a **trusted private network**. Send a link from your phone and copy it on your computer, or send a photo back at its original quality. One Go process serves the Web app and API and keeps the history and files on your server. A browser is enough: no cloud account, no automatic clipboard monitoring.
 
-[![Ferry Web sharing example files between a desktop and a phone browser](docs/images/features/showcase.en.png)](docs/demo.en.gif)
+[![A Ferry conversation on desktop with a video playing, and on mobile web with shared photos. Each view is split between light and dark mode.](docs/images/features/showcase.en.png)](docs/images/features/showcase.en.png)
 
 [Watch the Web demo](docs/demo.en.gif) · [Try the interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
 
