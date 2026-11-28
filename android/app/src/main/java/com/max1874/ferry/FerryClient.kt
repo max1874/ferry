@@ -21,8 +21,10 @@ interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
+    suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
+    suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long): FerryMessage?
     suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
@@ -62,20 +64,40 @@ class FerryClient(
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
         FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
 
-    override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
-        FerryJson.searchPage(jsonRequest(endpoint.url("/api/v1/search", query.parameters(before)), "GET", token), before)
+    override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage = withContext(dispatcher) {
+        FerryJson.searchPage(readPage(endpoint.url("/api/v1/search", query.parameters(before)), token), before)
+    }
 
-    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage {
+    override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long): HistoryPage = withContext(dispatcher) {
+        require(before >= 0)
+        val query = "history=${kind.wire}&limit=${FerryJson.HISTORY_LIMIT}" + if (before == 0L) "" else "&before=$before"
+        FerryJson.history(readPage(endpoint.url("/api/v1/messages", query), token), kind, before)
+    }
+
+    private suspend fun readPage(url: String, token: String): ByteArray = try {
+        jsonRequest(url, "GET", token, limit = FerryJson.MAX_HISTORY_BYTES)
+    } catch (error: FerryApiException) {
+        if (error.status in setOf(400, 404, 405)) throw PagingUnavailable()
+        throw error
+    }
+
+    override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage = withContext(dispatcher) {
         require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0 && (afterFavorite == null || afterFavorite >= 0))
         val favorites = afterFavorite?.let { "&after_favorite=$it" }.orEmpty()
-        return FerryJson.messages(
-            jsonRequest(
-                endpoint.url("/api/v1/messages", "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit$favorites&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"),
-                "GET",
-                token,
-            ),
-        )
+        forwardPage(endpoint, token, "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit$favorites&limit=${FerryJson.MESSAGE_PAGE_LIMIT}")
     }
+
+    override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long): FerryMessage? = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        require(sequence > 0 && afterRetraction >= 0)
+        val page = forwardPage(endpoint, token, "after=${sequence - 1}&after_retraction=$afterRetraction&limit=1")
+        // A pending recall is skipped without a completed retraction ID. Never
+        // substitute the next live neighbor or advance any feed cursor from this read.
+        page.messages.singleOrNull()?.takeIf { it.id == id && it.sequence == sequence && id !in page.retractedIds }
+    }
+
+    private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
+        FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "live_only=1&$query"), "GET", token))
 
     override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview = withContext(dispatcher) {
         FerryJson.requireId(id)

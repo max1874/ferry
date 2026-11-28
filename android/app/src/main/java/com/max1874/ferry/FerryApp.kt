@@ -42,6 +42,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,7 +94,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         chooseFolder = { pickers.launch(PickKind.Folder) },
                         onDownload = { id, file ->
                             val live = model.state.value
-                            val source = live.search?.hits ?: live.messages
+                            val source = if (live.viewingFavorites) live.favoriteRows else live.search?.hits ?: live.messages
                             (source.find { it.id == id } as? FerryMessage.File)?.takeIf { it.file == file }?.let { pickers.launch(PickKind.Save, it) }
                         },
                     )
@@ -178,7 +181,8 @@ private fun TimelineScreen(
     val listState = rememberLazyListState()
     var focusedResult by rememberSaveable(state.currentDevice?.id) { mutableStateOf<String?>(null) }
     var pendingReveal by remember(state.currentDevice?.id) { mutableStateOf<String?>(null) }
-    var previousCount by remember { mutableStateOf(0) }
+    var previousNewest by rememberSaveable(state.currentDevice?.id) { mutableLongStateOf(0L) }
+    val atNewest by remember(listState) { derivedStateOf { !listState.isScrollInProgress && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
     var composerHeight by remember { mutableStateOf(0) }
     var collapsed by remember(state.currentDevice?.id) { mutableStateOf(emptySet<String>()) }
     val group = state.display.groupFiles
@@ -191,15 +195,13 @@ private fun TimelineScreen(
         if (index >= 0) {
             focusedResult = id
             pendingReveal = id.takeIf { entries[index] is TimelineEntry.Batch }
-            listState.requestScrollToItem(index)
+            listState.requestScrollToItem(entries.lastIndex - index)
         }
     }
     if (state.viewingFavorites) {
         FavoritesScreen(state, model, open = { member ->
-            if (model.state.value.favorites.starred(member.id)) {
-                focusOriginal(member.id)
-                model.closeFavorites()
-            }
+            focusOriginal(member.id)
+            model.closeFavorites()
         }, save = onDownload)
         return
     }
@@ -224,11 +226,15 @@ private fun TimelineScreen(
         dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
     )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
-    LaunchedEffect(state.messages.size, batch != null, state.search != null) {
-        val grew = state.messages.size > previousCount
-        previousCount = state.messages.size
+    val newest = state.messages.lastOrNull()?.sequence ?: 0L
+    // Index zero is the newest bubble. Older pages extend the far end of the list;
+    // lazy keys retain the visible bubble and offset. Only follow appends from the bottom.
+    val follow = newest > previousNewest && atNewest &&
+        batch == null && state.search == null && focusedResult == null
+    SideEffect {
+        previousNewest = newest
+        if (follow) listState.requestScrollToItem(0)
         if (focusedResult != null && state.messages.none { it.id == focusedResult }) focusedResult = null
-        if (batch == null && state.search == null && focusedResult == null && grew) listState.animateScrollToItem(rows.lastIndex)
     }
     if (batch?.phase == BulkRecallPhase.CONFIRMING) {
         AlertDialog(
@@ -257,8 +263,8 @@ private fun TimelineScreen(
                 }
                 ActionButton(selectIconPaths, "Select messages", enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() &&
                     !state.isSending && !state.preparingFile, onClick = model::startRecallSelection)
-                ActionButton(starIconPaths, "Favorites", enabled = state.currentDevice != null, onClick = model::openFavorites)
-                ActionButton(searchIconPaths, "Search history", enabled = state.currentDevice != null, onClick = model::openSearch)
+                ActionButton(starIconPaths, "Favorites", enabled = state.timelinePage.before != null && !state.incompatible, onClick = model::openFavorites)
+                ActionButton(searchIconPaths, "Search history", enabled = state.timelinePage.before != null && !state.incompatible, onClick = model::openSearch)
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     TextButton({ menu = true }) { Text("Menu") }
@@ -286,30 +292,46 @@ private fun TimelineScreen(
         if (focusedResult != null && state.messages.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Viewing history", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                TextButton(onClick = { focusedResult = null; listState.requestScrollToItem(rows.lastIndex) }, enabled = batch == null) { Text("Go to latest") }
+                TextButton(onClick = { focusedResult = null; listState.requestScrollToItem(0) }, enabled = batch == null) { Text("Go to latest") }
             }
         }
-        if (state.messages.isEmpty()) {
+        val earlier = (state.timelinePage.before ?: 0L) > 0 && !state.incompatible
+        if (state.messages.isEmpty() && !earlier) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Ready to ferry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.timelinePage.before != 0L || state.incompatible) {
+                        Text(if (state.phase == ConnectionPhase.OFFLINE) "Chat history unavailable" else if (state.timelinePage.before == null)
+                            "Loading recent messages…" else "No messages on this page.")
+                    } else {
+                        Text("Ready to ferry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text("Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         } else {
             val viewport = remember { LayoutBoundsHolder() }
+            PrefetchHistory(listState, state.timelinePage.before, state.timelinePage.loading || state.timelinePage.error != null ||
+                state.activePreviewSurface != PreviewSurface.Timeline || confirmDisconnect || state.incompatible, model::loadEarlier)
             LazyColumn(
-                state = listState,
+                state = listState, reverseLayout = true,
                 modifier = Modifier.weight(1f).fillMaxWidth().layoutBounds(viewport),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
-                items(rows, key = { it.key }) { row ->
+                items(rows.asReversed(), key = { it.key }) { row ->
                     when (row) {
-                        is TimelineEntry.Item -> MessageRow(row.message, state, model, onDownload, focusedResult == row.key, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
+                        is TimelineEntry.Item -> MessageRow(row.message, state, model, onDownload, focusedResult == row.message.id, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
                         is TimelineEntry.Batch -> BatchBubble(row, state, model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
                             expanded = row.batch !in collapsed, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect },
                             toggle = { collapsed = if (row.batch in collapsed) collapsed - row.batch else collapsed + row.batch })
+                    }
+                }
+                if (earlier) item(key = "timeline:earlier") {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        state.timelinePage.error?.let { ErrorText(it) }
+                        TextButton(model::loadEarlier, enabled = !state.timelinePage.loading) {
+                            Text(if (state.timelinePage.loading) "Loading earlier messages…" else "Load earlier messages")
+                        }
                     }
                 }
             }

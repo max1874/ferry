@@ -139,7 +139,7 @@ test('409 keeps the draft: no rebase until the latest version arrives and no wri
 });
 
 test('edit cursor and row position are independent; recall beats buffered, duplicate and late versions', async t => {
-  const pages = [pageData([a], 1, [msg('c', 'C newest', 6), msg('z', 'Unseen', 7)], 7),
+  const pages = [pageData([a], 1, [{...msg('c', 'C newest', 6), sequence:3}, {...msg('z', 'Unseen', 7), sequence:4}], 7),
     pageData([later], 2, [msg('a', 'A newest', 9)], 9, ['z'], 1),
     pageData([msg('c', 'Stale C'), a, msg('z', 'Late Z')], 3, [msg('z', 'Post-recall Z', 10)], 10, [], 1)];
   const {page, queries} = await fixture(t, {list: n => ({json: pages[n-1]})});

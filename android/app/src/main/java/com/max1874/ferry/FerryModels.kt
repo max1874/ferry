@@ -72,7 +72,8 @@ data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long = 0,
                         val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
 
-class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class PagingUnavailable : FerryProtocolException("Update your Ferry server and reconnect to use paged chat history, favorites and search.")
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
 
 object FerryJson {
@@ -81,6 +82,10 @@ object FerryJson {
     const val MAX_TEXT_BYTES = 64 shl 10
     const val MESSAGE_PAGE_LIMIT = 2
     const val MAX_JSON_BYTES = 2 shl 20
+    const val HISTORY_LIMIT = 50
+    // One text body can use six JSON bytes per UTF-8 byte. Forward polling may also
+    // carry edits, and deliberately keeps its smaller request and response budgets.
+    const val MAX_HISTORY_BYTES = HISTORY_LIMIT * (6 * MAX_TEXT_BYTES + 4096)
 
     fun accessClaim(bytes: ByteArray): AccessClaim = decode(bytes) { root ->
         val token = requiredString(root, "token")
@@ -138,22 +143,44 @@ object FerryJson {
     }
 
     fun searchPage(bytes: ByteArray, before: Long): SearchPage = decode(bytes) { root ->
-        val rows = root.getJSONArray("messages")
-        if (rows.length() > MESSAGE_PAGE_LIMIT) throw FerryProtocolException("Oversized search page")
-        val messages = List(rows.length()) { message(rows.getJSONObject(it)) }
-        val more = root.get("has_more") as? Boolean ?: throw FerryProtocolException("Invalid search continuation")
-        val next = when (val value = root.get("next_before")) {
-            is Int -> value.toLong()
-            is Long -> value
-            else -> throw FerryProtocolException("Invalid search cursor")
+        descendingPage(root, before)
+    }
+
+    fun history(bytes: ByteArray, kind: History, before: Long): HistoryPage = decode(bytes) { root ->
+        val rows = descendingPage(root, before)
+        fun cursor(key: String): Long {
+            if (!root.has(key)) throw PagingUnavailable()
+            return integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
         }
+        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"))
+        if (rows.messages.any { it.sequence > page.nextCursor || (it is FerryMessage.Text && it.editSequence > page.nextEditCursor) } ||
+            rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) }) {
+            throw FerryProtocolException("Invalid history snapshot")
+        }
+        page
+    }
+
+    private fun descendingPage(root: JSONObject, before: Long): SearchPage {
+        // Old servers may ignore history= and return a perfectly valid *forward* page.
+        if (!root.has("has_more") || !root.has("next_before") || !root.has("favorite_changes")) throw PagingUnavailable()
+        val rows = root.getJSONArray("messages")
+        if (rows.length() > HISTORY_LIMIT) throw FerryProtocolException("Oversized history page")
+        val messages = List(rows.length()) { message(rows.getJSONObject(it)) }
+        val more = root.get("has_more") as? Boolean ?: throw FerryProtocolException("Invalid history continuation")
+        val next = integer(root, "next_before")
         if ((before != 0L && messages.any { it.sequence >= before }) ||
             messages.zipWithNext().any { (a, b) -> a.sequence <= b.sequence } ||
             messages.distinctBy { it.id }.size != messages.size ||
             (more && next != messages.lastOrNull()?.sequence) || (!more && next != 0L)) {
-            throw FerryProtocolException("Invalid search ordering or cursor")
+            throw FerryProtocolException("Invalid history ordering or cursor")
         }
-        SearchPage(messages, next)
+        val states = root.getJSONArray("favorite_changes")
+        if (states.length() > messages.size) throw FerryProtocolException("Excess favorite states")
+        val ids = messages.mapTo(mutableSetOf()) { it.id }
+        val favorites = List(states.length()) { favorite(states.getJSONObject(it)) }
+        if (favorites.any { !ids.remove(it.id) }) throw FerryProtocolException("Mismatched favorite states")
+        // No version for this ID means never starred, not a newer unstar event.
+        return SearchPage(messages, next, favorites + ids.map { FavoriteChange(it, false, 0) })
     }
 
     fun message(bytes: ByteArray): FerryMessage = decode(bytes, ::message)

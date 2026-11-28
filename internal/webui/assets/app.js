@@ -92,23 +92,21 @@ const imageObserver = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: "400px" });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
-const MESSAGE_PAGE_SIZE = 200;
+const historyPaging = document.querySelector('#history-paging');
+const historyMore = document.querySelector('#history-more');
+const historyStatus = document.querySelector('#history-status');
 const MAX_FILE_MIB = 512;
 const MAX_FILE_BYTES = MAX_FILE_MIB * 1024 * 1024;
 // Automatic previews decode in the browser. Larger images use the file card
 // and browser-managed download, not an authenticated fetch into a blob.
 const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
-let cursor = 0;
-let retractionCursor = 0;
-let editCursor = 0;
+let historyError = '', touchY = null;
+let initialNeedsBottom = false;
 const retracted = new Set();
-// Edits can page ahead of the creation stream. They may update a row but
-// never establish its position; only a creation-page message can do that.
-const pendingEdits = new Map();
+const timelineEdits = createTimelineEdits(editVersion, id => rendered.get(id)?.message || messageSearch.row(id)?.message, retracted);
 let supportsEdit = false;
 let editor = null;
-let messageRequest = null;
 let sessionLoading = null;
 let currentDevice = null;
 let deviceToken = "";
@@ -134,11 +132,25 @@ const rendered = new Map();
 const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true});
 const contextActions = batches.context;
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
-  session: () => currentDevice && authController.signal, put: putFavorite, reveal: focusTimelineMessage});
+  session: () => currentDevice && authController.signal, put: putFavorite, reveal: openFavoriteMessage,
+  latest: id => rendered.get(id)?.message || timelineEdits.pending(id), searchRow: id => messageSearch.row(id),
+  checkOriginals: timelineEdits.commit,
+  fetchPage: (before, signal) => readCurrentOriginals(`/api/v1/messages?history=favorites&limit=${RESULT_PAGE_SIZE}${before ? `&before=${before}` : ''}`, signal),
+});
 const messageSearch = createMessageSearch({
-  isActive: () => currentDevice && activeView === "search",
-  fetchPage: (params, signal) => readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal),
-  isStale: m => retracted.has(m.id) || editVersion(rendered.get(m.id)?.message || pendingEdits.get(m.id)) > editVersion(m),
+  isActive: () => currentDevice && activeView === 'search' && !searchPage.hidden,
+  fetchPage: (params, signal) => {
+    if (pager.opening) throw new Error('The timeline is still opening. Try searching again.');
+    return readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal);
+  },
+  hydrate(page) {
+    // A stale hit no longer proves a match. Do not import its obsolete body
+    // into Favorites either; Search reports it as changed and offers a fresh query.
+    const stale = new Set(page.messages.filter(staleSearchHit).map(m => m.id));
+    favorites.seedSearch(stale.size ? {...page, messages: page.messages.filter(m => !stale.has(m.id)),
+      favorite_changes: page.favorite_changes?.filter(c => !stale.has(c.id))} : page);
+  },
+  addStar: favorites.addStar, isStale: staleSearchHit,
   goToMessage: openSearchMessage,
 });
 
@@ -156,12 +168,30 @@ const timelines = createTimelines({
     // The ACK is a count, not a set of IDs. A post-clear send can already be
     // on screen. Invalidate snapshots, then consume recalls from all four
     // existing cursors; don't let a read started before the ACK race this one.
-    messageRequest?.abort();
+    historyError = ''; pager.cleared();
     batches.clearActions(); messageSearch.reset(); exportManager.reset();
     setRecallResult(`Cleared ${count} ${count === 1 ? 'message' : 'messages'}.`);
     selectView('timeline'); renderRecallToolbar(); void loadMessages();
     textInput.focus({preventScroll: true});
   },
+});
+
+const pager = createTimelinePager({
+  session: () => currentDevice && timelines.ready && authController.signal,
+  read: (path, signal) => FerryExport.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
+  applyHistory, applyFeed, captureAnchor: captureTimelineAnchor, changed: updateHistoryControls,
+  failed(reason, older) {
+    if (older) { historyError = `Could not load older messages: ${reason}`; return; }
+    connectionElement.textContent = 'Offline';
+    connectionError = reason; favorites.failed(reason); renderStatus();
+  },
+});
+
+const historyMotion = createHistoryPrefetch({
+  measure: () => !pager.before || conversationElement.hidden ? null : {y: Math.max(0, -messagesElement.getBoundingClientRect().top),
+    viewport: window.visualViewport?.height || window.innerHeight, extent: document.documentElement.scrollHeight},
+  canLoad: () => pager.before && !pager.busy && !historyError && !document.hidden && !imageGallery && !document.querySelector('dialog[open]'),
+  load: loadHistoryPage,
 });
 
 function discardRecovery() {
@@ -300,13 +330,13 @@ function storeToken(token) {
   }
 }
 
-function resetTimeline() {
-  cursor = 0;
-  retractionCursor = editCursor = 0;
+function resetTimeline(supportsHistory = true) {
+  historyError = ''; initialNeedsBottom = false; touchY = null;
+  pager.reset(supportsHistory);
   supportsEdit = false;
   messagesElement.classList.remove("supports-edit");
   closeEditor();
-  pendingEdits.clear();
+  timelineEdits.clear();
   retracted.clear();
   rendered.clear();
   batches.reset();
@@ -448,7 +478,9 @@ function selectView(view) {
     localGate.clearPasswords();
     sharedAccess.clear();
   }
-  if (activeView === 'timeline' && view !== 'timeline') batches.clearActions();
+  if (activeView === 'timeline' && view !== 'timeline') {
+    touchY = null; pager.leave(); batches.clearActions();
+  }
   if (activeView === "search" && view !== "search") messageSearch.leave();
   activeView = view;
   if (view !== "timeline") {
@@ -485,6 +517,7 @@ function selectView(view) {
   if (exportActive) exportButton.setAttribute("aria-current", "page");
   else exportButton.removeAttribute("aria-current");
   conversationElement.hidden = !timelineActive;
+  if (timelineActive && initialNeedsBottom) updateHistoryControls();
   // Abandon an in-flight timeline read before observers start result previews.
   for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
   syncLinkPreviews();
@@ -500,9 +533,10 @@ function selectView(view) {
     localGate.settings();
     void sharedAccess.load();
   }
+  historyMotion.sync(); // A view switch can change the document's offset without a scroll gesture.
 }
 
-async function showApp(device, supportsTimelines) {
+async function showApp(device, headers) {
   if (!localGate.open) return;
   imageGallery?.close();
   FerryLinkPreview.reset();
@@ -515,6 +549,7 @@ async function showApp(device, supportsTimelines) {
   authController = new AbortController();
   authGeneration += 1;
   currentDevice = device;
+  resetTimeline(headers.get('X-Ferry-History') === '1'); // Reset the rows and all four cursors together.
   sendProgress = sendResult = "";
   activityStatus = "";
   connectionError = "";
@@ -524,7 +559,7 @@ async function showApp(device, supportsTimelines) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
-  await timelines.connect(supportsTimelines);
+  await timelines.connect(headers.get('X-Ferry-Timelines') === '1');
   if (currentDevice === device && localGate.open) {
     renderStatus(); await loadMessages();
   }
@@ -556,35 +591,67 @@ async function readSearchJSON(path, signal) {
   const response = await authenticatedFetch(path, {cache: "no-store", signal});
   // A late 401 for an abandoned query must not disconnect a new session.
   signal.throwIfAborted();
+  if (!timelines.ready) throw new DOMException('Timeline unavailable.', 'AbortError');
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw await responseError(response);
-  return response.json();
+  const page = await response.json();
+  signal.throwIfAborted();
+  return page;
+}
+
+function readCurrentOriginals(path, signal) {
+  return timelineEdits.read(() => readSearchJSON(path, signal), signal);
+}
+
+function staleSearchHit(m) {
+  return retracted.has(m.id) || Math.max(editVersion(rendered.get(m.id)?.message), timelineEdits.floor(m.id)) > editVersion(m);
 }
 
 async function openSearchMessage(id, sequence, signal) {
+  try { await openTimelineOriginal(id, sequence, signal, () => messageSearch.row(id)); }
+  catch (error) {
+    if (error.name === 'NotFoundError') messageSearch.invalidate(id);
+    throw error;
+  }
+}
+
+async function openFavoriteMessage(id, sequence, signal = authController.signal) {
+  if (activeView !== 'favorites' || signal.aborted) return;
+  if (!pager.liveOnly && rendered.has(id)) return focusTimelineMessage(id);
+  return openTimelineOriginal(id, sequence, signal, () => activeView === 'favorites' && favorites.has(id));
+}
+
+async function openTimelineOriginal(id, sequence, signal, admitted) {
+  if (pager.opening) throw new Error('The timeline is still opening. Try again.');
+  if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error('Invalid message position.');
   // Re-read this exact creation position: a hit may predate a recall or edit,
   // or be outside the loaded timeline. This read never advances poll cursors.
-  const page = await readSearchJSON(`/api/v1/messages?after=${sequence - 1}&limit=1`, signal);
-  signal.throwIfAborted();
-  if (!Array.isArray(page?.messages) || page.messages.length > 1 || (page.messages.length && !validSearchMessage(page.messages[0]))) {
-    throw new Error("Invalid timeline response. Try again.");
-  }
-  const message = page.messages[0];
-  if (!messageSearch.has(id) || message?.id !== id || message.sequence !== sequence || retracted.has(id)) {
-    messageSearch.invalidate(id);
-    throw new Error("This message is no longer available.");
-  }
-  renderMessage(message);
+  const unavailable = () => new DOMException('This message is no longer available.', 'NotFoundError');
+  const current = () => { signal.throwIfAborted(); if (!admitted() || retracted.has(id)) throw unavailable(); };
+  const page = await timelineEdits.read(async () => {
+    current();
+    const p = await readSearchJSON(pager.originalPath(sequence), signal); current();
+    if (!Array.isArray(p?.messages) || p.messages.length > 1 || (p.messages.length && !validSearchMessage(p.messages[0]))) {
+      throw new Error('Invalid timeline response. Try again.');
+    }
+    if (p.messages[0]?.id !== id || p.messages[0].sequence !== sequence) throw unavailable();
+    return p;
+  }, signal);
+  current(); timelineEdits.commit(page);
+  renderMessage(page.messages[0]);
   focusTimelineMessage(id);
 }
 
 function focusTimelineMessage(id) {
   const article = rendered.get(id)?.article;
   if (!article) return;
+  touchY = null;
   selectView("timeline");
+  updateHistoryControls(); // A one-row jump does not fill the gap to the oldest contiguous page.
   batches.reveal(article);
   article.focus({preventScroll: true});
-  article.scrollIntoView({block: "center"});
+  article.scrollIntoView({block: 'center', behavior: 'instant'});
+  historyMotion.sync(); // Jump to this original, not to an older page.
 }
 
 async function putFavorite(id, favorite, signal) {
@@ -662,13 +729,13 @@ function editVersion(message) {
   return Number.isSafeInteger(message?.edit_sequence) && message.edit_sequence > 0 ? message.edit_sequence : 0;
 }
 
-function receiveEdit(message) {
+function receiveEdit(message, creationCursor = Infinity) {
   if (message.kind !== "text" || typeof message.text !== "string" || !editVersion(message) || retracted.has(message.id)) return;
   const row = rendered.get(message.id);
   if (!row) {
-    if (editVersion(message) > editVersion(pendingEdits.get(message.id))) {
+    if (timelineEdits.observe(message, creationCursor)) {
       FerryLinkPreview.forget(message.id);
-      pendingEdits.set(message.id, message);
+      favorites.updateRow(message.id, message);
       messageSearch.invalidate(message.id, editVersion(message));
     }
   } else if (row.message.kind === "text" && editVersion(message) > editVersion(row.message)) {
@@ -791,9 +858,8 @@ function renderMessage(message) {
   actions.append(star, retractControl(message.id));
   article.append(actions);
   rendered.set(message.id, row);
-  const pending = pendingEdits.get(message.id);
-  pendingEdits.delete(message.id);
-  if (message.kind === "text") displayTextVersion(row, editVersion(pending) > editVersion(message) ? pending : message);
+  timelineEdits.forget(message.id); // The mounted row now holds the confirmed version.
+  if (message.kind === "text") displayTextVersion(row, message);
   else favorites.updateRow(message.id);
   batches.add(row);
   if (rendered.size === 1) renderRecallToolbar();
@@ -804,7 +870,7 @@ function removeMessage(id) {
   messageSearch.invalidate(id);
   retracted.add(id);
   favorites.forget(id);
-  pendingEdits.delete(id);
+  timelineEdits.forget(id);
   const article = rendered.get(id)?.article;
   if (article) imageGallery?.removed(rendered.get(id).body);
   const restoreFocus = article?.contains(document.activeElement);
@@ -821,7 +887,7 @@ function removeMessage(id) {
   if (article) batches.removed(rendered.get(id));
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
-  welcome.hidden = rendered.size !== 0;
+  welcome.hidden = rendered.size !== 0 || !!pager.before || pager.paused;
   if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
   if (restoreFocus && activeView === 'timeline') {
@@ -1453,62 +1519,106 @@ async function downloadMessageFile(message, trigger) {
   }
 }
 
-async function loadMessages() {
-  if (!currentDevice || !timelines.ready || messageRequest && !messageRequest.signal.aborted) return;
-  const request = messageRequest = new AbortController();
-  const session = authController.signal, abort = () => request.abort();
-  session.addEventListener('abort', abort, {once: true});
-  let more = false;
-  try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}${favorites.query()}&limit=${MESSAGE_PAGE_SIZE}`, { cache: "no-store", signal: request.signal });
-    if (request.signal.aborted) return;
-    if (response.status === 401) {
-      showAccess("This device is no longer connected.");
-      return;
-    }
-    if (!response.ok) throw new Error(await readError(response));
-    const payload = await response.json();
-    if (request.signal.aborted) return;
-    // An older server ignores after_edit. Reading, sending and recall still
-    // work there; do not offer a write it cannot version-check.
-    supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
-    messagesElement.classList.toggle("supports-edit", supportsEdit);
-    const edits = payload.edited_messages || [];
-    const recalls = payload.retracted_ids || [];
-    more = (edits.length === MESSAGE_PAGE_SIZE && payload.next_edit_cursor > editCursor) ||
-      (recalls.length === MESSAGE_PAGE_SIZE && payload.next_retraction_cursor > retractionCursor) ||
-      (payload.messages.length === MESSAGE_PAGE_SIZE && payload.next_cursor > cursor);
-    const nearBottom = !imageGallery && activeView === "timeline" && !document.activeElement?.closest('article.message, .file-batch, .message-actions') &&
-      window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
-    for (const id of recalls) removeMessage(id);
-    for (const message of edits) receiveEdit(message);
-    for (const message of payload.messages) renderMessage(message);
-    more = favorites.readPage(payload, MESSAGE_PAGE_SIZE, more) || more;
-    if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
-    if (editor) refreshEditor();
-    cursor = payload.next_cursor;
-    retractionCursor = payload.next_retraction_cursor || 0;
-    welcomeGuide.hidden = false;
-    connectionElement.textContent = "Local";
-    connectionError = "";
-    renderStatus();
-    if (activeView === "timeline" && nearBottom && !selectingMessages && !editor && payload.messages.length > 0) {
-      // Jump over a backlog: animating past old cards would trigger their visibility observers.
-      window.scrollTo({top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "instant"});
-    }
-  } catch (error) {
-    if (request.signal.aborted || error.name === "AbortError") return;
-    connectionElement.textContent = "Offline";
-    connectionError = error.message;
-    favorites.failed(connectionError);
-    renderStatus();
-    return;
-  } finally {
-    session.removeEventListener('abort', abort);
-    if (messageRequest === request) messageRequest = null;
-  }
-  if (more && !request.signal.aborted) void loadMessages();
+function loadMessages() { return pager.poll(); }
+
+function confirmFeed(payload) {
+  supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0;
+  messagesElement.classList.toggle('supports-edit', supportsEdit);
+  if (editor) refreshEditor();
+  welcomeGuide.hidden = false;
+  connectionElement.textContent = 'Local'; connectionError = ''; renderStatus();
 }
+
+function applyHistory(page, initial) {
+  timelineEdits.commit(page); // Recheck at synchronous admission, before changing any cursor.
+  favorites.seedHistory(page, initial);
+  // fileBatchLayout inserts by creation sequence (including the earliest member
+  // of a group). Reuse the original rows, selections, and pending edit/recall guards.
+  for (let i = page.messages.length - 1; i >= 0; --i) renderMessage(page.messages[i]);
+  historyError = '';
+  if (initial) {
+    confirmFeed(page);
+    initialNeedsBottom = !!page.messages.length;
+  }
+}
+
+function applyFeed(page, limit, more) {
+  const follow = !conversationElement.hidden && !imageGallery && !selectingMessages && !editor &&
+    !document.activeElement?.closest('article.message, .file-batch, #history-paging') &&
+    window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
+  timelineEdits.commit(page);
+  for (const id of page.retracted_ids || []) removeMessage(id);
+  for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
+  for (const message of page.messages) renderMessage(message);
+  timelineEdits.advanced(page.next_cursor);
+  const moreStars = favorites.readPage(page, limit, more);
+  confirmFeed(page);
+  if (follow && page.messages.length) window.scrollTo({top: document.body.scrollHeight, behavior: page.messages.length === 1 ? 'smooth' : 'instant'});
+  return moreStars;
+}
+
+function updateHistoryControls() {
+  const legacy = pager.paused, hasPages = legacy || !!pager.before;
+  historyPaging.hidden = !hasPages;
+  historyMore.setAttribute('aria-disabled', String(pager.busy));
+  historyMore.setAttribute('aria-busy', String(pager.busy));
+  const label = legacy ? 'Load next page' : 'Load older messages';
+  if (historyMore.textContent !== label) historyMore.textContent = label;
+  const isolated = Number(messagesElement.firstElementChild?.dataset.sequence) < pager.before;
+  const note = historyError || (legacy ?
+    'Older server: reading oldest first. Live updates resume when caught up.' :
+    isolated ? 'Some messages between the opened result and recent history are not loaded.' : '');
+  if (historyStatus.textContent !== note) historyStatus.textContent = note;
+  welcome.hidden = rendered.size !== 0 || hasPages;
+  if (initialNeedsBottom && !conversationElement.hidden) {
+    initialNeedsBottom = false;
+    window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'});
+  }
+  historyMotion.sync();
+}
+
+function captureTimelineAnchor() {
+  const top = recallToolbar.hidden ? 0 : Math.max(0, recallToolbar.getBoundingClientRect().bottom);
+  const anchor = historyAnchor(messagesElement.querySelectorAll('article.message, .file-batch > summary'), top,
+    delta => window.scrollBy({top: delta, behavior: 'instant'}));
+  const focusedButton = document.activeElement === historyMore;
+  return () => {
+    if (!anchor || conversationElement.hidden) return;
+    anchor.restore();
+    if (focusedButton && historyPaging.hidden) anchor.node.focus({preventScroll: true});
+    historyMotion.sync(); // The compensation isn't another up-scroll, even if the document shrank.
+  };
+}
+
+function loadHistoryPage() {
+  if (conversationElement.hidden || pager.busy || (!pager.paused && !pager.before)) return;
+  void pager.more(); // Keep the previous status/geometry until the read actually commits.
+}
+historyMore.addEventListener('click', loadHistoryPage);
+
+const scrollsChat = target => !target.closest('.composer-shell, .message-editor');
+conversationElement.addEventListener('wheel', e => {
+  if (e.ctrlKey || !scrollsChat(e.target)) return;
+  const unit = e.deltaMode === 2 ? window.innerHeight : e.deltaMode === 1 ? 16 : 1;
+  historyMotion.upward(-e.deltaY * unit);
+}, {passive: true});
+conversationElement.addEventListener('touchstart', e => { touchY = e.touches[0]?.clientY; }, {passive: true});
+conversationElement.addEventListener('touchmove', e => {
+  const y = e.touches[0]?.clientY;
+  if (e.touches.length === 1 && touchY != null && scrollsChat(e.target)) historyMotion.upward(y - touchY);
+  touchY = y;
+}, {passive: true});
+window.addEventListener('keydown', e => {
+  if (e.defaultPrevented || (e.target !== document.body && !e.target.closest?.('#conversation')) ||
+      e.target.closest?.('input, textarea, select, dialog, [contenteditable="true"]')) return;
+  if (e.key === 'Home') historyMotion.upward(Infinity);
+  else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey && e.target === document.body)) historyMotion.upward(window.innerHeight);
+  else if (e.key === 'ArrowUp') historyMotion.upward(40);
+});
+window.addEventListener('scroll', historyMotion.scrolled, {passive: true});
+// Keyboard focus and accessibility jumps can scroll as part of their default
+// action. Re-baseline after that action, before handling the queued scroll event.
+conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
 
 async function sendText(text) {
   const generation = authGeneration;
@@ -1558,7 +1668,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken || !localGate.open) return;
-    await showApp(payload.device, response.headers.get('X-Ferry-Timelines') === '1');
+    await showApp(payload.device, response.headers);
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
     showAccess(error.message, false);
@@ -1615,10 +1725,9 @@ async function joinAccess(password) {
   const payload = await response.json();
   signal.throwIfAborted();
   accessPasswordInput.value = "";
-  resetTimeline();
   deviceToken = payload.token;
   storageError = storeToken(payload.token) ? "" : "Browser storage is unavailable. Keep this tab open until you reconnect.";
-  await showApp(payload.device, response.headers.get('X-Ferry-Timelines') === '1');
+  await showApp(payload.device, response.headers);
 }
 
 function pollServer() {

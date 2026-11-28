@@ -18,6 +18,42 @@ struct MessageCoverKey: PreferenceKey {
     nonisolated static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+// Page IDs plus live admissions in the covered creation range. A partial
+// refresh of the head cannot make an already visible older favorite disappear.
+@MainActor struct FavoriteWindow {
+    private var ids = Set<String>()
+    private var headMark: Int64?
+    private(set) var before: Int64 = 0
+
+    func rows(in model: AppModel) -> [MessagePayload] {
+        guard let headMark else { return [] }
+        return model.favoriteRows(ids: ids, before: before, since: headMark)
+    }
+
+    mutating func apply(_ page: HistorySnapshot, requestedBefore: Int64, model: AppModel) {
+        let previousMark = headMark, head = requestedBefore == 0
+        let refresh = head && previousMark != nil
+        if refresh && page.results.has_more {
+            // Some rows were admitted by a newer live star, not by a page ID.
+            // Pin them before moving either the head mark or the seek cursor.
+            for row in rows(in: model) {
+                if row.sequence < page.results.next_before || (model.favorites[row.id]?.sequence ?? 0) > page.next_favorite_cursor {
+                    ids.insert(row.id)
+                } else {
+                    // Inside its range the refreshed head is authoritative; its
+                    // actual IDs are added below. Do not retain an omitted star.
+                    ids.remove(row.id)
+                }
+            }
+        } else if refresh { ids.removeAll() } // A complete head replaces membership.
+        ids.formUnion(page.results.messages.map(\.id))
+        if head { headMark = page.next_favorite_cursor }
+        if !refresh || !page.results.has_more || model.hasUnloadedStar(since: previousMark ?? 0) {
+            before = page.results.next_before
+        }
+    }
+}
+
 struct HistoryBrowser: View {
     let model: AppModel
     let favoritesOnly: Bool
@@ -27,20 +63,27 @@ struct HistoryBrowser: View {
     var prefs = LocalPreferences()
     @State private var collapsed = Set<String>()
     @State private var covered = false
+    @State private var readingBlock: String?
     @State private var term = ""
     @State private var kind = HistoryFilter.all
     @State private var hits: [MessagePayload] = []
-    @State private var before: Int64 = 0
+    @State private var favoriteWindow = FavoriteWindow()
+    @State private var searchBefore: Int64 = 0
+    private var before: Int64 { favoritesOnly ? favoriteWindow.before : searchBefore }
     @State private var searched = false
     @State private var issue = ""
     @State private var ticket = UUID()
+    @State private var listRevision = UUID()
+    @State private var moreJob: Task<Void, Never>?
+    @State private var moreIssue = ""
     @State private var job: Task<Void, Never>?
     private var valid: Bool {
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines)
         return q.utf8.count <= 256 && (!q.isEmpty || kind != .all)
     }
     private var rows: [MessagePayload] {
-        favoritesOnly ? model.messages.reversed().filter { model.favorites[$0.id]?.favorite == true } : hits.filter { model.isCurrentHit($0) }
+        if favoritesOnly { return favoriteWindow.rows(in: model) }
+        return hits.filter { model.isCurrentHit($0) }
     }
     var body: some View {
         NavigationStack {
@@ -54,33 +97,48 @@ struct HistoryBrowser: View {
                                                                   removeFavorite: favoritesOnly ? { unstar(member) } : nil))
                         }
                     }
-                    if !favoritesOnly && before > 0 { Button("More results") { search(more: true) }.disabled(job != nil) }
+                    if before > 0 {
+                        if !moreIssue.isEmpty { Text(moreIssue).foregroundStyle(.red) }
+                        Button(favoritesOnly ? "More favorites" : "More results") { loadPage(more: true) }
+                            .disabled(job != nil || moreJob != nil)
+                    }
                 }
+                .scrollTargetLayout()
                 .id(model.sessionID)
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
+            .scrollPosition(id: $readingBlock)
+            .prefetchHistory(toward: .more, available: searched && before > 0 && moreJob == nil && job == nil && !covered && model.isActive,
+                             identity: listRevision) { loadPage(more: true) }
             .onPreferenceChange(MessageCoverKey.self) { covered = $0 }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .onChange(of: model.unknownStarRevision, initial: true) {
+                // A delta carries an ID, not the creation sequence or payload.
+                // Refresh one head page quietly, never replay chat or clear rows
+                // under the reader while waiting for an unknown star's payload.
+                if favoritesOnly { loadPage(more: false) }
+            }
             .onChange(of: term) { reset() }.onChange(of: kind) { reset() }
-            .onDisappear { ticket = UUID(); job?.cancel(); job = nil }
+            .onDisappear { reset() }
         }
     }
 
     @ViewBuilder private var controls: some View {
         if favoritesOnly {
             Text("Shared across this Ferry server. Removing a star keeps the original message.").font(.callout)
-            if model.supportsFavorites == false { Text("Update your Ferry server to use shared favorites.") }
-            else if !model.historyCaughtUp { Text("Syncing favorites and message history…") }
-            else if rows.isEmpty { Text("No favorites yet. Star a message to find it here.") }
+            if !searched && job == nil { Button("Load favorites") { loadPage(more: false) } }
+            else if searched && rows.isEmpty {
+                Text(before > 0 ? "No remaining favorites on this page." : "No favorites yet. Star a message to find it here.")
+            }
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Search all message history").font(.headline)
                 TextField("Message text, link or filename", text: $term).textInputAutocapitalization(.never)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { search(more: false) } }
+                    .textFieldStyle(.roundedBorder).autocorrectionDisabled().submitLabel(.search).onSubmit { if valid { loadPage(more: false) } }
                 HStack {
                     Picker("Filter", selection: $kind) { ForEach(HistoryFilter.allCases, id: \.self) { Text($0.label).tag($0) } }
-                    Button("Search", systemImage: "magnifyingglass") { search(more: false) }.disabled(!valid || job != nil)
+                    Button("Search", systemImage: "magnifyingglass") { loadPage(more: false) }.disabled(!valid || job != nil)
                 }
                 if term.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
             }
@@ -99,8 +157,10 @@ struct HistoryBrowser: View {
         }
     }
     private func reset() {
-        if !hits.isEmpty { model.releaseSearchImages() }
-        ticket = UUID(); job?.cancel(); job = nil; hits = []; before = 0; searched = false; issue = ""; collapsed = []
+        if searched || job != nil || moreJob != nil { model.releaseHistoryRows() }
+        listRevision = UUID(); moreJob?.cancel(); moreJob = nil; moreIssue = ""
+        favoriteWindow = FavoriteWindow()
+        ticket = UUID(); job?.cancel(); job = nil; hits = []; searchBefore = 0; searched = false; issue = ""; collapsed = []
     }
     private func run(_ operation: @escaping @MainActor () async throws -> Void) {
         guard job == nil else { return }
@@ -111,16 +171,40 @@ struct HistoryBrowser: View {
             catch { if ticket == current { issue = error is CancellationError ? "Interrupted. Try again." : error.localizedDescription } }
         }
     }
-    private func search(more: Bool) {
-        guard valid, job == nil else { return }
-        let cursor = more ? before : 0, q = term, filter = kind
-        if !more { reset() }
-        run {
-            let page = try await model.search(q, kind: filter, before: cursor)
+    private func loadPage(more: Bool) {
+        guard favoritesOnly || valid else { return }
+        let refresh = favoritesOnly && searched && !more
+        if more { guard before > 0, moreJob == nil, job == nil else { return } }
+        else if refresh { listRevision = UUID(); moreJob?.cancel(); moreJob = nil }
+        else { reset() }
+        let cursor = more ? before : 0, q = term, filter = kind, session = model.sessionID, revision = listRevision
+        let fetch: @MainActor () async throws -> Void = {
             try Task.checkCancellation()
-            var known = Set(hits.map(\.id))
-            hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })
-            before = page.next_before; searched = true
+            guard session == model.sessionID else { throw CancellationError() }
+            if favoritesOnly {
+                let page = try await model.loadFavorites(before: cursor)
+                guard !Task.isCancelled, revision == listRevision, session == model.sessionID else { throw CancellationError() }
+                favoriteWindow.apply(page, requestedBefore: cursor, model: model)
+            } else {
+                let page = try await model.search(q, kind: filter, before: cursor)
+                guard !Task.isCancelled, revision == listRevision, session == model.sessionID else { throw CancellationError() }
+                var known = Set(hits.map(\.id))
+                hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })
+                searchBefore = page.next_before
+            }
+            searched = true
+        }
+        if !more && !refresh { run(fetch); return }
+        // No header spinner, layout shift or disabling of the rows being read.
+        moreIssue = ""
+        moreJob = Task {
+            defer { if listRevision == revision { moreJob = nil } }
+            do { try await fetch() }
+            catch {
+                if listRevision == revision && session == model.sessionID && !Task.isCancelled {
+                    if refresh { issue = error.localizedDescription } else { moreIssue = error.localizedDescription }
+                }
+            }
         }
     }
     private func locate(_ row: MessagePayload) {

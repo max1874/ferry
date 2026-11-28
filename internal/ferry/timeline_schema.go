@@ -69,16 +69,20 @@ WHEN OLD.id = 'default' OR EXISTS (
     SELECT RAISE(ABORT, 'cannot delete default or leave messages without recall intents');
 END;
 CREATE TRIGGER IF NOT EXISTS timeline_revision_message AFTER INSERT ON messages BEGIN
-    UPDATE timelines SET revision = lower(hex(randomblob(16))) WHERE id = NEW.timeline_id;
+    UPDATE timelines SET revision = lower(hex(randomblob(16))), message_cursor = NEW.sequence WHERE id = NEW.timeline_id;
 END;
 CREATE TRIGGER IF NOT EXISTS timeline_revision_edit AFTER INSERT ON message_edits BEGIN
-    UPDATE timelines SET revision = lower(hex(randomblob(16))) WHERE id = (SELECT timeline_id FROM messages WHERE id = NEW.message_id);
+    UPDATE timelines SET revision = lower(hex(randomblob(16))), edit_cursor = NEW.sequence WHERE id = (SELECT timeline_id FROM messages WHERE id = NEW.message_id);
 END;
 CREATE TRIGGER IF NOT EXISTS timeline_revision_favorite AFTER INSERT ON message_favorites BEGIN
-    UPDATE timelines SET revision = lower(hex(randomblob(16))) WHERE id = (SELECT timeline_id FROM messages WHERE id = NEW.message_id);
+    UPDATE timelines SET revision = lower(hex(randomblob(16))), favorite_cursor = NEW.sequence WHERE id = (SELECT timeline_id FROM messages WHERE id = NEW.message_id);
+    UPDATE messages SET history_starred = NEW.favorite WHERE id = NEW.message_id AND history_starred IS NOT NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS timeline_revision_recall AFTER INSERT ON retractions BEGIN
     UPDATE timelines SET revision = lower(hex(randomblob(16))) WHERE id = NEW.timeline_id;
+    UPDATE messages SET history_starred = NULL WHERE id = NEW.message_id;
+    UPDATE message_edits SET live_timeline_id = NULL WHERE message_id = NEW.message_id;
+    UPDATE message_favorites SET live_timeline_id = NULL WHERE message_id = NEW.message_id;
 END;`
 
 func migrateTimelines(ctx context.Context, tx *sql.Tx) error {
@@ -103,7 +107,13 @@ func migrateTimelines(ctx context.Context, tx *sql.Tx) error {
 			return fmt.Errorf("migrate archive identity: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO timelines(id,name) VALUES ('default','Default') ON CONFLICT(id) DO NOTHING;`+scopedTriggers); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO timelines(id,name) VALUES ('default','Default') ON CONFLICT(id) DO NOTHING`); err != nil {
+		return err
+	}
+	if err := migrateHistory(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, scopedTriggers); err != nil {
 		return fmt.Errorf("install timeline constraints: %w", err)
 	}
 	return nil

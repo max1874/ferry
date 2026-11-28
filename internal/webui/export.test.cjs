@@ -366,6 +366,7 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   assert.ok(await page.locator('#export-prepare').evaluate(e => e.matches(':focus-visible')));
   assert.deepEqual(requests, [post]); assert.equal(await files.count(), 0);
   state.items = []; await prepare(page); await wait(page, '0 attachments');
+  assert.ok(!await page.locator('#export-pager').isVisible());
   await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.alloc(0));
 
   // With no transient activation left, hand the browser an ordinary link
@@ -607,8 +608,9 @@ test('wrong length, excessive dimensions, corrupt image and redirect fall back t
   assert.match(await page.locator('body').getAttribute('data-released'), /^blob:/);
 });
 
-test('a changing or oversized transcript is not offered partially; large attachment lists expand on request', async t => {
-  const {page, state, requests} = await fixture(t, {insecure: true});
+test('a changing or oversized transcript is never offered partially; attachments page independently', async t => {
+  const {page, state, requests, queries} = await fixture(t, {insecure: true});
+  await page.setViewportSize({width: 320, height: 640});
   const text = 'x'.repeat(65536);
   state.items = Array.from({length: 513}, (_, i) => message(i + 1, text));
   for (let i = 0; i < 51; i++) state.items.push(attachment(i + 514, 0));
@@ -618,26 +620,89 @@ test('a changing or oversized transcript is not offered partially; large attachm
   await prepare(page); await wait(page, '51 attachments');
   assert.equal(await page.locator('#export-transcript').isDisabled(), true);
   assert.match(await page.locator('#export-transcript').textContent(), /exceeds 32 MiB/);
-  assert.equal(await page.locator('#export-files button').count(), 50);
-  assert.deepEqual(requests, []);
-  await page.locator('#export-more').click();
-  assert.equal(await page.locator('#export-files button').count(), 51);
-  assert.deepEqual(requests, []);
+  const pager = page.getByRole('navigation', {name: 'Attachment pages'});
+  const prev = pager.getByRole('button', {name: 'Previous'}), next = pager.getByRole('button', {name: 'Next'});
+  const pageNumber = pager.getByRole('status'), reads = queries.length;
+  const bounds = await pager.boundingBox();
+  for (const control of [prev, pageNumber, next]) {
+    const box = await control.boundingBox();
+    assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width + 1 && box.x + box.width <= 320);
+    if (control !== pageNumber) assert.ok(box.width >= 44 && box.height >= 44);
+  }
+  async function verify(number) {
+    assert.equal(await pageNumber.textContent(), `Page ${number} of 3`);
+    assert.equal(await prev.isDisabled(), number === 1); assert.equal(await next.isDisabled(), number === 3);
+    const offset = (number - 1) * 25;
+    const labels = await page.locator('#export-files button').evaluateAll(bs => bs.map(b => b.getAttribute('aria-labelledby')));
+    assert.deepEqual(labels, state.items.slice(513 + offset, 513 + offset + 25).map(item => `export-name-${item.id}`));
+  }
+  await verify(1); await next.press('Enter'); await verify(2);
+  assert.ok(await next.evaluate(b => b.matches(':focus-visible')));
+  await next.press('Space'); await verify(3);
+  assert.ok(await pageNumber.evaluate(n => n.matches(':focus-visible')));
+  await page.keyboard.press('Shift+Tab'); assert.ok(await prev.evaluate(b => b.matches(':focus-visible')));
+  await page.keyboard.press('Enter'); await verify(2); await prev.press('Enter'); await verify(1);
+  assert.equal(queries.length, reads); assert.deepEqual(requests, []);
+  await page.locator('#export-cancel').press('Enter'); state.items = state.items.slice(-25);
+  await prepare(page); await wait(page, '25 attachments');
+  assert.ok(!await pager.isVisible()); assert.equal(await page.locator('#export-files button').count(), 25);
 });
 
-test('leaving an item, closing the list, locking or replacing the identity aborts a pending preview', async t => {
+test('a page change discards the thumbnail and manual link, not the complete transcript', async t => {
+  const {page, state, requests, queries} = await fixture(t, {insecure: true});
+  const png = await readFile(path.join(__dirname, 'assets/ferry-icon-64.png'));
+  for (let i = 1; i <= 26; i++) state.items.push(message(2 * i - 1, `Crossing ${i}\n`), attachment(2 * i, png.length));
+  const chosen = state.items.at(-1); chosen.file.name = 'far-bank.png';
+  const original = chosen.file.download_url, post = original + '/link';
+  state.data.set(original, () => ({body: png, contentType: 'image/png'}));
+  let release;
+  const issued = new Promise(resolve => state.data.set(post, () => new Promise(done => { release = done; resolve(); })));
+  await prepare(page); await wait(page, '26 attachments');
+  const next = page.locator('#export-next'), prev = page.locator('#export-prev');
+  await next.press('Enter');
+  const row = page.getByRole('button', {name: 'Download far-bank.png', exact: true});
+  assert.deepEqual(requests, []);
+  await checkDownload(page, page.locator('#export-transcript'), transcript, Buffer.from(state.items.map(i => i.entry).join('')));
+  // Instrument the app's globals, not the driver's isolated evaluation world.
+  await page.addScriptTag({content: `(() => {
+    Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = url => { document.body.dataset.revoked = url; revoke(url); };
+  })();`});
+  await row.press('Enter'); await issued;
+  await prev.dispatchEvent('click'); // Paging must not hide a file mid-handoff.
+  assert.equal(await page.locator('#export-page-number').textContent(), 'Page 2 of 2');
+  release({status: 201, json: {url: '/api/v1/downloads/' + 'A'.repeat(43)}});
+  await wait(page, 'Ready:'); const link = await page.locator('#export-status a').elementHandle();
+  const button = await row.elementHandle(), reads = queries.length;
+  await row.hover(); await row.locator('img').waitFor();
+  const thumbnail = await row.locator('img').getAttribute('src');
+  await prev.evaluate(b => b.click()); // Keep the pointer stationary over the image.
+  assert.equal(await page.locator('body').getAttribute('data-revoked'), thumbnail);
+  assert.equal(await page.locator('#export-status a').count(), 0);
+  await wait(page, '26 attachments');
+  assert.equal(await link.evaluate(a => a.dispatchEvent(new MouseEvent('click', {cancelable: true}))), false);
+  await button.evaluate(b => { b.click(); b.dispatchEvent(new PointerEvent('pointermove', {pointerType: 'mouse', movementX: 1})); });
+  await next.press('Enter'); await row.waitFor(); // Returning creates a new row, not the previous handoff.
+  assert.equal(await page.locator('#export-files img, #export-status a').count(), 0);
+  assert.equal(queries.length, reads); assert.deepEqual(requests, [post, original]);
+});
+
+test('leaving an item or page, closing, locking or replacing the identity aborts a pending preview', async t => {
   const {page, state, requests} = await fixture(t);
-  const a = attachment(1, 123); a.file.name = 'held.jpg'; state.items = [a];
+  const a = attachment(1, 123); a.file.name = 'held.jpg';
+  state.items = [a, ...Array.from({length: 25}, (_, i) => attachment(i + 2, 1))];
   const downloads = []; page.on('download', d => downloads.push(d));
-  for (const action of ['leave', 'close', 'identity', 'lock']) {
-    await prepare(page); await wait(page, '1 attachment');
+  for (const action of ['leave', 'page', 'close', 'identity', 'lock']) {
+    await prepare(page); await wait(page, '26 attachments');
     let release;
     const issued = new Promise(resolve => state.data.set(a.file.download_url, () => {
       resolve(); return new Promise(done => { release = () => done({status: 401, json: {}}); });
     }));
     const aborted = page.waitForEvent('requestfailed', r => r.url().endsWith(a.file.download_url));
-    await page.locator('#export-files button').hover(); await issued;
+    await page.locator('#export-files button').first().hover(); await issued;
     if (action === 'leave') await page.locator('#export-transcript').hover();
+    if (action === 'page') await page.locator('#export-next').evaluate(b => b.click());
     if (action === 'close') await page.locator('#export-cancel').evaluate(b => b.click());
     if (action === 'identity' || action === 'lock') await page.evaluate(action => {
       const key = action === 'identity' ? 'ferry_device_token' : 'ferry.local-lock.v1';
@@ -646,14 +711,14 @@ test('leaving an item, closing the list, locking or replacing the identity abort
     }, action);
     release(); await aborted;
     assert.equal(await page.locator('#export-files img').count(), 0);
-    if (action === 'leave') await page.locator('#export-cancel').click();
+    if (action === 'leave' || action === 'page') await page.locator('#export-cancel').click();
     if (action === 'identity') {
       await page.locator('#access-error').filter({hasText: 'saved connection changed'}).waitFor();
       await page.reload(); await page.locator('#export-button').click();
     }
     if (action === 'lock') await page.locator('#local-gate').waitFor();
   }
-  assert.deepEqual(requests, Array(4).fill(a.file.download_url)); assert.deepEqual(downloads, []);
+  assert.deepEqual(requests, Array(5).fill(a.file.download_url)); assert.deepEqual(downloads, []);
 });
 
 test('folder permission failure offers explicit downloads; malformed manifest or ticket never navigates', async t => {

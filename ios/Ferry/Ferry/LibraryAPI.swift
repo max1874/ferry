@@ -11,6 +11,45 @@ nonisolated struct HistoryResults: Decodable, Sendable {
     let messages: [MessagePayload]
     let next_before: Int64
     let has_more: Bool
+    let favorite_changes: [FavoriteChange]
+
+    static let limit = 50
+
+    func validate(before: Int64, favoritesOnly: Bool = false) throws {
+        let bad = FerryClient.ClientError.invalidResponse
+        var upper: Int64? = before == 0 ? nil : before, ids = Set<String>()
+        for row in messages {
+            guard ArchivePage.validID(row.id), ids.insert(row.id).inserted, row.sequence > 0, row.editSequence >= 0,
+                  upper.map({ row.sequence < $0 }) ?? true else { throw bad }
+            upper = row.sequence
+        }
+        // Never-starred rows need no change. A versioned false is an explicit
+        // unstar, not an instruction to reset other IDs missing from this page.
+        let changed = Set(favorite_changes.map(\.id))
+        guard messages.count <= Self.limit,
+              has_more ? (!messages.isEmpty && next_before == upper) : next_before == 0,
+              changed.count == favorite_changes.count, changed.isSubset(of: ids), !favoritesOnly || changed == ids,
+              favorite_changes.allSatisfy({ $0.sequence > 0 && (!favoritesOnly || $0.favorite) }) else { throw bad }
+    }
+}
+
+nonisolated enum HistorySource: String, Sendable { case timeline, favorites }
+
+// The four high-water marks and rows belong to one server snapshot. Missing
+// keys are not defaults: an older server can ignore `history` and return 200.
+nonisolated struct HistorySnapshot: Decodable, Sendable {
+    let results: HistoryResults
+    let next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor: Int64
+
+    private enum CodingKeys: String, CodingKey { case next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor }
+    init(from decoder: Decoder) throws {
+        results = try HistoryResults(from: decoder)
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        next_cursor = try keys.decode(Int64.self, forKey: .next_cursor)
+        next_retraction_cursor = try keys.decode(Int64.self, forKey: .next_retraction_cursor)
+        next_edit_cursor = try keys.decode(Int64.self, forKey: .next_edit_cursor)
+        next_favorite_cursor = try keys.decode(Int64.self, forKey: .next_favorite_cursor)
+    }
 }
 
 nonisolated struct ArchivePage: Decodable, Sendable {
@@ -80,27 +119,40 @@ struct LibraryAPI {
     let token: String
     let session: URLSession
 
-    private func page<T: Decodable>(_ path: String, _ query: [URLQueryItem], as: T.Type) async throws -> T {
+    private func page<T: Decodable>(_ path: String, _ query: [URLQueryItem], as: T.Type, byteLimit: Int64 = 8 << 20) async throws -> T {
         // URLComponents leaves '+' unescaped, whereas Go decodes it as a space.
         var parts = URLComponents(url: endpoint.url(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw FerryClient.ClientError.invalidResponse }
         let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(url, token: token), session: session,
-                                                   name: "page", limit: 8 << 20)
+                                                   name: "page", limit: byteLimit)
         return try withExtendedLifetime(file) { try JSONDecoder().decode(T.self, from: Data(contentsOf: file.url)) }
+    }
+
+    // Fifty maximum-size text rows can exceed 8 MiB after JSON escaping.
+    private func historyPage<T: Decodable>(_ path: String, _ query: [URLQueryItem], as: T.Type) async throws -> T {
+        do { return try await page(path, query, as: T.self, byteLimit: 24 << 20) }
+        catch DecodingError.keyNotFound(_, _) { throw FerryClient.ClientError.pagedHistoryUnavailable }
+    }
+
+    func history(_ source: HistorySource, before: Int64) async throws -> HistorySnapshot {
+        guard before >= 0 else { throw FerryClient.ClientError.invalidResponse }
+        var query = [URLQueryItem(name: "history", value: source.rawValue), URLQueryItem(name: "limit", value: String(HistoryResults.limit))]
+        if before > 0 { query.append(.init(name: "before", value: String(before))) }
+        let page = try await historyPage("/api/v1/messages", query, as: HistorySnapshot.self)
+        try page.results.validate(before: before, favoritesOnly: source == .favorites)
+        guard page.next_cursor >= (page.results.messages.first?.sequence ?? 0), page.next_retraction_cursor >= 0,
+              page.next_edit_cursor >= (page.results.messages.map(\.editSequence).max() ?? 0),
+              page.next_favorite_cursor >= (page.results.favorite_changes.map(\.sequence).max() ?? 0) else { throw FerryClient.ClientError.invalidResponse }
+        return page
     }
 
     func search(_ input: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard term.utf8.count <= 256, !term.isEmpty || kind != .all, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
-        let result = try await page("/api/v1/search", [.init(name: "q", value: term), .init(name: "kind", value: kind.rawValue),
-            .init(name: "before", value: String(before)), .init(name: "limit", value: "16")], as: HistoryResults.self)
-        var upper: Int64? = before == 0 ? nil : before, ids = Set<String>()
-        for row in result.messages {
-            guard ArchivePage.validID(row.id), ids.insert(row.id).inserted, row.sequence > 0, upper.map({ row.sequence < $0 }) ?? true else { throw FerryClient.ClientError.invalidResponse }
-            upper = row.sequence
-        }
-        guard result.messages.count <= 16, result.has_more ? (!result.messages.isEmpty && result.next_before == upper) : result.next_before == 0 else { throw FerryClient.ClientError.invalidResponse }
+        let result = try await historyPage("/api/v1/search", [.init(name: "q", value: term), .init(name: "kind", value: kind.rawValue),
+            .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))], as: HistoryResults.self)
+        try result.validate(before: before)
         return result
     }
 

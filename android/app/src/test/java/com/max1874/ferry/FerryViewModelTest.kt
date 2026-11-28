@@ -870,8 +870,8 @@ class FerryViewModelTest {
             }
         }
         val model = connectedTimeline(peer, photo, document, hidden)
-        model.setFavorite(photo.id, true); model.setFavorite(document.id, true); runCurrent(); model.openFavorites()
-        val grouped = model.state.value.let { timelineEntries(it.favorites.rows(it.messages), group = true).single() as TimelineEntry.Batch }
+        model.setFavorite(photo.id, true); model.setFavorite(document.id, true); runCurrent(); model.openFavorites(); runCurrent()
+        val grouped = timelineEntries(model.state.value.favoriteRows, group = true).single() as TimelineEntry.Batch
         assertEquals(listOf(document, photo), grouped.members)
         val bytes = CompletableDeferred<ByteArray>(); peer.attachmentResult = { bytes.await() }
         model.loadImage(hidden, PreviewSurface.Favorites); model.loadImage(photo, PreviewSurface.Timeline)
@@ -918,13 +918,15 @@ class FerryViewModelTest {
         assertEquals(listOf("m10", "m8", "m6"), hits.map { it.id })
         assertEquals(listOf("m1", "m2"), model.state.value.messages.map { it.id })
         val current = textMessage(6).copy(text = "updated original", editSequence = 4)
-        service.messagesResult = { after, _, _ -> if (after == 5L) MessagesPage(listOf(current, textMessage(7)), 7)
-            else MessagesPage(emptyList(), after) }
+        service.liveResult = { id, sequence, afterRetraction ->
+            assertEquals("m6", id); assertEquals(6L, sequence); assertEquals(0L, afterRetraction); current
+        }
         model.goToSearchHit(hits.last()); runCurrent()
         val jump = model.state.value.search!!.jump!!
         assertEquals(current, model.state.value.messages.single { it.id == jump.id })
         model.finishSearchJump(jump); assertNull(model.state.value.search)
-        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(5L, 2L), service.messageCursors.takeLast(2))
+        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(2L, 2L), service.messageCursors)
+        assertEquals(listOf("m1", "m2", "m6"), model.state.value.messages.map { it.id })
         assertEquals("unsent", model.state.value.draft); assertEquals(files, model.state.value.files)
         model.disconnect()
     }
@@ -943,10 +945,10 @@ class FerryViewModelTest {
         val live = model.state.value.search!!
         oldQuery.resume(SearchPage(listOf(textMessage(2)), 0)); closed.resumeWith(Result.failure(Exception("late"))); runCurrent()
         assertEquals(live, model.state.value.search)
-        lateinit var locate: Continuation<MessagesPage>
-        service.messagesResult = { _, _, _ -> suspendCoroutine { locate = it } }
+        lateinit var locate: Continuation<FerryMessage?>
+        service.liveResult = { _, _, _ -> suspendCoroutine { locate = it } }
         model.goToSearchHit(live.hits.single()); runCurrent(); model.updateSearch(SearchQuery("different"))
-        locate.resume(MessagesPage(listOf(textMessage(9)), 9)); runCurrent()
+        locate.resume(textMessage(9)); runCurrent()
         assertTrue(model.state.value.messages.isEmpty()); assertEquals(ChatSearch(SearchQuery("different")), model.state.value.search)
         model.disconnect()
     }
@@ -1008,35 +1010,116 @@ class FerryViewModelTest {
         assertTrue(model.state.value.messages.isEmpty())
     }
 
-    @Test fun legacyServerOmitsFavoriteFieldsAndIsNotProbedOrMutatedRepeatedly() = runTest {
-        val service = FakeService()
+    @Test fun unsupportedHistoryIsNotEmptyOrRetriedAsAForwardReplay() = runTest {
+        val service = FakeService().apply { historyResult = { _, _ -> throw PagingUnavailable() } }
         val model = connectedTimeline(service, imageMessage())
-        assertNull(model.state.value.favorites.pollCursor)
-        model.setFavorite("m1", true); advanceTimeBy(2_000); runCurrent()
-        assertEquals(listOf(0L, null, null), service.favoriteCursors)
-        assertEquals(imageMessage(), model.state.value.messages.single())
-        assertTrue(service.favoriteWrites.isEmpty()); assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        assertTrue(model.state.value.incompatible); assertNull(model.state.value.timelinePage.before)
+        assertTrue(model.state.value.statusMessage!!.contains("Update your Ferry server"))
+        model.openFavorites(); model.openSearch(); model.loadEarlier(); advanceTimeBy(6_000); runCurrent()
+        assertNull(model.state.value.search); assertTrue(!model.state.value.viewingFavorites)
+        assertEquals(listOf(History.TIMELINE to 0L), service.historyCalls); assertTrue(service.messageCursors.isEmpty())
         model.disconnect()
     }
 
-    @Test fun coldSyncDrainsIndependentPagesAndDerivesNewestFavoritesFromLiveTextAndFiles() = runTest {
-        val second = CompletableDeferred<Unit>()
-        val file = imageMessage().copy(id = "m4", sequence = 4)
-        val service = FakeService().apply { withFavorites = { page, after -> when (after) {
-            0L -> page.copy(favoriteChanges = listOf(FavoriteChange("m4", true, 2), FavoriteChange("m3", true, 4)), nextFavoriteCursor = 4)
-            4L -> { second.await(); page.copy(favoriteChanges = listOf(FavoriteChange("m3", false, 6), FavoriteChange("m2", true, 9)), nextFavoriteCursor = 9) }
-            else -> page.copy(nextFavoriteCursor = after)
-        } } }
-        val model = connectedTimeline(service, textMessage(1), textMessage(2), textMessage(3), file)
-        fun rows() = model.state.value.let { it.favorites.rows(it.messages) }
-        assertTrue(!model.state.value.favorites.caughtUp); assertTrue(rows().isEmpty())
-        second.complete(Unit); runCurrent()
-        assertTrue(model.state.value.favorites.caughtUp)
-        assertEquals(listOf(file, textMessage(2)), rows()); assertEquals(listOf(0L, 4L, 9L), service.favoriteCursors)
-        val edited = textMessage(2).copy(text = "new text", editSequence = 3)
-        service.messagesResult = { after, _, _ -> MessagesPage(emptyList(), after, editedMessages = listOf(edited), nextEditCursor = 3) }
-        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(file, edited), rows())
-        assertEquals(0, service.attachmentCalls); model.disconnect()
+    @Test fun fiftyRecentMessagesAndFiftyIndependentFavoritesWithExclusiveContinuationAndNoReplay() = runTest {
+        val all = (1..121).map(::textMessage)
+        val service = FakeService().apply {
+            for (i in 1..51) savedStars["m$i"] = FavoriteChange("m$i", true, i.toLong())
+        }
+        val model = connectedTimeline(service, *all.toTypedArray())
+        assertEquals(all.takeLast(50), model.state.value.messages)
+        assertEquals(listOf(121L), service.messageCursors); assertEquals(listOf(51L), service.favoriteCursors)
+        assertEquals(72L, model.state.value.timelinePage.before); assertEquals(1, service.historyCalls.size)
+        model.openFavorites(); runCurrent(); assertEquals(all.subList(1, 51).reversed(), model.state.value.favoriteRows)
+        model.loadMoreFavorites(); model.loadMoreFavorites(); runCurrent(); model.loadMoreFavorites(); runCurrent()
+        assertEquals(all.take(51).reversed(), model.state.value.favoriteRows); assertEquals(0L, model.state.value.favoritePage.before)
+        val member = model.state.value.favoriteRows.last()
+        assertTrue(model.revealFavorite(member)); model.closeFavorites()
+        assertEquals(listOf(member) + all.takeLast(50), model.state.value.messages)
+        model.loadEarlier(); model.loadEarlier(); runCurrent(); model.loadEarlier(); runCurrent(); model.loadEarlier(); runCurrent()
+        assertEquals(all, model.state.value.messages); assertEquals(0L, model.state.value.timelinePage.before)
+        assertEquals(listOf(History.TIMELINE to 0L, History.FAVORITES to 0L, History.FAVORITES to 2L,
+            History.TIMELINE to 72L, History.TIMELINE to 22L), service.historyCalls)
+        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(121L, 121L), service.messageCursors)
+        model.disconnect()
+    }
+
+    @Test fun olderSnapshotCannotMoveFeedCursorsUndoStarsOrResurrectEditsAndRecalls() = runTest {
+        val all = (1..100).map(::textMessage)
+        val older = CompletableDeferred<HistoryPage>()
+        val service = FakeService().apply { historyResult = { _, before ->
+            if (before == 0L) HistoryPage(SearchPage(all.takeLast(50).reversed(), 51), 100, 11, 18, 23) else older.await()
+        } }
+        val model = connectedTimeline(service)
+        model.loadEarlier(); runCurrent()
+        val updated = textMessage(42).copy(text = "updated", editSequence = 19)
+        service.messagesResult = { _, _, _ -> MessagesPage(listOf(textMessage(101)), 101, listOf("m49"), 12, listOf(updated), 19) }
+        service.withFavorites = { page, _ -> page.copy(favoriteChanges = listOf(FavoriteChange("m48", false, 24)), nextFavoriteCursor = 24) }
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals((51L..101L).toList(), model.state.value.messages.map { it.sequence }) // unloaded edit stays out
+        older.complete(HistoryPage(SearchPage(all.take(50).reversed(), 0, listOf(FavoriteChange("m48", true, 9))), 500, 510, 540, 600)); runCurrent()
+        val s = model.state.value
+        assertEquals(((1L..101L) - 49L), s.messages.map { it.sequence }); assertEquals(updated, s.messages.single { it.id == updated.id })
+        assertEquals(FavoriteChange("m48", false, 24), s.favorites.versions["m48"])
+        advanceTimeBy(2_000); runCurrent()
+        assertEquals(listOf(100L,100L,101L), service.messageCursors); assertEquals(listOf(11L,11L,12L), service.retractionCursors)
+        assertEquals(listOf(18L,18L,19L), service.editCursors); assertEquals(listOf(23L,23L,24L), service.favoriteCursors)
+        model.disconnect()
+    }
+
+    @Test fun closedFavoritePagesAndOldSessionSnapshotsCannotPublishOrRevoke() = runTest {
+        lateinit var late: Continuation<HistoryPage>
+        val peer = FakeService()
+        val model = connectedTimeline(peer, textMessage(100))
+        val initial = peer.historyResult
+        peer.historyResult = { _, _ -> suspendCoroutine { late = it } }
+        model.openFavorites(); runCurrent(); model.closeFavorites()
+        late.resumeWith(Result.failure(FerryApiException(401, "old", "obsolete"))); runCurrent()
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase); assertTrue(model.state.value.favoriteRows.isEmpty())
+        model.disconnect(); model.connect(); runCurrent(); val old = late
+        model.disconnect(); peer.historyResult = initial; model.connect(); runCurrent()
+        old.resume(HistoryPage(SearchPage(listOf(textMessage(1)), 0), 10, 10, 10, 10)); runCurrent()
+        assertEquals(listOf(textMessage(100)), model.state.value.messages); assertEquals(listOf(100L,100L), peer.messageCursors)
+        model.disconnect()
+    }
+
+    @Test fun targetedFavoriteJumpDoesNotUseCachedPendingContentOrAcceptALateLookup() = runTest {
+        val all = (1..60).map(::textMessage)
+        val peer = FakeService().apply { savedStars["m1"] = FavoriteChange("m1", true, 2) }
+        val model = connectedTimeline(peer, *all.toTypedArray()); model.openFavorites(); runCurrent()
+        val member = model.state.value.favoriteRows.single()
+        lateinit var held: Continuation<FerryMessage?>
+        peer.liveResult = { _, _, _ -> suspendCoroutine { held = it } }
+        val delayed = async { runCatching { model.revealFavorite(member) } }; runCurrent()
+        model.closeFavorites(); model.openFavorites(); runCurrent(); held.resume(member); runCurrent()
+        assertTrue(delayed.await().isFailure); assertTrue(member !in model.state.value.messages)
+        peer.liveResult = { id, seq, _ -> assertEquals(member.id, id); assertEquals(member.sequence, seq); textMessage(2) }
+        assertTrue(runCatching { model.revealFavorite(member) }.exceptionOrNull() is FerryProtocolException)
+        assertEquals(all.takeLast(50), model.state.value.messages); assertTrue(model.state.value.favoriteRows.isEmpty())
+        assertEquals(listOf(60L), peer.messageCursors); model.disconnect()
+    }
+
+    @Test fun searchFiftyLoadsOnlyOnDemandAndUnloadedFavoriteWritesRespectVersions() = runTest {
+        val all = (1..101).map(::textMessage)
+        val calls = mutableListOf<Long>()
+        val peer = FakeService().apply {
+            searchResult = { _, before ->
+                calls += before
+                val matching = all.reversed().filter { before == 0L || it.sequence < before }
+                val rows = matching.take(50)
+                SearchPage(rows, if (matching.size > 50) rows.last().sequence else 0L,
+                    rows.map { FavoriteChange(it.id, it.id == "m1", if (it.id == "m1") 7L else 0L) })
+            }
+            favoriteResult = { id, value -> FavoriteChange(id, value, 9) }
+        }
+        val model = connectedTimeline(peer, *all.toTypedArray())
+        model.openSearch(); model.updateSearch(SearchQuery(kind = SearchKind.TEXT)); model.search(); runCurrent()
+        assertEquals(50, model.state.value.search!!.hits.size); assertEquals(listOf(0L), calls)
+        model.search(more = true); model.search(more = true); runCurrent(); model.search(more = true); runCurrent(); model.search(more = true); runCurrent()
+        assertEquals(listOf(0L, 52L, 2L), calls); assertEquals(all.reversed(), model.state.value.search!!.hits)
+        assertEquals(50, model.state.value.messages.size); assertTrue(model.state.value.favorites.starred("m1"))
+        model.setFavorite("m1", false); runCurrent(); assertEquals(FavoriteChange("m1", false, 9), model.state.value.favorites.versions["m1"])
+        assertEquals(listOf(101L), peer.messageCursors); model.disconnect()
     }
 
     @Test fun favoritePutsAreAcknowledgedOnceAndDoNotSkipChangesOrDeleteMessages() = runTest {
@@ -1052,8 +1135,9 @@ class FerryViewModelTest {
         assertTrue(model.state.value.favorites.starred("m1")); assertTrue(model.state.value.favorites.pending.isEmpty())
         assertEquals(0L, model.state.value.favorites.pollCursor)
         service.withFavorites = { p, _ -> p.copy(favoriteChanges = listOf(FavoriteChange("m2", true, 2), FavoriteChange("m1", false, 3)), nextFavoriteCursor = 3) }
-        advanceTimeBy(2_000); runCurrent(); assertEquals(listOf(textMessage(2), imageMessage()), model.state.value.let { it.favorites.rows(it.messages) })
-        model.openFavorites(); assertTrue(model.state.value.viewingFavorites)
+        advanceTimeBy(2_000); runCurrent()
+        model.openFavorites(); runCurrent(); assertTrue(model.state.value.viewingFavorites)
+        assertEquals(listOf(textMessage(2), imageMessage()), model.state.value.favoriteRows)
         assertTrue(!model.dropContent(listOf("unexpected"), temp.root) { error("Not over the timeline") })
         service.favoriteResult = { id, value -> FavoriteChange(id, value, 8) }
         model.setFavorite("m1", false); runCurrent(); advanceTimeBy(2_000); runCurrent()
@@ -1242,10 +1326,7 @@ class FerryViewModelTest {
 
     private fun TestScope.connectedTimeline(service: FakeService, vararg rows: FerryMessage): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
-        service.messagesResult = { after, retraction, _ ->
-            val page = rows.filter { it.sequence > after }.take(FerryJson.MESSAGE_PAGE_LIMIT)
-            MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
-        }
+        service.historyRows = rows.toList()
         val model = model(service, this)
         model.updateServerAddress("http://10.0.0.2:42817")
         model.connect()
@@ -1278,6 +1359,26 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var historyRows: List<FerryMessage> = emptyList()
+        var liveResult: suspend (String, Long, Long) -> FerryMessage? = { id, seq, _ -> historyRows.singleOrNull { it.id == id && it.sequence == seq } }
+        override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long) =
+            liveResult(id, sequence, afterRetraction)
+        val savedStars = mutableMapOf<String, FavoriteChange>()
+        val historyCalls = mutableListOf<Pair<History, Long>>()
+        var historyResult: suspend (History, Long) -> HistoryPage = { kind, before ->
+            val matches = historyRows.sortedByDescending { it.sequence }.filter { (before == 0L || it.sequence < before) &&
+                (kind == History.TIMELINE || savedStars[it.id]?.favorite == true) }
+            val rows = matches.take(FerryJson.HISTORY_LIMIT)
+            HistoryPage(SearchPage(rows, if (rows.size < matches.size) rows.last().sequence else 0L, rows.mapNotNull { savedStars[it.id] }),
+                historyRows.maxOfOrNull { it.sequence } ?: 0L, 0L, 0L, savedStars.values.maxOfOrNull { it.sequence } ?: 0L)
+        }
+        override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long): HistoryPage {
+            historyCalls += kind to before
+            return historyResult(kind, before)
+        }
+        private fun record(change: FavoriteChange) {
+            if (change.sequence > (savedStars[change.id]?.sequence ?: 0L)) savedStars[change.id] = change
+        }
         var joinResult: suspend () -> AccessClaim = { error("unexpected join") }
         var sessionResult: suspend () -> FerryDevice = { error("unexpected session") }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
@@ -1289,13 +1390,14 @@ class FerryViewModelTest {
         var attachmentCalls = 0
         val messageCursors = mutableListOf<Long>()
         val editCursors = mutableListOf<Long>()
+        val retractionCursors = mutableListOf<Long>()
         val favoriteCursors = mutableListOf<Long?>()
         val favoriteWrites = mutableListOf<Pair<String, Boolean>>()
         var favoriteResult: suspend (String, Boolean) -> FavoriteChange = { _, _ -> error("unexpected favorite") }
-        var withFavorites: suspend (MessagesPage, Long?) -> MessagesPage = { page, _ -> page }
+        var withFavorites: suspend (MessagesPage, Long?) -> MessagesPage = { page, cursor -> page.copy(nextFavoriteCursor = cursor) }
         override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {
             favoriteWrites += id to favorite
-            return favoriteResult(id, favorite)
+            return favoriteResult(id, favorite).also(::record)
         }
         var editResult: suspend (String, String, Long) -> FerryMessage.Text = { _, _, _ -> error("unexpected edit") }
         var messagesResult: suspend (Long, Long, Long) -> MessagesPage = { after, retraction, _ ->
@@ -1310,8 +1412,9 @@ class FerryViewModelTest {
         override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long?): MessagesPage {
             messageCursors += after
             editCursors += afterEdit
+            retractionCursors += afterRetraction
             favoriteCursors += afterFavorite
-            return withFavorites(messagesResult(after, afterRetraction, afterEdit), afterFavorite)
+            return withFavorites(messagesResult(after, afterRetraction, afterEdit), afterFavorite).also { it.favoriteChanges.forEach(::record) }
         }
         override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
             retractCalls += id

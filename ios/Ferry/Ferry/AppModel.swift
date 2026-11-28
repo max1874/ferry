@@ -27,15 +27,26 @@ final class AppModel {
     var draft = "" { didSet { draftRevision &+= 1 } }
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
-    private(set) var messages: [MessagePayload] = []
+    // A search, favorite or edit may supply a newer payload without loading the
+    // original into chat. Only chat pages, sends, creations and explicit jumps add IDs.
+    private var records: [String: MessagePayload] = [:]
+    private var timelineIDs: [String] = []
+    private var editVersions: [String: Int64] = [:]
+    private var pageReads = Set<UUID>()
+    private var overlappingEdits: [String: MessagePayload] = [:]
+    var messages: [MessagePayload] { timelineIDs.compactMap { records[$0] } }
+    var latestSequence: Int64? { timelineIDs.last.flatMap { records[$0]?.sequence } }
     let localLock: LocalLock
     private(set) var files: [SelectedFile] = []
     var selectedFile: SelectedFile? { files.first }
     private(set) var favorites: [String: FavoriteChange] = [:]
     private var editCursor: Int64 = 0
     private var favoriteCursor: Int64 = 0
-    private(set) var supportsFavorites: Bool?
-    private(set) var historyCaughtUp = false
+    private(set) var timelineBefore: Int64? // nil until the first snapshot succeeds; 0 at end
+    private(set) var needsHistoryUpgrade = false
+    private var refreshTicket: UUID?
+    private var earlierTicket: UUID?
+    private(set) var unknownStarRevision = 0
     private(set) var stoppingQueue = false
     private var foregroundJobs: [UUID: () -> Void] = [:]
     private(set) var statusMessage: String?
@@ -78,7 +89,7 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        !isSending && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        timelineBefore != nil && !isSending && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func start() async {
@@ -114,8 +125,7 @@ final class AppModel {
             catch { credentialWarning = error.localizedDescription }
             accessPassword = ""
             phase = .connected
-            await refreshMessages(generation: current)
-            startPolling()
+            await beginHistory(generation: current)
         } catch { handle(error, generation: current) }
     }
 
@@ -201,15 +211,21 @@ final class AppModel {
         defer { if current == generation { retracting.remove(id) } }
         try await foreground { try await $0.retract(endpoint: $1, token: $2, id: id) }
         guard current == generation else { throw CancellationError() }
-        removeMessage(id)
+        removeMessages([id])
     }
 
-    private func removeMessage(_ id: String) {
-        retracted.insert(id)
-        previewMemory.forget(id)
-        messages.removeAll { $0.id == id }
-        images.removeValue(forKey: id)
-        favorites.removeValue(forKey: id)
+    private func removeMessages(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let removed = Set(ids)
+        retracted.formUnion(removed)
+        timelineIDs.removeAll { removed.contains($0) }
+        for id in removed {
+            previewMemory.forget(id)
+            records.removeValue(forKey: id)
+            editVersions.removeValue(forKey: id); overlappingEdits.removeValue(forKey: id)
+            images.removeValue(forKey: id)
+            favorites.removeValue(forKey: id)
+        }
     }
 
     func stopQueueAfterCurrent() { stoppingQueue = true }
@@ -301,6 +317,8 @@ final class AppModel {
             else { Task { await start() } }
         } else {
             foregroundJobs.values.forEach { $0() }
+            refreshTicket = nil; earlierTicket = nil
+            pageReads = []; overlappingEdits = [:]
             pollTask?.cancel()
             pollTask = nil
             if isSending && !files.isEmpty {
@@ -318,6 +336,7 @@ final class AppModel {
         setActive(false)
         guard localLock.locked else { return }
         generation = UUID()
+        releaseHistoryRows()
         accessPassword = ""
         retracting = []
         loadingImages = [:]
@@ -350,11 +369,13 @@ final class AppModel {
         }
     }
 
-    // Search can render a server result before the poller has reached the original.
-    // Dropping the rows cancels their tasks; also revoke late results and release their cache.
-    func releaseSearchImages() {
-        guard !images.isEmpty || !loadingImages.isEmpty else { return }
-        let timeline = Set(messages.map(\.id))
+    // Browser rows (including edited ones) do not live on as a second history.
+    // The version floor and the short-lived overlap buffer are independent.
+    func releaseHistoryRows() {
+        let timeline = Set(timelineIDs)
+        for id in records.keys.filter({ !timeline.contains($0) }) {
+            records.removeValue(forKey: id); previewMemory.forget(id)
+        }
         for id in Array(loadingImages.keys) where !timeline.contains(id) { loadingImages.removeValue(forKey: id) }
         for id in Array(images.keys) where !timeline.contains(id) { images.removeValue(forKey: id) }
     }
@@ -382,7 +403,8 @@ final class AppModel {
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
         foregroundJobs.values.forEach { $0() }
-        historyCaughtUp = false; supportsFavorites = nil; stoppingQueue = false
+        timelineBefore = nil; refreshTicket = nil; earlierTicket = nil; needsHistoryUpgrade = false; stoppingQueue = false
+        unknownStarRevision = 0
         pollTask?.cancel()
         pollTask = nil
         sendTask?.cancel()
@@ -391,7 +413,7 @@ final class AppModel {
         self.endpoint = endpoint
         self.token = token
         currentDevice = nil
-        messages = []
+        timelineIDs = []; records = [:]; editVersions = [:]; pageReads = []; overlappingEdits = [:]
         images = [:]
         loadingImages = [:]
         cursor = 0
@@ -417,62 +439,146 @@ final class AppModel {
             currentDevice = device
             phase = .connected
             statusMessage = nil
-            await refreshMessages(generation: current)
-            startPolling()
+            await beginHistory(generation: current)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch { handle(error, generation: current) }
+    }
+
+    private func beginHistory(generation current: UUID) async {
+        await refreshMessages(generation: current)
+        if generation == current { startPolling() }
+    }
+
+    func retryAfterUpgrade() {
+        needsHistoryUpgrade = false
+        startPolling()
     }
 
     private func startPolling() {
-        guard isActive, !localLock.locked, pollTask == nil, token != nil else { return }
+        guard isActive, !localLock.locked, !needsHistoryUpgrade, pollTask == nil, token != nil else { return }
         let current = generation
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshMessages(generation: current)
-                try? await Task.sleep(for: .seconds(2))
+                guard let more = await self?.refreshMessages(generation: current) else { return }
+                if more { await Task.yield() }
+                else { try? await Task.sleep(for: .seconds(2)) }
             }
         }
     }
 
-    private func refreshMessages(generation current: UUID) async {
-        guard isActive, !localLock.locked, current == generation, let endpoint, let token else { return }
+    @discardableResult private func refreshMessages(generation current: UUID) async -> Bool {
+        guard isActive, !localLock.locked, current == generation, refreshTicket == nil, let endpoint, let token else { return false }
+        let ticket = UUID(); refreshTicket = ticket
+        defer { if refreshTicket == ticket { refreshTicket = nil } }
         do {
-            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor,
-                                                 afterEdit: editCursor, afterFavorite: favoriteCursor, limit: 200)
-            guard current == generation else { return }
-            supportsFavorites = page.supportsFavorites
-            historyCaughtUp = page.messages.count < 200 && page.favorites.count < 200
-            page.retractedIDs.forEach(removeMessage)
-            page.messages.forEach(append)
-            page.edits.forEach(append)
-            page.favorites.forEach(mergeFavorite)
-            cursor = max(cursor, page.nextCursor)
-            retractionCursor = max(retractionCursor, page.nextRetractionCursor)
-            editCursor = max(editCursor, page.nextEditCursor)
-            favoriteCursor = max(favoriteCursor, page.nextFavoriteCursor)
+            let pollImmediately: Bool
+            if timelineBefore == nil {
+                let snapshot = try await foreground { try await $0.history(endpoint: $1, token: $2, source: .timeline, before: 0) }
+                guard refreshTicket == ticket, current == generation, !Task.isCancelled else { return false }
+                pollImmediately = true // Start live reads at the snapshot, not at zero.
+                mergeTimeline(snapshot.results.messages)
+                snapshot.results.favorite_changes.forEach(mergeFavorite)
+                timelineBefore = snapshot.results.next_before
+                cursor = snapshot.next_cursor
+                retractionCursor = snapshot.next_retraction_cursor
+                editCursor = snapshot.next_edit_cursor
+                favoriteCursor = snapshot.next_favorite_cursor
+            } else {
+                let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor,
+                                                     afterEdit: editCursor, afterFavorite: favoriteCursor, limit: HistoryResults.limit)
+                guard refreshTicket == ticket, current == generation, !Task.isCancelled else { return false }
+                guard page.hasChangeStreams else { throw FerryClient.ClientError.pagedHistoryUnavailable }
+                pollImmediately = page.hasBacklog(after: cursor, retraction: retractionCursor, edit: editCursor, favorite: favoriteCursor)
+                removeMessages(page.retractedIDs)
+                mergeTimeline(page.messages)
+                page.edits.forEach(mergeEdit)
+                for change in page.favorites {
+                    let unknown = records[change.id] == nil && change.sequence > (favorites[change.id]?.sequence ?? 0)
+                    mergeFavorite(change)
+                    if unknown && change.favorite && favorites[change.id]?.favorite == true { unknownStarRevision &+= 1 }
+                }
+                cursor = max(cursor, page.nextCursor)
+                retractionCursor = max(retractionCursor, page.nextRetractionCursor)
+                editCursor = max(editCursor, page.nextEditCursor)
+                favoriteCursor = max(favoriteCursor, page.nextFavoriteCursor)
+            }
             phase = .connected
             statusMessage = nil
+            return pollImmediately
         } catch is CancellationError {
-            return
+            return false
         } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch { handle(error, generation: current) }
+            return false
+        } catch {
+            guard refreshTicket == ticket, !Task.isCancelled else { return false }
+            if error as? FerryClient.ClientError == .pagedHistoryUnavailable {
+                needsHistoryUpgrade = true
+                pollTask?.cancel(); pollTask = nil
+            }
+            handle(error, generation: current)
+            return false
+        }
     }
 
-    private func append(_ message: MessagePayload) {
+    // Remember the revision, not every corrected text encountered by polling.
+    // A read which *started before* a correction may still bring back the old
+    // original. Retain racing edits until all such reads finish, then drop them.
+    private func beginPageRead() -> UUID {
+        let ticket = UUID(); pageReads.insert(ticket); return ticket
+    }
+
+    private func endPageRead(_ ticket: UUID) {
+        if pageReads.remove(ticket) != nil && pageReads.isEmpty { overlappingEdits = [:] }
+    }
+
+    private func observeVersion(_ message: MessagePayload) {
+        guard message.editSequence > (editVersions[message.id] ?? 0) else { return }
+        editVersions[message.id] = message.editSequence
+        if !pageReads.isEmpty { overlappingEdits[message.id] = message }
+        previewMemory.forget(message.id)
+    }
+
+    private func mergeEdit(_ message: MessagePayload) {
         guard !retracted.contains(message.id) else { return }
-        if let i = messages.firstIndex(where: { $0.id == message.id }) {
-            if message.editSequence > messages[i].editSequence {
-                previewMemory.forget(message.id)
-                messages[i] = message
-            }
-            return
-        }
-        messages.append(message)
-        messages.sort { $0.sequence < $1.sequence }
+        if records[message.id] != nil { mergeRecord(message) } else { observeVersion(message) }
+    }
+
+    private func mergeRecord(_ message: MessagePayload) {
+        guard !retracted.contains(message.id) else { return }
+        observeVersion(message)
+        let current = overlappingEdits[message.id] ?? message
+        guard current.editSequence >= (editVersions[message.id] ?? 0),
+              current.editSequence > (records[message.id]?.editSequence ?? -1) else { return }
+        records[message.id] = current
+    }
+
+    private func mergeTimeline(_ rows: [MessagePayload]) {
+        guard !rows.isEmpty else { return }
+        rows.forEach(mergeRecord)
+        var ids = Set(timelineIDs)
+        let additions = rows.filter { records[$0.id] != nil && ids.insert($0.id).inserted }
+        guard !additions.isEmpty else { return }
+        timelineIDs.append(contentsOf: additions.map(\.id))
+        timelineIDs.sort { (records[$0]?.sequence ?? 0) < (records[$1]?.sequence ?? 0) }
+    }
+
+    private func append(_ message: MessagePayload) { mergeTimeline([message]) }
+
+    @discardableResult func loadEarlier(willPrepend: () -> Void = {}) async throws -> Bool {
+        guard let before = timelineBefore, before > 0, earlierTicket == nil else { return false }
+        let ticket = UUID(), current = generation; earlierTicket = ticket
+        defer { if earlierTicket == ticket { earlierTicket = nil } }
+        let read = beginPageRead(); defer { endPageRead(read) }
+        let snapshot = try await foreground { try await $0.history(endpoint: $1, token: $2, source: .timeline, before: before) }
+        guard earlierTicket == ticket, current == generation, !Task.isCancelled else { throw CancellationError() }
+        willPrepend()
+        mergeTimeline(snapshot.results.messages)
+        snapshot.results.favorite_changes.forEach(mergeFavorite)
+        timelineBefore = snapshot.results.next_before
+        return true
     }
 
     // Child tasks are registered before their first suspension. Both the owning
@@ -493,26 +599,60 @@ final class AppModel {
     }
 
     func search(_ term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
-        try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+        let current = generation
+        guard timelineBefore != nil else { throw TransferIssue("Load the timeline before searching.") }
+        let read = beginPageRead(); defer { endPageRead(read) }
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+        guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
+        result.messages.forEach(mergeRecord)
+        result.favorite_changes.forEach(mergeFavorite)
+        return result
+    }
+
+    func loadFavorites(before: Int64) async throws -> HistorySnapshot {
+        let current = generation
+        guard timelineBefore != nil else { throw TransferIssue("Load the timeline before opening Favorites.") }
+        let read = beginPageRead(); defer { endPageRead(read) }
+        let snapshot = try await foreground { try await $0.history(endpoint: $1, token: $2, source: .favorites, before: before) }
+        guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
+        snapshot.results.messages.forEach(mergeRecord)
+        snapshot.results.favorite_changes.forEach(mergeFavorite)
+        return snapshot
+    }
+
+    // Only the creation-sequence range the Favorites browser has paged through,
+    // including newer stars in that range. Never infer its end from chat rows.
+    func hasUnloadedStar(since mark: Int64) -> Bool {
+        favorites.values.contains { $0.favorite && $0.sequence > mark && records[$0.id] == nil }
+    }
+
+    func favoriteRows(ids: Set<String>, before: Int64, since firstSnapshot: Int64) -> [MessagePayload] {
+        favorites.values.compactMap { change -> MessagePayload? in
+            guard change.favorite, let row = records[change.id],
+                  ids.contains(row.id) || (change.sequence > firstSnapshot && row.sequence >= before) else { return nil }
+            return row
+        }.sorted { $0.sequence > $1.sequence }
     }
 
     func isCurrentHit(_ hit: MessagePayload) -> Bool {
-        !retracted.contains(hit.id) && (messages.first(where: { $0.id == hit.id })?.editSequence ?? 0) <= hit.editSequence
+        !retracted.contains(hit.id) && (editVersions[hit.id] ?? 0) <= hit.editSequence
     }
 
     func locate(_ hit: MessagePayload) async throws -> MessagePayload {
         guard hit.sequence > 0 else { throw FerryClient.ClientError.invalidResponse }
         let current = generation, recallCursor = retractionCursor
+        let read = beginPageRead(); defer { endPageRead(read) }
         let page = try await foreground { client, endpoint, token in
             try await client.messages(endpoint: endpoint, token: token, after: hit.sequence - 1, afterRetraction: recallCursor, afterEdit: nil, afterFavorite: nil, limit: 1)
         }
-        guard current == generation, !Task.isCancelled else { throw CancellationError() }
-        page.retractedIDs.forEach(removeMessage)
+        guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
+        removeMessages(page.retractedIDs)
         guard !retracted.contains(hit.id), let original = page.messages.first, original.id == hit.id, original.sequence == hit.sequence else {
             throw TransferIssue("That message is no longer available. Refresh the results.")
         }
         append(original) // Never advance the independent background poll cursors for a jump.
-        return original
+        guard let currentOriginal = records[hit.id] else { throw TransferIssue("That message changed. Refresh the results.") }
+        return currentOriginal
     }
 
     // iOS document-picker URLs carry implicit scope; macOS-only bookmark
@@ -556,7 +696,7 @@ final class AppModel {
             try await client.editText(endpoint: endpoint, token: token, message: original, text: text)
         }
         guard current == generation else { throw CancellationError() }
-        append(result)
+        mergeEdit(result)
     }
 
     func favorite(_ message: MessagePayload, value: Bool) async {
@@ -597,7 +737,7 @@ final class AppModel {
             guard generation == current else { throw CancellationError() }
             return result
         } catch {
-            guard generation == current else { throw CancellationError() }
+            guard generation == current, !Task.isCancelled else { throw CancellationError() }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             throw error
         }

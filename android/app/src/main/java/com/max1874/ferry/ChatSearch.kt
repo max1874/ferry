@@ -18,11 +18,19 @@ data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.
     internal fun parameters(before: Long): String {
         require(validation == null && before >= 0)
         val q = URLEncoder.encode(term, "UTF-8").replace("+", "%20")
-        return "q=$q&kind=${kind.wire}&before=$before&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"
+        return "q=$q&kind=${kind.wire}&before=$before&limit=${FerryJson.HISTORY_LIMIT}"
     }
 }
 
-data class SearchPage(val messages: List<FerryMessage>, val nextBefore: Long)
+data class SearchPage(val messages: List<FerryMessage>, val nextBefore: Long, val favoriteChanges: List<FavoriteChange> = emptyList())
+
+enum class History(val wire: String) { TIMELINE("timeline"), FAVORITES("favorites") }
+
+data class HistoryPage(val rows: SearchPage, val nextCursor: Long, val nextRetractionCursor: Long,
+                       val nextEditCursor: Long, val nextFavoriteCursor: Long)
+
+// null: not loaded, positive: exclusive continuation, zero: a confirmed end.
+data class PagePosition(val before: Long? = null, val loading: Boolean = false, val error: String? = null)
 
 data class SearchJump(val id: String, val request: Long)
 

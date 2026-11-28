@@ -13,7 +13,7 @@ docker compose stop ferry
 scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
 ```
 
-Continue only after the backup succeeds. On first startup the timeline-aware server migrates the existing database in place. The old history and attachments become **Default**; it keeps the archive ID and revision, so existing folder-export receipts still match. Named timelines get their own export identities, not separate databases or device logins. One data-directory backup covers them all.
+Continue only after the backup succeeds. On first startup the timeline-aware server migrates the existing database in place. When upgrading to on-demand history, it also builds the history and favorite indexes once; allow time for this on a large archive. The old history and attachments become **Default**; it keeps the archive ID and revision, so existing folder-export receipts still match. Named timelines get their own export identities, not separate databases or device logins. One data-directory backup covers them all.
 
 **Switching from the release bundle to source?** After the backup succeeds, run `docker compose down` in the bundle directory (**never `-v`**). In the source checkout, set `COMPOSE_PROJECT_NAME` to the original project name and carry over the volume and LAN settings, not the bundle’s image override. Upgrade the server before the apps.
 
@@ -85,7 +85,7 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 
 ## Chat and export
 
-Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. Search matches text and attachment **names**, not file contents.
+Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. The chat opens at the latest 50 messages. Scroll up to read farther back: Ferry fetches the previous 50 before you reach the top, keeping the message you’re reading in place. You don’t need to load a message into chat to find it: Search looks through the full timeline for text and attachment **names**, not file contents. Search and Favorites show the newest matches first. Scroll down and Ferry fetches the next 50 before you reach the end of the list. Loading older pages does not remove messages from the server. If the native app asks for a server update, upgrade the server first and reconnect; an older server cannot supply the latest-page snapshot.
 
 In the Web app, [Settings → Writing and sending](images/features/paste-options.png) controls two separate choices:
 
@@ -117,7 +117,7 @@ Web **Export** covers only the timeline you opened, even for **Download all (.zi
 
 Android has a folder picker. On Web, verified folder updates need writable-folder support. Without it, choose **Download all (.zip)** for one browser download, including on plain LAN HTTP. The server streams `conversation.txt` and the matching `files/` entries into a standard ZIP using **Store**: no compression pass, temporary archive or retained ZIP. Only a small in-memory ticket expires: the browser has two minutes to **start**, not finish, the download. If you cancel, Ferry stops writing the response; remove any partial download in the browser. A new full-export ZIP is a complete snapshot, not an incremental update. If the archive changes during an export, request a fresh copy rather than relying on an incomplete download.
 
-For just one file, open the individual download list. The list shows each file’s type and size immediately. Hover over a supported image to preview it; keyboard focus alone does not load a thumbnail. Activate the download button to save the original. For everything at once, use the ZIP rather than starting a series of browser downloads. Ferry cannot confirm which browser downloads reached disk. The 32 MiB transcript limit applies to the separately prepared browser transcript, not to the streamed ZIP. For more than 100,000 attachments, or a transfer that needs more than 40 minutes, use incremental folder export (or the CLI for Default). For an incremental export of **Default** on plain LAN HTTP, use the CLI on the destination computer (Go 1.26.3+, filesystem with hard links):
+For just one file, open the individual download list. Use **Previous** and **Next** to browse 25 attachments per page, on a computer or phone. The transcript is listed separately. Paging doesn’t change what the full ZIP or folder export contains. The list shows each file’s type and size immediately. Hover over a supported image to preview it; keyboard focus alone does not load a thumbnail. Activate the download button to save the original. For everything at once, use the ZIP rather than starting a series of browser downloads. Ferry cannot confirm which browser downloads reached disk. The 32 MiB transcript limit applies to the separately prepared browser transcript, not to the streamed ZIP. For more than 100,000 attachments, or a transfer that needs more than 40 minutes, use incremental folder export (or the CLI for Default). For an incremental export of **Default** on plain LAN HTTP, use the CLI on the destination computer (Go 1.26.3+, filesystem with hard links):
 
 ```sh
 go build -o ferry-export ./cmd/ferry-export

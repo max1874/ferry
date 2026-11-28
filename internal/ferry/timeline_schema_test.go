@@ -69,6 +69,12 @@ func TestTimelineMigrateSingletonAndReopen(t *testing.T) {
 		if archive != oldArchiveID || revision != oldRevision || name != "Default" {
 			t.Fatalf("changed singleton identity: %s %s %s", archive, revision, name)
 		}
+		history, err := s.history(ctx, historyQuery{limit: 1, favoritesOnly: true})
+		if err != nil || history.HasMore || len(history.Messages) != 1 || history.Messages[0].ID != oldMessageID ||
+			len(history.FavoriteChanges) != 1 || history.FavoriteChanges[0] != (favoriteChange{ID: oldMessageID, Favorite: true, Sequence: 6}) ||
+			history.historyCursors != (historyCursors{NextCursor: 9, NextEditCursor: 5, NextFavoriteCursor: 6, NextRetractionCursor: 4}) {
+			t.Fatalf("migrated history snapshot: %+v %v", history, err)
+		}
 		messages, cursor, err := s.ListMessages(ctx, 0, 10)
 		if err != nil || len(messages) != 2 || cursor != 9 || messages[0].Sequence != 7 || messages[0].ID != oldMessageID || messages[1].ID != oldFileID || messages[0].EditedBy != "Editor" || messages[0].Text == nil || *messages[0].Text != "corrected" {
 			t.Fatalf("migrated messages: %#v, %d, %v", messages, cursor, err)

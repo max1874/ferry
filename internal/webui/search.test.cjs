@@ -8,9 +8,9 @@ const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const msg = (sequence, text = `Text ${sequence}`) => ({id: `m${sequence}`, sequence, kind: 'text', text,
   sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z'});
 const edited = (m, text, version) => ({...m, text, edit_sequence: version, edited_by: 'Editor'});
-const file = {...msg(42), kind: 'file', file: {name: '<img src=x>.png', size: 9 * 1024 * 1024, media_type: 'image/png'}};
-const hits = (messages, more = false) => ({json: {messages, has_more: more, next_before: more ? messages.at(-1).sequence : 0}});
-const feed = (messages, cursor, changes = {}) => ({messages, next_cursor: cursor, next_edit_cursor: 0, ...changes});
+const file = {...msg(72), kind: 'file', file: {name: '<img src=x>.png', size: 9 * 1024 * 1024, media_type: 'image/png'}};
+const hits = (messages, more = false) => ({json: {messages, favorite_changes: [], has_more: more, next_before: more ? messages.at(-1).sequence : 0}});
+const feed = (messages, cursor, changes = {}) => ({messages, next_cursor: cursor, next_edit_cursor: 0, next_retraction_cursor: 0, next_favorite_cursor: 0, favorite_changes: [], retracted_ids:[], edited_messages:[], ...changes});
 const status = (p, text) => p.locator('#search-status').filter({hasText: text}).waitFor();
 const results = '#search-results .message-result';
 const open = (p, id) => p.locator(`${results}[data-message-id="${id}"] .go-to-message`).click();
@@ -36,7 +36,8 @@ async function fixture(t, holdRequests = false) {
     // Deliver a response even after abort, to test ownership independently of the transport.
     const fetch = window.fetch;
     window.fetch = (url, opts) => {
-      if (url.includes('q=held') || url.endsWith('after=4&limit=1')) {
+      const query = new URL(url, location.href).searchParams;
+      if (query.get('q') === 'held' || (query.get('after') === '4' && query.get('limit') === '1' && query.get('live_only') === '1')) {
         delete document.body.dataset.aborted;
         opts.signal.addEventListener('abort', () => { document.body.dataset.aborted = 'yes'; }, {once: true});
         return new Promise(resolve => window.addEventListener('test-release', ({detail: {body, status}}) => {
@@ -50,15 +51,17 @@ async function fixture(t, holdRequests = false) {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (url.origin === 'http://localhost') {
       if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
-      if (p === '/api/v1/access/join') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
-      if (p === '/api/v1/messages/m41/link-preview') return route.fulfill({json:{title:'Repository handbook'}});
+      if (p === '/api/v1/access/join') return route.fulfill({headers:{'X-Ferry-History':'1'}, json: {token: 'test', device: {name: 'PC'}}});
+      if (p === '/api/v1/messages/m71/link-preview') return route.fulfill({json:{title:'Repository handbook'}});
       const q = Object.fromEntries(url.searchParams);
       if (p === '/api/v1/search' || p === '/api/v1/messages') {
         assert.equal(req.method(), 'GET');
         assert.equal(req.headers().authorization, 'Bearer test');
         if (p === '/api/v1/search') { searches.push(q); return route.fulfill(await state.search(q)); }
         if (q.limit === '1') { lookups.push(q); return route.fulfill(await state.locate(q)); }
-        polls.push(q); return route.fulfill({json: state.feed});
+        polls.push(q);
+        if (q.history === 'timeline') return route.fulfill({json: {...state.feed, messages:[msg(250)], has_more:true, next_before:250}});
+        return route.fulfill({json: state.feed});
       }
       if (!p.startsWith('/api/')) return route.fulfill({path: path.join(__dirname, 'assets', p === '/' ? 'index.html' : p)});
     }
@@ -79,10 +82,10 @@ test('explicit local search: validate terms, render message bodies safely and pa
   assert.deepEqual(searches, []);
   const term = 'Σ猫 &  100%+#?';
   const lateMatch = 'outside the snippet '.repeat(30) + term.replace('Σ', 'ς') + ' https://github.com/example/repo';
-  const first = [file, edited(msg(41), lateMatch, 2), ...Array.from({length: 18}, (_, i) => msg(40-i))];
+  const first = [file, edited(msg(71), lateMatch, 2), ...Array.from({length: 48}, (_, i) => msg(70-i))];
   let next = {status: 503, json: {error: {message: 'Search busy'}}};
   state.search = q => q.before === '0' ? hits(first, true) : next;
-  await query.fill(term); await submit(page); await status(page, '20 shown');
+  await query.fill(term); await submit(page); await status(page, '50 shown');
   assert.equal(await page.locator(`${results} .file-title`).textContent(), file.file.name);
   assert.match(await page.locator(`${results} .match-context`).textContent(), /^Match: ….*猫 &  100%\+#\?/);
   assert.match(await page.locator(`${results} .message-head`).nth(1).textContent(), /Peer.*Edited by Editor/);
@@ -92,20 +95,20 @@ test('explicit local search: validate terms, render message bodies safely and pa
   assert.equal(await page.locator('#search-results img').count(), 0);
   await query.fill('next query'); await kind.selectOption('file');
   await page.locator('#search-more').click(); await status(page, 'Search busy');
-  assert.equal(await page.locator(results).count(), 20);
-  next = {json: {messages: [msg(22)], has_more: true, next_before: 42}};
+  assert.equal(await page.locator(results).count(), 50);
+  next = {json: {messages: [msg(22)], favorite_changes: [], has_more: true, next_before: 42}};
   await page.locator('#search-more').click(); await status(page, 'Invalid search cursor');
-  assert.equal(await page.locator(results).count(), 20);
+  assert.equal(await page.locator(results).count(), 50);
   next = hits([msg(22)]);
-  await page.locator('#search-more').click(); await status(page, '21 shown');
+  await page.locator('#search-more').click(); await status(page, '51 shown');
   assert.equal(await page.locator('#search-more').isVisible(), false);
-  assert.deepEqual(searches, ['0', '23', '23', '23'].map(before => ({q: term, kind: 'all', before, limit: '20'})));
+  assert.deepEqual(searches, ['0', '23', '23', '23'].map(before => ({q: term, kind: 'all', before, limit: '50'})));
   assert.deepEqual(await page.locator(results).evaluateAll(els => els.map(el => el.dataset.messageId)), [...first, msg(22)].map(m => m.id));
   state.search = () => hits([]);
   await query.fill('');
   for (const filter of ['link', 'image', 'file', 'text']) {
     await kind.selectOption(filter); await submit(page); await status(page, 'No matching messages');
-    assert.deepEqual(searches.at(-1), {q: '', kind: filter, before: '0', limit: '20'});
+    assert.deepEqual(searches.at(-1), {q: '', kind: filter, before: '0', limit: '50'});
     assert.equal(await page.locator(results).count(), 0);
   }
 });
@@ -128,7 +131,7 @@ test('an unloaded old hit opens its current original in order without losing dra
   assert.equal(await target.locator('.message-text').textContent(), current.text);
   assert.equal(await target.evaluate(el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().top < innerHeight), true);
   assert.equal(await page.locator('#timeline-button').getAttribute('aria-current'), 'page');
-  assert.deepEqual(lookups, Array(2).fill({after: '11', limit: '1'}));
+  assert.deepEqual(lookups, Array(2).fill({after: '11', limit: '1', live_only: '1'}));
   assert.equal(await page.locator('#text').inputValue(), 'unsent text');
   assert.deepEqual(await page.locator('.file-name').allTextContents(), ['queued.bin']);
   assert.equal(await page.locator('.edit-text').inputValue(), 'unsaved edit');

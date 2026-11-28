@@ -46,26 +46,27 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     val first = row.members.first()
                     OriginIcon(first)
                     TimeLabel(first)
-                    Text("${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
+                    Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
-                if (expanded) {
-                    // Eligibility uses the same size limit, opt-in and failed-decode result as a standalone file.
-                    val (photos, files) = row.members.partition { it.file.canPreviewInline && state.display.automaticImages &&
+                if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val columns = if (maxWidth < 220.dp) 1 else 2
+                    val prepend = history == null
+                    val lines = batchLines(row.members, columns, prepend) { it.file.canPreviewInline && state.display.automaticImages &&
                         !(state.images.containsKey(it.id) && state.images[it.id] == null) }
-                    if (photos.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val columns = if (maxWidth < 220.dp) 1 else 2
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (line in photos.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (file in line) key(file.id) { Box(Modifier.weight(1f)) {
-                                    MessageRow(file, state, model, save, focus == file.id, grouped = true, tile = true,
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (line in lines) key(if (prepend) line.files.last().id else line.files.first().id) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val pad = if (line.tile) columns - line.files.size else 0
+                                if (prepend) repeat(pad) { Spacer(Modifier.weight(1f)) }
+                                for (file in line.files) key(file.id) { Box(Modifier.weight(1f)) {
+                                    MessageRow(file, state, model, save, focus == file.id, grouped = true, tile = line.tile,
                                         thumbnailViewport = thumbnailViewport, history = history, onReveal = revealed.takeIf { reveal == file.id })
                                 } }
+                                if (!prepend) repeat(pad) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
-                    for (file in files) key(file.id) { MessageRow(file, state, model, save, focus == file.id, grouped = true,
-                        thumbnailViewport = thumbnailViewport, history = history, onReveal = revealed.takeIf { reveal == file.id }) }
                 }
             }
         }

@@ -3,6 +3,7 @@ package com.max1874.ferry
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -31,13 +32,15 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
     val keyboard = LocalSoftwareKeyboardController.current
     val submit = { keyboard?.hide(); model.search() }
     val viewport = remember { LayoutBoundsHolder() }
+    val list = rememberLazyListState()
+    PrefetchHistory(list, panel.nextBefore, panel.busy || panel.error != null) { model.search(more = true) }
     val rows = remember(panel.hits, state.display.groupFiles) { timelineEntries(panel.hits, state.display.groupFiles) }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = model::closeSearch) { Text("Close") }
         }
-        LazyColumn(Modifier.fillMaxWidth().layoutBounds(viewport), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().layoutBounds(viewport), state = list, verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
             item {
                 OutlinedTextField(value = panel.query.text, onValueChange = { model.updateSearch(panel.query.copy(text = it)) },
                     label = { Text("Text, URL or filename") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -61,7 +64,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
             item {
                 val status = panel.query.validation ?: panel.error ?: when {
                     panel.locating != null -> "Finding original message…"
-                    panel.loading -> "Searching…"
+                    panel.loading && panel.hits.isEmpty() -> "Searching…"
                     panel.changed -> "The timeline changed. Search again to refresh these results."
                     panel.searched && panel.hits.isEmpty() -> "No matching messages."
                     panel.searched -> "${panel.hits.size} shown, newest first."
@@ -73,7 +76,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
             items(rows, key = { it.key }) { row ->
                 HistoryEntry(row, state, model, save, viewport, HistoryActions(PreviewSurface.Search, model::goToSearchHit, !panel.busy))
             }
-            if (panel.nextBefore != 0L) item {
+            if (panel.nextBefore != 0L) item(key = "search:more") {
                 OutlinedButton(onClick = { model.search(more = true) }, enabled = !panel.busy) { Text("Load more") }
             }
         }

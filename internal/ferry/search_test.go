@@ -47,14 +47,14 @@ func TestSearchHistory(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE messages SET created_at=?`, old.CreatedAt); err != nil {
 		t.Fatal(err)
 	}
-	get := func(q string, want ...string) searchPage {
+	get := func(q string, want ...string) messagePage {
 		t.Helper()
 		r := authenticatedRequest(t, h, "GET", "/api/v1/search?"+q, "", peer.Token)
 		assertStatus(t, r, 200)
 		if r.Header().Get("Cache-Control") != "no-store" {
 			t.Fatal("cacheable search")
 		}
-		var p searchPage
+		var p messagePage
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			t.Fatal(err)
 		}

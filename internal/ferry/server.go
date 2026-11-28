@@ -287,8 +287,13 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 	writeError(w, http.StatusUnauthorized, "unauthorized", "connect this device to Ferry")
 }
 
-func (s *server) session(w http.ResponseWriter, r *http.Request) {
+func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-Timelines", "1")
+	w.Header().Set("X-Ferry-History", "1")
+}
+
+func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	setCapabilityHeaders(w)
 	writeJSON(w, http.StatusOK, map[string]Device{"device": currentDevice(r)})
 }
 
@@ -360,7 +365,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Ferry-Timelines", "1")
+	setCapabilityHeaders(w)
 	writeJSON(w, http.StatusCreated, map[string]any{"device": device, "token": token})
 }
 
@@ -461,6 +466,10 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid message query")
 		return
 	}
+	if query.Has("history") {
+		s.listHistory(w, r, query)
+		return
+	}
 	after, err := parseNonNegativeInt64(query.Get("after"), 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after must be a non-negative integer")
@@ -494,7 +503,12 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	messages, nextCursor, err := s.store.ListMessages(r.Context(), after, limit)
+	values, liveOnly := query["live_only"]
+	if liveOnly && (len(values) != 1 || values[0] != "1") {
+		writeError(w, http.StatusBadRequest, "invalid_request", "live_only must be 1 when supplied")
+		return
+	}
+	messages, nextCursor, err := s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
 	if err != nil {
 		s.internalError(w, err)
 		return

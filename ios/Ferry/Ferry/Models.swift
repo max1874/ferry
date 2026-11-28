@@ -69,12 +69,12 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
 struct SessionPayload: Decodable, Sendable { let device: Device }
 struct AccessPolicy: Decodable, Sendable { let password_required: Bool }
-struct FavoriteChange: Decodable, Sendable { let id: String; let favorite: Bool; let sequence: Int64 }
+nonisolated struct FavoriteChange: Decodable, Sendable { let id: String; let favorite: Bool; let sequence: Int64 }
 
 struct MessagesPage: Decodable, Sendable {
     let edits: [MessagePayload]
     let favorites: [FavoriteChange]
-    let supportsFavorites: Bool
+    let hasChangeStreams: Bool
     let nextEditCursor: Int64
     let nextFavoriteCursor: Int64
     let messages: [MessagePayload]
@@ -90,8 +90,19 @@ struct MessagesPage: Decodable, Sendable {
         case nextRetractionCursor = "next_retraction_cursor"
     }
 
+    // Each stream has its own limit and exclusive cursor. A short page in one
+    // cannot hide a full page in another; unrelated progress must not spin on
+    // a repeated full page from a stalled stream.
+    func hasBacklog(after: Int64, retraction: Int64, edit: Int64, favorite: Int64) -> Bool {
+        let limit = HistoryResults.limit
+        return (messages.count == limit && nextCursor > after)
+            || (retractedIDs.count == limit && nextRetractionCursor > retraction)
+            || (edits.count == limit && nextEditCursor > edit)
+            || (favorites.count == limit && nextFavoriteCursor > favorite)
+    }
+
     init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0) {
-        self.edits = []; self.favorites = []; self.supportsFavorites = true
+        self.edits = []; self.favorites = []; self.hasChangeStreams = true
         self.nextEditCursor = 0; self.nextFavoriteCursor = 0
         self.messages = messages
         self.nextCursor = nextCursor
@@ -101,7 +112,8 @@ struct MessagesPage: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        supportsFavorites = values.contains(.nextFavoriteCursor) && values.contains(.favorites)
+        let streams: [CodingKeys] = [.nextFavoriteCursor, .favorites, .nextEditCursor, .edits, .nextRetractionCursor, .retractedIDs]
+        hasChangeStreams = streams.allSatisfy(values.contains)
         edits = try values.decodeIfPresent([MessagePayload].self, forKey: .edits) ?? []
         favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
         nextEditCursor = try values.decodeIfPresent(Int64.self, forKey: .nextEditCursor) ?? 0

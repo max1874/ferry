@@ -35,8 +35,8 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 	defer tx.Rollback()
 	// Start with a write. Idempotent replays (including unstar on a never-starred
 	// message) do not allocate a version or invalidate in-flight exports.
-	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_favorites (message_id,favorite)
- SELECT m.id,? FROM messages m JOIN devices d ON d.id=?
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_favorites (message_id,favorite,live_timeline_id)
+ SELECT m.id,?,m.timeline_id FROM messages m JOIN devices d ON d.id=?
  LEFT JOIN message_favorites f ON f.message_id=m.id
  WHERE m.timeline_id=? AND m.id=? AND COALESCE(f.favorite,0) != ? AND NOT EXISTS
  (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, value, deviceID, timelineID(ctx), id, value)
@@ -68,9 +68,8 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 }
 
 func (s *Store) favoriteChanges(ctx context.Context, after int64, limit int) ([]favoriteChange, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT f.message_id,f.favorite,f.sequence FROM message_favorites f
- JOIN messages m ON m.id=f.message_id WHERE m.timeline_id=? AND f.sequence>?
- AND NOT EXISTS (SELECT 1 FROM retractions r WHERE r.message_id=f.message_id) ORDER BY f.sequence LIMIT ?`, timelineID(ctx), after, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT message_id,favorite,sequence FROM message_favorites
+ WHERE live_timeline_id=? AND sequence>? ORDER BY sequence LIMIT ?`, timelineID(ctx), after, limit)
 	if err != nil {
 		return nil, after, err
 	}

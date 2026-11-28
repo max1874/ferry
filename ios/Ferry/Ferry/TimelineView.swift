@@ -58,6 +58,23 @@ struct TimelineBlockView<Member: View>: View {
     }
 }
 
+// Compare the viewport *before* the tail changed. The new rows can make a
+// reader who was at the bottom look far from it, and users can be far from
+// either paging edge without ever requesting more history.
+nonisolated struct ChatTailSample: Equatable, Sendable {
+    let sequence: Int64?
+    let atBottom: Bool
+
+    init(sequence: Int64?, bottomGap: CGFloat) {
+        self.sequence = sequence
+        atBottom = bottomGap <= 2
+    }
+
+    func shouldFollow(_ next: Self, userScrolling: Bool) -> Bool {
+        !userScrolling && atBottom && (next.sequence ?? 0) > (sequence ?? 0)
+    }
+}
+
 struct TimelineView: View {
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
@@ -70,6 +87,12 @@ struct TimelineView: View {
     @State private var path: [SettingsRoute] = []
     @State private var collapsed = Set<String>()
     @State private var memberJump: String?
+    @State private var keepMemberVisible: String?
+    @State private var topBlock: String?
+    @State private var visibleBatchMembers = Set<String>()
+    @State private var userScrolling = false
+    @State private var earlierJob: Task<Void, Never>?
+    @State private var earlierIssue: String?
     @State private var selection = MessageSelection()
     @State private var confirmingDelete = false
     @State private var pendingJump: MessagePayload?
@@ -88,7 +111,13 @@ struct TimelineView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
-                        if model.messages.isEmpty {
+                        if (model.timelineBefore ?? 0) > 0 {
+                            Button("Load earlier messages") { earlier(proxy) }
+                                .disabled(earlierJob != nil)
+                            if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
+                        }
+                        if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
+                        if model.timelineBefore == 0 && model.messages.isEmpty {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
@@ -96,11 +125,19 @@ struct TimelineView: View {
                             blockView(block, proxy: proxy).id(block.id)
                         }
                     }
+                    .scrollTargetLayout()
                     .id(model.sessionID)
                     .frame(maxWidth: 760)
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
                 }
+                // Native identity-based retention; no .top alignment that would
+                // snap a partially visible row to the edge after a prepend.
+                .scrollPosition(id: $topBlock)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .prefetchHistory(toward: .earlier, available: earlierJob == nil && (model.timelineBefore ?? 0) > 0
+                                 && path.isEmpty && tool == nil && !rowCovered && model.isActive,
+                                 identity: model.sessionID) { earlier(proxy) }
                 .onPreferenceChange(MessageCoverKey.self) { rowCovered = $0 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -111,20 +148,26 @@ struct TimelineView: View {
                 .overlay(alignment: .top) {
                     if hovering { Label("Drop files to queue — Send publishes", systemImage: "plus.circle").padding().background(.regularMaterial, in: .capsule).allowsHitTesting(false) }
                 }
-                .onChange(of: model.messages.last?.sequence) { old, new in
-                    guard readingID == nil, tool == nil, !selection.active, (new ?? 0) > (old ?? 0), let last = blocks.last else { return }
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                .onScrollPhaseChange { _, phase in
+                    userScrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
+                .onScrollGeometryChange(for: ChatTailSample.self) { [tail = model.latestSequence] geometry in
+                    ChatTailSample(sequence: tail, bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY)
+                } action: { old, new in
+                    guard old.shouldFollow(new, userScrolling: userScrolling), readingID == nil, tool == nil,
+                          path.isEmpty, !selection.active, let last = blocks.last else { return }
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
                 .safeAreaInset(edge: .top) {
                     if readingID != nil {
                         Button("Back to latest", systemImage: "arrow.down") {
-                            readingID = nil; memberJump = nil
+                            earlierJob?.cancel(); readingID = nil; memberJump = nil
                             if let last = blocks.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                         }.buttonStyle(.glass)
                     }
                 }
                 .sheet(item: $tool, onDismiss: {
-                    model.releaseSearchImages()
+                    model.releaseHistoryRows()
                     guard let target = pendingJump else { return }
                     pendingJump = nil
                     guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
@@ -140,13 +183,14 @@ struct TimelineView: View {
                     case .search, .favorites:
                         HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
                             if let group = target.batchID { collapsed.remove("batch:" + group) }; pendingJump = target
-                        }
+                        }.id(model.sessionID)
                     case .export: ArchiveExportView(model: model)
                     }
                 }
             }
             .settingsDestination(model: model)
-            .onChange(of: path) { if !path.isEmpty { composerFocused = false } }
+            .onChange(of: path) { if !path.isEmpty { composerFocused = false; earlierJob?.cancel() } }
+            .onChange(of: tool) { if tool != nil { earlierJob?.cancel() } }
             .navigationTitle("FerryDrop")
             .toolbar {
                 if selection.active {
@@ -180,7 +224,7 @@ struct TimelineView: View {
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .onChange(of: media) { consumePicks() }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
-        .onDisappear { prep.stop(); selection.close() }
+        .onDisappear { earlierJob?.cancel(); prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
             Button("Queue .txt") { model.queueTextFile(paste.text); pendingPaste = nil }
             Button("Keep as text", role: .cancel) { paste.keepAsText(); pendingPaste = nil }
@@ -205,8 +249,8 @@ struct TimelineView: View {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
                 SettingsLink()
-                Button("Search history", systemImage: "magnifyingglass") { tool = .search }
-                Button("Favorites", systemImage: "star") { tool = .favorites }
+                Button("Search history", systemImage: "magnifyingglass") { tool = .search }.disabled(model.timelineBefore == nil)
+                Button("Favorites", systemImage: "star") { tool = .favorites }.disabled(model.timelineBefore == nil)
                 Button("Export conversation", systemImage: "folder") { tool = .export }
                 Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
                     .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
@@ -214,6 +258,38 @@ struct TimelineView: View {
                     pickerSession = model.sessionID; pickingMedia = true
                 }.disabled(model.isSending || prep.busy || model.files.count >= TransferIO.queueLimit)
             } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
+        }
+    }
+
+    private func earlier(_ proxy: ScrollViewProxy) {
+        guard earlierJob == nil, (model.timelineBefore ?? 0) > 0, tool == nil, path.isEmpty, model.isActive else { return }
+        earlierIssue = nil
+        let session = model.sessionID
+        earlierJob = Task {
+            defer { earlierJob = nil }
+            do {
+                guard session == model.sessionID else { return }
+                var anchor: TimelineBlock?, memberAnchor: String?
+                let applied = try await model.loadEarlier {
+                    // Capture immediately before the merge, not when the network
+                    // request starts: the reader may have moved in the meantime.
+                    let displayed = blocks
+                    anchor = displayed.first { $0.id == topBlock } ?? displayed.first
+                    if let anchor {
+                        memberAnchor = anchor.members.first { visibleBatchMembers.contains($0.id) }?.id ?? anchor.members.first?.id
+                    }
+                }
+                guard applied, !Task.isCancelled, model.sessionID == session, let anchor,
+                      let block = blocks.first(where: { $0.id == anchor.id }) else { return }
+                if let memberAnchor, anchor.members.first?.id != block.members.first?.id, !collapsed.contains(block.id) {
+                    // The page split a batch. Its block ID is stable, but the
+                    // old first member now lies below the newly prepended tiles.
+                    keepMemberVisible = memberAnchor
+                    if topBlock != block.id { proxy.scrollTo(block.id) }
+                } // For an ordinary prepend leave the native scroll offset alone.
+            } catch {
+                if !Task.isCancelled && model.sessionID == session { earlierIssue = error.localizedDescription }
+            }
         }
     }
 
@@ -228,6 +304,17 @@ struct TimelineView: View {
             MessageRow(model: model, message: member, visible: path.isEmpty && tool == nil && !importingFile && !pickingMedia
                        && !rowCovered && !confirmingDelete && !decidingPaste,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    guard grouped else { return }
+                    if visible { visibleBatchMembers.insert(member.id) } else { visibleBatchMembers.remove(member.id) }
+                }
+                .onChange(of: keepMemberVisible, initial: true) { _, id in
+                    guard id == member.id else { return }
+                    keepMemberVisible = nil
+                    // Minimum displacement for a regrouped tile, not the
+                    // deliberate centered jump used by “Go to message”.
+                    proxy.scrollTo(member.id)
+                }
                 .onChange(of: memberJump, initial: true) { _, id in
                     guard id == member.id else { return }
                     memberJump = nil; proxy.scrollTo(member.id, anchor: .center)
@@ -251,6 +338,7 @@ struct TimelineView: View {
             }
             if let error = model.sendError { Label(error, systemImage: "arrow.up.circle").font(.footnote).foregroundStyle(.red) }
             if model.phase == .offline {
+                if model.needsHistoryUpgrade { Button("Retry history") { model.retryAfterUpgrade() }.buttonStyle(.glass) }
                 Button("Change Server", systemImage: "network") { model.disconnect() }.buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
             if prep.busy {

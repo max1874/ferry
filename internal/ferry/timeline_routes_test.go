@@ -16,8 +16,10 @@ func TestTimelineRoutesSeparateGlobalAndContentAPIs(t *testing.T) {
 	claim := decodeClaim(t, join)
 	session := authenticatedRequest(t, h, "GET", "/api/v1/session", "", claim.Token)
 	for _, w := range []*httptest.ResponseRecorder{join, session} {
-		if got := w.Header().Get("X-Ferry-Timelines"); got != "1" {
-			t.Fatalf("missing timeline capability: %q", got)
+		for _, header := range []string{"X-Ferry-Timelines", "X-Ferry-History"} {
+			if got := w.Header().Get(header); got != "1" {
+				t.Fatalf("%s capability = %q, want 1", header, got)
+			}
 		}
 	}
 	const catalog = "/api/v1/timelines"

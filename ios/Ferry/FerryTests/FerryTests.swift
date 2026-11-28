@@ -212,7 +212,7 @@ final class FerryTests: XCTestCase {
         let session = URLSession(configuration: configuration())
         let client = FerryClient(session: session)
         URLStub.handler = { request in
-            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8080/api/v1/messages?after=7&limit=200&after_retraction=0")
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8080/api/v1/messages?after=7&limit=50&after_retraction=0&live_only=1")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token")
             return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
         }
@@ -276,9 +276,9 @@ final class FerryTests: XCTestCase {
 
         model.accessPassword = "2222"
         await model.connect()
-        await waitUntil { service.messageCalls >= 4 }
+        await waitUntil { service.messageCalls >= 2 }
         XCTAssertEqual(model.phase, .connected)
-        XCTAssertGreaterThanOrEqual(service.messageCalls, 4, "A reconnected session must own a fresh polling task")
+        XCTAssertGreaterThanOrEqual(service.messageCalls, 2, "A reconnected session must own a fresh polling task")
         model.setActive(false)
     }
 
@@ -660,13 +660,13 @@ final class FerryTests: XCTestCase {
     iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==
     """)!
 
-    private func configuration() -> URLSessionConfiguration {
+    func configuration() -> URLSessionConfiguration {
         let value = URLSessionConfiguration.ephemeral
         value.protocolClasses = [URLStub.self]
         return value
     }
 
-    private func makeModel(client: any FerryServicing, credentials: MemoryCredentials) -> AppModel {
+    func makeModel(client: any FerryServicing, credentials: MemoryCredentials = MemoryCredentials()) -> AppModel {
         let suite = "FerryTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -687,7 +687,7 @@ final class FerryTests: XCTestCase {
         "{\"name\":\"note.txt\",\"media_type\":\"text/plain\",\"size\":4,\"download_url\":\"/api/v1/files/f1\"}"
     }
 
-    private func waitUntil(timeout: Duration = .seconds(1), condition: @escaping @MainActor () -> Bool) async {
+    func waitUntil(timeout: Duration = .seconds(1), condition: @escaping @MainActor () -> Bool) async {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while !condition(), clock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
@@ -698,12 +698,15 @@ final class FerryTests: XCTestCase {
 // default here rather than on the production protocol means a real conformance
 // that forgets it is still a compile error.
 @MainActor
-private protocol ScriptedServiceAPI: FerryServicing {
+protocol ScriptedServiceAPI: FerryServicing {
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
 }
 
-private extension ScriptedServiceAPI {
+extension ScriptedServiceAPI {
+    func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot {
+        try JSONDecoder().decode(HistorySnapshot.self, from: Data(#"{"messages":[],"has_more":false,"next_before":0,"favorite_changes":[],"next_cursor":0,"next_edit_cursor":0,"next_favorite_cursor":0,"next_retraction_cursor":0}"#.utf8))
+    }
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload { throw FerryClient.ClientError.invalidResponse }
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults { throw FerryClient.ClientError.invalidResponse }
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage { throw FerryClient.ClientError.invalidResponse }
@@ -809,8 +812,8 @@ private final class SuspendingAttachmentService: BaseService {
     }
 }
 
-private final class URLStub: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+final class URLStub: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: (@Sendable (URLRequest) throws -> (HTTPURLResponse, Data))?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -840,7 +843,7 @@ private final class ScriptedService: ScriptedServiceAPI {
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
         messageCalls += 1
-        if messageCalls == 2 { throw FerryClient.ClientError.unauthorized }
+        if messageCalls == 1 { throw FerryClient.ClientError.unauthorized }
         return MessagesPage(messages: [], nextCursor: after)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
@@ -902,13 +905,10 @@ private final class DelayedAuthenticationService: ScriptedServiceAPI {
 @MainActor
 private final class CancellablePollingService: ScriptedServiceAPI {
     var isPolling = false
-    private var calls = 0
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
-        calls += 1
-        if calls == 1 { return MessagesPage(messages: [], nextCursor: after) }
         isPolling = true
         defer { isPolling = false }
         try await Task.sleep(for: .seconds(30))
@@ -1002,15 +1002,12 @@ private final class RevokingDuringSendService: ScriptedServiceAPI {
     var isPolling = false
     var isSending = false
     var sendWasCancelled = false
-    private var messageCalls = 0
     private var pollContinuation: CheckedContinuation<MessagesPage, Error>?
     private let device = Device(id: "ios", name: "Old iPhone", createdAt: "2026-08-30T00:00:00Z")
 
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "old-token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
-        messageCalls += 1
-        if messageCalls == 1 { return MessagesPage(messages: [], nextCursor: after) }
         return try await withCheckedThrowingContinuation { continuation in
             pollContinuation = continuation
             isPolling = true
@@ -1036,7 +1033,7 @@ private final class RevokingDuringSendService: ScriptedServiceAPI {
 }
 
 @MainActor
-private final class MemoryCredentials: CredentialStoring {
+final class MemoryCredentials: CredentialStoring {
     var token: String?
     var saveError: Error?
     func token(for origin: String) throws -> String? { token }

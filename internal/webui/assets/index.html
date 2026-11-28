@@ -29,6 +29,7 @@
     <script src="/image-gallery.js" defer></script>
     <script src="/timelines.js" defer></script>
     <script src="/sidebar.js" defer></script>
+    <script src="/timeline-pager.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -214,6 +215,12 @@
         </form>
       </template>
       <p class="sr-only" id="message-actions-hint">Press Enter or Shift+F10 for message actions.</p>
+      <nav class="messages" id="history-paging" aria-label="Timeline history" hidden>
+        <div>
+          <button class="secondary" id="history-more" type="button" aria-controls="messages">Load older messages</button>
+          <span id="history-status" role="status"></span>
+        </div>
+      </nav>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
         <p class="footnote" id="composer-timeline" hidden></p>
@@ -287,6 +294,7 @@
         <p>Star a message in the timeline to save it here for all connected devices.</p>
         <p id="favorites-status" role="status"></p>
         <section class="messages" id="favorites-results" aria-label="Favorite messages"></section>
+        <button class="secondary" id="favorites-more" type="button" aria-controls="favorites-results" hidden>More favorites</button>
       </div>
     </main>
 
@@ -336,8 +344,12 @@
                 <legend><h3 id="export-list-title" tabindex="-1">Individual downloads</h3></legend>
                 <p>Hover over an image to preview it. Choose a file to download it.</p>
                 <div id="export-transcript-row"></div>
+                <nav id="export-pager" aria-label="Attachment pages" hidden>
+                  <button class="secondary" id="export-prev" type="button" aria-controls="export-files">Previous</button>
+                  <span id="export-page-number" role="status" tabindex="-1"></span>
+                  <button class="secondary" id="export-next" type="button" aria-controls="export-files">Next</button>
+                </nav>
                 <ol id="export-files" role="list" aria-label="Attachment downloads"></ol>
-                <button class="secondary" id="export-more" type="button" hidden>Show more attachments</button>
               </fieldset>
             </div>
           </div>

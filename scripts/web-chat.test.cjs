@@ -956,7 +956,7 @@ test('full-history search finds an old original and a filename without losing th
   await peer.evaluate(async () => {
     const headers = {'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`};
     for (let i = 0; i < 201; i++) {
-      const text = i < 20 ? `São Paulo note ${i}` : `unrelated newer item ${i}`;
+      const text = i < 50 ? `São Paulo note ${i}` : `unrelated newer item ${i}`;
       const resp = await fetch('/api/v1/messages/text', {method: 'POST', headers, body: JSON.stringify({text})});
       if (!resp.ok) throw Error(`Could not seed history: ${resp.status}`);
     }
@@ -965,11 +965,11 @@ test('full-history search finds an old original and a filename without losing th
   await page.locator('#search-button').click();
   const query = page.locator('#search-query'), hits = page.locator('#search-results .message-result');
   await query.fill('sÃO PAULO'); await query.press('Enter');
-  await hits.nth(19).waitFor();
-  assert.equal(await hits.count(), 20);
+  await hits.nth(49).waitFor();
+  assert.equal(await hits.count(), 50);
   await page.locator('#search-more').click();
   await hits.filter({hasText: 'oldest reference'}).waitFor();
-  assert.equal(await hits.count(), 22);
+  assert.equal(await hits.count(), 52);
   await page.locator('#search-kind').selectOption('file'); await query.press('Enter');
   await hits.filter({hasText: 'São Paulo.txt'}).waitFor();
   assert.equal(await hits.count(), 1);

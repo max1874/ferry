@@ -5,6 +5,7 @@ import UIKit
 protocol FerryServicing: Sendable {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
+    func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?, limit: Int) async throws -> MessagesPage
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
     func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
@@ -24,12 +25,14 @@ struct FerryClient: FerryServicing {
         case unauthorized
         case rejected(String)
         case invalidResponse
+        case pagedHistoryUnavailable
 
         var errorDescription: String? {
             switch self {
             case .unauthorized: "This device is no longer connected."
             case .rejected(let message): message
             case .invalidResponse: "The Ferry Server returned an invalid response."
+            case .pagedHistoryUnavailable: "Paged history is unavailable. Update your Ferry server and try again."
             }
         }
     }
@@ -43,15 +46,19 @@ struct FerryClient: FerryServicing {
                        deviceKind: nativeDeviceKind)
     }
 
+    func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot {
+        try await LibraryAPI(endpoint: endpoint, token: token, session: session).history(source, before: before)
+    }
+
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
         let payload: SessionPayload = try await json(endpoint: endpoint, path: "/api/v1/session", token: token)
         return payload.device
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0,
-                  afterEdit: Int64? = nil, afterFavorite: Int64? = nil, limit: Int = 200) async throws -> MessagesPage {
+                  afterEdit: Int64? = nil, afterFavorite: Int64? = nil, limit: Int = HistoryResults.limit) async throws -> MessagesPage {
         var query = [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(limit)),
-                     URLQueryItem(name: "after_retraction", value: String(afterRetraction))]
+                     URLQueryItem(name: "after_retraction", value: String(afterRetraction)), URLQueryItem(name: "live_only", value: "1")]
         if let afterEdit { query.append(URLQueryItem(name: "after_edit", value: String(afterEdit))) }
         if let afterFavorite { query.append(URLQueryItem(name: "after_favorite", value: String(afterFavorite))) }
         return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)

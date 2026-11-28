@@ -64,6 +64,7 @@ struct MessageRow: View {
             .padding(mine ? .leading : .trailing, mine && !inBatch ? 56 : 0)
             if let history {
                 HStack {
+                    if favorite && history.removeFavorite == nil { Image(systemName: "star.fill").accessibilityLabel("Favorite") }
                     Button("Go to message", action: history.locate)
                     if let remove = history.removeFavorite {
                         Button("Remove favorite", systemImage: "star.fill", action: remove)

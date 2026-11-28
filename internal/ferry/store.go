@@ -585,11 +585,22 @@ const messageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, 
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
     COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')`
 
-const messageFrom = ` FROM messages m JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
+const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
+const messageFrom = ` FROM messages m` + messageJoins
 const selectMessage = `SELECT ` + messageColumns + messageFrom
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
-	messages, err := s.queryMessages(ctx, selectMessage+`WHERE m.timeline_id = ? AND m.sequence > ? ORDER BY m.sequence LIMIT ?`, timelineID(ctx), after, limit)
+	return s.listMessagesAfter(ctx, after, limit, false)
+}
+
+func (s *Store) listMessagesAfter(ctx context.Context, after int64, limit int, liveOnly bool) ([]Message, int64, error) {
+	query := selectMessage + `WHERE `
+	if liveOnly {
+		// A recall intent hides a row from history before cleanup publishes its
+		// retraction. Keep the legacy retry row unless the reader opts in.
+		query = `SELECT ` + messageColumns + ` FROM messages m INDEXED BY history_live_sequence` + messageJoins + `WHERE m.history_starred IS NOT NULL AND `
+	}
+	messages, err := s.queryMessages(ctx, query+`m.timeline_id = ? AND m.sequence > ? ORDER BY m.sequence LIMIT ?`, timelineID(ctx), after, limit)
 	if len(messages) > 0 {
 		after = messages[len(messages)-1].Sequence
 	}

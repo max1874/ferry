@@ -6,7 +6,10 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
   const context = messageContext(timeline, () => currentDevice && localGate.open && !timeline.closest('[hidden], fieldset:disabled') &&
     !(selectable && selectingMessages), line => {
     const group = groups.get(line.dataset.batchId);
-    return group?.view?.line === line ? actions.menu(line, group.rows) : null;
+    if (group?.view?.line !== line) return null;
+    // History pages and live stars can mount out of order. Freeze the action
+    // queue in this view's creation order, not the order rows entered the Set.
+    return actions.menu(line, [...group.rows].sort((a, b) => order(a.article) - order(b.article)));
   });
   const order = node => (newestFirst ? -1 : 1) * Number(node.dataset.sequence);
   function key(row) {

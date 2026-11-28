@@ -118,31 +118,14 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 	return query, nil
 }
 
-type searchPage struct {
-	Messages   []Message `json:"messages"`
-	HasMore    bool      `json:"has_more"`
-	NextBefore int64     `json:"next_before"`
-}
-
-func (s *Store) search(ctx context.Context, q searchQuery) (searchPage, error) {
-	query := selectMessage + `WHERE m.timeline_id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)` + searchKinds[q.kind]
-	args := []any{timelineID(ctx)}
-	if q.before != 0 {
-		query += ` AND m.sequence < ?`
-		args = append(args, q.before)
-	}
+func (s *Store) search(ctx context.Context, q searchQuery) (messagePage, error) {
+	filter := searchKinds[q.kind]
+	var args []any
 	if q.text != "" {
-		query += ` AND ferry_contains_folded(COALESCE(m.text_body, m.file_name), ?)`
+		filter += ` AND ferry_contains_folded(COALESCE(m.text_body, m.file_name), ?)`
 		args = append(args, searchFold(q.text))
 	}
-	messages, err := s.queryMessages(ctx, query+` ORDER BY m.sequence DESC LIMIT ?`, append(args, q.limit+1)...)
-	if err != nil {
-		return searchPage{}, err
-	}
-	if len(messages) > q.limit {
-		return searchPage{Messages: messages[:q.limit], HasMore: true, NextBefore: messages[q.limit-1].Sequence}, nil
-	}
-	return searchPage{Messages: messages}, nil
+	return readMessagePage(ctx, s.db, q.before, q.limit, false, filter, args...)
 }
 
 func (s *server) searchMessages(w http.ResponseWriter, r *http.Request) {

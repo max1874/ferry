@@ -8,7 +8,7 @@ const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const msg = i => ({id: `m${i}`, sequence: i, kind: 'text', text: `Message ${i}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z'});
 const change = (id, favorite, sequence) => ({id, favorite, sequence});
 const pageOf = (messages, next_cursor, favorite_changes, next_favorite_cursor, extra = {}) => ({json: {
-  messages, next_cursor, favorite_changes, next_favorite_cursor, next_edit_cursor: 0, ...extra}});
+  messages, next_cursor, favorite_changes, next_favorite_cursor, retracted_ids:[], edited_messages:[], next_edit_cursor:0, next_retraction_cursor:0, ...extra}});
 const row = (p,id) => p.locator(`#messages article[data-message-id="${id}"]`);
 const hit = (p,id) => p.locator(`#favorites-results [data-message-id="${id}"]`);
 const starName = on => on ? 'Remove from favorites' : 'Add to favorites';
@@ -56,13 +56,16 @@ async function fixture(t, api) {
     }
     if (url.origin === 'http://localhost') {
       if (p === '/api/v1/access') return route.fulfill({json:{password_required:false}});
-      if (p === '/api/v1/access/join') return route.fulfill({json:{token:'test', device:{name:'PC'}}});
+      if (p === '/api/v1/access/join') return route.fulfill({headers:api.initial ? {'X-Ferry-History':'1'} : {},json:{token:'test', device:{name:'PC'}}});
       if (p === '/api/v1/messages') {
         assert.equal(req.headers().authorization, 'Bearer test');
+        const history = url.searchParams.get('history');
+        if (history === 'timeline') return route.fulfill(api.initial || {json:{messages:[],next_cursor:0}}); // Deliberate legacy probe by default.
+        if (history === 'favorites') return route.fulfill(await api.favorites(url.searchParams));
         polls.push(Object.fromEntries(url.searchParams));
         return route.fulfill(await api.list(polls.length));
       }
-      if (p === '/api/v1/messages/m1/link-preview') return route.fulfill({json:{description:'Repository notes'}});
+      if (p === '/api/v1/messages/m251/link-preview') return route.fulfill({json:{description:'Repository notes'}});
       const match = p.match(/^\/api\/v1\/messages\/(\w+)\/favorite$/);
       if (match && req.method() === 'PUT') {
         assert.equal(req.headers().authorization, 'Bearer test');
@@ -79,33 +82,71 @@ async function fixture(t, api) {
   return {page, polls, writes};
 }
 
-test('favorite-only pages drain; stars can arrive before creations, with live rich results and distinct catch-up/error/empty states', async t => {
+test('independent favorites snapshot and favorite-only feed drain; old results stay live on edit, unstar and recall', async t => {
   const first = deferred(), second = deferred();
-  let feed;
-  const {page, polls} = await fixture(t, {list: n => n === 1 ? first.promise : n === 2 ? second.promise : feed});
-  await page.locator('#favorites-button').click(); await status(page, 'Catching up');
+  const image = {...msg(2), kind:'file', file:{name:'<img src=x>.png', media_type:'image/png', size:8*1024*1024+1}};
+  const snapshot = (messages, stars, cursor) => pageOf(messages, 250, stars, cursor,
+    {next_retraction_cursor:0, has_more:false, next_before:0});
+  let feed, reads = 0;
+  const {page, polls} = await fixture(t, {initial:snapshot([msg(250)], [], 0),
+    favorites: () => ++reads === 1 ? snapshot([], [], 0) : snapshot([image], [change('m2',true,1)], 200),
+    list: n => n === 1 ? first.promise : n === 2 ? second.promise : feed});
+  await page.locator('#favorites-button').click(); await status(page, 'No favorites yet');
   const batch = Array.from({length:200}, (_,i) => change(`m${i+2}`, i === 0, i+1));
   const draining = page.waitForRequest(r => new URL(r.url()).searchParams.get('after_favorite') === '200');
-  first.resolve(pageOf([msg(1)], 1, batch, 200)); await draining;
+  await poll(page); first.resolve(pageOf([], 250, batch, 200, {next_retraction_cursor:0})); await draining;
   await status(page, 'Catching up');
-  const image = {...msg(2), kind:'file', file:{name:'<img src=x>.png', media_type:'image/png', size:8*1024*1024+1}};
-  second.resolve(pageOf([image], 2, [change('m1', true, 201)], 201)); await status(page, '2 favorites');
+  second.resolve(pageOf([msg(251)], 251, [change('m251', true, 201)], 201, {next_retraction_cursor:0})); await status(page, '2 favorites');
+  assert.equal(await row(page, image.id).count(), 0);
+  assert.equal(reads, 2);
   const content = page.locator('#favorites-results :is(.file-title, .message-text)');
-  assert.deepEqual(await content.allTextContents(), [image.file.name, 'Message 1']);
-  feed = pageOf([], 2, [change('m2', false, 202)], 202, {edited_messages:[{...msg(1), text:'https://github.com/example/repo', edit_sequence:1, edited_by:'Editor'}], next_edit_cursor:1});
-  await poll(page); await hit(page,'m1').filter({hasText:'Edited by Editor'}).waitFor();
+  assert.deepEqual(await content.allTextContents(), ['Message 251', image.file.name]);
+  feed = pageOf([], 251, [change('m2', false, 202)], 202, {next_retraction_cursor:0, edited_messages:[{...msg(251), text:'https://github.com/example/repo', edit_sequence:1, edited_by:'Editor'}], next_edit_cursor:1});
+  await poll(page); await hit(page,'m251').filter({hasText:'Edited by Editor'}).waitFor();
   assert.deepEqual(await content.allTextContents(), ['https://github.com/example/repo']);
-  await hit(page, 'm1').getByText('Repository notes', {exact:true}).waitFor();
-  feed = pageOf([], 2, [change('m1',false,203),change('m2',true,201)], 203);
+  await hit(page, 'm251').getByText('Repository notes', {exact:true}).waitFor();
+  feed = pageOf([], 251, [change('m251',false,203),change('m2',true,201)], 203, {next_retraction_cursor:0, next_edit_cursor:1});
   await poll(page); await status(page, 'Invalid favorite changes');
   assert.equal(await content.count(), 1); // No partial merge or cursor advance.
   feed = {status:503, json:{error:{message:'Offline now'}}};
   await poll(page); await status(page, 'Could not sync favorites: Offline now');
   assert.equal(await content.count(), 1);
-  feed = pageOf([], 2, [change('m1', true, 203)], 203, {retracted_ids:['m1'], next_retraction_cursor:1});
+  feed = pageOf([], 251, [change('m251', true, 203)], 203, {next_edit_cursor:1, retracted_ids:['m251'], next_retraction_cursor:1});
   await poll(page); await status(page, 'No favorites yet');
   assert.equal(await content.count(), 0);
   assert.deepEqual(polls.map(q => q.after_favorite), ['0','200','201','202','202','202']);
+});
+
+for (const view of ['favorites','search']) test(`${view}: downward wheel prefetch appends offscreen without moving the reader`, async t => {
+  const reads = [], held = deferred();
+  function result(start, more) {
+    const messages = Array.from({length:50}, (_,i)=>msg(start-i));
+    return pageOf(messages, 200, messages.map(m=>change(m.id,true,m.sequence)), 200,
+      {has_more:more, next_before:more ? messages.at(-1).sequence : 0});
+  }
+  function read(params) { reads.push(Number(params.get('before'))); return reads.length === 1 ? result(200,true) : held.promise; }
+  const {page} = await fixture(t,{initial:pageOf([msg(200)],200,[],200,{has_more:true,next_before:200}),
+    list:()=>pageOf([],200,[],200), favorites:read, extra:(_,u)=>u.pathname === '/api/v1/search' ? read(u.searchParams) : null});
+  await row(page,'m200').waitFor(); await page.locator(`#${view}-button`).click();
+  if (view==='search') {await page.locator('#search-query').fill('Message'); await page.locator('#search-submit').click();}
+  const list=page.locator(`#${view}-results`), articles=list.locator('article');
+  await articles.nth(49).waitFor({state:'attached'});
+  const position = await list.evaluate(el=>{
+    // Stand just outside the prefetch band. Layout/position alone cannot fetch.
+    window.scrollBy({top:el.getBoundingClientRect().bottom - innerHeight * 2.55,behavior:'instant'});
+    return {x:el.getBoundingClientRect().left+30,y:innerHeight/2,delta:Math.ceil(innerHeight*0.55)};
+  });
+  assert.deepEqual(reads,[0]);
+  const requested = page.waitForRequest(r=>new URL(r.url()).searchParams.get('before')==='151');
+  await page.mouse.move(position.x,position.y); await page.mouse.wheel(0,position.delta); await requested;
+  const visible = await articles.evaluateAll(els=>{const el=els.find(e=>e.getBoundingClientRect().top>=0); return {
+    id:el.dataset.messageId, y:el.getBoundingClientRect().top, offset:scrollY, end:els.at(-1).getBoundingClientRect().bottom-innerHeight};});
+  assert.ok(visible.end>0,'request started before bottom became visible'); assert.deepEqual(reads,[0,151]);
+  assert.ok(!/loading/i.test(await page.locator(`#${view}-status`).textContent()));
+  assert.equal(await articles.count(),50);
+  held.resolve(result(150,false)); await articles.nth(99).waitFor({state:'attached'});
+  const after=await list.locator(`[data-message-id="${visible.id}"]`).evaluate(el=>[scrollY,el.getBoundingClientRect().top]);
+  assert.deepEqual(after,[visible.offset,visible.y]); assert.deepEqual(reads,[0,151]);
 });
 
 test('PUT never advances the poll cursor; newer per-ID state wins and a jump preserves checked rows and drafts', async t => {

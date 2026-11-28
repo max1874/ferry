@@ -95,6 +95,7 @@ paths:
           description: Device connected; token is returned once for origin-scoped client storage.
           headers:
             X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
+            X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessClaim" }
@@ -110,6 +111,7 @@ paths:
           description: Current authenticated device.
           headers:
             X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
+            X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
           content:
             application/json:
               schema:
@@ -504,10 +506,30 @@ paths:
   /api/v1/messages:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      description: |
+        Omit history for the existing ascending forward feed. With history, use only
+        history, limit and (on older pages) before, each once. Results and all four
+        high-water marks are one consistent snapshot of the selected timeline,
+        even for a Favorites page. Start live polling from the initial snapshot's
+        four marks, with live_only=1. Use only next_before to load older items; never advance live
+        polling from an older-page response, a Favorites view refresh or Search.
+        Subsequent history pages reflect current edits, stars and recalls.
       parameters:
+        - name: history
+          in: query
+          description: Read live messages (or only current shared favorites) by descending creation sequence, not star sequence.
+          schema: { type: string, enum: [timeline, favorites] }
+        - name: before
+          in: query
+          description: History only. Exclusive creation sequence. Omit for newest; stop when next_before is zero.
+          schema: { type: integer, format: int64, minimum: 1 }
         - name: after
           in: query
           schema: { type: integer, minimum: 0, default: 0 }
+        - name: live_only
+          in: query
+          description: Forward feed only. With X-Ferry-History support, send 1 on live polls and targeted lookups to exclude rows with a committed recall intent, even before cleanup completes. Without it the creation stream retains pending rows for legacy retry controls. Retraction IDs still publish only at completion. For a targeted lookup verify the exact ID; the next live sequence may belong to a different item.
+          schema: { type: string, const: '1' }
         - name: after_retraction
           in: query
           description: Independent retraction cursor. Each requested stream is paged separately using limit.
@@ -522,43 +544,17 @@ paths:
           schema: { type: integer, format: int64, minimum: 0 }
         - name: limit
           in: query
-          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+          description: Forward feed defaults to 100 (1–200). History defaults to 50 (1–100).
+          schema: { type: integer, minimum: 1, maximum: 200 }
       responses:
         "200":
-          description: Messages ordered by sequence ascending
+          description: Ascending forward feed or a newest-first history page, according to the request.
           content:
             application/json:
               schema:
-                type: object
-                required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
-                properties:
-                  messages:
-                    type: array
-                    items: { $ref: "#/components/schemas/Message" }
-                  next_cursor: { type: integer, minimum: 0 }
-                  retracted_ids:
-                    type: array
-                    items: { type: string, pattern: '^[0-9a-f]{32}$' }
-                  next_retraction_cursor: { type: integer, minimum: 0 }
-                  favorite_changes:
-                    description: Present only with after_favorite. Changes are in ascending version order and include removals (favorite = false).
-                    type: array
-                    items: { $ref: "#/components/schemas/FavoriteChange" }
-                  next_favorite_cursor:
-                    description: Present only with after_favorite. Last returned version, or the supplied cursor if empty.
-                    type: integer
-                    format: int64
-                    minimum: 0
-                  edited_messages:
-                    description: Present only with after_edit. Current full text messages ordered by edit_sequence ascending, up to limit. Empty when caught up.
-                    type: array
-                    items: { $ref: "#/components/schemas/TextMessage" }
-                  next_edit_cursor:
-                    description: Present only with after_edit. The last edit sequence returned, or the supplied cursor on an empty page. Independent of message and retraction cursors.
-                    type: integer
-                    format: int64
-                    minimum: 0
-                additionalProperties: false
+                oneOf:
+                  - $ref: '#/components/schemas/ForwardPage'
+                  - $ref: '#/components/schemas/HistoryPage'
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: '#/components/responses/TimelineNotFound' }
@@ -915,6 +911,10 @@ paths:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
 components:
   headers:
+    HistoryCapability:
+      required: false
+      description: Present with value 1 when newest-first history, live_only forward reads and page-local search star states are supported. When absent use the legacy forward feed; older servers can ignore unknown query parameters.
+      schema: { type: string, const: '1' }
     TimelinesCapability:
       required: false
       description: Present with value 1 when timeline selection is supported. Older servers omit the header and support only legacy Default content routes. If a named timeline was requested, report it as unsupported rather than sending to Default. Not a JSON field.
@@ -1029,7 +1029,54 @@ components:
         id: { type: string, pattern: '^[0-9a-f]{32}$' }
         favorite: { type: boolean }
         sequence: { type: integer, format: int64, minimum: 0, description: Zero only in an acknowledgement for an item that was never starred. }
+    ForwardPage:
+      type: object
+      required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
+      additionalProperties: false
+      properties:
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+        next_cursor: { type: integer, minimum: 0 }
+        retracted_ids:
+          type: array
+          items: { type: string, pattern: '^[0-9a-f]{32}$' }
+        next_retraction_cursor: { type: integer, minimum: 0 }
+        favorite_changes:
+          description: Present only with after_favorite. Changes are in ascending version order and include removals (favorite = false).
+          type: array
+          items: { $ref: '#/components/schemas/FavoriteChange' }
+        next_favorite_cursor:
+          description: Present only with after_favorite. Last returned version, or the supplied cursor if empty.
+          type: integer
+          format: int64
+          minimum: 0
+        edited_messages:
+          description: Present only with after_edit. Current full text messages ordered by edit_sequence ascending, up to limit. Empty when caught up.
+          type: array
+          items: { $ref: '#/components/schemas/TextMessage' }
+        next_edit_cursor:
+          description: Present only with after_edit. Last returned edit sequence, or the supplied cursor if empty.
+          type: integer
+          format: int64
+          minimum: 0
+    HistoryPage:
+      type: object
+      allOf:
+        - $ref: '#/components/schemas/BackwardPageFields'
+      unevaluatedProperties: false
+      required: [favorite_changes, next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor]
+      properties:
+        next_cursor: { type: integer, format: int64, minimum: 0 }
+        next_retraction_cursor: { type: integer, format: int64, minimum: 0 }
+        next_edit_cursor: { type: integer, format: int64, minimum: 0 }
+        next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
     ResultPage:
+      description: Search results. Older servers may omit favorite_changes.
+      allOf:
+        - $ref: '#/components/schemas/BackwardPageFields'
+      unevaluatedProperties: false
+    BackwardPageFields:
       type: object
       required: [messages, has_more, next_before]
       properties:
@@ -1037,8 +1084,11 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Message" }
         has_more: { type: boolean }
-        next_before: { type: integer, format: int64, minimum: 0 }
-      additionalProperties: false
+        next_before: { type: integer, format: int64, minimum: 0, description: Oldest returned creation sequence if more results exist; otherwise zero. }
+        favorite_changes:
+          description: Last explicit star state for IDs on this page only, including unstars. Never-starred IDs have no entry. Apply by ID and version, not as a delta feed.
+          type: array
+          items: { $ref: '#/components/schemas/FavoriteChange' }
     ExportPage:
       type: object
       required: [archive_id, revision, items, next_cursor, has_more]

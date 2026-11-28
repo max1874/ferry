@@ -406,6 +406,10 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
 #export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 #export-individual legend { max-width: 100%; margin-bottom: 6px; padding: 0; }
+#export-pager { display: grid; grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; align-items: center; gap: 6px; font-size: 14px; }
+#export-pager button { min-width: 44px; min-height: 44px; padding-inline: 8px; justify-content: center; touch-action: manipulation; }
+#export-page-number { color: var(--muted); text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#export-page-number:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 #export-files { margin: 0; padding: 0; list-style: none; }
 #export-files, #export-files li { gap: 8px; }
 #export-footer { padding-block: 12px; }

@@ -323,7 +323,16 @@ test('clear requires exact current confirmation and affects only one timeline; a
   try {
     await peer.route(catalogURL, async route => { await catalogGate; await route.continue(); });
     await confirmation(page, '#timeline-remove', 1);
-    const deleted = await confirm(page, scope, 'DELETE', 200); assert.deepEqual(await deleted.json(), {id,cleared:1});
+    // Success navigates this tab to Default. Capture the real server's body
+    // before handing it to the app: Chromium may evict it on navigation.
+    let deletionReceipt;
+    await page.route(origin(page)+scope, async route => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      const response = await route.fetch({maxRedirects:0});
+      deletionReceipt = await response.json();
+      await route.fulfill({response});
+    });
+    await confirm(page, scope, 'DELETE', 200); assert.deepEqual(deletionReceipt, {id,cleared:1});
     assert.equal(room(peer), id);
     const [denied] = await Promise.all([peer.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/messages/text')), click(peer, '#send')]);
     assert.equal(new URL(denied.url()).pathname, scope+'/messages/text'); assert.equal(denied.status(),404);
