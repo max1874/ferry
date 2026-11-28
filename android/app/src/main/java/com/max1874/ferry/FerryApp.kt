@@ -288,7 +288,7 @@ private fun TimelineScreen(
         )
     }
     val changeServer = {
-        if (state.files.isNotEmpty() || state.preparingFile || state.draft.isNotEmpty()) confirmDisconnect = true else model.disconnect()
+        if (state.hasUnsentWork || state.preparingFile) confirmDisconnect = true else model.disconnect()
     }
     // Images the chat lists in reading order, minus collapsed groups and failed previews.
     val galleryEntries = remember(rows, collapsed, state.images) {

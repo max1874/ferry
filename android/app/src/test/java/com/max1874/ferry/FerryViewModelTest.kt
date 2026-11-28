@@ -2174,6 +2174,9 @@ class FerryViewModelTest {
         assertTrue(!model.state.value.canSend)
         model.send(); runCurrent()
         assertEquals(2, peer.interactions.size) // No second POST while the first is unresolved.
+        model.requestTimeline(work); runCurrent() // Switching would drop the unresolved turn: ask first.
+        assertEquals(work, model.state.value.pendingTimeline)
+        model.cancelTimelineSwitch()
         model.checkAgentOutcome(); runCurrent()
         assertEquals(listOf(pending.id), peer.receiptReads)
         assertNull(model.state.value.agent.pending)

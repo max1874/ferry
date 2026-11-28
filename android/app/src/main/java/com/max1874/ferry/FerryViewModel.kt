@@ -137,7 +137,7 @@ data class FerryUiState(
         if (timelineProtected) display.copy(linkCards = false, automaticYouTubeThumbnails = false) else display
     /** Unsent work that a timeline switch would discard. */
     val hasUnsentWork: Boolean get() = draft.isNotBlank() || files.isNotEmpty() || edit != null || voice != null || cameraTicket != null ||
-        agent.media != null
+        agent.media != null || agent.pending?.unknown == true // A switch would drop an unresolved turn.
     /** Work that must finish (or be stopped) before leaving the timeline. */
     val timelineBusy: Boolean get() = isSending || preparingFile || export?.busy == true || bulkRecall?.busy == true ||
         edit?.saving == true || downloadingMessageId != null || group?.busy == true || clear?.busy == true || recalling.isNotEmpty() ||
