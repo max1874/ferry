@@ -325,7 +325,7 @@ test('a double click on one choice, a sibling after ACK and a detached/stale but
   const held=deferred();f.handle=r=>r.method==='POST'?held.promise:null;
   await a.fire('click');await a.fire('click');await b.fire('click');assert.equal(post(f).length,1);
   const first=post(f)[0];assert.deepEqual(first,{method:'POST',p:root+'/interactions',body:{id:first.body.id,revision:'binding-01',kind:'action',callback_data:'opaque-1'}});
-  held.resolve(Response.json({id:first.body.id,state:'queued'}));await turn();assert.equal(f.get('interaction-feedback').textContent,'Choice submitted.');await b.fire('click');assert.equal(post(f).length,1);
+  held.resolve(Response.json({id:first.body.id,state:'queued'}));await turn();assert.equal(f.get('interaction-feedback').textContent,'');assert.equal(f.get('turn-status').textContent,'Queued');await b.fire('click');assert.equal(post(f).length,1);
   f.run(`displayTextVersion(rendered.get('m'), {...testMessage,edit_sequence:1,reply_markup:{inline_keyboard:[[{text:'New',callback_data:'next'}]]}})`);
   const replacement=row.querySelectorAll('button').find(b=>b.textContent==='New');await a.fire('click');assert.equal(a.isConnected,false);
   f.run(`activeView='search';updateComposer()`);await replacement.fire('click');assert.equal(replacement.isConnected,false);
@@ -341,9 +341,9 @@ test('lost/malformed ACK locks repeat sends; reconciliation reads the original d
   const held=deferred();f.handle=r=>r.p===root+'/interactions/'+id?held.promise:null;
   await f.get('interaction-check').fire('click');await f.get('interaction-check').fire('click');
   assert.equal(f.requests.filter(r=>r.p.endsWith(id)).length,1);await f.type('a later draft');held.resolve(Response.json({id,state:'completed'}));await turn();
-  assert.equal(f.get('interaction-feedback').textContent,'Receipt: completed.');assert.equal(f.get('text').value,'a later draft');assert.ok(f.get('interaction-check').hidden);
+  assert.equal(f.get('turn-status').textContent,'Completed');assert.equal(f.get('text').value,'a later draft');assert.ok(f.get('interaction-check').hidden);
   assert.equal(post(f).length,1);await f.send();assert.equal(post(f).length,2);assert.notEqual(post(f)[1].body.id,id);
-  assert.equal(f.get('interaction-feedback').textContent,'Turn submitted.');
+  assert.equal(f.get('turn-status').textContent,'Queued'); assert.equal(f.get('interaction-feedback').textContent,'');
 });
 
 test('late status after suspension or lock does not restore permissions or run a hidden draft',async()=>{
@@ -414,7 +414,7 @@ test('a definite capacity rejection can be followed by a fresh user click, never
   f.handle=r=>r.method==='POST'?Response.json({error:{code:'ai_capacity',message:'Queue is full'}},{status:429}):null;
   await b.fire('click');await turn();assert.match(f.get('interaction-feedback').textContent,/Not submitted: Queue is full/);assert.equal(post(f).length,1);
   f.handle=null;await b.fire('click');await turn();assert.equal(post(f).length,2);assert.notEqual(post(f)[0].body.id,post(f)[1].body.id);
-  assert.equal(f.get('interaction-feedback').textContent,'Choice submitted.');
+  assert.equal(f.get('turn-status').textContent,'Queued'); assert.equal(f.get('interaction-feedback').textContent,'');
 });
 
 test('a missing receipt is still ambiguous; only deliberate abandonment allows a new, empty draft',async()=>{
@@ -442,7 +442,8 @@ test('abandoning an unknown receipt cannot clear a new draft, a reconciled recei
     answer.resolve(true); await abandon;
     assert.equal(f.get('text').value,{draft:'different draft',receipt:'next draft'}[boundary] || 'submitted draft');
     assert.equal(f.get('interaction-check').hidden,boundary==='receipt');
-    assert.match(f.get('interaction-feedback').textContent,boundary==='receipt'?/Receipt: completed/:/Outcome unknown/);
+    if (boundary==='receipt') assert.equal(f.get('turn-status').textContent,'Completed');
+    else assert.match(f.get('interaction-feedback').textContent,/Outcome unknown/);
     assert.equal(post(f).length,1);
   }
 });

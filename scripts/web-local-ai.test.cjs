@@ -282,7 +282,7 @@ test('media: picker and drop stay local; explicit Send leases exactly the ordere
   await (await chooser).setFiles(files);
   await page.locator('#text').fill(caption); await drop(page,'tail.txt');
   assert.deepEqual(await names(page),['same.bin','same.bin','tail.txt']); assert.deepEqual(log,[]); assert.equal((await claim()).job,null);
-  await page.locator('#send').click(); await feedback(page,'Turn submitted.');
+  await page.locator('#send').click(); await page.locator('#attachment-queue li').first().waitFor({state:'detached'});
   assert.deepEqual(log,[...Array(3).fill(root+'/messages/file'),root+'/interactions']);
   assert.deepEqual(await names(page),[]); assert.equal(await page.locator('#text').inputValue(),'');
   const first = await claim(), ids = first.job.attachments.map(a=>a.id);
@@ -291,7 +291,7 @@ test('media: picker and drop stay local; explicit Send leases exactly the ordere
   for (const [i,bytes] of [files[0].buffer,files[1].buffer,Buffer.from('local draft')].entries()) assert.deepEqual(await readAttachment(first,ids[i]),bytes);
   await result(first,'Group received.');
   // A second Send is independent, even with no caption and the same file.
-  await page.locator('#file').setInputFiles(files[0]); await page.locator('#send').click(); await feedback(page,'Turn submitted.');
+  await page.locator('#file').setInputFiles(files[0]); await page.locator('#send').click(); await page.locator('#attachment-queue li').first().waitFor({state:'detached'});
   const second = await claim(); assert.notEqual(first.job.id,second.job.id); assert.equal(sent[1].text,'');
   assert.equal(second.job.attachments.length,1); assert.deepEqual(await readAttachment(second,sent[1].file_ids[0]),files[0].buffer);
   await result(second,'Single received.'); assert.equal((await claim()).job,null);
@@ -329,7 +329,8 @@ test('media: definite partial rejection resumes only on Send; lost interaction A
   await page.locator('#text').fill('a different draft'); const job = (await claim()).job; assert.equal(job.id,receipt.id);
   assert.deepEqual(job.attachments.map(a=>a.name),files.map(f=>f.name));
   const check = page.waitForRequest(r=>r.method()==='GET' && new URL(r.url()).pathname===root+'/interactions/'+receipt.id);
-  await page.locator('#interaction-check').click(); await check; await feedback(page,'Receipt: claimed.');
+  await page.locator('#interaction-check').click(); await check; await page.locator('#turn-toggle').click();
+  await page.locator('#turn-status').filter({hasText:'Working'}).waitFor();
   assert.equal(await page.locator('#text').inputValue(),'a different draft'); assert.deepEqual(await names(page),[]);
   assert.deepEqual(log,[...Array(4).fill(root+'/messages/file'),root+'/interactions']); assert.deepEqual(errors,[]);
 });

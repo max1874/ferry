@@ -3,7 +3,7 @@
 function createTimelineInteractions({context, input, send, prefill, accepted, captureFiles, upload, recalled, currentRow, changed, request, lostSession, recheck}) {
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
-  const turnBar = document.getElementById('turn-activity'), normalHint = input.placeholder;
+  const normalHint = input.placeholder;
   let abandonReview = 0, pending = null, feedback = '', lastMenu = '', groupState = '', composing = false;
   // A settled notice describes one draft (or a reply button and an empty draft).
   // Pending/uncertain work owns feedback independently of edits in the textarea.
@@ -13,8 +13,8 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
   const draftNotice = (message, scope = draftScope()) => { notice = {message, scope}; };
   const activity = createTurnActivity({context, request, lostSession, pending:() => !!pending});
   const menus = new Map(); // Only mounted chat rows that actually offered actions.
-  // /pick belongs only to an opaque reply button, never to the composer.
-  const catalogue = c => c.cap?.commands.filter(e => e.command !== '/pick') || [];
+  // Opaque ticket verbs belong only to registered reply buttons, not the public catalogue.
+  const catalogue = c => c.cap?.commands.filter(e => e.command !== '/pick' && e.command !== '/view') || [];
   function isCommandDraft(c, text) {
     if (!text.startsWith('/')) return false;
     const entries = catalogue(c), space = text.indexOf(' ');
@@ -177,7 +177,7 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
     const staleBatch = pending?.media && c.cap && pending.revision !== c.cap.revision;
     const text = c.ordinary ? '' : pending?.media && pending.ids.some(recalled) ? 'An uploaded file was recalled. This set cannot be submitted.' :
       staleBatch ? 'The connector binding changed. This file draft cannot be submitted.' :
-      !c.files && c.cap?.can_operate && c.cap.online && (message || !turnBar.hidden) ? '' : c.status;
+      !c.files && c.cap?.can_operate && c.cap.online ? '' : c.status;
     if ($('state').textContent !== text) $('state').textContent = text;
     if ($('feedback').textContent !== message) $('feedback').textContent = message;
     check.hidden = !pending?.unknown;
@@ -221,14 +221,12 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
         }
         const ack = await response.json(); signal.throwIfAborted(); if (!current(p)) return;
         if (ack?.id !== p.id || typeof ack.state !== 'string' || !ack.state.trim()) throw new Error('Invalid interaction receipt.');
-        feedback = ack.state === 'unknown' ? 'Outcome unknown. Do not repeat this turn.' : !post ? `Receipt: ${ack.state}.` : '';
+        feedback = ''; // From here the receipt, not an admission banner, owns the reported outcome.
         const edited = !sameDraft(p.scope);
         pending = null;
         p.media?.clear();
         quote.clear(p.quoteKey);
         accepted(edited ? undefined : p.draft);
-        if (!feedback && !edited) draftNotice(body.kind === 'action' ? 'Choice submitted.' :
-          body.kind === 'command' ? 'Command submitted.' : 'Turn submitted.');
         activity.remember(p, ack.state);
       });
     } catch (e) {

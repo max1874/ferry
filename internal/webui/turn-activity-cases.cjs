@@ -9,11 +9,12 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     const timers = new Set();
     const f = fixture({timers:{setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); }}});
     await f.open();
+    const expand = async () => { if (f.get('turn-panel').hidden) await f.get('turn-toggle').fire('click'); };
     return Object.assign(f, {
       tick: async () => { for (const fn of [...timers]) { timers.delete(fn); fn(); } await turn(); },
       submit: async text => { await f.type(text); await f.send(); return post(f).at(-1).body.id; },
-      check: () => f.get('turn-check').fire('click'),
-      pick: async n => { f.get('turn-picker').value = String(n); await f.get('turn-picker').fire('change'); },
+      check: async () => { await expand(); await f.get('turn-check').fire('click'); },
+      pick: async n => { await expand(); f.get('turn-picker').value = String(n); await f.get('turn-picker').fire('change'); },
       label: () => f.get('turn-status').textContent,
       calls: () => f.requests.map(r => [r.method, r.p]),
     });
@@ -23,11 +24,11 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     const f = await open(), foreign = '9'.repeat(32);
     f.row(message({id:foreign})); const before = f.calls();
     await f.pick(foreign); await f.check(); await f.tick();
-    assert.deepEqual(f.calls(), before); assert.equal(f.get('turn-activity').hidden, true);
+    assert.deepEqual(f.calls(), before); assert.equal(f.label(), 'No receipts yet.'); assert.equal(f.get('turn-check').hidden, true);
 
     const a = await f.submit('First prompt'), held = deferred();
     f.handle = r => r.p === path(a) ? held.promise : null;
-    assert.equal(f.label(), 'Last admitted: Queued'); await f.tick();
+    assert.equal(f.label(), 'Queued'); await f.tick();
     const b = await f.submit('Second prompt'); assert.notEqual(a, b);
     const sent = f.calls(); assert.deepEqual(sent.slice(before.length), [
       ['POST', root+'/interactions'], ['GET', path(a)], ['POST', root+'/interactions'],
@@ -37,10 +38,11 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     await f.check(); assert.equal(f.label(), 'Working');
     held.resolve(new Response(null, {status:401})); await turn(); // Old job cannot even disconnect this session.
     assert.equal(f.label(), 'Working'); assert.equal(f.get('turn-status').title, `Receipt: ${b}`);
-    await f.pick(1); assert.equal(f.get('turn-check-label').textContent, 'Check this receipt');
+    await f.pick(1); assert.equal(f.get('turn-check').textContent, 'Check this receipt');
     f.handle = () => Response.json({id:a, state:'failed'}); await f.check(); assert.equal(f.label(), 'Failed');
     await f.pick(2); f.handle = () => Response.json({id:b, state:'completed'}); await f.tick();
-    assert.equal(f.label(), 'Completed'); assert.equal(f.get('turn-check-label').textContent, 'Check last receipt');
+    assert.equal(f.label(), 'Completed'); assert.equal(f.get('turn-check').textContent, 'Check last receipt');
+    assert.equal(f.get('turn-warning').textContent, 'Turn 1: Failed');
     await f.tick(); await f.check(); // Still available even with no result ACK in the browser.
     assert.deepEqual(f.calls().slice(sent.length), [['GET',path(b)],['GET',path(a)],['GET',path(b)],['GET',path(b)]]);
     assert.equal(f.get('text').value, 'A new draft'); assert.equal(f.run('interactions.unresolved'), null);
@@ -57,12 +59,12 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     await f.type('Unrelated draft'); f.handle = () => Response.json({id, state:'queued'});
     await f.get('interaction-check').fire('click'); await turn();
     assert.equal(f.run('interactions.unresolved'), null); assert.equal(f.get('turn-activity').hidden, false);
-    assert.equal(f.get('turn-check-label').textContent, 'Check last receipt');
+    assert.equal(f.get('turn-panel').hidden, true); assert.equal(f.get('turn-warning').textContent, '');
     f.handle = () => { throw Error('network down'); }; await f.tick();
-    assert.equal(f.label(), 'Status unknown · receipt unavailable'); await f.tick();
+    assert.equal(f.get('turn-warning').textContent, 'Turn 2: Receipt unavailable'); await f.tick();
     for (const response of [new Response(null,{status:404}), Response.json({id, state:'private text'}),
       Response.json({id:'wrong', state:'completed'})]) {
-      f.handle = () => response; await f.check(); await f.tick(); assert.equal(f.label(), 'Status unknown · receipt unavailable');
+      f.handle = () => response; await f.check(); await f.tick(); assert.equal(f.label(), 'Receipt unavailable · last reported: Queued');
     }
     f.handle = () => Response.json({id, state:'unknown'}); await f.check(); await f.tick();
     assert.match(f.label(), /Outcome unknown · do not resend/); assert.equal(f.get('text').value, 'Unrelated draft');
@@ -97,8 +99,8 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
       if (boundary === 'modal') { f.document.querySelector = query; await f.document.fire('focusin'); }
       held.resolve(Response.json({id, state:'completed'})); await turn();
       if (['view','hidden','modal'].includes(boundary)) {
-        assert.equal(f.label(),'Last admitted: Queued'); f.handle = () => Response.json({id, state:'cancelled'});
-        await f.tick(); assert.equal(f.label(),'Last admitted: Cancelled');
+        assert.equal(f.label(),'Queued'); f.handle = () => Response.json({id, state:'cancelled'});
+        await f.tick(); assert.equal(f.label(),'Cancelled'); assert.match(f.get('turn-warning').textContent,/Cancelled/);
       } else {
         assert.equal(f.get('turn-activity').hidden, true); assert.equal(f.get('turn-status').title,'');
       }

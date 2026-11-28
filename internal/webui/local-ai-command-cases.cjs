@@ -23,7 +23,7 @@ module.exports = function commandCases({fixture, post, root, message, deferred, 
   }
 
   test('command catalogue: completion only prefills; explicit Send preserves supported arguments', async () => {
-    const f = setup(undefined, [...expanded, 'pick']);
+    const f = setup(undefined, [...expanded, 'pick', 'view']);
     await f.open(); await f.type('/');
     const menu = f.get('interaction-menu'), options = menu.querySelectorAll('button');
     assert.deepEqual(options.map(b => b.textContent), expanded.map(c => '/'+c));
@@ -36,15 +36,15 @@ module.exports = function commandCases({fixture, post, root, message, deferred, 
   });
 
   test('command catalogue: unknown, reserved, malformed and multiline slash drafts stay visibly literal', async () => {
-    const f = setup(undefined, [...expanded, 'pick']); await f.open();
-    for (const text of ['/unknown', '/session 2', '/pick', '/pick '+'a'.repeat(32), '/etc/hosts',
+    const f = setup(undefined, [...expanded, 'pick', 'view']); await f.open();
+    for (const text of ['/unknown', '/session 2', '/pick', '/pick '+'a'.repeat(32), '/view', '/view '+'b'.repeat(32), '/etc/hosts',
       '/help me', '/stop now', '/settings archive', '/queue clearly', '/sessions page 0', '/sessions page 2 extra',
       '/name ', '/name  draft', '/name café ', '/name '+'é'.repeat(41), '/model id/one more', '/thinking unsure',
       '/sessions\tarchived', '/sessions\narchived', '/model id\n', '/name first\r\nsecond', '/name x\u2028y', '/unknown\n/stop']) {
       await submitDraft(f, text, 'prompt');
     }
     await f.type('/pi'); assert.equal(f.get('interaction-menu').hidden, true);
-    f.state.commands = catalogue(['pick']); await f.status(); await f.type('/');
+    f.state.commands = catalogue(['pick','view']); await f.status(); await f.type('/');
     assert.equal(f.get('interaction-commands').hidden, true);
     assert.equal(f.get('interaction-menu').hidden, true);
   });
@@ -77,7 +77,7 @@ module.exports = function commandCases({fixture, post, root, message, deferred, 
     f.handle = null; await choice.fire('click'); await turn(); assert.equal(post(f).length, 2);
     assert.equal(post(f)[1].body.callback_data, post(f)[0].body.callback_data);
     assert.notEqual(post(f)[1].body.id, post(f)[0].body.id);
-    assert.equal(f.get('interaction-feedback').textContent, 'Choice submitted.');
+    assert.equal(f.get('turn-status').textContent, 'Queued'); assert.equal(f.get('interaction-feedback').textContent, '');
   });
 
   test('command catalogue: a late busy rejection is not a rejection of the replacement draft; a lost ACK still blocks it', async () => {

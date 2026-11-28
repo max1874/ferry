@@ -3,9 +3,13 @@ const assert = require('node:assert/strict');
 module.exports = ({enable, call, ok}) => {
   test('reply quote: keyboard row menu → review → literal leased prompt; peer edit and recall before Send block dispatch', async t => {
     const {page, other, origin, root, claim, errors} = await enable(t);
+    // Resize dismisses message menus; finish the phone layout and wait for the
+    // connector grant (a history row alone does not grant Quote) before opening one.
+    await page.setViewportSize({width:390,height:780}); await page.locator('#app-shell.compact-sidebar').waitFor();
+    await page.locator('#interaction-commands:enabled').waitFor();
     const source = ok(await call(origin,other,root+'/messages/text','POST',{text:'/stop'}),201);
     const row = page.locator(`#messages article[data-message-id="${source.id}"]`);
-    await row.waitFor(); await page.setViewportSize({width:390,height:780});
+    await row.waitFor();
     const draft = page.locator('#text'), send = page.locator('#send'), panel = page.locator('#reply-quote');
     const posts = []; page.on('request',r => { if (r.method()==='POST') posts.push(new URL(r.url()).pathname); });
     async function quote() {

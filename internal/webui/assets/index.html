@@ -280,13 +280,17 @@
           <span id="interaction-state" role="status"></span>
           <span id="interaction-feedback" role="status"></span>
           <div id="turn-activity" role="group" aria-label="Your admitted turns in this tab" hidden>
-            <select id="turn-picker" aria-label="Receipt to follow" hidden></select>
-            <span id="turn-status" role="status"></span>
-            <button class="secondary" type="button" id="turn-check">
-              <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 8a7 7 0 0 1 12-2l2 4M4 14l2 4a7 7 0 0 0 12-2"></path></svg>
-              <span id="turn-check-label">Check last receipt</span>
+            <button id="turn-toggle" type="button" aria-expanded="false" aria-controls="turn-panel" aria-describedby="turn-warning" title="Turn receipts in this tab">
+              <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 6v6l4 2"></path></svg>Activity
             </button>
+            <section id="turn-panel" aria-labelledby="turn-heading" hidden>
+              <header><strong id="turn-heading">Turn receipts</strong><span>This tab</span></header>
+              <select id="turn-picker" aria-label="Receipt to follow" hidden></select>
+              <span id="turn-status" role="status"></span>
+              <button class="secondary" type="button" id="turn-check" hidden>Check last receipt</button>
+            </section>
           </div>
+          <span id="turn-warning" role="status"></span>
           <button class="secondary" type="button" id="interaction-check" hidden>Check receipt</button>
           <button class="secondary" type="button" id="interaction-new" hidden>Start a new turn</button>
           <span class="sr-only" id="interaction-menu-hint" hidden>Press Down to browse commands. Choosing one fills the draft without sending.</span>
