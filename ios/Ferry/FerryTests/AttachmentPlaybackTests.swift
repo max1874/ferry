@@ -116,8 +116,18 @@ extension FerryTests {
         XCTAssertFalse(playback.showsBar)
         playback.open(.init(messageID: "one", row: UUID()), title: "Harbor tone.wav") { url }
         XCTAssertFalse(playback.showsBar)
-        playback.open(.init(messageID: "one"), title: "Harbor tone.wav") { url }
+        let sent = try JSONDecoder().decode(MessagePayload.self, from: Data("""
+        {"id":"one","sequence":7,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z","file":{"name":"Harbor tone.wav","media_type":"audio/wav","size":24044,"download_url":"/api/v1/files/one"}}
+        """.utf8))
+        playback.requestReveal(); XCTAssertNil(playback.reveal) // A row-owned player has no bar to go from.
+        playback.open(.init(messageID: "one"), title: "Harbor tone.wav", message: sent) { url }
         XCTAssertTrue(playback.showsBar); XCTAssertEqual(playback.title, "Harbor tone.wav") // while opening
+        // Go to message hands the chat this exact message once.
+        playback.requestReveal(); let request = try XCTUnwrap(playback.reveal)
+        XCTAssertEqual(request.message, sent)
+        playback.requestReveal(); XCTAssertNotEqual(playback.reveal, request) // each tap is its own request
+        playback.finishReveal(request); XCTAssertNotNil(playback.reveal)
+        playback.finishReveal(try XCTUnwrap(playback.reveal)); XCTAssertNil(playback.reveal)
         await waitUntil(timeout: .seconds(5)) { playback.playing && playback.elapsed > 0.2 && playback.duration > 2.5 }
         XCTAssertEqual(playback.duration, 3, accuracy: 0.1)
         playback.toggle()
@@ -128,7 +138,9 @@ extension FerryTests {
         await waitUntil(timeout: .seconds(3)) { playback.ended }
         XCTAssertFalse(playback.showsBar, "Finished playback hides the bar"); XCTAssertFalse(playback.playing)
         XCTAssertEqual(playback.owner, AttachmentPlayback.Owner(messageID: "one")) // The row keeps its native controls.
+        playback.requestReveal(); XCTAssertNil(playback.reveal) // finished: the bar is gone
         playback.stop(); XCTAssertNil(playback.owner); XCTAssertFalse(playback.showsBar); XCTAssertEqual(playback.title, "")
+        XCTAssertNil(playback.message)
     }
 
     func testUnreadableMediaLeavesPlayerInRetryableFailureState() async throws {

@@ -184,7 +184,8 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 fileButton(file, symbol: kind == .audio ? "music.note" : "film")
                 AttachmentPlayer(playback: playback, messageID: message.id, name: file.name, kind: kind,
-                                 active: (playerActive ?? active) && !selection.active && !recalling, ticket: playbackTicket)
+                                 active: (playerActive ?? active) && !selection.active && !recalling, ticket: playbackTicket,
+                                 message: message)
             }
         } else { fileButton(file) }
     }

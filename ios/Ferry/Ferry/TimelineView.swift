@@ -242,6 +242,11 @@ struct TimelineView: View {
                         }.buttonStyle(.glass)
                     }
                 }
+                .onChange(of: model.playback.reveal) { _, request in
+                    guard let request else { return }
+                    model.playback.finishReveal(request)
+                    revealPlaying(request.message, proxy: proxy)
+                }
                 .sheet(item: $tool, onDismiss: {
                     model.releaseHistoryRows()
                     guard let target = pendingJump else { return }
@@ -395,6 +400,27 @@ struct TimelineView: View {
         // member ID is scrollable. Finish in the member's onChange.
         memberJump = block.id == target.id ? nil : target.id
         proxy.scrollTo(block.id, anchor: .center)
+    }
+
+    /// The play bar's Go to message: leave Settings, a filter, Devices or a Search, Favorites or Export sheet and reveal
+    /// the playing message in the chat, as Search's Go to message does. One the chat hasn't loaded is located first.
+    private func revealPlaying(_ message: MessagePayload, proxy: ScrollViewProxy) {
+        guard !selection.active, model.isActive, !model.localLock.locked else { return }
+        let session = model.sessionID
+        path = []; galleryID = nil; showingMenu = false
+        if model.devices != nil { model.closeDevices() }
+        closeFilter()
+        Task {
+            do {
+                let original = model.messages.contains(where: { $0.id == message.id }) ? message : try await model.locate(message)
+                guard session == model.sessionID, model.isActive else { return }
+                if tool != nil { pendingJump = original; tool = nil } // The sheet's dismissal reveals it.
+                else { reveal(original, proxy: proxy) }
+            } catch is CancellationError {
+            } catch {
+                if session == model.sessionID { model.fileImportFailed(error) }
+            }
+        }
     }
 
     private func applyMenuChoice() {
