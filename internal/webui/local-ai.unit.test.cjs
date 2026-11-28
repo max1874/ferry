@@ -58,7 +58,7 @@ function fixture({room=A, capability=true} = {}) {
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,navigator:{},
     requestConfirmation:async options=>{f.prompts.push(options); return f.confirm;},cancelConfirmation:noop,
-    devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},localStorage:{getItem:k=>storage.get(k)??null},
+    devicePixelRatio:1,setTimeout,clearTimeout,queueMicrotask,Option,IntersectionObserver:class{},ResizeObserver:class{observe(){}},localStorage:{getItem:k=>storage.get(k)??null},
     FerryMedia:{check:noop,kind:()=>null},FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,

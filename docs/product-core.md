@@ -57,6 +57,8 @@ The following requirements describe unreleased changes. The iOS source uses nati
 
 Opening a conversation must show the latest **50** messages without replaying earlier history. Older messages, shared favorites and search matches are read in pages of **50**. As the reader scrolls toward the end of the loaded range, fetch the next page before that edge enters view. Do not walk the history while idle, shift the message under the reader’s eyes, or require a button press for ordinary scrolling. The visible chat window must not limit what Search, Favorites, clear history or full export can reach. Loading an older page must not advance the live feed or move the message being read out of view. The Web individual-download list pages through **25 attachments** at a time with keyboard- and touch-accessible Previous and Next controls; the transcript is separate from that count.
 
+In Web chat, scrolling away from the bottom reveals a down-arrow above the composer. It returns to the end without sending a draft or loading more history. While the arrow is visible, incoming messages must not pull the reader away from older ones.
+
 ## Web sidebar acceptance (current source)
 
 Web Settings stays searchable on one page. Group profile and appearance, timeline and sending, and access and integrations by task. Section shortcuts must work with keyboard and touch without changing the current timeline, submitting a form or discarding an in-progress setting. Clearly distinguish this browser’s preferences and lock from server-wide access and connector settings.

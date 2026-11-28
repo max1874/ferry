@@ -107,6 +107,18 @@ test('10,000 messages: open only the latest 50, read older on demand and keep li
   assert.deepEqual(errors, []);
 });
 
+// A tap during an inertial fling stops scrolling instead of activating a control.
+function waitForScrollToSettle(page) {
+  return page.evaluate(() => new Promise(resolve => {
+    let last = scrollY, stable = 0;
+    function check() {
+      stable = last === scrollY ? stable + 1 : 0; last = scrollY;
+      if (stable >= 6) resolve(); else requestAnimationFrame(check);
+    }
+    requestAnimationFrame(check);
+  }));
+}
+
 test('a mobile web reader can page chat and results by touch without reaching the list edge', async t => {
   const {page,errors} = await startFixture(t,null,null,{seedStore,contextOptions:{viewport:{width:390,height:780},hasTouch:true,isMobile:true}});
   await page.bringToFront();
@@ -124,10 +136,7 @@ test('a mobile web reader can page chat and results by touch without reaching th
       for(let i=1;i<=6;i++) await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:210,y:y0+i*delta}]});
       await rows.nth(99).waitFor({state:'attached',timeout:8000});
     } finally { await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]}); }
-    // A tap during an inertial fling stops scrolling instead of activating a destination.
-    await page.evaluate(()=>new Promise(resolve=>{ let last=scrollY, stable=0; function check() {
-      stable=last===scrollY?stable+1:0; last=scrollY; if(stable>=6) resolve(); else requestAnimationFrame(check);
-    } requestAnimationFrame(check); }));
+    await waitForScrollToSettle(page);
     assert.equal(await rows.count(),100);
   }
   await drag('#messages',true);
@@ -137,6 +146,89 @@ test('a mobile web reader can page chat and results by touch without reaching th
   await page.locator('#search-button').press('Enter'); await page.locator('#search-query').fill('note');
   await page.locator('#search-submit').press('Enter'); await drag('#search-results',false);
   assert.deepEqual(errors,[]);
+});
+
+test('Jump to bottom stays hidden in an empty chat', async t => {
+  const {page} = await startFixture(t);
+  await page.locator('#welcome-guide').waitFor();
+  assert.ok(await page.locator('#jump-to-bottom').isHidden());
+});
+
+for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch' : 'desktop'} reader`, async t => {
+  const contextOptions = touch ? {viewport:{width:390,height:780}, isMobile:true, hasTouch:true} : {};
+  const {page, peer, errors} = await startFixture(t, null, null, {seedStore, contextOptions});
+  const control = page.locator('#jump-to-bottom'), jump = page.getByRole('button', {name:'Jump to bottom', exact:true});
+  const rows = page.locator('#messages article.message'), field = page.locator('#text');
+  const draft = 'Trip checklist\nTickets\nPassport\nCharger\nAdapter\nWater\nLunch\nRaincoat';
+  const update = 'Peer added the train times', latest = rows.last().filter({hasText:update});
+  const cdp = await page.context().newCDPSession(page);
+  async function readUp() {
+    // Stay within the old 140px auto-follow band, but outside the 48px end zone.
+    if (touch) {
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:210, y:200}]});
+      try {
+        for (const y of [220,240,260,280,300]) await cdp.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:[{x:210, y}]});
+        await jump.waitFor({timeout:5000});
+      } finally { await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]}); }
+      await waitForScrollToSettle(page);
+    } else {
+      await page.mouse.move(850,200); await page.mouse.wheel(0,-100);
+    }
+    await jump.waitFor({timeout:5000});
+  }
+  async function atEnd() {
+    await page.waitForFunction(() => {
+      const el = document.scrollingElement;
+      return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    });
+    await control.waitFor({state:'hidden'});
+  }
+
+  await page.bringToFront();
+  await page.locator('#history-more').waitFor(); // Older pages exist, but the jump must not request one.
+  await atEnd();
+  await field.fill(draft);
+  await atEnd();
+  const requests = [];
+  page.on('request', r => {
+    const u = new URL(r.url());
+    if (!/\/messages(?:\/|$)/.test(u.pathname)) return;
+    const poll = r.method() === 'GET' && u.searchParams.has('after_edit') && !u.searchParams.has('before') && !u.searchParams.has('history');
+    if (!poll) requests.push(`${r.method()} ${u.pathname}${u.search}`);
+  });
+  await readUp();
+  assert.equal(await jump.getAttribute('id'), 'jump-to-bottom');
+  assert.ok(await jump.evaluate(el => {
+    const {x, y, width, height} = el.getBoundingClientRect();
+    return width >= 44 && height >= 44 && el.contains(document.elementFromPoint(x + width/2, y + height/2));
+  }), 'Jump must present a reachable 44px target');
+  const anchor = await rows.evaluateAll(els => {
+    const row = els.find(el => el.getBoundingClientRect().top >= 100);
+    return {id:row.dataset.messageId, y:row.getBoundingClientRect().top};
+  });
+  await sendText(peer, update);
+  await page.bringToFront();
+  await latest.waitFor({state:'attached'});
+  // Allow a mistaken smooth auto-follow to finish before measuring the same row.
+  await page.waitForResponse(r => new URL(r.url()).searchParams.has('after_edit'));
+  const anchored = page.locator(`#messages article[data-message-id="${anchor.id}"]`);
+  assert.ok(Math.abs((await anchored.boundingBox()).y - anchor.y) <= 2, 'A peer update moved the reader');
+  if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `jump-to-bottom-${touch ? 'phone' : 'desktop'}.png`)});
+
+  if (touch) await jump.tap(); else await jump.click();
+  await atEnd();
+  const last = await latest.boundingBox(), composer = await page.locator('#composer-shell').boundingBox();
+  assert.ok(last.y >= 0 && last.y + last.height <= composer.y, 'The expanded composer covers the newest message');
+  if (!touch) { await readUp(); await jump.press('Enter'); await atEnd(); }
+  assert.equal(await field.inputValue(), draft);
+  await readUp(); // Leave chat while its control is showing.
+  assert.deepEqual(requests, [], 'Jumping must not send or page; ordinary live polls are allowed');
+  for (const view of ['favorites', 'search', 'export', 'devices', 'settings']) {
+    await page.locator(`#${view === 'devices' ? 'device' : view}-button`).click();
+    await page.locator(`#${view}-page`).waitFor();
+    assert.ok(await control.isHidden(), `Jump to bottom leaked into ${view}`);
+  }
+  assert.deepEqual(errors, []);
 });
 
 test('individual downloads on a phone: 25/25/1, reversible pages and a complete ZIP', async t => {

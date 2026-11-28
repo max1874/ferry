@@ -10,6 +10,7 @@ const sidebarUI = createSidebar(sidebar);
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
 const composerShell = document.querySelector("#composer-shell");
+const jumpToBottom = document.querySelector('#jump-to-bottom');
 const composer = document.querySelector("#composer");
 const textInput = document.querySelector("#text");
 const photoInput = document.querySelector("#photo");
@@ -1677,10 +1678,19 @@ function applyHistory(page, initial) {
   }
 }
 
+// Use the same small end zone for following new messages and offering the arrow.
+function nearChatBottom(tolerance = 48) {
+  return document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= tolerance;
+}
+
+function updateJumpToBottom() {
+  jumpToBottom.hidden = conversationElement.hidden || !rendered.size || nearChatBottom();
+}
+
 function applyFeed(page, limit, more) {
   const follow = !conversationElement.hidden && !imageGallery && !selectingMessages && !editor &&
     !document.activeElement?.closest('article.message, .file-batch, #history-paging') &&
-    window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
+    nearChatBottom();
   const restore = !follow && !conversationElement.hidden && (page.edited_messages || []).some(m =>
     rendered.has(m.id) && (m.reply_markup || rendered.get(m.id).message.reply_markup)) ? resultAnchor(messagesElement) : null;
   timelineEdits.commit(page);
@@ -1753,7 +1763,27 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey && e.target === document.body)) historyMotion.upward(window.innerHeight);
   else if (e.key === 'ArrowUp') historyMotion.upward(40);
 });
-window.addEventListener('scroll', historyMotion.scrolled, {passive: true});
+window.addEventListener('scroll', () => { historyMotion.scrolled(); updateJumpToBottom(); }, {passive: true});
+window.addEventListener('resize', updateJumpToBottom);
+const chatLayout = new ResizeObserver(entries => {
+  // Keep the last message above even a multiline draft or attachment preview.
+  for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) {
+    const root = document.documentElement, oldHeight = root.scrollHeight;
+    const atEnd = nearChatBottom(1);
+    conversationElement.style.setProperty('--composer-clearance', `${composerShell.offsetHeight + 8}px`);
+    if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({top: root.scrollHeight, behavior: 'instant'});
+  }
+  updateJumpToBottom();
+});
+chatLayout.observe(messagesElement);
+chatLayout.observe(composerShell);
+jumpToBottom.addEventListener('click', () => {
+  if (jumpToBottom.hidden || composerShell.hidden || conversationElement.hidden) return;
+  // Move keyboard navigation to the composer without opening a touch keyboard.
+  composer.focus({preventScroll: true});
+  window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'});
+  updateJumpToBottom();
+});
 // Keyboard focus and accessibility jumps can scroll as part of their default
 // action. Re-baseline after that action, before handling the queued scroll event.
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));

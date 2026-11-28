@@ -243,6 +243,9 @@
       </nav>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
+        <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>
+          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
+        </button>
         <p class="footnote" id="composer-timeline" hidden></p>
         <div id="interaction-bar" hidden>
           <span id="interaction-state" role="status"></span>
@@ -253,7 +256,7 @@
           <button class="secondary" type="button" id="interaction-new" hidden>Start a new turn</button>
         </div>
         <p class="footnote" id="status" role="status"></p>
-        <form class="composer" id="composer">
+        <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="attachment-template">
             <li class="file-chip">
               <img class="file-preview" alt="">
