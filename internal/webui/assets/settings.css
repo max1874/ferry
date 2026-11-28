@@ -44,3 +44,6 @@
   .settings-index a, .settings-detail summary, .settings-group .settings-split :is(.secondary, select, input:not([type=checkbox]), .settings-checks label) { min-height: 44px; }
   .settings-detail summary { align-content: center; }
 }
+
+/* Notifications: the timeline checklist is one indented column under its choice. */
+#notify-timeline-list { flex-direction: column; gap: .25rem; padding-inline-start: 1.7rem; }

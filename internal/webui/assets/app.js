@@ -200,7 +200,7 @@ const timelines = createTimelines({
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
-  onListChange: () => localAI.syncOpen(),
+  onListChange: () => { localAI.syncOpen(); notifications.catalogChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -286,6 +286,24 @@ const interactions = createTimelineInteractions({
     void loadMessages();
   },
 });
+
+const notifications = createNotifications({
+  session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
+  room: () => timelines.id, rooms: () => timelines.rooms, managed: () => localAI.bridgeTimeline,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  open(target) {
+    if (document.querySelector('dialog[open]')) return; // Never act under a modal.
+    // Like the sidebar's Timeline item, except that a running export keeps its page.
+    if (target === timelines.id) { if (activeView !== 'timeline' && !exportManager.busy) selectView('timeline'); return; }
+    // The same native control and review (unsent work, busy transfers) as choosing the name.
+    const select = document.querySelector('#timeline-select');
+    select.value = target; select.dispatchEvent(new Event('change'));
+  },
+});
+// A reply choice is an Agent turn too; ask inside the click, before it submits.
+messagesElement.addEventListener('click', event => {
+  if (event.target.closest?.('.reply-keyboard button')) notifications.agentTurn(localAI.capability);
+}, true);
 
 function voiceSession() {
   return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
@@ -570,7 +588,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
-  currentDevice = null; interactions.reset(); localAI.reset(false);
+  currentDevice = null; interactions.reset(); localAI.reset(false); notifications.reset();
   sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false);
@@ -1828,6 +1846,7 @@ function applyFeed(page, limit, more) {
   for (const id of page.retracted_ids || []) removeMessage(id);
   for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
   for (const message of page.messages) renderMessage(message);
+  if (pager.liveOnly) notifications.openFeed(page.messages);
   timelineEdits.advanced(page.next_cursor);
   timelineFilter.feedChanged(page);
   const moreStars = favorites.readPage(page, limit, more);
@@ -2063,9 +2082,10 @@ async function joinAccess(password) {
 
 function pollServer() {
   if (!localGate.open) return;
+  notifications.tick();
   if (currentDevice) {
     void sidebarUI.sync();
-    loadMessages();
+    if (!document.hidden || notifications.followsOpen) loadMessages();
     void timelines.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
     agentProgress.sync();
@@ -2404,6 +2424,7 @@ composer.addEventListener("submit", async (event) => {
   if (!currentDevice || !timelines.ready || activeView !== 'timeline' || !chatVisible() || !localGate.open || sendProgress ||
     voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
   if (!localAI.ordinary) {
+    notifications.agentTurn(localAI.capability);
     if (total) { setAttachmentMenuOpen(false); await interactions.sendMedia(); }
     else await interactions.sendDraft();
     return;

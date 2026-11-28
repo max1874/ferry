@@ -64,6 +64,7 @@ function fixture({room=A, capability=true, timers={}} = {}) {
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
     createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMenuButton:button=>({button,sync:noop,close:noop}),createMessageSearch:()=>idle,createFavorites:()=>idle,
     createTimelineFilter:()=>({...idle,kind:'all',feedChanged:noop}),
+    createNotifications:()=>({...idle,tick:noop,openFeed:noop,agentTurn:noop,catalogChanged:noop,followsOpen:false}),
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{
       const p=new URL(url).pathname, body=o.body instanceof FormData ? o.body : o.body ? JSON.parse(o.body) : undefined;

@@ -43,6 +43,7 @@
     <script src="/message-context.js" defer></script>
     <script src="/image-gallery.js" defer></script>
     <script src="/timelines.js" defer></script>
+    <script src="/notifications.js" defer></script>
     <script src="/server-storage.js" defer></script>
     <script src="/sidebar.js" defer></script>
     <script src="/timeline-pager.js" defer></script>
@@ -602,6 +603,33 @@
               <div class="panel-copy">
                 <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
                 <p id="keyboard-hint">Shift+Enter always adds a line.</p>
+              </div>
+            </div>
+          </section>
+          <section class="access-settings settings-split" id="notification-settings" aria-labelledby="notifications-title">
+            <div class="panel-copy">
+              <h3 id="notifications-title">Notifications</h3>
+              <p id="notify-platform">Works while a Ferry tab is open in this browser, including in the background, where the browser may delay checks.</p>
+            </div>
+            <div class="settings-fields">
+              <output id="notify-status" role="status"></output>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="notify-agent-replies" aria-describedby="notify-agent-hint" checked>Agent replies</label></div>
+                <p id="notify-agent-hint">Notify when the Agent replies and you aren’t viewing its timeline.</p>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="notify-new-messages" aria-describedby="notify-messages-hint">New messages</label></div>
+                <p id="notify-messages-hint">Notify for messages from your other devices.</p>
+              </div>
+              <div class="settings-fields">
+                <label class="settings-choice">Timelines<select id="notify-timelines"><option value="all">All timelines</option><option value="selected">Selected timelines</option></select></label>
+                <div class="settings-checks" id="notify-timeline-list" role="group" aria-label="Timelines to notify for" hidden></div>
+                <label class="settings-choice">Notify for<select id="notify-for"><option value="all">Messages and files</option><option value="files">Files only</option></select></label>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="notify-preview" aria-describedby="notify-preview-hint">Show message preview</label></div>
+                <p id="notify-preview-hint">Shows the sender and the first 100 characters or the filename.</p>
+                <p id="notify-lock-note" hidden>Previews stay hidden while a local app lock is set.</p>
               </div>
             </div>
           </section>

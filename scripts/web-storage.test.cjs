@@ -57,6 +57,10 @@ async function minute(page) {
   await Promise.all([page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/messages')),
     page.evaluate(() => dispatchEvent(new Event('test-minute')))]);
 }
+// With no notification enabled a hidden page polls nothing; a later round trip orders after any read it started.
+async function hiddenMinute(page) {
+  await page.evaluate(async () => { dispatchEvent(new Event('test-minute')); await fetch('/healthz'); });
+}
 async function checkGraphic(page, style) {
   // Inspect the painted geometry, not just a percentage echoed in text.
   const graphic = await page.locator(meter).evaluate((m, style) => {
@@ -130,7 +134,7 @@ test('hidden page, local gate and unjoined password screen never read capacity',
   const {page,state} = await fixture(t,false);
   await page.locator('#welcome-guide').waitFor();
   await page.evaluate(() => document.dispatchEvent(new Event('test-hidden')));
-  await minute(page); assert.equal(state.reads,1); assert.ok(!await page.locator(meter).evaluate(el => el.hasAttribute('data-known')));
+  await hiddenMinute(page); assert.equal(state.reads,1); assert.ok(!await page.locator(meter).evaluate(el => el.hasAttribute('data-known')));
   await page.evaluate(() => document.dispatchEvent(new Event('test-visible'))); await waitSample(page); assert.equal(state.reads,2);
   await page.locator('#settings-button').click();
   await page.locator('#settings-password').fill('fixture-join'); await page.locator('#save-access').click(); await page.locator('#remove-access').waitFor();

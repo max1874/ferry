@@ -381,6 +381,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   });
   window.addEventListener('pagehide', () => { ++leaveReview; });
   return {connect, disconnect, route, refresh, listed, id,
+    get rooms() { return rooms.slice(); }, // The last catalog read, for notification preferences and checks.
     bindingChanged({enabled, timeline_id: target}) {
       if (!rooms.length || leaving) return; // connect() will read the catalog after initial classification.
       if (!enabled && listed(target)) { stopRefresh(); updateRooms(rooms.filter(room => room.id !== target)); }
