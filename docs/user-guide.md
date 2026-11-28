@@ -49,7 +49,7 @@ docker compose logs --tail=50 ferry
 In the Web app under **Settings → Authentication**, the two password controls work independently:
 
 - **Local app lock** controls opening Ferry on this installation. Its single field is empty when no password is set. Once set, the same field shows the fixed `********` placeholder with **Remove** beside it. To change the password, enter the replacement, then enter the current password in that same field. Removing the lock also requires the current password. Cancel keeps the existing lock. It does not encrypt files or exports; on the Web, clearing site data for that origin removes it.
-- **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**. They can edit, star or recall shared items, not copies already saved elsewhere.
+- **Shared access password** controls only new joins. Its single field shows `********` when a password is set, not the actual password. Leaving it empty changes nothing. Choose **Remove** and confirm to allow new devices to join without a password. Devices already joined stay connected until revoked under **Devices**, where each other device shows when it joined and when it was last seen, for example “Last seen 3 months ago”. A device that hasn’t been seen in a long time is a good one to revoke. They can edit, star or recall shared items, not copies already saved elsewhere.
 
 ## Connect an integration (Web, current source)
 
