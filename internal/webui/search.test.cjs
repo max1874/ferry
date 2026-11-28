@@ -126,6 +126,10 @@ test('Search offers the timeline filter categories and narrows a text query by a
   assert.equal(await page.locator('#timeline-button').getAttribute('aria-current'), 'true');
   assert.equal(await page.locator('#conversation').isVisible(), false);
   assert.deepEqual(await options('#search-kind'), filter, 'Same wire values, labels and order as the filter');
+  await page.locator('#search-page').getByRole('button', {name: 'Back to chat', exact: true}).click();
+  await page.locator('#conversation').waitFor();
+  assert.ok(await page.locator('#chat-search').evaluate(el => el === document.activeElement), 'Focus returns to the Search shortcut');
+  await openChatView(page, 'search');
   state.search = () => hits([]);
   const query = page.locator('#search-query'), kind = page.locator('#search-kind');
   await submit(page); await status(page, 'Enter text or choose a type other than All messages.');

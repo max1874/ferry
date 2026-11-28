@@ -411,7 +411,7 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
   await p.locator('.edit-cancel').click();
 
   await clickChatAction(p,'#select-messages'); await menu.waitFor({state:'hidden'});
-  assert.deepEqual(await ids(), ['chat-favorites','cancel-selection','recall-selected']); assert.equal(await focusedID(),'cancel-selection');
+  assert.deepEqual(await ids(), ['cancel-selection','recall-selected']); assert.equal(await focusedID(),'cancel-selection');
   await p.keyboard.press('Escape'); assert.equal(await focusedID(),'chat-more');
   assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
 

@@ -147,7 +147,7 @@ for (const view of ['favorites','search']) test(`${view}: downward wheel prefetc
   assert.deepEqual(after,[visible.offset,visible.y]); assert.deepEqual(reads,[0,151]);
 });
 
-test('PUT never advances the poll cursor; newer per-ID state wins and a jump preserves checked rows and drafts', async t => {
+test('PUT never advances the poll cursor; newer per-ID state wins and a jump preserves drafts and queued files', async t => {
   const held = deferred(); let feed = pageOf([msg(1), msg(2)], 2, [], 0);
   const {page, polls, writes} = await fixture(t, {list: () => feed, put: n => [held.promise,
     {status:503, json:{error:{message:'Try again'}}}, {json:change('m2',false,5)}, {json:change('m1',false,0)}][n-1]});
@@ -175,10 +175,11 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   await page.keyboard.press('Escape');
   await page.locator('#text').fill('unsent');
   await page.locator('#file').setInputFiles({name:'queued.bin', mimeType:'text/plain', buffer:Buffer.from('bytes')});
-  await clickChatAction(page, '#select-messages'); await row(page,'m2').getByRole('checkbox').check();
+  // Selection mode offers only its own controls; Favorites opens again once it ends.
+  await clickChatAction(page, '#select-messages'); assert.ok(await page.locator('#chat-favorites').isHidden());
+  await page.locator('#cancel-selection').click();
   await openChatView(page, 'favorites'); await hit(page,'m1').locator('.go-to-message').click();
   await page.locator('#messages article[data-message-id="m1"]:focus').waitFor();
-  assert.equal(await row(page,'m2').getByRole('checkbox').isChecked(), true);
   assert.equal(await page.locator('#text').inputValue(), 'unsent');
   assert.deepEqual(await page.locator('.file-name').allTextContents(), ['queued.bin']);
   assert.deepEqual(writes, [['m1',true],['m2',false],['m2',false],['m1',false]]);
@@ -372,5 +373,10 @@ test('the chat bar Favorites shortcut is the only way to Favorites and moves foc
   assert.equal(await page.locator('#conversation').isVisible(), false);
   // The shortcut left the screen with the chat; focus moves to the view's heading.
   assert.ok(await page.locator('#favorites-title').evaluate(el => el === document.activeElement));
-  await page.locator('#timeline-button').click(); await shortcut.waitFor();
+  // Back to chat returns to the timeline and to the shortcut that opened the view.
+  const back = page.locator('#favorites-page').getByRole('button', {name:'Back to chat', exact:true});
+  await back.click(); await shortcut.waitFor();
+  assert.equal(await page.locator('#conversation').isVisible(), true);
+  assert.ok(await shortcut.evaluate(el => el === document.activeElement));
+  assert.equal(await page.locator('#timeline-button').getAttribute('aria-current'), 'page');
 });

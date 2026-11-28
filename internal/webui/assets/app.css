@@ -244,6 +244,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
+.back-to-chat { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.back-to-chat .action-icon { width: 16px; height: 16px; }
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
 #chat-more[aria-expanded="true"] { background: var(--soft); }
@@ -471,7 +473,7 @@ textarea:disabled { color: var(--faint); }
 .devices-content { width: min(760px, 100%); margin: 0 auto; }
 .devices-head { margin-bottom: 36px; }
 .devices-head h1, .devices-head p, .devices-section h2 { margin: 0; }
-.devices-head > p:first-child { margin-bottom: 8px; color: var(--faint); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.devices-head > p:first-of-type { margin-bottom: 8px; color: var(--faint); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
 .devices-head h1 { font-size: 34px; letter-spacing: -.045em; }
 .devices-head #current-device { overflow-wrap: anywhere; margin-top: 8px; color: var(--muted); font-size: 13px; }
 .devices-section h2, .access-settings h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
