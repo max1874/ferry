@@ -282,6 +282,31 @@ extension FerryTests {
         XCTAssertThrowsError(try DeviceJSON.list(Data(#"{"items":[]}"#.utf8)))
     }
 
+    func testLastSeenUsesTheServersClockAndReadsInTheSameUnitsAsWebAndAndroid() throws {
+        let rows = #"[{"id":"\#(Mgmt.me)","name":"Test iPhone","kind":"iphone","created_at":"2026-08-30T10:00:00Z","last_seen_at":"2026-11-28T18:57:30.5Z"},"#
+            + #"{"id":"\#(Mgmt.peer)","name":"Desk","kind":"windows","created_at":"2026-08-31T00:00:00Z"},"#
+            + #"{"id":"\#(Mgmt.trips)","name":"Phone","kind":"android","created_at":"2026-09-01T00:00:00Z","last_seen_at":"2026-11-28T19:00:09.123456789Z"}]"#
+        let listed = try DeviceJSON.list(Data(#"{"devices":\#(rows),"server_time":"2026-11-28T19:00:00Z"}"#.utf8))
+        guard case .seen(let ago)? = listed[0].presence else { return XCTFail("Missing last seen") }
+        XCTAssertEqual(ago, 149.5, accuracy: 0.001)
+        XCTAssertEqual(listed[1].presence, .unrecorded)
+        XCTAssertEqual(listed[2].presence, .seen(ago: 0), "Never negative")
+        // An older server reports neither, so the row shows the join date alone.
+        XCTAssertEqual(try DeviceJSON.list(Data(#"{"devices":\#(rows)}"#.utf8)).map(\.presence), [nil, nil, nil])
+        XCTAssertThrowsError(try DeviceJSON.list(Data(#"{"devices":\#(rows),"server_time":"soon"}"#.utf8)))
+
+        let m = 60.0, h = 60 * m, d = 24 * h
+        for (age, text) in [(-5, "just now"), (4.999, "just now"), (5, "5 seconds ago"), (59.999, "59 seconds ago"), (m, "1 minute ago"),
+                            (59 * m, "59 minutes ago"), (h, "1 hour ago"), (23 * h, "23 hours ago"), (d, "1 day ago"), (29 * d, "29 days ago"),
+                            (30 * d, "1 month ago"), (60 * d, "2 months ago"), (364 * d, "11 months ago"), (365 * d, "1 year ago"),
+                            (3 * 365 * d + 10 * d, "3 years ago")] as [(TimeInterval, String)] {
+            XCTAssertEqual(DeviceJSON.lastSeenText(age), text, "\(age) s")
+        }
+        XCTAssertNil(DeviceJSON.presenceText(nil, elapsed: 0))
+        XCTAssertEqual(DeviceJSON.presenceText(.unrecorded, elapsed: 0), "Not seen since the server update")
+        XCTAssertEqual(DeviceJSON.presenceText(.seen(ago: 55), elapsed: 10), "Last seen 1 minute ago", "Time since the list counts too")
+    }
+
     func testConnectAddressShowsALocalQRCodeExceptForLocalOnlyHosts() {
         for origin in ["http://127.0.0.1:8080", "http://localhost:42817", "http://ferry.localhost", "http://[::1]:8080", "http://0.0.0.0:42817"] {
             XCTAssertTrue(DeviceJSON.isLocalOnly(origin), origin)

@@ -4,18 +4,32 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
-/// A joined identity, not live presence. Only the ID is ever placed in a URL, so it is strictly validated.
+/// A device's last contact, as the server measured it when it built the list.
+nonisolated enum DevicePresence: Equatable, Sendable {
+    /// Not seen since the server started recording contacts.
+    case unrecorded
+    /// This many seconds before the server's `server_time`, so this device's clock doesn't matter.
+    case seen(ago: TimeInterval)
+}
+
+/// A joined identity and, in the Devices list, its last contact. Only the ID is ever placed in a URL, so it is
+/// strictly validated.
 nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let name: String
     /// Display only. A kind this app does not know keeps the row, with a generic symbol.
     let kind: String
     let createdAt: String
+    /// The server's `last_seen_at`, if any.
+    let lastSeenAt: String?
+    /// Nil when the server doesn't report presence (an older server). Set by `DeviceJSON.list`.
+    var presence: DevicePresence?
 
-    private enum CodingKeys: String, CodingKey { case id, name, kind, createdAt = "created_at" }
+    private enum CodingKeys: String, CodingKey { case id, name, kind, createdAt = "created_at", lastSeenAt = "last_seen_at" }
 
-    init(id: String, name: String, kind: String, createdAt: String) {
+    init(id: String, name: String, kind: String, createdAt: String, lastSeenAt: String? = nil, presence: DevicePresence? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.createdAt = createdAt
+        self.lastSeenAt = lastSeenAt; self.presence = presence
     }
 
     init(from decoder: Decoder) throws {
@@ -24,6 +38,8 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
         name = try keys.decode(String.self, forKey: .name)
         kind = try keys.decode(String.self, forKey: .kind)
         createdAt = try keys.decode(String.self, forKey: .createdAt)
+        lastSeenAt = try keys.decodeIfPresent(String.self, forKey: .lastSeenAt)
+        presence = nil
         guard TimelineJSON.hex(id) else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: keys, debugDescription: "Invalid device ID")
         }
@@ -63,10 +79,57 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
 
 nonisolated enum DeviceJSON {
     static func list(_ data: Data) throws -> [ConnectedDevice] {
-        struct List: Decodable { let devices: [ConnectedDevice] }
-        guard let rows = try? JSONDecoder().decode(List.self, from: data).devices,
-              Set(rows.map(\.id)).count == rows.count else { throw TransferIssue("Invalid device list.") }
-        return rows
+        struct List: Decodable {
+            let devices: [ConnectedDevice]
+            let serverTime: String?
+            private enum CodingKeys: String, CodingKey { case devices, serverTime = "server_time" }
+        }
+        guard let list = try? JSONDecoder().decode(List.self, from: data),
+              Set(list.devices.map(\.id)).count == list.devices.count else { throw TransferIssue("Invalid device list.") }
+        // An older server sends neither server_time nor last_seen_at: no presence at all.
+        guard let reported = list.serverTime else { return list.devices }
+        guard let now = instant(reported) else { throw TransferIssue("Invalid device list.") }
+        return try list.devices.map { row in
+            var device = row
+            if let text = row.lastSeenAt {
+                guard let seen = instant(text) else { throw TransferIssue("Invalid device list.") }
+                device.presence = .seen(ago: max(0, now.timeIntervalSince(seen)))
+            } else { device.presence = .unrecorded }
+            return device
+        }
+    }
+
+    /// The server's RFC 3339 times, which carry up to nine fractional digits.
+    static func instant(_ text: String) -> Date? {
+        var fraction = 0.0
+        if let match = text.firstMatch(of: /\.(\d+)/) { fraction = Double("0." + String(match.1)) ?? 0 }
+        guard let date = try? Date(text.replacing(/\.\d+/, with: ""), strategy: .iso8601) else { return nil }
+        return date.addingTimeInterval(fraction)
+    }
+
+    /// Seconds, minutes, hours, days, months (30 days) or years (365 days); under five seconds is "just now",
+    /// since an open device polls every couple of seconds. The same wording as the Web and Android apps.
+    static func lastSeenText(_ interval: TimeInterval) -> String {
+        let seconds = interval.isFinite ? Int(max(0, interval)) : 0
+        if seconds < 5 { return "just now" }
+        let days = seconds / 86_400
+        let count: Int, unit: String
+        if days >= 365 { (count, unit) = (days / 365, "year") }
+        else if days >= 30 { (count, unit) = (min(11, days / 30), "month") }
+        else if days >= 1 { (count, unit) = (days, "day") }
+        else if seconds >= 3_600 { (count, unit) = (seconds / 3_600, "hour") }
+        else if seconds >= 60 { (count, unit) = (seconds / 60, "minute") }
+        else { (count, unit) = (seconds, "second") }
+        return "\(count) \(unit)\(count == 1 ? "" : "s") ago"
+    }
+
+    /// Nil when the server doesn't report presence; `elapsed` is the time since the list arrived.
+    static func presenceText(_ presence: DevicePresence?, elapsed: TimeInterval) -> String? {
+        switch presence {
+        case nil: return nil
+        case .unrecorded?: return "Not seen since the server update"
+        case .seen(let ago)?: return "Last seen \(lastSeenText(ago + max(0, elapsed)))"
+        }
     }
 
     /// Only another device: revoking this one would end the session, and the server refuses it.
@@ -88,6 +151,10 @@ nonisolated enum DeviceJSON {
 nonisolated struct DevicesPanel: Equatable, Sendable {
     let address: String
     var rows: [ConnectedDevice]?
+    /// When `rows` arrived; last-seen ages grow from it.
+    var listedAt: Date?
+    /// The last periodic read failed; `rows` may be out of date.
+    var refreshError: String?
     var loading = false
     var revoking: String?
     var confirm: ConnectedDevice?
@@ -144,8 +211,15 @@ struct DevicesView: View {
             copyNote = nil
             qr = address.flatMap { DeviceJSON.isLocalOnly($0) ? nil : ConnectQR.image(for: $0) }
         }
-        // Every return to the screen reads the list again.
+        // Every return to the screen reads the list again, and while it is shown, every ten seconds, so a device
+        // in use doesn't look idle. AppModel skips the read in the background or behind the lock.
         .onChange(of: scenePhase) { _, phase in if phase == .active { model.refreshDevices() } }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                if !Task.isCancelled { model.refreshDevices(quiet: true) }
+            }
+        }
     }
 
     @ViewBuilder private func connect(_ address: String) -> some View {
@@ -181,7 +255,7 @@ struct DevicesView: View {
         Section {
             if panel.rows == nil && panel.loading { ProgressView("Loading devices…") }
             ForEach(panel.rows ?? []) { device in row(device, panel: panel) }
-            if let error = panel.error { Text(error).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently) }
+            if let error = panel.error ?? panel.refreshError { Text(error).foregroundStyle(.red).accessibilityAddTraits(.updatesFrequently) }
             Button("Refresh list") { model.refreshDevices() }.disabled(panel.busy)
         } header: { Text("Connected devices") }
     }
@@ -193,7 +267,12 @@ struct DevicesView: View {
                 .accessibilityLabel(Text(verbatim: device.kindLabel))
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: device.name).lineLimit(2)
-                Text(verbatim: mine ? "This device" : "Connected \(device.joined)").font(.footnote).foregroundStyle(.secondary)
+                // Ticks every second between lists.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let presence = DeviceJSON.presenceText(device.presence, elapsed: context.date.timeIntervalSince(panel.listedAt ?? context.date))
+                    Text(verbatim: mine ? "This device" : "Connected \(device.joined)" + (presence.map { " · \($0)" } ?? ""))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             if DeviceJSON.revocable(device, current: model.currentDevice?.id) {

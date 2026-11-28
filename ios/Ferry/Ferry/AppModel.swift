@@ -1261,13 +1261,20 @@ final class AppModel {
     }
 
     /// On open and on every return to the screen.
-    func refreshDevices() {
+    /// `quiet` is the periodic read while the screen is shown: it keeps the list, its buttons and a revoke's error as
+    /// they are, and reports its own failure separately until the next list arrives.
+    func refreshDevices(quiet: Bool = false) {
         guard let panel = devices, !panel.busy, isActive, !localLock.locked, currentDevice != nil else { return }
-        devices?.loading = true; devices?.error = nil
+        if !quiet { devices?.loading = true; devices?.error = nil }
         runDevices(failure: { "Could not load devices: \(Self.readable($0))" }) { [self] live in
-            let list = try await foreground { try await $0.devices(endpoint: $1, token: $2) }
+            let list: [ConnectedDevice]
+            do { list = try await foreground { try await $0.devices(endpoint: $1, token: $2) } }
+            catch let error where quiet && !(error is CancellationError) && error as? FerryClient.ClientError != .unauthorized {
+                if live() { devices?.refreshError = "Could not refresh devices: \(Self.readable(error))" }
+                return
+            }
             guard live() else { return }
-            devices?.rows = list
+            devices?.rows = list; devices?.listedAt = Date(); devices?.refreshError = nil
             if let pending = devices?.confirm, !list.contains(where: { $0.id == pending.id }) { devices?.confirm = nil }
         }
     }
@@ -1275,7 +1282,7 @@ final class AppModel {
     /// Ask first. The current device is never offered.
     func requestRevoke(_ device: ConnectedDevice) {
         guard let panel = devices, !panel.busy, isActive, !localLock.locked,
-              DeviceJSON.revocable(device, current: currentDevice?.id), panel.rows?.contains(device) == true else { return }
+              DeviceJSON.revocable(device, current: currentDevice?.id), panel.rows?.contains(where: { $0.id == device.id }) == true else { return }
         devices?.confirm = device; devices?.error = nil
     }
 
@@ -1303,7 +1310,7 @@ final class AppModel {
             do {
                 let list = try await foreground { try await $0.devices(endpoint: $1, token: $2) }
                 guard live() else { return }
-                devices?.rows = list
+                devices?.rows = list; devices?.listedAt = Date(); devices?.refreshError = nil
             } catch {
                 guard live() else { return }
                 devices?.error = [note, "Revoked “\(target.name)”. Could not load devices: \(Self.readable(error))"]
