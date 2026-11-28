@@ -51,6 +51,12 @@ module.exports = ({enable, sendTurn}) => {
       await page.unroute(receipt); await page.route(receipt,route=>route.fulfill({json:{id:last.id,state:'unknown'}}));
       await toggle.click(); await check.click(); await warning.filter({hasText:'Outcome unknown · do not resend'}).waitFor();
       await check.press('Escape'); assert.ok(await panel.isHidden()); await snapshot('unknown');
+      // The warning can be dismissed; it does not come back for the same problem.
+      const dismiss = page.getByRole('button',{name:'Dismiss turn warning'}); await dismiss.click();
+      await warning.filter({hasText:'Outcome unknown'}).waitFor({state:'detached'}).catch(()=>{});
+      assert.equal(await warning.textContent(),''); assert.ok(await dismiss.isHidden());
+      await toggle.click(); await check.click(); await page.locator('#turn-status').filter({hasText:'Outcome unknown'}).waitFor();
+      assert.equal(await warning.textContent(),'','still dismissed after a fresh read'); await check.press('Escape');
       assert.equal(await page.locator('#text').inputValue(),'Do not replace this draft'); assert.ok(await page.locator('#send').isEnabled());
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert.deepEqual(writes,[]); assert.deepEqual(errors,[]);

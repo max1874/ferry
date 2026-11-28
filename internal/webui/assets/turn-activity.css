@@ -2,7 +2,13 @@
 #interaction-bar { position: relative; }
 #turn-activity { display: flex; align-items: center; justify-content: flex-end; gap: 4px; max-width: 100%; margin-inline-start: auto; }
 #turn-activity[hidden] + #turn-warning { display: none; }
-#turn-warning { flex-basis: 100%; color: #913b24; font-weight: 600; }
+#turn-warning { flex: 1 1 calc(100% - 44px); color: #913b24; font-weight: 600; }
+#turn-activity[hidden] ~ #turn-dismiss { display: none; }
+#turn-dismiss { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--muted); cursor: pointer; }
+#turn-dismiss[hidden] { display: none; }
+#turn-dismiss svg { width: 15px; height: 15px; }
+#turn-dismiss:hover { background: var(--soft); color: var(--contrast); }
+@media (pointer: coarse) { #turn-dismiss { min-width: 44px; min-height: 44px; } }
 [data-theme="dark"] #turn-warning { color: #ffb39d; }
 #turn-warning:empty { position: absolute; }
 #turn-toggle { display: inline-flex; align-items: center; gap: 5px; background: transparent; border: 1px solid transparent; border-radius: 8px; color: var(--muted); cursor: pointer; }

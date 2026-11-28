@@ -3,7 +3,7 @@
 function createTurnActivity({context, request, lostSession, pending}) {
   const $ = id => document.getElementById('turn-' + id);
   const bar = $('activity'), picker = $('picker'), status = $('status'), check = $('check');
-  const toggle = $('toggle'), panel = $('panel'), warning = $('warning');
+  const toggle = $('toggle'), panel = $('panel'), warning = $('warning'), dismiss = $('dismiss');
   const labels = new Map(Object.entries({queued:'Queued', claimed:'Working', completed:'Completed', failed:'Failed',
     cancelled:'Cancelled', unknown:'Outcome unknown · do not resend'}));
   const recent = []; // Newest admission first. No drafts, files, callback data or bearer.
@@ -31,7 +31,7 @@ function createTurnActivity({context, request, lostSession, pending}) {
   function reset() {
     stop(); selected?.signal.removeEventListener('abort', reset);
     selected = listed = null; recent.length = ordinal = 0;
-    disclose(false); bar.hidden = true; picker.replaceChildren(); status.textContent = warning.textContent = ''; status.title = '';
+    disclose(false); bar.hidden = dismiss.hidden = true; picker.replaceChildren(); status.textContent = warning.textContent = ''; status.title = '';
   }
   function remember({room, signal, id}, state) {
     const c = context();
@@ -44,7 +44,7 @@ function createTurnActivity({context, request, lostSession, pending}) {
   }
   function sync(c = context()) {
     if (selected && (!sameScope(selected, c) || c.ordinary || c.cap?.can_operate === false)) return reset();
-    if (!available(c)) { stop(); disclose(false); bar.hidden = true; return; }
+    if (!available(c)) { stop(); disclose(false); bar.hidden = dismiss.hidden = true; return; }
     bar.hidden = false;
     check.hidden = !selected;
     if (!selected) {
@@ -61,9 +61,11 @@ function createTurnActivity({context, request, lostSession, pending}) {
     // Switching the followed receipt must not quietly clear another turn's problem.
     // A failed GET says nothing about whether the turn ran successfully.
     const problem = r => [r.unavailable && 'Receipt unavailable', ['failed','cancelled','unknown'].includes(r.state) && labels.get(r.state)].filter(Boolean).join(' · ');
-    const issues = recent.filter(problem), first = issues[0];
+    // A dismissed problem stays quiet until that turn reports a different one.
+    const issues = recent.filter(r => problem(r) && r.dismissed !== problem(r)), first = issues[0];
     const alert = first ? `Turn ${first.number}: ${problem(first)}` + (issues.length > 1 ? ` (+${issues.length-1} more)` : '') : '';
     if (warning.textContent !== alert) warning.textContent = alert;
+    dismiss.hidden = !alert;
     if (status.textContent !== text) status.textContent = text;
     if (listed !== recent[0]) {
       listed = recent[0];
@@ -105,6 +107,14 @@ function createTurnActivity({context, request, lostSession, pending}) {
     }
   }
   check.onclick = () => { if (!panel.hidden) return read(watch, true); };
+  // Acknowledge the warnings shown now; the receipts stay available under Activity.
+  dismiss.onclick = () => {
+    for (const r of recent) {
+      const shown = [r.unavailable && 'Receipt unavailable', ['failed','cancelled','unknown'].includes(r.state) && labels.get(r.state)].filter(Boolean).join(' · ');
+      if (shown) r.dismissed = shown;
+    }
+    sync(); toggle.focus({preventScroll:true});
+  };
   picker.onchange = () => {
     if (panel.hidden || !current(watch, context())) return;
     const entry = recent.find(e => String(e.number) === picker.value);

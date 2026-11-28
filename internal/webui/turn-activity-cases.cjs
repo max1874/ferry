@@ -42,7 +42,11 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
     f.handle = () => Response.json({id:a, state:'failed'}); await f.check(); assert.equal(f.label(), 'Failed');
     await f.pick(2); f.handle = () => Response.json({id:b, state:'completed'}); await f.tick();
     assert.equal(f.label(), 'Completed'); assert.equal(f.get('turn-check').textContent, 'Check last receipt');
-    assert.equal(f.get('turn-warning').textContent, 'Turn 1: Failed');
+    assert.equal(f.get('turn-warning').textContent, 'Turn 1: Failed'); assert.equal(f.get('turn-dismiss').hidden, false);
+    // Dismiss hides the warning for good; the receipt itself stays under Activity.
+    await f.get('turn-dismiss').fire('click');
+    assert.equal(f.get('turn-warning').textContent, ''); assert.equal(f.get('turn-dismiss').hidden, true);
+    await f.pick(1); assert.equal(f.label(), 'Failed'); assert.equal(f.get('turn-warning').textContent, ''); await f.pick(2);
     await f.tick(); await f.check(); // Still available even with no result ACK in the browser.
     assert.deepEqual(f.calls().slice(sent.length), [['GET',path(b)],['GET',path(a)],['GET',path(b)],['GET',path(b)]]);
     assert.equal(f.get('text').value, 'A new draft'); assert.equal(f.run('interactions.unresolved'), null);
@@ -66,8 +70,10 @@ module.exports = ({fixture, post, root, message, deferred, turn}) => {
       Response.json({id:'wrong', state:'completed'})]) {
       f.handle = () => response; await f.check(); await f.tick(); assert.equal(f.label(), 'Receipt unavailable · last reported: Queued');
     }
+    await f.get('turn-dismiss').fire('click'); assert.equal(f.get('turn-warning').textContent, '');
     f.handle = () => Response.json({id, state:'unknown'}); await f.check(); await f.tick();
-    assert.match(f.label(), /Outcome unknown · do not resend/); assert.equal(f.get('text').value, 'Unrelated draft');
+    assert.match(f.label(), /Outcome unknown · do not resend/);
+    assert.match(f.get('turn-warning').textContent, /Outcome unknown/, 'a new problem on a dismissed turn warns again'); assert.equal(f.get('text').value, 'Unrelated draft');
     assert.equal(f.get('send').disabled, false); assert.equal(f.run('interactions.attachmentsLocked'), false);
     assert.deepEqual(f.calls().slice(sent.length), Array.from({length:6}, () => ['GET', path(id)]));
   });
