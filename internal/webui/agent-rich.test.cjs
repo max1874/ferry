@@ -76,3 +76,25 @@ test('bounded projection; on overflow retain the entire linkified source and ori
   }
   await render('- fine again'); assert.equal(await el.locator('li').textContent(), 'fine again');
 });
+
+test('pipe tables: header, alignment, inline formatting and links in cells; near-misses stay paragraphs', async t => {
+  const {render, el} = await fixture(t), url = 'https://example.org/a_b';
+  await render(['Encontrei 2 tarefas:', '',
+    '| Tarefa | Agendamento (Brasília) | Status |', '|---|:---:|--:|',
+    '| 🔍 **Outlook** — triagem | Todos os dias às 07h | ✅ ok |',
+    `| \`a | b\` and a\\|b | ${url} |`, '| only one cell |', '',
+    'Not a table | because', 'no delimiter follows', '',
+    'a | b', '---', '', '| x | y |', '|---|---|---|'].join('\n'));
+  assert.deepEqual(await el.locator('.agent-rich > *').evaluateAll(nodes => nodes.map(n => n.localName)), ['p','div','p','p','p']);
+  const table = el.locator('.agent-table table');
+  assert.deepEqual(await table.locator('th').allTextContents(), ['Tarefa','Agendamento (Brasília)','Status']);
+  assert.deepEqual(await table.locator('th').evaluateAll(ths => ths.map(th => th.style.textAlign)), ['','center','right']);
+  assert.deepEqual(await table.locator('tbody tr').evaluateAll(rows => rows.map(r => [...r.children].map(c => c.textContent))),
+    [['🔍 Outlook — triagem','Todos os dias às 07h','✅ ok'], ['a | b and a\\|b', url, ''], ['only one cell','','']]);
+  assert.equal(await table.locator('tbody strong').textContent(), 'Outlook');
+  assert.equal(await table.locator('tbody code').textContent(), 'a | b');
+  assert.equal(await table.locator('tbody a').getAttribute('href'), url);
+  assert.match(await el.locator('.agent-rich > p').nth(1).textContent(), /Not a table \| because\nno delimiter follows/);
+  // A delimiter row with a different cell count is not a table either.
+  assert.deepEqual(await el.locator('.agent-rich > p').evaluateAll(ps => ps.slice(2).map(p => p.textContent)), ['a | b\n---', '| x | y |\n|---|---|---|']);
+});

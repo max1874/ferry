@@ -53,6 +53,35 @@ class FerryAgentText extends HTMLElement {
       fence = opening && (opening[1][0] === '~' || !opening[2].includes('`')) && opening[1];
       if (fence) { add('pre').append(document.createElement('code')); codeLines = []; continue; }
       if (!line.trim()) { block = null; continue; }
+      // A pipe table: a header row, a delimiter row with the same number of cells,
+      // then body rows until a blank line or a line without a cell separator.
+      const header = line.includes('|') && FerryAgentText.cells(line);
+      const delimiter = header && i + 2 < lines.length && FerryAgentText.cells(lines[i + 2]);
+      const aligns = delimiter && delimiter.length === header.length &&
+        delimiter.map(([a, b]) => /^:?-+:?$/.exec(lines[i + 2].slice(a, b))?.[0]);
+      if (aligns && aligns.every(Boolean)) {
+        const wrap = add('div'), table = document.createElement('table'), head = document.createElement('thead'), body = document.createElement('tbody');
+        wrap.className = 'agent-table'; table.append(head, body); wrap.append(table);
+        const align = aligns.map(d => d.endsWith(':') ? (d.startsWith(':') ? 'center' : 'right') : d.startsWith(':') ? 'left' : '');
+        const row = (section, text, ranges, from, tag) => {
+          const tr = document.createElement('tr'); section.append(tr);
+          for (let c = 0; c < align.length; c++) {
+            const cell = document.createElement(tag); tr.append(cell);
+            if (align[c]) cell.style.textAlign = align[c];
+            const r = ranges[c]; // Missing cells stay empty; extra cells are ignored.
+            if (r && r[1] > r[0]) inline(cell, text.slice(r[0], r[1]), from + r[0]);
+          }
+        };
+        row(head, line, header, start, 'th');
+        at += lines[i + 2].length + (lines[i + 3]?.length || 0); i += 2;
+        while (i + 2 < lines.length) {
+          const next = lines[i + 2], cells = next.trim() && next.includes('|') && FerryAgentText.cells(next);
+          if (!cells) break;
+          const from = at; at += next.length + (lines[i + 3]?.length || 0); i += 2;
+          row(body, next, cells, from, 'td');
+        }
+        block = null; continue;
+      }
       const head = /^ {0,3}(#{1,6})[ \t]+/.exec(line);
       const list = /^ {0,3}(?:([-*+])|(\d{1,9})[.)])[ \t]+/.exec(line);
       const quote = /^ {0,3}>[ \t]?/.exec(line);
@@ -83,6 +112,28 @@ class FerryAgentText extends HTMLElement {
       // An edit or repaint supersedes both the source and our old projection.
       if (source.parentNode === this) this.replaceChildren(rich);
     }, {once:true});
+  }
+
+  // Cell [start, end) offsets of one pipe-table row, trimmed, at most 64. A pipe
+  // inside a code span or escaped as \| is cell text, not a separator.
+  static cells(line) {
+    const bounds = []; let from = 0;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '\\') { i++; continue; }
+      if (ch === '`') {
+        const run = /^`+/.exec(line.slice(i))[0], close = line.indexOf(run, i + run.length);
+        if (close > 0) i = close + run.length - 1; else i += run.length - 1;
+        continue;
+      }
+      if (ch === '|') { bounds.push([from, i]); from = i + 1; }
+    }
+    bounds.push([from, line.length]);
+    const trim = ([a, b]) => { while (a < b && /\s/.test(line[a])) a++; while (b > a && /\s/.test(line[b - 1])) b--; return [a, b]; };
+    let cells = bounds.map(trim);
+    if (cells.length > 1 && cells[0][0] === cells[0][1] && !line.slice(0, bounds[0][1]).trim()) cells = cells.slice(1);
+    if (cells.length > 1 && cells.at(-1)[0] === cells.at(-1)[1] && !line.slice(bounds.at(-1)[0]).trim()) cells = cells.slice(0, -1);
+    return cells.length && cells.length <= 64 ? cells : false;
   }
 
   // Pair equal-length backtick runs. Looking up the next match from the right

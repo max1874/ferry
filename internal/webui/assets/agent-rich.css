@@ -8,3 +8,10 @@ ferry-agent-text { display: block; }
 .agent-rich code { font-family: ui-monospace, monospace; font-size: .93em; }
 .agent-rich :not(pre) > code { background: var(--hover); border-radius: .25em; padding-inline: .2em; }
 .agent-rich pre { padding: .55em .75em; background: var(--raised); border: 1px solid var(--border); border-radius: .5em; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.agent-rich .agent-table { max-width: 100%; overflow-x: auto; }
+.agent-rich table { border-collapse: collapse; font-size: .95em; }
+.agent-rich :is(th, td) { border: 1px solid var(--border); padding: .3em .6em; text-align: start; vertical-align: top; }
+/* Wrap cells between words only; a narrow screen scrolls the table instead of splitting "05/12". */
+.agent-rich :is(th, td) { overflow-wrap: normal; word-break: normal; min-width: 4.5em; }
+.agent-rich th { white-space: nowrap; }
+.agent-rich th { background: var(--raised); font-weight: 600; }
