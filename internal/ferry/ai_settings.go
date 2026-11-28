@@ -101,7 +101,7 @@ type aiCommand struct {
 	Description string `json:"description"`
 }
 
-var aiCommands = []aiCommand{
+var aiLegacyCommands = []aiCommand{
 	{"help", "Show available commands"},
 	{"status", "Show connector status"},
 	{"queue", "Show waiting turns"},
@@ -126,13 +126,19 @@ type aiRowReader interface {
 func (s *Store) readAIStatus(ctx context.Context, db aiRowReader) (localAIStatus, string, error) {
 	var status localAIStatus
 	var previous string
-	err := db.QueryRowContext(ctx, `SELECT b.enabled,coalesce(t.id,''),coalesce(t.name,''),b.generation,coalesce(b.toggle_from,'')
-		FROM ai_binding b LEFT JOIN timelines t ON t.id=b.timeline_id WHERE b.singleton=1`).Scan(&status.Enabled, &status.TimelineID, &status.TimelineName, &status.Revision, &previous)
+	var version int
+	err := db.QueryRowContext(ctx, `SELECT b.enabled,coalesce(t.id,''),coalesce(t.name,''),b.generation,coalesce(b.toggle_from,''),coalesce(c.controls_version,0)
+		FROM ai_binding b LEFT JOIN timelines t ON t.id=b.timeline_id
+		LEFT JOIN ai_clients c ON c.generation=b.generation AND `+aiFresh+` WHERE b.singleton=1`).Scan(&status.Enabled, &status.TimelineID, &status.TimelineName, &status.Revision, &previous, &version)
 	device, _ := ctx.Value(deviceContextKey{}).(Device)
 	status.CanOperate = ctx.Value(integrationContextKey{}) == nil && s.isAIOperator(device.ID)
 	status.Commands = []aiCommand{}
 	if status.Enabled {
-		status.Commands = aiCommands
+		status.Online = version != 0
+		status.Commands = aiLegacyCommands
+		if version == 2 {
+			status.Commands = aiCommands
+		}
 	}
 	return status, previous, err
 }
@@ -175,25 +181,13 @@ func (s *Store) toggleAI(ctx context.Context, enabled bool, revision string) (lo
 	return status, tx.Commit()
 }
 
-func (s *server) writeAIStatus(w http.ResponseWriter, ctx context.Context, status localAIStatus) {
-	// aiOnline reads on the store connection. Do not call it in a tx or
-	// report a heartbeat from another generation against this snapshot.
-	if status.Enabled && s.store.aiOnline(ctx) {
-		if err := s.store.db.QueryRowContext(ctx, `SELECT generation=? FROM ai_binding WHERE singleton=1`, status.Revision).Scan(&status.Online); err != nil {
-			s.internalError(w, err)
-			return
-		}
-	}
-	writeJSON(w, http.StatusOK, status)
-}
-
 func (s *server) localAISettings(w http.ResponseWriter, r *http.Request) {
 	status, _, err := s.store.readAIStatus(r.Context(), s.store.db)
 	if err != nil {
 		s.internalError(w, err)
 		return
 	}
-	s.writeAIStatus(w, r.Context(), status)
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *server) updateLocalAISettings(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +219,7 @@ func (s *server) updateLocalAISettings(w http.ResponseWriter, r *http.Request) {
 		s.aiGrantError(w, err)
 		return
 	}
-	s.writeAIStatus(w, r.Context(), status)
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *server) aiGrantError(w http.ResponseWriter, err error) {

@@ -67,6 +67,8 @@ func (s *server) aiJobError(w http.ResponseWriter, err error) {
 		writeError(w, 409, "ai_stale", err.Error())
 	case errors.Is(err, errAIOffline):
 		writeError(w, 409, "ai_offline", err.Error())
+	case errors.Is(err, errAISessionBusy):
+		writeError(w, 409, "ai_session_busy", err.Error())
 	case errors.Is(err, errAICapacity):
 		writeError(w, 429, "ai_capacity", err.Error())
 	case errors.Is(err, sql.ErrNoRows):
@@ -112,7 +114,7 @@ func (s *server) aiWrite(w http.ResponseWriter, r *http.Request, bridge bool, wo
 	body, status, err := work(ctx, tx, timeline, generation)
 	if err == nil {
 		err = tx.Commit()
-	} else if errors.Is(err, errAIStale) || errors.Is(err, errAIOffline) || errors.Is(err, errAICapacity) {
+	} else if errors.Is(err, errAIStale) || errors.Is(err, errAIOffline) || errors.Is(err, errAICapacity) || errors.Is(err, errAISessionBusy) {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO ai_request`); rollbackErr != nil {
 			err = rollbackErr
 		} else if commitErr := tx.Commit(); commitErr != nil {
@@ -191,15 +193,16 @@ func (s *server) aiReceipt(w http.ResponseWriter, r *http.Request) {
 func (s *server) aiClaim(w http.ResponseWriter, r *http.Request) {
 	var client string
 	var busy bool
-	if !aiRead(w, r, aiFields{"client_id": aiString(&client), "busy": aiValue(&busy)}, nil) {
+	version := 1
+	if !aiRead(w, r, aiFields{"client_id": aiString(&client), "busy": aiValue(&busy)}, aiFields{"controls_version": aiValue(&version)}) {
 		return
 	}
-	if !validID(client) {
+	if !validID(client) || (version != 1 && version != 2) {
 		s.domainError(w, ErrInvalid)
 		return
 	}
 	s.aiWrite(w, r, true, func(ctx context.Context, tx *sql.Tx, _, generation string) (any, int, error) {
-		reply, err := s.store.aiNext(ctx, tx, generation, client, busy)
+		reply, err := s.store.aiNext(ctx, tx, generation, client, busy, version)
 		return reply, 200, err
 	})
 }
@@ -248,7 +251,8 @@ func (s *server) aiMenu(w http.ResponseWriter, r *http.Request) {
 			return nil, 0, err
 		}
 		var owner string
-		err := tx.QueryRowContext(ctx, `SELECT j.owner`+aiOwnedMenuFrom+`WHERE `+aiOwnedMenuWhere+` AND j.client=? AND a.message=? AND a.version=?`, timeline, generation, client, id, expected).Scan(&owner)
+		var native bool
+		err := tx.QueryRowContext(ctx, `SELECT j.owner,`+aiNativeMenuGrant+aiOwnedMenuFrom+`WHERE `+aiOwnedMenuWhere+` AND j.client=? AND a.message=? AND a.version=?`, timeline, generation, client, id, expected).Scan(&owner, &native)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, 0, errAIStale
 		}
@@ -260,7 +264,7 @@ func (s *server) aiMenu(w http.ResponseWriter, r *http.Request) {
 		}
 		version, err := aiEditMenu(ctx, tx, timeline, id)
 		if err == nil {
-			err = aiInstallMenu(ctx, tx, id, rows)
+			err = aiInstallMenu(ctx, tx, id, rows, native)
 		}
 		return map[string]any{"message_id": id, "edit_sequence": version}, 200, err
 	})

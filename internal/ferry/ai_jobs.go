@@ -15,9 +15,10 @@ import (
 const aiFresh = `heartbeat BETWEEN unixepoch()-15 AND unixepoch()`
 
 var (
-	errAIStale    = errors.New("interaction, source or connector activation is no longer current")
-	errAIOffline  = errors.New("local AI connector is offline")
-	errAICapacity = errors.New("local AI capacity reached")
+	errAIStale       = errors.New("interaction, source or connector activation is no longer current")
+	errAIOffline     = errors.New("local AI connector is offline")
+	errAICapacity    = errors.New("local AI capacity reached")
+	errAISessionBusy = errors.New("session choice requires settled work; check the queue and retry")
 )
 
 func aiValidateText(text string) error {
@@ -26,17 +27,16 @@ func aiValidateText(text string) error {
 	}
 	return validateText(text)
 }
-func (s *Store) aiOnline(ctx context.Context) bool {
-	var live bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ai_clients c JOIN ai_binding b ON c.generation=b.generation WHERE b.enabled=1 AND `+aiFresh+`)`).Scan(&live)
-	return err == nil && live
-}
 
 // No queue daemon. Every consequential request observes timeouts under the
 // writer lock. Never put a claimed job back on the ready list: after a lost
 // claim response nobody can establish whether Pi has run it.
 func aiSweep(ctx context.Context, tx *sql.Tx, generation string) error {
-	res, err := tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=0 WHERE generation=? AND heartbeat>0 AND NOT (`+aiFresh+`)`, generation)
+	// If a switch's source was recalled/edited after claim, nobody can tell
+	// which session the worker now controls. Retire that activation just like
+	// a lost heartbeat rather than sending a new turn to an unknown target.
+	res, err := tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=0 WHERE generation=? AND heartbeat>0 AND (NOT (`+aiFresh+`)
+	 OR EXISTS(SELECT 1 FROM ai_jobs b WHERE b.client=ai_clients.client AND b.lane='boundary' AND b.state='unknown'))`, generation)
 	if err != nil {
 		return err
 	}
@@ -92,10 +92,8 @@ func (q aiInvocation) validate() error {
 		}
 		return nil
 	case "command":
-		switch q.Text {
-		case "/help", "/status", "/queue", "/abort", "/stop":
-		default:
-			return fmt.Errorf("%w: unsupported command", ErrInvalid)
+		if _, err := parseAIControl(q.Text, false); err != nil {
+			return err
 		}
 	case "prompt":
 	default:
@@ -136,30 +134,50 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 	if !errors.Is(err, sql.ErrNoRows) {
 		return receipt, false, err
 	}
-	var live bool
-	var turns, commands int
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ai_clients WHERE generation=? AND `+aiFresh+`),count(*) FILTER(WHERE kind<>'command'),count(*) FILTER(WHERE kind='command') FROM ai_jobs WHERE generation=? AND state='queued'`, generation, generation).Scan(&live, &turns, &commands)
+	var version, turns, controls, boundaries, pending int
+	err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT controls_version FROM ai_clients WHERE generation=? AND `+aiFresh+`),0),
+	 count(*) FILTER(WHERE state='queued' AND lane='turn'),count(*) FILTER(WHERE state='queued' AND lane<>'turn'),
+	 count(*) FILTER(WHERE lane='boundary'),count(*) FROM ai_jobs WHERE generation=? AND state IN ('queued','claimed')`, generation, generation).Scan(&version, &turns, &controls, &boundaries, &pending)
 	if err != nil {
 		return receipt, false, err
 	}
-	if !live {
+	if version == 0 {
 		return receipt, false, errAIOffline
 	}
-	if q.Kind == "command" && commands >= 8 || q.Kind != "command" && turns >= 16 {
-		return receipt, false, errAICapacity
-	}
-	choice := aiChoice{label: q.Text, prompt: q.Text}
+	choice := aiChoice{label: q.Text, payload: q.Text, kind: q.Kind}
 	if q.Kind == "action" {
 		choice, err = aiConsume(ctx, tx, timeline, generation, q.Callback)
 		if err != nil {
 			return receipt, false, err
 		}
 	}
+	// Determine authority from the registered choice, never from its label or
+	// the spelling of a prompt. The admission hash above stays the original
+	// operator request, so a replay needs neither a live handle nor reexecution.
+	lane := "turn"
+	if choice.kind == "command" {
+		c, err := parseAIControl(choice.payload, q.Kind == "action")
+		if err != nil {
+			return receipt, false, err
+		}
+		choice.payload, lane = c.text, c.lane
+		if version < 2 && !aiLegacyControl(choice.payload) {
+			return receipt, false, fmt.Errorf("%w: unsupported by active connector", ErrInvalid)
+		}
+	}
+	// A switch must not overtake a previously admitted turn. Conversely, do
+	// not admit *any* work for an uncertain destination until it settles.
+	if boundaries > 0 || (lane == "boundary" && pending > 0) {
+		return receipt, false, errAISessionBusy
+	}
+	if (lane == "turn" && turns >= 16) || (lane != "turn" && controls >= 8) {
+		return receipt, false, errAICapacity
+	}
 	source, err := aiTextMessage(ctx, tx, timeline, device.ID, device.Name, device.Kind, choice.label)
 	if err != nil {
 		return receipt, false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ai_jobs(id,timeline,generation,owner,admission,kind,state,source,origin,origin_version,payload) VALUES(?,?,?,?,?,?,'queued',?,?,?,?)`, q.ID, timeline, generation, device.ID, digest, q.Kind, source, choice.message, choice.version, choice.prompt)
+	_, err = tx.ExecContext(ctx, `INSERT INTO ai_jobs(id,timeline,generation,owner,admission,kind,lane,state,source,origin,origin_version,payload) VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?)`, q.ID, timeline, generation, device.ID, digest, choice.kind, lane, source, choice.message, choice.version, choice.payload)
 	return receipt, true, err
 }
 
@@ -176,11 +194,11 @@ type aiClaimValue struct {
 	Cleared    *int64 `json:"cleared_count,omitempty"`
 }
 
-func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool) (aiClaimValue, error) {
+func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool, version int) (aiClaimValue, error) {
 	reply := aiClaimValue{Generation: generation}
 	// First poll pins a client without disclosing any potentially stale work.
 	// A concurrent second client, or a reused activation ID, cannot steal it.
-	res, err := tx.ExecContext(ctx, `INSERT INTO ai_clients(client,generation,heartbeat) VALUES(?,?,unixepoch()) ON CONFLICT DO NOTHING`, client, generation)
+	res, err := tx.ExecContext(ctx, `INSERT INTO ai_clients(client,generation,heartbeat,controls_version) VALUES(?,?,unixepoch(),?) ON CONFLICT DO NOTHING`, client, generation, version)
 	if err != nil {
 		return reply, err
 	}
@@ -191,18 +209,25 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 	if n == 1 {
 		return reply, nil
 	}
-	if err = aiCurrentClient(ctx, tx, generation, client); err != nil {
+	// Pin the negotiated protocol for the whole activation, including polls
+	// made after a lost response. A downgrade cannot claim an expanded job.
+	res, err = tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=unixepoch() WHERE client=? AND generation=? AND controls_version=? AND `+aiFresh, client, generation, version)
+	if err != nil {
 		return reply, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=unixepoch() WHERE client=?`, client); err != nil {
+	n, err = res.RowsAffected()
+	if err != nil {
 		return reply, err
+	}
+	if n != 1 {
+		return reply, errAIStale
 	}
 	job := aiJob{}
-	var owner string
-	err = tx.QueryRowContext(ctx, `SELECT j.id,j.kind,j.payload,j.owner FROM ai_jobs j JOIN ai_valid_sources v ON j.id=v.id
- WHERE j.generation=? AND j.state='queued' AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed' AND kind='command')
- AND (j.kind='command' OR (?=0 AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed')))
- ORDER BY (j.kind='command') DESC,j.rowid LIMIT 1`, generation, generation, busy, generation).Scan(&job.ID, &job.Kind, &job.Text, &owner)
+	var owner, lane string
+	err = tx.QueryRowContext(ctx, `SELECT j.id,j.kind,j.payload,j.owner,j.lane FROM ai_jobs j JOIN ai_valid_sources v ON j.id=v.id
+ WHERE j.generation=? AND j.state='queued' AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed' AND lane<>'turn')
+ AND (j.lane='control' OR (?=0 AND NOT EXISTS(SELECT 1 FROM ai_jobs WHERE generation=? AND state='claimed')))
+ ORDER BY (j.lane='control') DESC,j.rowid LIMIT 1`, generation, generation, busy, generation).Scan(&job.ID, &job.Kind, &job.Text, &owner, &lane)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return reply, err
 	}
@@ -218,8 +243,18 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 			return reply, err
 		}
 		reply.Job = &job
-		if job.Kind == "command" && job.Text == "/stop" {
-			res, err = tx.ExecContext(ctx, `UPDATE ai_jobs SET state='cancelled',payload=NULL WHERE generation=? AND state='queued' AND kind<>'command'`, generation)
+		if lane == "boundary" {
+			// Previously offered follow-ups (literal and native) belong to the
+			// old context. Fail closed even if the switch's outcome is unknown.
+			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_edits(message_id,edited_by,live_timeline_id)
+			 SELECT m.id,'Agent',m.timeline_id FROM ai_replies a JOIN messages m ON m.id=a.message JOIN ai_jobs j ON j.id=a.job
+			 WHERE j.generation=? AND a.expires>0 AND m.history_starred IS NOT NULL`, generation)
+			if err != nil {
+				return reply, err
+			}
+		}
+		if job.Kind == "command" && (job.Text == "/stop" || job.Text == "/queue clear") {
+			res, err = tx.ExecContext(ctx, `UPDATE ai_jobs SET state='cancelled',payload=NULL WHERE generation=? AND state='queued' AND lane='turn'`, generation)
 			if err != nil {
 				return reply, err
 			}
@@ -230,7 +265,7 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 			reply.Cleared = &n
 		}
 	}
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM ai_jobs WHERE generation=? AND state='queued' AND kind<>'command'`, generation).Scan(&reply.QueueCount)
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM ai_jobs WHERE generation=? AND state='queued' AND lane='turn'`, generation).Scan(&reply.QueueCount)
 	return reply, err
 }
 
@@ -248,11 +283,12 @@ func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation 
 		return "", err
 	}
 	var state, owner string
+	var native bool
 	var existing []byte
 	var reply sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT j.state,j.owner,j.publication,m.id FROM ai_jobs j JOIN ai_valid_sources v ON v.id=j.id
+	err := tx.QueryRowContext(ctx, `SELECT j.state,j.owner,j.publication,m.id,`+aiNativeMenuGrant+` FROM ai_jobs j JOIN ai_valid_sources v ON v.id=j.id
  LEFT JOIN messages m ON m.id=j.reply AND m.timeline_id=j.timeline AND m.history_starred IS NOT NULL
- WHERE j.id=? AND j.timeline=? AND j.generation=? AND j.lease=? AND j.client=?`, p.ID, timeline, generation, p.Lease, p.Client).Scan(&state, &owner, &existing, &reply)
+ WHERE j.id=? AND j.timeline=? AND j.generation=? AND j.lease=? AND j.client=?`, p.ID, timeline, generation, p.Lease, p.Client).Scan(&state, &owner, &existing, &reply, &native)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errAIStale
 	}
@@ -279,7 +315,7 @@ func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation 
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ai_replies(message,job) VALUES(?,?)`, id, p.ID); err != nil {
 		return "", err
 	}
-	if err = aiInstallMenu(ctx, tx, id, p.Keyboard); err != nil {
+	if err = aiInstallMenu(ctx, tx, id, p.Keyboard, native); err != nil {
 		return "", err
 	}
 	state = "completed"

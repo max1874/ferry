@@ -157,7 +157,7 @@ func (f *aiFixture) menu(id string, version int64, keyboard aiKeyboard, status i
 	return v.Edit
 }
 
-var aiTestChoices = aiKeyboard{{{"Details", "secret follow-up details"}, {"Shorter", "secret follow-up shorter"}}}
+var aiTestChoices = aiKeyboard{{{Text: "Details", Prompt: "secret follow-up details"}, {Text: "Shorter", Prompt: "secret follow-up shorter"}}}
 
 func TestAIJobsRoundTrip(t *testing.T) {
 	f := newJobsFixture(t)
@@ -433,7 +433,7 @@ func TestAIJobsValidationAndCapacity(t *testing.T) {
 	f.submit("prompt", "menu test")
 	job := f.claim(false, 200)
 	p := f.resultBody(job, "ok")
-	for _, bad := range []any{nil, []any{nil}, []any{[]any{map[string]string{"url": "file:invalid", "text": "bad"}}}, aiKeyboard{{{"a", strings.Repeat("a", 4097)}}}} {
+	for _, bad := range []any{nil, []any{nil}, []any{[]any{map[string]string{"url": "file:invalid", "text": "bad"}}}, aiKeyboard{{{Text: "a", Prompt: strings.Repeat("a", 4097)}}}} {
 		p["inline_keyboard"] = bad
 		f.publish(p, 400)
 	}

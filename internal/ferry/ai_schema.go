@@ -70,6 +70,9 @@ func migrateAISchema(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 	if _, err := tx.ExecContext(ctx, aiSchema+aiJobsSchema); err != nil {
 		return nil, err
 	}
+	if err := migrateAIControls(ctx, tx); err != nil {
+		return nil, err
+	}
 	// The keyed hash is for bridge credentials only. Preserve the key on
 	// upgrade/restart; never rotate legacy bearer hashes as part of migration.
 	var seed [sha256.Size]byte

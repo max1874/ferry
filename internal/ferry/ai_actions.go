@@ -48,12 +48,23 @@ func (s aiMarkupScanner) Scan(src any) error {
 }
 
 type aiOption struct {
-	Text   string `json:"text"`
-	Prompt string `json:"prompt"`
+	Text    string `json:"text"`
+	Prompt  string `json:"prompt,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 func (o *aiOption) UnmarshalJSON(b []byte) error {
-	return decodeStrictObject(bytes.NewReader(b), map[string]func(*json.Decoder) error{"text": aiString(&o.Text), "prompt": aiString(&o.Prompt)})
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return err
+	}
+	fields := aiFields{"text": aiString(&o.Text)}
+	if _, ok := keys["command"]; ok {
+		fields["command"] = aiString(&o.Command)
+	} else {
+		fields["prompt"] = aiString(&o.Prompt)
+	}
+	return decodeStrictObject(bytes.NewReader(b), fields)
 }
 
 type aiKeyboard [][]aiOption
@@ -69,8 +80,15 @@ func (rows aiKeyboard) validate() error {
 			return fmt.Errorf("%w: invalid keyboard size", ErrInvalid)
 		}
 		for _, o := range row {
-			if len(o.Text) > 128 || strings.ContainsFunc(o.Text, unicode.IsControl) || len(o.Prompt) > 4096 || aiValidateText(o.Text) != nil || aiValidateText(o.Prompt) != nil {
-				return fmt.Errorf("%w: invalid button label or prompt", ErrInvalid)
+			if len(o.Text) > 128 || strings.ContainsFunc(o.Text, unicode.IsControl) || aiValidateText(o.Text) != nil || (o.Command == "") == (o.Prompt == "") {
+				return fmt.Errorf("%w: invalid button", ErrInvalid)
+			}
+			if o.Command != "" {
+				if _, err := parseAIControl(o.Command, true); err != nil {
+					return err
+				}
+			} else if len(o.Prompt) > 4096 || aiValidateText(o.Prompt) != nil {
+				return fmt.Errorf("%w: invalid button prompt", ErrInvalid)
 			}
 		}
 	}
@@ -88,7 +106,7 @@ func aiEditMenu(ctx context.Context, tx *sql.Tx, timeline, message string) (int6
 	return version, err
 }
 
-func aiInstallMenu(ctx context.Context, tx *sql.Tx, message string, rows aiKeyboard) error {
+func aiInstallMenu(ctx context.Context, tx *sql.Tx, message string, rows aiKeyboard, native bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -107,7 +125,14 @@ func aiInstallMenu(ctx context.Context, tx *sql.Tx, message string, rows aiKeybo
 			if err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO ai_choices(id,message,label,prompt) VALUES(?,?,?,?)`, id, message, o.Text, o.Prompt); err != nil {
+			kind, payload := "action", o.Prompt
+			if o.Command != "" {
+				if !native {
+					return fmt.Errorf("%w: native controls require a control reply", ErrInvalid)
+				}
+				kind, payload = "command", o.Command
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO ai_choices(id,message,label,prompt,kind) VALUES(?,?,?,?,?)`, id, message, o.Text, payload, kind); err != nil {
 				return err
 			}
 			buttons = append(buttons, aiButton{o.Text, id})
@@ -125,18 +150,24 @@ func aiInstallMenu(ctx context.Context, tx *sql.Tx, message string, rows aiKeybo
 // Both menu mutation and click require provenance, the current version and
 // a live source. A joined device editing an assistant message cannot gain
 // authorship of a new menu (or have its edit silently overwritten).
+const aiNativeMenuGrant = `j.kind='command' AND j.lane<>'turn' AND EXISTS(SELECT 1 FROM ai_clients c WHERE c.client=j.client AND c.controls_version=2)`
+
 const aiOwnedMenuFrom = ` FROM ai_replies a JOIN ai_jobs j ON j.id=a.job JOIN ai_valid_sources v ON v.id=j.id
  JOIN messages m ON m.id=a.message AND m.timeline_id=j.timeline LEFT JOIN message_edits e ON e.message_id=m.id `
-const aiOwnedMenuWhere = ` j.timeline=? AND j.generation=? AND j.state='completed' AND m.history_starred IS NOT NULL AND a.version=COALESCE(e.sequence,0) `
+
+// Don't let a replacement attach new buttons to an old context, even if the
+// reply never had buttons to invalidate. Boundaries acquire client on claim.
+const aiOwnedMenuWhere = ` j.timeline=? AND j.generation=? AND j.state='completed' AND m.history_starred IS NOT NULL AND a.version=COALESCE(e.sequence,0)
+ AND NOT EXISTS(SELECT 1 FROM ai_jobs b WHERE b.client=j.client AND b.lane='boundary' AND b.rowid>j.rowid) `
 
 type aiChoice struct {
-	label, prompt, message string
-	version                int64
+	label, payload, kind, message string
+	version                       int64
 }
 
 func aiConsume(ctx context.Context, tx *sql.Tx, timeline, generation, callback string) (aiChoice, error) {
 	var a aiChoice
-	err := tx.QueryRowContext(ctx, `SELECT c.label,c.prompt,a.message`+aiOwnedMenuFrom+`JOIN ai_choices c ON c.message=a.message WHERE `+aiOwnedMenuWhere+` AND c.id=? AND a.expires>unixepoch()`, timeline, generation, callback).Scan(&a.label, &a.prompt, &a.message)
+	err := tx.QueryRowContext(ctx, `SELECT c.label,c.prompt,c.kind,a.message`+aiOwnedMenuFrom+`JOIN ai_choices c ON c.message=a.message WHERE `+aiOwnedMenuWhere+` AND c.id=? AND a.expires>unixepoch()`, timeline, generation, callback).Scan(&a.label, &a.payload, &a.kind, &a.message)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, errAIStale
 	}
