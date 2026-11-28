@@ -189,7 +189,7 @@ func TestScopedDownloadLinkAndIssuerStatus(t *testing.T) {
 	finish := d.holdGET(t, u, nil)
 	d.state(t, u, "streaming")
 	rev := getExportAt(t, d, d.phone.Token, base+"/export", "").Revision
-	assertStatus(t, authenticatedRequest(t, d, "DELETE", base, catalogPhrase(rev), d.owner.Token), 200)
+	assertStatus(t, authenticatedRequest(t, d, "DELETE", base, catalogPhrase("Delete timeline", rev), d.owner.Token), 200)
 	d.status(t, u, d.phone.Token, 404)
 	for _, method := range []string{"HEAD", "GET"} {
 		assertStatus(t, authenticatedRequest(t, d, method, u, "", ""), 404)

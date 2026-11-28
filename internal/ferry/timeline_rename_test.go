@@ -44,8 +44,8 @@ func TestTimelineRenamePreservesHistoryAndInvalidatesConfirmation(t *testing.T) 
 	if current.timelineEntry != renamed || current.MessageCount != 2 || current.Revision == dialog.Revision {
 		t.Fatalf("detail after rename: %+v; was %+v", current, dialog)
 	}
-	assertRenameError(t, call("DELETE", "", catalogPhrase(dialog.Revision)), 409, "timeline_changed")
-	assertRenameError(t, call("POST", "/clear", catalogPhrase(dialog.Revision)), 409, "timeline_changed")
+	assertRenameError(t, call("DELETE", "", catalogPhrase("Delete timeline", dialog.Revision)), 409, "timeline_changed")
+	assertRenameError(t, call("POST", "/clear", catalogPhrase("Delete all", dialog.Revision)), 409, "timeline_changed")
 	assertRenameError(t, call("PATCH", "", `{"expected_name":"Notebook","name":"NOTEBOOK"}`), 409, "timeline_changed")
 	assertRenameError(t, call("PATCH", "", `{"expected_name":" NOTEBOOK ","name":"Another"}`), 409, "timeline_changed")
 	assertStatus(t, call("PATCH", "", `{"expected_name":"NOTEBOOK","name":"NOTEBOOK"}`), 200)

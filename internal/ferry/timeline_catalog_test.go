@@ -45,8 +45,8 @@ func catalogGet(t *testing.T, h http.Handler, token, id string) timelineInfo {
 	return info
 }
 
-func catalogPhrase(revision string) string {
-	return fmt.Sprintf(`{"confirmation":"Delete all","revision":%q}`, revision)
+func catalogPhrase(phrase, revision string) string {
+	return fmt.Sprintf(`{"confirmation":%q,"revision":%q}`, phrase, revision)
 }
 
 func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
@@ -75,21 +75,24 @@ func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT archive_id FROM timelines WHERE id=?`, named.ID).Scan(&archiveID); err != nil || !validID(archiveID) || archiveID == named.ID || archiveID == detail.Revision || named.ID == detail.Revision {
 		t.Fatalf("archive=%q, detail=%+v, err=%v", archiveID, detail, err)
 	}
-	raw := catalogPhrase(detail.Revision)
-	for _, op := range []struct{ method, suffix string }{{"DELETE", ""}, {"POST", "/clear"}} {
+	for _, op := range []struct{ method, suffix, phrase, other string }{
+		{"DELETE", "", "Delete timeline", "Delete all"},
+		{"POST", "/clear", "Delete all", "Delete timeline"},
+	} {
 		url := catalogPath + "/" + named.ID + op.suffix
-		for _, wrong := range []string{"delete all", "Delete  all", " Delete all", "Delete all "} {
-			assertStatus(t, do(op.method, url, strings.Replace(raw, "Delete all", wrong, 1)), 400)
+		raw := catalogPhrase(op.phrase, detail.Revision)
+		for _, wrong := range []string{op.other, strings.ToLower(op.phrase), strings.Replace(op.phrase, " ", "  ", 1), " " + op.phrase, op.phrase + " "} {
+			assertStatus(t, do(op.method, url, catalogPhrase(wrong, detail.Revision)), 400)
 		}
 		for _, body := range []string{
 			strings.Replace(raw, "confirmation", "Confirmation", 1), strings.Replace(raw, detail.Revision, "", 1),
-			`{"confirmation":"Delete all"}`, strings.Replace(raw, "}", `,"extra":true}`, 1),
-			strings.Replace(raw, "}", `,"confirmation":"Delete all"}`, 1), raw + "{}",
+			fmt.Sprintf(`{"confirmation":%q}`, op.phrase), strings.Replace(raw, "}", `,"extra":true}`, 1),
+			strings.Replace(raw, "}", fmt.Sprintf(`,"confirmation":%q}`, op.phrase), 1), raw + "{}",
 		} {
 			assertStatus(t, do(op.method, url, body), 400)
 		}
 		assertStatus(t, do(op.method, url, ""), 415)
-		assertStatus(t, do(op.method, url, catalogPhrase(strings.Repeat("0", 32))), 409)
+		assertStatus(t, do(op.method, url, catalogPhrase(op.phrase, strings.Repeat("0", 32))), 409)
 		for _, absent := range []string{"not-an-id", strings.Repeat("f", 32)} {
 			reply := do(op.method, catalogPath+"/"+absent+op.suffix, raw)
 			assertStatus(t, reply, 404)
@@ -99,10 +102,10 @@ func TestTimelineCatalogNamesAndRequestBoundaries(t *testing.T) {
 		}
 	}
 	def := catalogGet(t, h, claim.Token, "default")
-	assertStatus(t, do("DELETE", catalogPath+"/default", catalogPhrase(def.Revision)), 409)
-	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase(def.Revision)), 200)
-	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase(def.Revision)), 409)
-	assertStatus(t, do("DELETE", catalogPath+"/"+named.ID, raw), 200)
+	assertStatus(t, do("DELETE", catalogPath+"/default", catalogPhrase("Delete timeline", def.Revision)), 409)
+	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase("Delete all", def.Revision)), 200)
+	assertStatus(t, do("POST", catalogPath+"/default/clear", catalogPhrase("Delete all", def.Revision)), 409)
+	assertStatus(t, do("DELETE", catalogPath+"/"+named.ID, catalogPhrase("Delete timeline", detail.Revision)), 200)
 	assertStatus(t, do("GET", catalogPath+"/"+named.ID, ""), 404)
 }
 
@@ -120,9 +123,18 @@ func TestTimelineCatalogCapacityAndRevokedWriter(t *testing.T) {
 	if _, err := store.addTimeline(ctx, revoked.Device.ID, "Not authorized"); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("revoked create: %v", err)
 	}
-	for _, remove := range []bool{false, true} {
-		if _, _, err := store.confirmTimelineRecall(ctx, revoked.Device.ID, info.ID, timelineConfirmation, info.Revision, remove); !errors.Is(err, ErrUnauthorized) {
-			t.Fatalf("revoked remove=%t: %v", remove, err)
+	for _, op := range []struct {
+		remove        bool
+		phrase, other string
+	}{
+		{false, "Delete all", "Delete timeline"},
+		{true, "Delete timeline", "Delete all"},
+	} {
+		if _, _, err := store.confirmTimelineRecall(ctx, owner.Device.ID, info.ID, op.other, info.Revision, op.remove); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("remove=%t with %q: %v", op.remove, op.other, err)
+		}
+		if _, _, err := store.confirmTimelineRecall(ctx, revoked.Device.ID, info.ID, op.phrase, info.Revision, op.remove); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("revoked remove=%t: %v", op.remove, err)
 		}
 	}
 	for i := 2; i < maxTimelines; i++ {
@@ -180,7 +192,7 @@ func TestTimelineCatalogClearEntireHistoryAndPeerMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear := func(revision string) *httptest.ResponseRecorder {
-		return authenticatedRequest(t, h, "POST", catalogPath+"/"+named.ID+"/clear", catalogPhrase(revision), peer.Token)
+		return authenticatedRequest(t, h, "POST", catalogPath+"/"+named.ID+"/clear", catalogPhrase("Delete all", revision), peer.Token)
 	}
 	assertStatus(t, clear(dialog.Revision), 409)
 	dialog = catalogGet(t, h, peer.Token, named.ID)
@@ -244,7 +256,7 @@ func TestTimelineCatalogClearCutoffDoesNotFinishLaterIntents(t *testing.T) {
 	ctx := t.Context()
 	before := catalogFile(t, store, owner.Device, "default", "before")
 	detail := catalogGet(t, h, owner.Token, "default")
-	count, cutoff, err := store.confirmTimelineRecall(ctx, owner.Device.ID, "default", timelineConfirmation, detail.Revision, false)
+	count, cutoff, err := store.confirmTimelineRecall(ctx, owner.Device.ID, "default", "Delete all", detail.Revision, false)
 	if err != nil || count != 1 || cutoff != before.Sequence {
 		t.Fatalf("confirm: count=%d cutoff=%d err=%v", count, cutoff, err)
 	}
@@ -287,7 +299,7 @@ func TestTimelineCatalogDeleteFailureAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := catalogGet(t, h, owner.Token, named.ID)
-	w := authenticatedRequest(t, h, "DELETE", catalogPath+"/"+named.ID, catalogPhrase(detail.Revision), owner.Token)
+	w := authenticatedRequest(t, h, "DELETE", catalogPath+"/"+named.ID, catalogPhrase("Delete timeline", detail.Revision), owner.Token)
 	assertStatus(t, w, 500)
 	if code := errorCode(t, w); code != "timeline_cleanup_incomplete" {
 		t.Fatalf("reported %q for failed physical cleanup", code)
@@ -337,8 +349,8 @@ func TestTimelineCatalogConfirmIsAllOrNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, remove := range []bool{false, true} {
-		_, _, err := store.confirmTimelineRecall(t.Context(), owner.Device.ID, named.ID, timelineConfirmation, detail.Revision, remove)
+	for remove, phrase := range map[bool]string{false: "Delete all", true: "Delete timeline"} {
+		_, _, err := store.confirmTimelineRecall(t.Context(), owner.Device.ID, named.ID, phrase, detail.Revision, remove)
 		if err == nil {
 			t.Fatalf("remove=%t: committed an incomplete intent set", remove)
 		}
@@ -361,7 +373,7 @@ func TestTimelineCatalogConcurrentConfirmationsUseOneRevision(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			count, cutoff, err := store.confirmTimelineRecall(t.Context(), owner.Device.ID, "default", timelineConfirmation, detail.Revision, false)
+			count, cutoff, err := store.confirmTimelineRecall(t.Context(), owner.Device.ID, "default", "Delete all", detail.Revision, false)
 			if err == nil && (count != 1 || cutoff != file.Sequence) {
 				err = fmt.Errorf("unexpected confirmation count=%d cutoff=%d", count, cutoff)
 			}
@@ -397,7 +409,7 @@ func TestTimelineCatalogNeverUnlinksByGuessingAnID(t *testing.T) {
 	}
 	clear := func() *httptest.ResponseRecorder {
 		info := catalogGet(t, h, owner.Token, named.ID)
-		return authenticatedRequest(t, h, "POST", catalogPath+"/"+named.ID+"/clear", catalogPhrase(info.Revision), owner.Token)
+		return authenticatedRequest(t, h, "POST", catalogPath+"/"+named.ID+"/clear", catalogPhrase("Delete all", info.Revision), owner.Token)
 	}
 	for range 2 { // pending, but still not physically complete on retry
 		assertStatus(t, clear(), 500)

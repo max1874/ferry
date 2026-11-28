@@ -12,7 +12,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   const switcher = $('timeline-switcher'), manage = $('timeline-manage'), menu = $('timeline-menu');
   const overview = $('timeline-overview'), form = $('timeline-create'), input = $('timeline-name'), submit = $('timeline-add');
   const confirm = $('timeline-confirm-dialog'), field = $('timeline-confirmation'), apply = $('timeline-confirm');
-  const confirmationPhrase = $('timeline-confirm-phrase').textContent;
+  const phraseLabel = $('timeline-confirm-phrase');
   const summary = $('timeline-confirm-summary'), feedback = $('timeline-confirm-status');
   const pickerStatus = $('timeline-picker-status'), switchStatus = $('timeline-switch-status'), problem = $('timeline-problem-status');
   const addButton = $('timeline-new'), renameButton = $('timeline-rename'), removeButton = $('timeline-remove');
@@ -274,12 +274,14 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     }
   };
 
-  function updateConfirm() { apply.disabled = !proof || writing || field.value !== confirmationPhrase; }
+  function updateConfirm() { apply.disabled = !proof || writing || field.value !== proof.phrase; }
   field.oninput = updateConfirm;
   async function review(remove) {
     if (!ready || !supported || !session() || leaving || visit || confirm.open || (remove ? !menu.open || removeButton.disabled : menu.open)) return;
     stopRefresh(); endVisit();
     const signal = (visit = new AbortController()).signal;
+    const phrase = remove ? 'Delete timeline' : 'Delete all';
+    phraseLabel.textContent = phrase;
     const title = remove ? 'Permanently remove timeline' : 'Clear history';
     $('timeline-confirm-title').textContent = title; apply.textContent = title;
     summary.textContent = `Checking “${name}”…`;
@@ -299,14 +301,14 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
           'Send or discard your draft, edits and queued files before permanently removing this timeline.';
         return;
       }
-      proof = {revision: detail.revision, remove}; field.disabled = false; updateConfirm();
+      proof = {revision: detail.revision, remove, phrase}; field.disabled = false; updateConfirm();
     } catch (error) { if (!signal.aborted) feedback.textContent = `Could not review this timeline: ${error.message}`; }
   }
   $('clear-history').onclick = () => review(false);
   $('timeline-remove').onclick = () => review(true);
   confirm.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target !== $('timeline-cancel')) event.preventDefault(); });
   apply.onclick = async () => {
-    if (!ready || !supported || !session() || !confirm.open || !proof || !visit || field.value !== confirmationPhrase || writing || busy() || document.hidden) return;
+    if (!ready || !supported || !session() || !confirm.open || !proof || !visit || field.value !== proof.phrase || writing || busy() || document.hidden) return;
     const {remove, revision} = proof, confirmation = field.value, signal = visit.signal;
     if (remove && (id === 'default' || dirty())) return;
     proof = null; writing = true; removing = remove;

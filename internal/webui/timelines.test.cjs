@@ -67,7 +67,7 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
 }
 const poll = p => p.evaluate(() => dispatchEvent(new Event('test-poll')));
 const waitText = (p, sel, s) => p.locator(sel).filter({hasText:s}).waitFor();
-const phrase = 'Delete all';
+const phrase = 'Delete all', removePhrase = 'Delete timeline';
 const fillProof = (p,s = phrase) => p.locator('#timeline-confirmation').fill(s);
 const mutations = f => f.calls.filter(c => c.p.endsWith('/clear') || c.method === 'DELETE');
 const select = p => p.locator('select#timeline-select');
@@ -159,7 +159,7 @@ test('both rails open the same manager; cancelling returns keyboard focus throug
   await p.keyboard.press('Escape'); await focused(rename);
   await p.keyboard.press('Tab'); await focused(remove); await p.keyboard.press('Space');
   await waitText(p,'#timeline-confirm-summary','“Work” — 82 messages');
-  await fillProof(p); assert.ok(await p.locator('#timeline-confirm').isEnabled());
+  await fillProof(p,removePhrase); assert.ok(await p.locator('#timeline-confirm').isEnabled());
   await p.locator('#timeline-cancel').press('Enter'); await focused(remove);
   assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
   await p.keyboard.press('Tab');
@@ -353,7 +353,7 @@ test('clear reviews full server count, exact case and spacing, no Enter submissi
   f.intercept = null; await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages');
   assert.match(await p.locator('#timeline-confirm-summary').innerText(), /Work.+timeline itself stays/);
   assert.equal(await p.locator('label[for="timeline-confirmation"] strong').innerText(), phrase);
-  for (const bad of ['delete all','Delete All',' Delete all','Delete all ','Delete  all']) { await fillProof(p,bad); assert.ok(await confirm.isDisabled()); await p.keyboard.press('Enter'); }
+  for (const bad of [removePhrase,'delete all','Delete All',' Delete all','Delete all ','Delete  all']) { await fillProof(p,bad); assert.ok(await confirm.isDisabled()); await p.keyboard.press('Enter'); }
   await fillProof(p); assert.equal(await confirm.isEnabled(),true); await p.keyboard.press('Enter'); await confirm.press('Enter');
   await p.keyboard.press('Escape'); assert.deepEqual(mutations(f),[]);
   await clear.click(); await waitText(p,'#timeline-confirm-summary','82 messages'); assert.equal(await p.locator('#timeline-confirmation').inputValue(),'');
@@ -448,13 +448,18 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
 test('Remove reviews fresh detail on every attempt and stays visible but disabled in the Default manager', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   await manage(p).click(); const remove = menu(p).locator('#timeline-remove'); await remove.click();
-  await waitText(p,'#timeline-confirm-summary','82 messages'); await fillProof(p); await p.locator('#timeline-cancel').click();
+  await waitText(p,'#timeline-confirm-summary','82 messages');
+  assert.equal(await p.locator('#timeline-confirm-phrase').innerText(),removePhrase);
+  for (const bad of [phrase,'delete timeline','Delete timeline ','Delete  timeline']) {
+    await fillProof(p,bad); assert.ok(await p.locator('#timeline-confirm').isDisabled());
+  }
+  await fillProof(p,removePhrase); await p.locator('#timeline-cancel').click();
   assert.deepEqual(mutations(f),[]); assert.deepEqual(await selected(p),[A,'Work']);
   const revision = 'd'.repeat(32);
   f.intercept = c => c.method === 'GET' && c.p === catalog+'/'+A ? {json:{id:A,name:'Work',revision,message_count:83}} : null;
   await focused(remove); await remove.click(); await waitText(p,'#timeline-confirm-summary','83 messages'); await waitText(p,'#timeline-confirm-summary','permanently removes');
-  assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p); await p.locator('#timeline-confirm').click();
-  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:phrase,revision}]]);
+  assert.equal(await p.locator('#timeline-confirmation').inputValue(),''); await fillProof(p,removePhrase); await p.locator('#timeline-confirm').click();
+  await waitText(p,'#messages','Only Default'); assert.deepEqual(mutations(f).map(c=>[c.p,c.method,c.body]),[[catalog+'/'+A,'DELETE',{confirmation:removePhrase,revision}]]);
   assert.deepEqual(await selected(p),['default','Default']); await manage(p).click();
   assert.ok(await remove.isVisible()); assert.ok(await remove.isDisabled());
 });

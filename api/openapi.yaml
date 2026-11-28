@@ -403,8 +403,8 @@ paths:
         "415": { $ref: '#/components/responses/Error' }
     delete:
       summary: Recall all content and remove a named timeline
-      description: Requires the same JSON confirmation as clear. Removing Default is not allowed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
-      requestBody: { $ref: '#/components/requestBodies/TimelineConfirmation' }
+      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Removing Default is not allowed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
+      requestBody: { $ref: '#/components/requestBodies/TimelineRemovalConfirmation' }
       responses:
         "200": { $ref: '#/components/responses/TimelineCleared' }
         "400": { $ref: '#/components/responses/Error', description: 'invalid_request — invalid JSON, incorrect phrase or malformed revision.' }
@@ -1144,6 +1144,18 @@ components:
       required: true
       schema: { $ref: '#/components/schemas/TimelineID' }
   requestBodies:
+    TimelineRemovalConfirmation:
+      required: true
+      description: Exactly these two string fields in one JSON object, at most 2048 bytes. No extra or duplicate fields. Confirm the timeline name and count using GET detail first. Never automatically retry against a newer revision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirmation, revision]
+            additionalProperties: false
+            properties:
+              confirmation: { type: string, const: 'Delete timeline', description: 'Exact case and spacing. No trimming or translation.' }
+              revision: { $ref: '#/components/schemas/TimelineRevision' }
     TimelineConfirmation:
       required: true
       description: Exactly these two string fields in one JSON object, at most 2048 bytes. No extra or duplicate fields. Confirm the timeline name and count using GET detail first. Never automatically retry against a newer revision.

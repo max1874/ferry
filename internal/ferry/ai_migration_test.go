@@ -128,7 +128,7 @@ func TestLocalAIBridgeOrphanNeverPivotsAfterReopen(t *testing.T) {
 		t.Fatal("AI credential does not use its keyed fingerprint")
 	}
 	detail := catalogGet(t, h, owner.Token, initial.TimelineID)
-	aiTestCall(t, h, owner.Token, "DELETE", catalogPath+"/"+detail.ID, catalogPhrase(detail.Revision), 200)
+	aiTestCall(t, h, owner.Token, "DELETE", catalogPath+"/"+detail.ID, catalogPhrase("Delete timeline", detail.Revision), 200)
 	replacement := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
 	fresh := aiTestIssue(t, h, owner.Token, replacement.TimelineID, 201)
 	if replacement.TimelineID == initial.TimelineID || retired.ID == fresh.ID {

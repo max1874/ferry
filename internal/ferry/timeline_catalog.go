@@ -19,7 +19,6 @@ const (
 	maxTimelineNameBytes = 64
 	maxTimelines         = 64 // including Default
 	timelineRecallBatch  = 128
-	timelineConfirmation = "Delete all"
 )
 
 var (
@@ -184,7 +183,11 @@ func insertCatalogTimeline(ctx context.Context, tx *sql.Tx, name string, allocat
 // delete the catalog row is the write gate: even a still-streaming upload
 // must find that row when it tries to insert. Pending rows survive retirement.
 func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirmation, revision string, remove bool) (count, cutoff int64, err error) {
-	if confirmation != timelineConfirmation || !validID(revision) {
+	expected := "Delete all"
+	if remove {
+		expected = "Delete timeline"
+	}
+	if confirmation != expected || !validID(revision) {
 		return 0, 0, fmt.Errorf("%w: expected the exact confirmation phrase and revision", ErrInvalid)
 	}
 	tx, err := s.beginCatalogWrite(ctx)

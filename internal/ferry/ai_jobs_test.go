@@ -360,12 +360,12 @@ func TestAIJobsLifecycleFences(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				method, path := "POST", f.root+"/clear"
+				method, path, phrase := "POST", f.root+"/clear", "Delete all"
 				if mode == "delete" {
-					method, path = "DELETE", f.root
+					method, path, phrase = "DELETE", f.root, "Delete timeline"
 					status = 404
 				}
-				f.req(method, path, f.owner.Token, map[string]any{"confirmation": "Delete all", "revision": info.Revision}, 200)
+				f.req(method, path, f.owner.Token, map[string]any{"confirmation": phrase, "revision": info.Revision}, 200)
 			case "operator revoked":
 				f.req("DELETE", "/api/v1/devices/"+f.peer.Device.ID, f.owner.Token, nil, 204)
 			case "timeout":

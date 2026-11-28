@@ -147,7 +147,7 @@ func TestLocalAIToggleAndCatalogFence(t *testing.T) {
 	clear := func() {
 		t.Helper()
 		detail := catalogGet(t, h, peer.Token, a.TimelineID)
-		aiTestCall(t, h, peer.Token, "POST", base+"/clear", catalogPhrase(detail.Revision), 200)
+		aiTestCall(t, h, peer.Token, "POST", base+"/clear", catalogPhrase("Delete all", detail.Revision), 200)
 	}
 	for range 2 {
 		before := aiTestStatus(t, h, owner.Token)
@@ -159,7 +159,7 @@ func TestLocalAIToggleAndCatalogFence(t *testing.T) {
 		aiTestToggle(t, h, owner.Token, before.Revision, true, 409)
 	}
 	detail := catalogGet(t, h, peer.Token, a.TimelineID)
-	aiTestCall(t, h, peer.Token, "DELETE", base, catalogPhrase(detail.Revision), 200)
+	aiTestCall(t, h, peer.Token, "DELETE", base, catalogPhrase("Delete timeline", detail.Revision), 200)
 	gone := aiTestStatus(t, h, owner.Token)
 	if gone.Enabled || gone.TimelineID != "" || gone.TimelineName != "" {
 		t.Fatal("deleted binding survived")

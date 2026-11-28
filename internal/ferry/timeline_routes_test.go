@@ -78,7 +78,7 @@ func TestTimelineRecallRacingRemovalReportsMissingTimeline(t *testing.T) {
 	s := &server{store: store, logger: log.New(io.Discard, "", 0)}
 	router := newProtectedAPI()
 	router.HandleFunc("DELETE /api/v1/timelines/{timeline_id}/messages/{message_id}", s.inTimeline(func(w http.ResponseWriter, r *http.Request) {
-		removed := authenticatedRequest(t, h, "DELETE", base, catalogPhrase(detail.Revision), claim.Token)
+		removed := authenticatedRequest(t, h, "DELETE", base, catalogPhrase("Delete timeline", detail.Revision), claim.Token)
 		assertStatus(t, removed, http.StatusOK)
 		s.retractMessage(w, r)
 	}))
@@ -129,7 +129,7 @@ func TestTimelineDeletionWhileUploadingDoesNotPublishElsewhere(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("upload did not start")
 	}
-	removed := authenticatedRequest(t, h, "DELETE", path, catalogPhrase(entry.Revision), device.Token)
+	removed := authenticatedRequest(t, h, "DELETE", path, catalogPhrase("Delete timeline", entry.Revision), device.Token)
 	assertStatus(t, removed, 200)
 	close(pause.release)
 	released = true
