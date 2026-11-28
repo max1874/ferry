@@ -1,7 +1,9 @@
 package com.max1874.ferry
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -21,10 +23,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+
+/** The same soft green and red as the Web and iOS Settings. */
+private val connectorOnline = Color(0xFF6FCF97)
+private val connectorOffline = Color(0xFFF28B82)
 
 @Composable
 private fun Secret(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), configured: Boolean = false, set: (String) -> Unit) {
@@ -281,12 +288,16 @@ private fun IntegrationsSettings(state: FerryUiState, model: FerryViewModel) {
         }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Checkbox(ai?.enabled == true, onCheckedChange = null, enabled = ai?.canOperate == true && !panel.aiBusy); Text("AI compatibility")
         }
-        Text(when {
-            panel.aiBusy -> "Updating…"
-            ai == null -> panel.aiError ?: if (connected) "Checking AI compatibility…" else "Connect to a server to manage AI compatibility."
-            else -> (if (ai.enabled) "${ai.timelineName} · Connector ${if (ai.online) "online" else "offline"}" else "Off") +
-                if (ai.canOperate) "" else " · Use an authorized device to change this setting."
-        }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A soft green or red dot beside a confirmed online/offline connector; the text still says which.
+            if (!panel.aiBusy && ai?.enabled == true) Box(Modifier.size(8.dp).background(if (ai.online) connectorOnline else connectorOffline, CircleShape))
+            Text(when {
+                panel.aiBusy -> "Updating…"
+                ai == null -> panel.aiError ?: if (connected) "Checking AI compatibility…" else "Connect to a server to manage AI compatibility."
+                else -> (if (ai.enabled) "${ai.timelineName} · Connector ${if (ai.online) "online" else "offline"}" else "Off") +
+                    if (ai.canOperate) "" else " · Use an authorized device to change this setting."
+            }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val bound = ai?.takeIf { it.timelineId.isNotEmpty() }
             val binding = bound?.takeIf { it.enabled && it.canOperate }
