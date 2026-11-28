@@ -27,8 +27,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or record a video to queue as an attachment. It stays on this device until you tap Send.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Record a voice message for your other devices. It stays on this device until you tap Send.</string>
+	<string>Record voice messages or sound for a video you choose to record. Recordings stay on this device until you tap Send.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ferry connects to the self-hosted Ferry Server on your local network.</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

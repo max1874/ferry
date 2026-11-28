@@ -5,8 +5,8 @@ import XCTest
 @testable import Ferry
 
 extension FerryTests {
-    private func connectedVoice() async -> (AppModel, TestMicrophone, VoiceService) {
-        let mic = TestMicrophone(), service = VoiceService()
+    private func connectedVoice() async -> (AppModel, TestMicrophone, ComposerUploadService) {
+        let mic = TestMicrophone(), service = ComposerUploadService()
         let model = AppModel(client: service, credentials: MemoryCredentials(), defaults: UserDefaults(suiteName: UUID().uuidString)!,
                              voice: VoiceRecording(input: mic))
         await model.connect()
@@ -158,7 +158,7 @@ extension FerryTests {
     func close() { isOpen = false }
 }
 
-@MainActor private final class VoiceService: ScriptedServiceAPI {
+@MainActor final class ComposerUploadService: ScriptedServiceAPI {
     let device = Device(id: "ios", name: "Phone", createdAt: "2026-08-30T00:00:00Z")
     var uploads: [String] = [], rejectVoice = false
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "session") }

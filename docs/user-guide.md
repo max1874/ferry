@@ -147,6 +147,10 @@ Open a message image to browse the eligible attachments already displayed in tha
 
 To change your Web avatar, open **Settings → Local profile → Choose photo**. Use a PNG or JPEG up to 2 MiB and 4096 pixels on each side. Drag (or use the arrow keys), then adjust **Zoom** and **Angle** until the subject fits the frame. The dimmed surround shows the area beyond the avatar; **Reset** lets you start over. **Save** stores the 128 × 128 pixel crop in this browser for this Ferry origin; **Cancel** or locking Ferry discards the draft. Neither the source nor the result is uploaded. Viewing the saved avatar doesn’t open the attachment gallery.
 
+### Take a photo or record a video (Android and iOS)
+
+Tap the **camera** beside the microphone in chat. Choose a photo or video, then use the system camera to capture and confirm it. Back in Ferry, the file is in your outgoing queue: tap **Send** to share it, or remove it to discard it. Cancelling in the camera leaves your text and other attachments untouched. To send something you already took, use the attachment picker instead. Camera files have the same 512 MiB limit as other attachments. On iOS, each clip is also limited to ten minutes. If a video is too large, record a shorter clip.
+
 ### Record a voice message
 
 Tap the microphone beside **Send** and allow microphone access when prompted. **Stop** adds the take to your outgoing attachments; **Discard** throws it away. Review or remove the queued file before pressing **Send**. The server receives an ordinary audio file, not a transcription. Recording stops after ten minutes and never continues in the background.

@@ -51,6 +51,8 @@ The following requirements describe unreleased changes. The iOS source uses nati
 
 14. In the Web, Android and iOS chat composers, microphone access starts only on an explicit tap. Stop prepares an ordinary audio attachment locally; only Send publishes it, and discarding a take publishes nothing. Recording is foreground-only and limited to ten minutes. Preserve other drafts and queued files. Permission denial, an interrupted recording or a late permission result after leaving must not start an upload or record into another session.
 
+15. In Android and iOS chat, a camera button beside the microphone opens the system camera for a photo or video. Confirming the capture adds one ordinary attachment to the outgoing queue, not to shared history. Only **Send** publishes it. Cancelling, denying permission or returning from a camera opened in an old session must leave the existing files and text draft untouched.
+
 ### Browsing long histories
 
 Opening a conversation must show the latest **50** messages without replaying earlier history. Older messages, shared favorites and search matches are read in pages of **50**. As the reader scrolls toward the end of the loaded range, fetch the next page before that edge enters view. Do not walk the history while idle, shift the message under the reader’s eyes, or require a button press for ordinary scrolling. The visible chat window must not limit what Search, Favorites, clear history or full export can reach. Loading an older page must not advance the live feed or move the message being read out of view. The Web individual-download list pages through **25 attachments** at a time with keyboard- and touch-accessible Previous and Next controls; the transcript is separate from that count.

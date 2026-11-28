@@ -62,6 +62,7 @@ data class FerryUiState(
     val stoppingUploads: Boolean = false,
     val preparingFile: Boolean = false,
     val voice: VoiceTake? = null,
+    val cameraTicket: String? = null,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
     val edit: MessageEdit? = null,
@@ -80,11 +81,12 @@ data class FerryUiState(
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
-    internal val voiceEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
+    internal val capturing: Boolean get() = voice != null || cameraTicket != null
+    internal val captureEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         timelinePage.before != null && !incompatible && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
-    val canAddFiles: Boolean get() = voice == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    val canAddFiles: Boolean get() = !capturing && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = voice == null && !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
+        get() = !capturing && !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -131,6 +133,9 @@ class FerryViewModel(
     private var fileRevision = 0L
     private var nextFileId = 0L
     private var nextVoiceTicket = 0L
+    private var camera: CameraShot? = null
+    private var cameraJob: Job? = null
+    private var cameraReady: SelectedContent? = null
     private var capture: VoiceCapture? = null
     private var voiceLimit: Job? = null
     private var pickerTicket: String? = null
@@ -281,9 +286,72 @@ class FerryViewModel(
         mutableState.update { it.copy(files = it.files + QueuedFile(++nextFileId, file), sendError = null) }
     }
 
+    internal val awaitingCameraTicket get() = camera?.ticket
+
+    internal fun startCamera(open: () -> CameraShot): CameraShot? {
+        val s = state.value
+        if (!active || !s.captureEligible || s.capturing || pick != null) return null
+        return try {
+            val shot = open()
+            playbackJob?.cancel()
+            camera = shot
+            mutableState.update { it.copy(cameraTicket = shot.ticket, sendError = null) }
+            shot
+        } catch (_: Exception) {
+            rejectDrop("Could not create private camera output. Check available space and try again.")
+            null
+        }
+    }
+
+    internal fun cameraLaunched(ticket: String) {
+        // A camera can open in another window without pausing Ferry. Seal this external
+        // opening too; don't depend on an onStop or destroy the pending output to lock it.
+        if (camera?.ticket == ticket && state.value.lockConfigured && !state.value.locked) sealOpening(keepOpening = false)
+    }
+
+    internal fun cameraResult(ticket: String, ok: Boolean, error: String? = null) {
+        val shot = camera?.takeIf { it.ticket == ticket } ?: return
+        if (!ok) { discardCamera(error); return }
+        val input = try { shot.detach() } catch (_: Exception) {
+            discardCamera("Could not read the private camera output. Nothing was queued."); return
+        }
+        camera = null
+        cameraJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var staged: SelectedContent? = null
+            try {
+                input.use { withContext(ioDispatcher) { staged = shot.snapshot(input) } }
+                if (state.value.cameraTicket != ticket) return@launch
+                cameraReady = staged; staged = null
+                finishCameraIfReady()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (state.value.cameraTicket == ticket) discardCamera("Capture not queued: ${readable(e)}")
+            } finally { staged?.droppedFile?.close() }
+        }
+    }
+
+    private fun finishCameraIfReady() {
+        val ready = cameraReady ?: return
+        val s = state.value
+        if (!active || s.locked) return // RAM only. Unlocking doesn't launch the camera or send.
+        if (!s.captureEligible) { discardCamera("Capture no longer belongs to the composer."); return }
+        cameraReady = null; cameraJob = null
+        val entry = QueuedFile(++nextFileId, ready)
+        mutableState.update { it.copy(files = it.files + entry, cameraTicket = null) }
+    }
+
+    internal fun discardCamera(error: String? = null) {
+        if (state.value.cameraTicket == null) return
+        cameraJob?.cancel(); cameraJob = null
+        cameraReady?.droppedFile?.close(); cameraReady = null
+        val notice = try { camera?.close(); error } catch (_: Exception) { "Could not clean up camera output." }
+        camera = null
+        mutableState.update { it.copy(cameraTicket = null, sendError = notice ?: it.sendError) }
+    }
+
     internal fun requestVoice() {
         val s = state.value
-        if (!active || !s.voiceEligible || s.voice != null || pick != null) return
+        if (!active || !s.captureEligible || s.capturing || pick != null) return
         playbackJob?.cancel()
         val take = VoiceTake(++nextVoiceTicket)
         mutableState.update { it.copy(voice = take, sendError = null) }
@@ -295,7 +363,7 @@ class FerryViewModel(
         val s = state.value
         val take = s.voice ?: return
         if (take.ticket != ticket || take.recording) return
-        if (!active || !s.voiceEligible) { discardVoice(ticket); return }
+        if (!active || !s.captureEligible) { discardVoice(ticket); return }
         if (!granted) {
             discardVoice(ticket, "Microphone permission is needed to record. You can allow it in Android app settings.")
             return
@@ -314,7 +382,7 @@ class FerryViewModel(
     internal fun finishVoice(ticket: Long) {
         val s = state.value
         if (s.voice?.ticket != ticket || !s.voice.recording) return
-        if (!active || !s.voiceEligible) { discardVoice(ticket); return }
+        if (!active || !s.captureEligible) { discardVoice(ticket); return }
         try {
             val file = checkNotNull(capture).finish()
             val entry = QueuedFile(++nextFileId, file)
@@ -346,7 +414,7 @@ class FerryViewModel(
     private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
         if (!active || state.locked || state.access != null || state.currentDevice == null || state.viewingFavorites || state.bulkRecall != null || state.edit != null) return false
-        if (state.voice != null || state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
+        if (state.capturing || state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
         if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
         return count > 0
     }
@@ -421,14 +489,14 @@ class FerryViewModel(
 
     fun removeFile(id: Long) {
         val state = mutableState.value
-        if (state.isSending || state.preparingFile) return
+        if (state.cameraTicket != null || state.isSending || state.preparingFile) return
         val entry = state.files.find { it.id == id } ?: return
         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == id }, sendError = null) }
         entry.file.droppedFile?.close()
     }
 
     fun clearFiles() {
-        if (mutableState.value.isSending) return
+        if (state.value.cameraTicket != null || state.value.isSending) return
         discardSelection()
         mutableState.update { it.copy(sendError = null) }
     }
@@ -505,7 +573,7 @@ class FerryViewModel(
 
     fun beginEdit(id: String) = mutableState.update { state ->
         val message = state.messages.find { it.id == id } as? FerryMessage.Text
-        if (message == null || state.currentDevice == null || state.voice != null || state.bulkRecall != null || state.edit != null || id in state.recalling) state
+        if (message == null || state.currentDevice == null || state.capturing || state.bulkRecall != null || state.edit != null || id in state.recalling) state
         else state.copy(edit = MessageEdit(id, message.editSequence, message.text))
     }
 
@@ -583,7 +651,7 @@ class FerryViewModel(
     }
 
     fun startRecallSelection() = mutableState.update {
-        if (it.voice != null || it.messages.isEmpty() || it.recalling.isNotEmpty() || it.edit != null || it.bulkRecall != null || it.isSending || it.preparingFile) it
+        if (it.capturing || it.messages.isEmpty() || it.recalling.isNotEmpty() || it.edit != null || it.bulkRecall != null || it.isSending || it.preparingFile) it
         else it.copy(bulkRecall = BulkRecall())
     }
 
@@ -803,7 +871,7 @@ class FerryViewModel(
         val s = state.value
         if (!active || s.currentDevice == null || s.timelinePage.before == null || s.incompatible || s.viewingFavorites ||
             s.search != null || s.edit != null || s.bulkRecall != null || s.export != null) return
-        discardVoice()
+        discardCamera(); discardVoice()
         mutableState.update { it.copy(viewingFavorites = true) }
         loadPage(History.FAVORITES)
     }
@@ -946,7 +1014,7 @@ class FerryViewModel(
     fun openSearch() {
         val state = mutableState.value
         if (!active || state.timelinePage.before == null || state.incompatible || state.currentDevice == null || state.viewingFavorites || state.search != null || state.edit != null || state.bulkRecall != null || state.export != null) return
-        discardVoice()
+        discardCamera(); discardVoice()
         mutableState.update { it.copy(search = ChatSearch()) }
     }
 
@@ -1038,7 +1106,7 @@ class FerryViewModel(
     fun openExport() {
         val origin = endpoint?.origin ?: return
         if (!active || token == null || mutableState.value.export != null) return
-        discardVoice()
+        discardCamera(); discardVoice()
         mutableState.update { it.copy(export = ExportPanel(tree = exportDestination?.selected(origin))) }
     }
 
@@ -1129,6 +1197,7 @@ class FerryViewModel(
                 mutableState.update { it.copy(lockConfigured = true) }; sealOpening(keepOpening = false)
             }
             if (state.value.locked) return
+            finishCameraIfReady()
             finishPickerIfReady()
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) && !state.value.incompatible) startPolling()
@@ -1221,7 +1290,7 @@ class FerryViewModel(
 
     fun openSettings() {
         if (state.value.locked || !active) return
-        discardVoice()
+        discardCamera(); discardVoice()
         mutableState.update { it.copy(access = AccessPanel(), settingsMessage = null, lockError = null) }
         requestAccess()
     }
@@ -1260,7 +1329,7 @@ class FerryViewModel(
     }
 
     internal fun startPicker(kind: PickKind, message: FerryMessage.File?): Boolean {
-        if (!active || state.value.locked || state.value.voice != null || pick != null) return false
+        if (!active || state.value.locked || state.value.capturing || pick != null) return false
         val ticket = when (kind) {
             PickKind.Photos, PickKind.Files -> beginFilePick()
             PickKind.Folder -> beginExportPick() ?: return false
@@ -1316,7 +1385,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
-        discardVoice()
+        discardCamera(); discardVoice()
         playbackJob?.cancel()
         generation++
         metadata.clear(); videoImages.clear()
@@ -1446,7 +1515,7 @@ class FerryViewModel(
         } catch (error: Exception) {
             if (current == generation && request == pollRevision) {
                 if (error is PagingUnavailable) {
-                    discardVoice()
+                    discardCamera(); discardVoice()
                     cancelFavoriteWrites()
                     mutableState.update { it.copy(incompatible = true, favorites = it.favorites.copy(pollCursor = null, pending = emptySet())) }
                 }

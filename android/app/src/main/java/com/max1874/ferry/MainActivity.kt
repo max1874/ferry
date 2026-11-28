@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var host: TimelineDropHost
     private lateinit var pickers: Pickers
+    private lateinit var camera: SystemCamera
     private var dropVisible by mutableStateOf(false)
     private var paused = false
 
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
         // Protect the task snapshot as well as private dialog windows (which inherit this flag).
         window.addFlags(FLAG_SECURE) // Fail private until the first surface is known.
         pickers = Pickers(this, model)
+        camera = SystemCamera(this, model, savedInstanceState?.getString("camera-ticket"))
         host = TimelineDropHost(this, model) { dropVisible = it }
         host.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         setContentView(host)
@@ -72,7 +74,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 // Retain private state in the VM across rotation, never in the task's saved instance bundle.
-                CompositionLocalProvider(LocalSaveableStateRegistry provides null) { FerryApp(model, dropVisible, pickers, state) }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides null) { FerryApp(model, dropVisible, pickers, state, camera::launch) }
             }
         })
     }
@@ -86,9 +88,20 @@ class MainActivity : ComponentActivity() {
             // could draw its last private frame before collection restarts on the next opening.
             val view = host.getChildAt(0) as? ComposeView
             host.removeAllViews(); view?.disposeComposition()
-            model.setActive(false, keepOpening = true)
-        }
+            // A camera return is an external opening, including if the activity rotates while covered.
+            model.setActive(false, keepOpening = model.state.value.cameraTicket == null)
+        } else if (model.state.value.cameraTicket != null) model.setActive(false)
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        camera.ticket?.let { outState.putString("camera-ticket", it) }
+    }
+
+    override fun onDestroy() {
+        camera.close() // Only the registration belongs to the activity, not the shot.
+        super.onDestroy()
     }
 
     override fun onStop() {

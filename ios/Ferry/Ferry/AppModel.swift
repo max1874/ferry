@@ -39,6 +39,7 @@ final class AppModel {
     let localLock: LocalLock
     let playback = AttachmentPlayback()
     let voice: VoiceRecording
+    let camera: CameraCapture
     private(set) var files: [SelectedFile] = []
     var selectedFile: SelectedFile? { files.first }
     private(set) var favorites: [String: FavoriteChange] = [:]
@@ -81,7 +82,8 @@ final class AppModel {
     private static let serverKey = "ferry.server.origin"
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
-         defaults: UserDefaults = .standard, voice: VoiceRecording = VoiceRecording()) {
+         defaults: UserDefaults = .standard, voice: VoiceRecording = VoiceRecording(), camera: CameraCapture = CameraCapture()) {
+        self.camera = camera
         self.voice = voice
         localLock = LocalLock(defaults: defaults)
         self.client = client
@@ -92,7 +94,7 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        timelineBefore != nil && !isSending && !voice.busy && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        timelineBefore != nil && !isSending && !voice.busy && !camera.busy && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func start() async {
@@ -323,9 +325,14 @@ final class AppModel {
         if active {
             guard !localLock.locked else { return }
             voice.startIfAuthorized(in: self)
+            camera.advance(in: self)
             if phase == .connected || phase == .offline { startPolling() }
             else { Task { await start() } }
         } else {
+            if camera.phase == .picking || camera.phase == .preparing {
+                camera.cancel()
+                fileImportFailed(TransferIssue("Camera interrupted. Take the photo or video again."))
+            }
             if voice.phase == .recording || voice.phase == .finishing {
                 voice.cancel("Recording interrupted. The unfinished voice message was discarded.")
             }
@@ -346,6 +353,7 @@ final class AppModel {
     /// Inactive may just be a system picker. Only a real background transition
     /// ends an unlock. Preserve unsent work in memory behind the gate.
     func enterBackground() {
+        camera.cancel() // Including an unanswered system prompt, even without a configured lock.
         localLock.close()
         setActive(false)
         if voice.busy { voice.cancel() } // Revoke even a not-yet-answered permission prompt.
@@ -430,6 +438,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        camera.cancel()
         voice.cancel()
         playback.stop()
         foregroundJobs.values.forEach { $0() }

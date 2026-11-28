@@ -27,7 +27,7 @@ import UIKit
     init(input: any VoiceInput = MicrophoneInput()) { self.input = input }
 
     func begin(in model: AppModel, whilePresented: @escaping () -> Bool) {
-        guard !busy, whilePresented(), model.isActive, !model.localLock.locked, model.timelineBefore != nil,
+        guard !busy, !model.camera.busy, whilePresented(), model.isActive, !model.localLock.locked, model.timelineBefore != nil,
               !model.isSending, model.canQueue(1) else { return }
         model.playback.stop()
         let id = UUID()

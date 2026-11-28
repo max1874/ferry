@@ -109,7 +109,16 @@ struct TimelineView: View {
     private var timelineUncovered: Bool {
         path.isEmpty && tool == nil && !rowCovered && !importingFile && !pickingMedia && !confirmingDelete && !decidingPaste
     }
+    // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
+    private var captureBusy: Bool { model.voice.busy || model.camera.busy }
+    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.files.count >= TransferIO.queueLimit }
+
+    private var cameraPresentation: Binding<CameraRequest?> {
+        Binding(get: { model.camera.picker }, set: { [request = model.camera.picker] value in
+            if value == nil, let request { model.camera.dismiss(request) }
+        })
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -141,13 +150,13 @@ struct TimelineView: View {
                 .scrollPosition(id: $topBlock)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .prefetchHistory(toward: .earlier, available: earlierJob == nil && (model.timelineBefore ?? 0) > 0
-                                 && path.isEmpty && tool == nil && !rowCovered && model.isActive,
+                                 && timelineUncovered && !model.camera.busy && model.isActive,
                                  identity: model.sessionID) { earlier(proxy) }
                 .onPreferenceChange(MessageCoverKey.self) { rowCovered = $0 }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 .onDrop(of: QueuePreparation.dropTypes, isTargeted: $hovering) { providers in
-                    guard composerUncovered, !model.voice.busy else { return false }
+                    guard composerUncovered, !captureBusy else { return false }
                     return prep.drop(providers, model: model)
                 }
                 .overlay(alignment: .top) {
@@ -227,10 +236,13 @@ struct TimelineView: View {
         .photosPicker(isPresented: $pickingMedia, selection: $media,
                       maxSelectionCount: max(1, TransferIO.queueLimit - model.files.count), selectionBehavior: .ordered,
                       matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .fullScreenCover(item: cameraPresentation) { request in
+            SystemCameraPicker(request: request, model: model).ignoresSafeArea().interactiveDismissDisabled()
+        }
         .onChange(of: media) { consumePicks() }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
-        .onChange(of: composerUncovered) { if !composerUncovered { leaveVoiceComposer() } }
-        .onDisappear { leaveVoiceComposer(); earlierJob?.cancel(); prep.stop(); selection.close() }
+        .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
+        .onDisappear { model.camera.composerDisappeared(); leaveVoiceComposer(); earlierJob?.cancel(); prep.stop(); selection.close() }
         .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
             Button("Queue .txt") { model.queueTextFile(paste.text); pendingPaste = nil }
             Button("Keep as text", role: .cancel) { paste.keepAsText(); pendingPaste = nil }
@@ -262,7 +274,7 @@ struct TimelineView: View {
                     .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
                 Button("Add photos or videos", systemImage: "photo.on.rectangle") {
                     pickerSession = model.sessionID; pickingMedia = true
-                }.disabled(model.isSending || model.voice.busy || prep.busy || model.files.count >= TransferIO.queueLimit)
+                }.disabled(addingDisabled)
             } label: { Label("Conversation tools", systemImage: "ellipsis.circle") }
         }
     }
@@ -307,7 +319,7 @@ struct TimelineView: View {
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection) { member, grouped in
-            MessageRow(model: model, message: member, visible: timelineUncovered && !model.voice.busy,
+            MessageRow(model: model, message: member, visible: timelineUncovered && !captureBusy,
                        selection: selection, inBatch: grouped, highlighted: readingID == member.id)
                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                     guard grouped else { return }
@@ -336,6 +348,22 @@ struct TimelineView: View {
         if model.voice.busy { model.voice.cancel("Recording cancelled when you left the composer.") }
     }
 
+    private var cameraButton: some View {
+        Menu {
+            Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
+            Button("Record Video", systemImage: "video") { openCamera(.video) }
+        } label: { Label("Camera", systemImage: "camera").labelStyle(.iconOnly) }
+        .buttonStyle(.glass).controlSize(.large)
+        .disabled(addingDisabled || !composerUncovered || !model.isActive || model.timelineBefore == nil)
+        .accessibilityLabel("Camera").accessibilityHint("Take a photo or record a video. Only Send shares it.")
+        .accessibilityIdentifier("composer-camera")
+    }
+
+    private func openCamera(_ kind: CameraKind) {
+        composerFocused = false
+        model.camera.begin(kind, in: model) { composerUncovered && !prep.busy }
+    }
+
     private var microphoneButton: some View {
         let recording = model.voice.phase == .recording
         return Button(recording ? "Stop and queue voice message" : "Record voice message", systemImage: recording ? "stop.fill" : "mic") {
@@ -344,8 +372,7 @@ struct TimelineView: View {
         }
         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
         .tint(recording ? .red : .accentColor)
-        .disabled(!recording && (model.voice.busy || !composerUncovered || !model.isActive || model.isSending || prep.busy
-                                 || model.timelineBefore == nil || model.files.count >= TransferIO.queueLimit))
+        .disabled(!recording && (addingDisabled || !composerUncovered || !model.isActive || model.timelineBefore == nil))
         .accessibilityHint("Only Send publishes the queued recording.")
         .accessibilityIdentifier("voice-message")
     }
@@ -373,7 +400,7 @@ struct TimelineView: View {
             }
             if let url = file.voicePreviewURL {
                 AttachmentPlayer(playback: model.playback, messageID: file.id.uuidString, name: file.name, kind: .audio,
-                                 active: composerUncovered && model.isActive && !model.localLock.locked && !model.voice.busy && !model.isSending,
+                                 active: composerUncovered && model.isActive && !model.localLock.locked && !captureBusy && !model.isSending,
                                  ticket: { url }, localPreview: true)
                     .frame(maxWidth: 240, alignment: .leading)
             }
@@ -400,6 +427,12 @@ struct TimelineView: View {
                 Label(issue, systemImage: "mic.slash").font(.footnote).foregroundStyle(.red)
             }
             if model.voice.busy { voiceStatus }
+            if model.camera.busy, model.camera.picker == nil {
+                HStack {
+                    ProgressView(model.camera.phase == .preparing ? "Preparing capture…" : "Waiting for permission…")
+                    Button("Cancel") { model.camera.cancel() }
+                }.font(.footnote)
+            }
             if prep.busy {
                 HStack { ProgressView("Preparing files…"); Button("Stop preparing") { prep.stop() } }.font(.caption)
             }
@@ -423,13 +456,14 @@ struct TimelineView: View {
                 if !model.draft.isEmpty { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
             }
             GlassEffectContainer(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
+                HStack(alignment: .bottom, spacing: 6) {
                     Button("Attach file", systemImage: "plus") { pickerSession = model.sessionID; importingFile = true }
                         .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                        .disabled(model.isSending || model.voice.busy || prep.busy || model.files.count >= TransferIO.queueLimit)
+                        .disabled(addingDisabled)
                         .accessibilityIdentifier("attach-file")
-                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !model.voice.busy,
+                    MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                    cameraButton
                     microphoneButton
                     Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)

@@ -7,8 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,7 +78,7 @@ private val darkScheme = darkColorScheme(primary = ferryBlue, background = Color
 private val lightScheme = lightColorScheme(primary = Color(0xFF0066CC), background = Color(0xFFFAFAFA), surface = Color.White)
 
 @Composable
-internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: Pickers, state: FerryUiState) {
+internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: Pickers, state: FerryUiState, onCamera: (CameraKind) -> Unit) {
     val dark = when (state.display.theme) { ThemeChoice.System -> isSystemInDarkTheme(); ThemeChoice.Dark -> true; ThemeChoice.Light -> false }
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -89,6 +92,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         state = state,
                         model = model,
                         dropTargetVisible = dropTargetVisible,
+                        onCamera = onCamera,
                         onPickPhoto = { pickers.launch(PickKind.Photos) },
                         onPickFile = { pickers.launch(PickKind.Files) },
                         chooseFolder = { pickers.launch(PickKind.Folder) },
@@ -173,6 +177,7 @@ private fun TimelineScreen(
     state: FerryUiState,
     model: FerryViewModel,
     dropTargetVisible: Boolean,
+    onCamera: (CameraKind) -> Unit,
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
     chooseFolder: () -> Unit,
@@ -339,7 +344,7 @@ private fun TimelineScreen(
         if (batch == null && dropTargetVisible) {
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
-        if (batch == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile) }
+        if (batch == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
         else Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
             if (batch.attemptSize == 0) {
@@ -398,8 +403,7 @@ private fun ActionButton(paths: List<String>, label: String, enabled: Boolean = 
 }
 
 @Composable
-private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit) {
-    var menuOpen by remember { mutableStateOf(false) }
+private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     state.voice?.let { VoiceDialog(it, model) }
     if (state.pasteOffer != null) AlertDialog(onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
         text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Search finds the filename, not the contents. Your existing draft stays.") },
@@ -411,6 +415,12 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
+        if (state.cameraTicket != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Preparing capture…", Modifier.weight(1f))
+                TextButton(onClick = { model.discardCamera() }) { Text("Cancel") }
+            }
+        }
         if (state.preparingFile) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Preparing attachment…", Modifier.weight(1f))
@@ -423,7 +433,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     "Sending ${state.files.first().file.name}…" else "${state.files.size} queued",
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (state.isSending) TextButton(onClick = model::stopUploads, enabled = !state.stoppingUploads) { Text("Stop") }
-                else TextButton(onClick = model::clearFiles, enabled = !state.preparingFile) { Text("Clear all") }
+                else TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                 items(state.files, key = { it.id }) { entry ->
@@ -434,39 +444,25 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             entry.error?.let { ErrorText(it) }
                         }
                         entry.file.droppedFile?.voicePreview?.let { fd ->
-                            if (!state.isSending && state.voice == null && state.activePreviewSurface == PreviewSurface.Timeline) {
+                            if (!state.isSending && !state.capturing && state.activePreviewSurface == PreviewSurface.Timeline) {
                                 VoicePreviewButton(entry.file.name, fd)
                             }
                         }
-                        TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile) { Text("Remove") }
+                        TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile && state.cameraTicket == null) { Text("Remove") }
                     }
                 }
             }
             if (state.draft.isNotEmpty()) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
         }
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
-                Box {
-                    TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp)) { Text("+", fontSize = 26.sp) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
-                        DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
-                        DropdownMenuItem(text = { Text("Export chat") }, onClick = { menuOpen = false; model.openExport() })
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(8.dp)) {
+                val separateEditor = maxWidth < 350.dp
+                Column {
+                    if (separateEditor) MessageInput(state, model, Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        ComposerActions(state, model, separateEditor, onPickPhoto, onPickFile, onCamera)
                     }
                 }
-                MessageInput(state, model, Modifier.weight(1f))
-                VoiceButton(enabled = state.voiceEligible && state.voice == null, onClick = model::requestVoice)
-                val retry = state.files.firstOrNull()?.error != null && !state.isSending
-                Button(
-                    onClick = model::send,
-                    enabled = state.canSend,
-                    shape = CircleShape,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-                        contentDescription = if (retry) "Retry queued files" else if (state.files.isEmpty()) "Send" else "Send queued files"
-                    },
-                    colors = ButtonDefaults.buttonColors(),
-                ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
             }
         }
         Text(
@@ -475,6 +471,54 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
         )
+    }
+}
+
+@Composable
+private fun RowScope.ComposerActions(state: FerryUiState, model: FerryViewModel, separateEditor: Boolean,
+    onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp).semantics {
+            contentDescription = "Attachments and export"
+        }) { Text("+", fontSize = 26.sp) }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
+            DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
+            DropdownMenuItem(text = { Text("Export chat") }, onClick = { menuOpen = false; model.openExport() })
+        }
+    }
+    if (separateEditor) Spacer(Modifier.weight(1f)) else MessageInput(state, model, Modifier.weight(1f))
+    val canCapture = state.captureEligible && !state.capturing
+    CameraButton(canCapture, onCamera)
+    VoiceButton(enabled = canCapture, onClick = model::requestVoice)
+    val retry = state.files.firstOrNull()?.error != null && !state.isSending
+    Button(
+        onClick = model::send,
+        enabled = state.canSend,
+        shape = CircleShape,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
+            contentDescription = if (retry) "Retry queued files" else if (state.files.isEmpty()) "Send" else "Send queued files"
+        },
+        colors = ButtonDefaults.buttonColors(),
+    ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
+}
+
+private val cameraIcon = listOf("M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z",
+    "M16 13a4 4 0 1 1-8 0a4 4 0 1 1 8 0z")
+
+@Composable
+private fun CameraButton(enabled: Boolean, capture: (CameraKind) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp).semantics {
+            contentDescription = "Camera"
+        }) { StrokeIcon(cameraIcon, LocalContentColor.current, size = 22.dp) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem({ Text("Take photo") }, { open = false; capture(CameraKind.Photo) }, enabled = enabled)
+            DropdownMenuItem({ Text("Record video") }, { open = false; capture(CameraKind.Video) }, enabled = enabled)
+        }
     }
 }
 

@@ -31,7 +31,11 @@ internal fun directoryType(type: String?) = type == android.provider.DocumentsCo
 internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): SelectedContent {
     val metadata = describe(uri)
     require(!directoryType(metadata.mediaType)) { "Drop a file, not a directory." }
-    checkUploadSize(metadata.size)
+    return metadata.diskSnapshot(cacheDir) { openForDrop(uri) }
+}
+
+internal suspend fun SelectedContent.diskSnapshot(cacheDir: File, source: suspend () -> InputStream): SelectedContent {
+    checkUploadSize(size)
     val context = currentCoroutineContext()
     context.ensureActive()
     val path = Files.createTempFile(cacheDir.toPath(), "ferry-drop-", ".tmp")
@@ -44,14 +48,14 @@ internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): Select
     var handedOff = false
     try {
         Files.delete(path)
-        val total = openForDrop(uri).use { input ->
+        val total = source().use { input ->
             // A provider pipe may ignore thread interruption. Closing its read end unblocks the copy.
             withBlockingCancellation(input::close) {
-                runInterruptible { input.copyUploadTo(Channels.newOutputStream(channel), metadata.size, context) }
+                runInterruptible { input.copyUploadTo(Channels.newOutputStream(channel), size, context) }
             }
         }
         context.ensureActive()
-        return metadata.copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
+        return copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
     } finally {
         if (!handedOff) channel.close()
     }
