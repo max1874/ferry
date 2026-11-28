@@ -126,8 +126,8 @@ test('timeline filters browse scoped history read-only and restore the normal ch
     for (const id of [selector,'#chat-favorites','#chat-search','#chat-more']) await reachable(page,id);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await choose('media'); await shown(page,f.media); await reachable(page,selector);
-    for (const id of [normal,'#composer','#chat-more','#select-messages','#clear-history']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
-    for (const id of ['#chat-favorites','#chat-search']) await reachable(page,id);
+    // Favorites and Search don't apply to a filter's results.
+    for (const id of [normal,'#composer','#chat-more','#select-messages','#clear-history','#chat-favorites','#chat-search']) assert.ok(await page.locator(id).isHidden(), `${id} in filtered mode`);
     const list = page.locator(results);
     assert.equal(await list.locator('.file-batch, .recall-choice, .favorite-action, .message-actions').count(), 0, 'Flat read-only results');
     await list.locator('article time').first().click({button:'right'});
@@ -147,6 +147,7 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   await page.locator('body[data-filter-held]').waitFor({state:'detached'});
   assert.equal(await select.inputValue(), 'gif'); await shown(page,f.gif);
   await choose('all'); await page.locator('#composer').waitFor(); assert.ok(await page.locator(panel).isHidden());
+  for (const id of ['#chat-favorites','#chat-search']) await reachable(page,id); // back with the normal chat
   assert.deepEqual(await ids(page, normal), latest); assert.equal(await page.locator('#text').inputValue(), draft);
   assert.equal(await queued.innerText(), 'unsent.txt');
 

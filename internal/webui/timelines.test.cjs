@@ -415,11 +415,12 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
   await p.keyboard.press('Escape'); assert.equal(await focusedID(),'chat-more');
   assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
 
-  // A category hides both items, so More options is not offered; the views stay one tap away.
+  // A category hides both items, so More options is not offered; Favorites and Search don't apply to its results.
   f.intercept = c => c.p.endsWith('/search') ? {json:{messages:[],favorite_changes:[],has_more:false,next_before:0}} : null;
   await p.locator('#timeline-filter').selectOption('media'); await waitText(p,'#timeline-filter-status','No matching');
-  assert.deepEqual(await ids(), ['chat-favorites','chat-search']);
+  assert.deepEqual(await ids(), []);
   await p.locator('#timeline-filter').selectOption('all'); await more.waitFor();
+  assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
   assert.deepEqual(mutations(f),[]);
 });
 

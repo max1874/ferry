@@ -1312,7 +1312,8 @@ function renderRecallToolbar() {
   selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
   // Selection mode keeps only its own controls in the bar.
-  favoritesButton.hidden = searchButton.hidden = selectingMessages;
+  // Favorites and Search don't apply to a filter's results or a selection.
+  favoritesButton.hidden = searchButton.hidden = selectingMessages || messagesElement.hidden;
   chatMenu.sync();
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
@@ -2161,7 +2162,7 @@ searchButton.addEventListener("click", () => {
   selectView("search");
   document.querySelector("#search-query").focus();
 });
-// Back to chat restores the reading position (like Timeline) and focuses the shortcut that opened the view.
+// Back to timeline restores the reading position (like Timeline) and focuses the shortcut that opened the view.
 for (const back of document.querySelectorAll(".back-to-chat")) back.addEventListener("click", () => {
   selectView("timeline");
   const opener = document.getElementById(back.dataset.opener);

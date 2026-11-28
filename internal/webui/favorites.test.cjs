@@ -373,8 +373,8 @@ test('the chat bar Favorites shortcut is the only way to Favorites and moves foc
   assert.equal(await page.locator('#conversation').isVisible(), false);
   // The shortcut left the screen with the chat; focus moves to the view's heading.
   assert.ok(await page.locator('#favorites-title').evaluate(el => el === document.activeElement));
-  // Back to chat returns to the timeline and to the shortcut that opened the view.
-  const back = page.locator('#favorites-page').getByRole('button', {name:'Back to chat', exact:true});
+  // Back to timeline returns to the timeline and to the shortcut that opened the view.
+  const back = page.locator('#favorites-page').getByRole('button', {name:'Back to timeline', exact:true});
   await back.click(); await shortcut.waitFor();
   assert.equal(await page.locator('#conversation').isVisible(), true);
   assert.ok(await shortcut.evaluate(el => el === document.activeElement));
