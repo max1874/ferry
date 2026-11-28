@@ -4,7 +4,8 @@
 function createMenuButton(button, menu) {
   const control = button.parentElement;
   let pointerClosed = false;
-  const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]'));
+  const item = '[role="menuitem"], [role="menuitemradio"]';
+  const items = () => Array.from(menu.querySelectorAll(item));
   const usable = () => items().filter(item => !item.hidden && !item.disabled);
   const isOpen = () => !menu.hidden;
   function focusItem(last = false) {
@@ -38,7 +39,7 @@ function createMenuButton(button, menu) {
     list[(next + list.length) % list.length].focus({preventScroll: true});
   });
   // The item's own handler runs first and may move focus (selection bar, dialog).
-  menu.addEventListener('click', event => { if (event.target.closest('[role="menuitem"]')) close(true); });
+  menu.addEventListener('click', event => { if (event.target.closest(item)) close(true); });
   control.addEventListener('focusout', event => {
     if (isOpen() && event.relatedTarget && !control.contains(event.relatedTarget)) close(false);
   });

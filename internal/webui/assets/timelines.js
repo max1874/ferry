@@ -204,7 +204,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   function updateRooms(list) {
     const selected = list.find(room => room.id === id);
     if (ready && !selected) { rooms = list; missing(); return; }
-    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name && room.protected === rooms[i].protected)) return;
+    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name && room.protected === rooms[i].protected &&
+      room.retention_seconds === rooms[i].retention_seconds)) return;
     rooms = list;
     if (ready) label(selected.name);
     renderRooms();
@@ -401,5 +402,22 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     // A poll may observe our own DELETE before its cleanup ACK arrives. The
     // modal is inert to other writes; let that explicit operation report its result.
     contentMissing() { if (!removing) missing(); },
+    // Auto-cleanup of the open timeline in seconds, 0 when off. A value the server just
+    // returned replaces the catalog's; a catalog read begun before it must not win.
+    get name() { return name; },
+    get retention() {
+      const seconds = rooms.find(room => room.id === id)?.retention_seconds;
+      return Number.isSafeInteger(seconds) && seconds >= 60 && seconds <= 31536000 ? seconds : 0;
+    },
+    noteRetention(target, seconds) {
+      if (target !== id || !listed(id)) return;
+      stopRefresh();
+      rooms = rooms.map(room => {
+        if (room.id !== id) return room;
+        const {retention_seconds: _, ...rest} = room;
+        return seconds ? {...rest, retention_seconds: seconds} : rest;
+      });
+      onListChange();
+    },
     get ready() { return ready && !leaving; }, get managed() { return supported && ready; }};
 }

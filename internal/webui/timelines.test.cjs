@@ -368,7 +368,7 @@ test('clear reviews full server count, exact case and spacing, no Enter submissi
   assert.equal(mutations(f).length,2); assert.deepEqual(await selected(p),[A,'Work']);
 });
 
-test('chat bar: Favorites, Search, then More options with Select messages and Clear history; keyboard, Escape and outside presses', async t => {
+test('chat bar: Favorites, Search, then More options with Select messages, Auto-cleanup and Clear history; keyboard, Escape and outside presses', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   const bar = p.getByRole('group',{name:'Timeline controls'}), more = bar.getByRole('button',{name:'More options',exact:true});
   const menu = p.getByRole('menu',{name:'More options'}), focusedID = () => p.evaluate(() => document.activeElement?.id);
@@ -383,11 +383,11 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
 
   await more.focus(); await p.keyboard.press('Enter'); await menu.waitFor();
   assert.equal(await more.getAttribute('aria-expanded'),'true'); assert.equal(await focusedID(),'select-messages');
-  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Select messages','Clear history']);
-  assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(es => es.map(e => e.querySelector('svg.action-icon') !== null)), [true,true]);
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Select messages','Auto-cleanup','Clear history']);
+  assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(es => es.map(e => e.querySelector('svg.action-icon') !== null)), [true,true,true]);
   const box = await menu.boundingBox(), vp = p.viewportSize();
   assert.ok(box.x >= 0 && box.x+box.width <= vp.width && box.y >= (await bar.boundingBox()).y, 'Menu opens below the bar, on screen');
-  for (const [key, id] of [['ArrowDown','clear-history'],['ArrowDown','select-messages'],['ArrowUp','clear-history'],['Home','select-messages'],['End','clear-history']]) {
+  for (const [key, id] of [['ArrowDown','auto-cleanup'],['ArrowDown','clear-history'],['ArrowDown','select-messages'],['ArrowUp','clear-history'],['Home','select-messages'],['End','clear-history']]) {
     await p.keyboard.press(key); assert.equal(await focusedID(), id, key);
   }
   await p.keyboard.press('Escape'); await menu.waitFor({state:'hidden'});
@@ -399,14 +399,14 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
   await more.click(); await menu.waitFor(); await p.locator('#text').click(); await menu.waitFor({state:'hidden'});
   assert.equal(await focusedID(),'text', 'An outside control keeps the focus it took');
   await more.click(); await p.keyboard.press('Tab'); await menu.waitFor({state:'hidden'});
-  assert.ok(!['chat-more','select-messages','clear-history'].includes(await focusedID()));
+  assert.ok(!['chat-more','select-messages','auto-cleanup','clear-history'].includes(await focusedID()));
   await more.click(); await more.click(); await menu.waitFor({state:'hidden'}); assert.equal(await focusedID(),'chat-more');
 
-  // Editing disables both items as before; the menu still opens and can be dismissed.
+  // Editing disables Select messages and Clear history as before; Auto-cleanup doesn't touch the draft.
   await clickMessageAction(p.locator('#messages article'),'Edit'); await p.locator('.edit-text').waitFor();
   await more.click(); await menu.waitFor();
   assert.ok(await p.locator('#select-messages').isDisabled()); assert.ok(await p.locator('#clear-history').isDisabled());
-  assert.equal(await focusedID(),'chat-more-menu'); await p.keyboard.press('ArrowDown'); assert.equal(await focusedID(),'chat-more-menu');
+  assert.equal(await focusedID(),'auto-cleanup'); await p.keyboard.press('ArrowDown'); assert.equal(await focusedID(),'auto-cleanup');
   await p.keyboard.press('Escape'); await menu.waitFor({state:'hidden'}); assert.equal(await focusedID(),'chat-more');
   await p.locator('.edit-cancel').click();
 

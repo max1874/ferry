@@ -185,8 +185,8 @@ async function layout(p, width, height, currentName) {
   }
   const more = toolBoxes.at(-1);
   await click(p, '#chat-more');
-  assert.deepEqual(await p.locator('#chat-more-menu [role="menuitem"]').evaluateAll(es => es.map(e => e.id)), ['select-messages','clear-history']);
-  for (const id of ['#select-messages','#clear-history']) { await inside(p.locator(id)); await uncovered(p.locator(id)); }
+  assert.deepEqual(await p.locator('#chat-more-menu [role="menuitem"]').evaluateAll(es => es.map(e => e.id)), ['select-messages','auto-cleanup','clear-history']);
+  for (const id of ['#select-messages','#auto-cleanup','#clear-history']) { await inside(p.locator(id)); await uncovered(p.locator(id)); }
   await screenshot(p, `chat-menu-${width}.png`);
   await p.keyboard.press('Escape'); await p.locator('#chat-more-menu').waitFor({state:'hidden'}); await focused(p.locator('#chat-more'));
   await inside(p.locator('#composer')); assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth === innerWidth));

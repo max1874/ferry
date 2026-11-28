@@ -8,6 +8,7 @@ const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
 const chatMenu = createMenuButton(document.querySelector("#chat-more"), document.querySelector("#chat-more-menu"));
+const expiryComposer = createExpiryComposer({canChoose: () => !!currentDevice && timelines.ready && localAI.ordinary && !selectingMessages && !sendProgress && chatVisible()});
 const sidebar = document.querySelector("#sidebar");
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
@@ -131,6 +132,8 @@ let attachmentError = "";
 // picked twice) are independent, and removing a chip releases that entry.
 const queuedFiles = new WeakMap();
 const queuedBatchIDs = new WeakMap();
+const queuedExpiry = new WeakMap(); // Frozen with the batch ID: a retried tail keeps its send's expiry.
+const EXPIRY_IGNORED = 'This Ferry server did not apply the expiry, so the last message was sent without one. Update the server to send expiring messages.';
 const voiceFiles = new WeakSet();
 const voicePreview = document.querySelector('#voice-preview');
 let previewChip = null;
@@ -200,7 +203,7 @@ const timelines = createTimelines({
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
-  onListChange: () => { localAI.syncOpen(); notifications.catalogChanged(); },
+  onListChange: () => { localAI.syncOpen(); notifications.catalogChanged(); syncAutoCleanup(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -217,6 +220,17 @@ const timelines = createTimelines({
     textInput.focus({preventScroll: true});
   },
 });
+const autoCleanup = createAutoCleanup({
+  session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  timeline: () => timelines.managed ? {id: timelines.id, name: timelines.name, retention: timelines.retention} : null,
+  noted: (id, seconds) => timelines.noteRetention(id, seconds),
+  fallbackFocus: () => chatMenu.button.closest('[hidden]') ? textInput : chatMenu.button,
+});
+function syncAutoCleanup() {
+  autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
+  chatMenu.sync();
+}
 
 const pager = createTimelinePager({
   session: () => currentDevice && timelines.ready && authController.signal,
@@ -371,7 +385,7 @@ function resetRoomContent() {
   authGeneration++; authController.abort(); authController = new AbortController();
   activeWrites.clear(); interactions.reset(); localAI.invalidate();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
-  resetTimeline(); setAttachmentMenuOpen(false);
+  resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = '';
   updateComposer(); renderStatus();
 }
@@ -591,7 +605,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   currentDevice = null; interactions.reset(); localAI.reset(false); notifications.reset();
   sendProgress = sendResult = "";
   resetMessageSelection();
-  setAttachmentMenuOpen(false);
+  setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   if (clearCredential) {
     resetTimeline();
     activeView = "timeline";
@@ -937,6 +951,7 @@ function updateComposer() {
   for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
+  expiryComposer.sync(!localAI.ordinary || selectingMessages);
   conversationElement.classList.toggle('has-reply-quote', !!interactions.quoteDraft);
   interactions.sync(); agentProgress.sync();
   updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
@@ -1056,6 +1071,7 @@ function messageFrame(message) {
     const label = document.createElement('span'); label.textContent = 'Agent'; head.append(label);
   }
   head.append(sourceIcon, time);
+  expiryBadges.attach(time, message.expires_at);
   if (message.kind === 'text') {
     const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
     text.className = 'message-text';
@@ -1332,6 +1348,7 @@ function renderRecallToolbar() {
   // Selection mode keeps only its own controls in the bar.
   // Favorites and Search don't apply to a filter's results or a selection.
   favoritesButton.hidden = searchButton.hidden = selectingMessages || messagesElement.hidden;
+  autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
   chatMenu.sync();
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
@@ -1940,26 +1957,32 @@ jumpToBottom.addEventListener('click', () => {
 // action. Re-baseline after that action, before handling the queued scroll event.
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
 
-async function sendText(text) {
+// Resolves to the stored message (or {} if its body is unreadable), false for a stale session.
+async function sendText(text, expiresIn = 0) {
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(expiresIn ? { text, expires_in: expiresIn } : { text }),
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
-  return true;
+  return sentMessage(response);
 }
 
-function uploadFile(file, batchID, signal) {
+// The status is the receipt. The body only shows whether the server applied the expiry.
+async function sentMessage(response) {
+  try { return await response.json() || {}; } catch { return {}; }
+}
+
+function uploadFile(file, batchID, signal, expiresIn = 0) {
   const form = new FormData();
   form.append("file", file, file.name);
-  return authenticatedFetch('/api/v1/messages/file', {
-    method:'POST', body:form, headers:batchID ? {'X-Ferry-Batch-ID':batchID} : {}, signal,
-  });
+  const headers = batchID ? {'X-Ferry-Batch-ID':batchID} : {};
+  if (expiresIn) headers['X-Ferry-Expires-In'] = String(expiresIn);
+  return authenticatedFetch('/api/v1/messages/file', {method:'POST', body:form, headers, signal});
 }
 
 async function uploadMediaFile(file, batch, identity) {
@@ -1988,15 +2011,15 @@ async function uploadMediaFile(file, batch, identity) {
   } finally { clearTimeout(timer); identity.removeEventListener('abort', abort); }
 }
 
-async function sendFile(file, batchID) {
+async function sendFile(file, batchID, expiresIn = 0) {
   const sizeError = fileSizeError(file);
   if (sizeError) throw new Error(sizeError);
   const generation = authGeneration;
-  const response = await uploadFile(file, batchID, authController.signal);
+  const response = await uploadFile(file, batchID, authController.signal, expiresIn);
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
-  return true;
+  return sentMessage(response);
 }
 
 async function loadSession() {
@@ -2429,7 +2452,8 @@ composer.addEventListener("submit", async (event) => {
     else await interactions.sendDraft();
     return;
   }
-  const generation = authGeneration;
+  const generation = authGeneration, expiry = expiryComposer.seconds;
+  let expiryIgnored = false;
   attachmentError = sendError = sendResult = "";
   sendProgress = "Sending…";
   setAttachmentMenuOpen(false);
@@ -2441,22 +2465,30 @@ composer.addEventListener("submit", async (event) => {
       // starting the next POST; failure leaves the head and its tail for retry.
       const fresh = Array.from(attachmentQueue.children).filter(chip => !queuedBatchIDs.has(chip));
       const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') : '';
-      for (const chip of fresh) queuedBatchIDs.set(chip, batchID);
+      for (const chip of fresh) { queuedBatchIDs.set(chip, batchID); queuedExpiry.set(chip, expiry); }
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
-        const file = queuedFiles.get(chip);
+        const file = queuedFiles.get(chip), expiresIn = queuedExpiry.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
         renderStatus();
-        if (!await sendFile(file, queuedBatchIDs.get(chip)) || generation !== authGeneration) return;
+        const ack = await sendFile(file, queuedBatchIDs.get(chip), expiresIn);
+        if (!ack || generation !== authGeneration) return;
         chip.remove();
+        // Never send the rest of the queue without the expiry the user chose.
+        if (expiresIn && typeof ack.expires_at !== 'string') { expiryIgnored = true; break; }
       }
-      if (total > 1) sendResult = `Sent ${total} files.`;
+      if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
     } else {
       if (new Blob([text]).size > 65536) throw new Error('Text exceeds 64 KiB. Shorten the message or send a .txt file.');
-      if (!await sendText(text) || generation !== authGeneration) return;
+      const ack = await sendText(text, expiry);
+      if (!ack || generation !== authGeneration) return;
       if (textInput.value === text) textInput.value = "";
       resizeComposer();
+      expiryIgnored = expiry > 0 && typeof ack.expires_at !== 'string';
     }
+    // Only a confirmed send of the text, or of the whole queue, returns the choice to the default.
+    if (expiryIgnored) sendError = EXPIRY_IGNORED;
+    else expiryComposer.sent();
   } catch (error) {
     if (generation !== authGeneration) return;
     if (total) {

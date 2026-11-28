@@ -130,7 +130,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
           if (outgoing) meta.after(group.view.choice);
           else meta.before(group.view.choice);
         }
-        meta.replaceChildren(...Array.from(first.querySelectorAll('.message-head > .message-source-icon, .message-head > .time'), node => node.cloneNode(true)));
+        meta.replaceChildren(...Array.from(first.querySelectorAll('.message-head > .message-source-icon, .message-head > .time, .message-head > .expiry-badge'), node => node.cloneNode(true)));
       }
       count.textContent = `${group.rows.size} files`;
       syncChoice(group);
