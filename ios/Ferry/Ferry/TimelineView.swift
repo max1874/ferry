@@ -136,7 +136,7 @@ struct TimelineView: View {
     // the storage popover and confirmation dialogs are transient; a row's own sheet stops the player itself.
     private var playbackUncovered: Bool {
         path.isEmpty && tool == nil && !importingFile && !pickingMedia && filter == nil && galleryID == nil
-            && model.clear == nil && model.groups.document == nil
+            && model.clear == nil && model.groups.document == nil && model.devices == nil
     }
     // A camera is allowed over its own composer, but not over another tool.
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
@@ -562,7 +562,7 @@ struct TimelineView: View {
             }
             if let url = file.voicePreviewURL {
                 AttachmentPlayer(playback: model.playback, messageID: file.id.uuidString, name: file.name, kind: .audio,
-                                 active: composerUncovered && model.isActive && !model.localLock.locked && !captureBusy && !model.isSending,
+                                 active: playbackUncovered && !selection.active && model.isActive && !model.localLock.locked && !captureBusy && !model.isSending,
                                  ticket: { url }, localPreview: true)
                     .frame(maxWidth: 240, alignment: .leading)
             }
