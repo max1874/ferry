@@ -93,7 +93,7 @@ Web 版的 **Settings → Authentication（身份验证）** 下面有两项彼�
 
 ### 示例：使用已打开的 Pi Web 会话
 
-在目标 **Pi Web** 配置中使用匹配版本的 [pi-ferry 扩展](https://github.com/xalalau/pi-ferry#connect-your-running-pi-web)。在常规会话中执行 `/ferry-connect`，填写从 Pi Web 可访问的 Ferry 地址，查看共享提示后提供私有 AI 令牌文件的**路径**，不要输入令牌值。此操作明确共享并选中该会话，它原有的工具、先前上下文及所配置的模型服务仍然可用；不同于下文的独立文本工作进程。只向可信任其操作这些工具和阅读答案的人共享。在 Ferry 点 **Open Agent**；用 `/status` 检查会话选择，再用实际提问测试模型。
+在目标 **Pi Web** 配置中使用匹配版本的 [pi-ferry 扩展](https://github.com/xalalau/pi-ferry#connect-your-running-pi-web)。在常规会话中执行 `/ferry-connect`，填写从 Pi Web 可访问的 Ferry 地址，查看共享提示后提供私有 AI 令牌文件的**路径**，不要输入令牌值。此操作明确共享并选中该会话，它原有的工具、先前上下文及所配置的模型服务仍然可用；不同于下文的独立文本工作进程。只向可信任其操作这些工具和阅读答案的人共享。在 Ferry 点 **Open Agent**；用 `/status` 检查会话选择，再用实际提问测试模型。`/sessions` 只列出已与 Ferry 共享的会话；要添加其他会话，请在 Pi Web 中打开该会话并执行 `/ferry-share`。
 
 协商媒体后，Pi 在本轮可访问按顺序暂存的私有原文件。对于支持图像的模型，符合条件的位图还可作为原生图像输入。拿到文件路径不代表能看懂图片、转写音频或合成语音。[Pi 的可选语音设置](https://github.com/xalalau/pi-ferry/blob/main/docs/ferry-voice.md)要求为所选会话注册可信的处理程序；转写和语音回复均默认关闭。如需返回文件，请向已协商媒体且有文件写入工具的会话发送文本或文件提问，让 Pi 直接在本轮输出目录下创建文件并调用 `ferry_attach`；工具记录的是本次 Ferry 回复的实际字节，不能用来转发其他 Pi 会话内容。这些路径都是临时的；要保留结果，请从 Ferry 下载。队列空闲时在 Ferry 发 `/disconnect` 可取消选中当前会话；在 Pi Web 执行 `/ferry-disconnect` 则停止整个接收器。重启不会自动重新共享会话。`/abort` 和 `/stop` 均不能中断其他人的 Pi Web 或 Telegram 轮次。若另一个使用者正在操作会话，请等待；此时发 `/stop` 只会取消等待中的 Ferry 轮次，不能停止对方的操作。
 

@@ -14,7 +14,7 @@ import (
 // exclusive worker. In particular, never discover sessions on Ferry's host.
 var aiCommands = []aiCommand{
 	{"start", "Open the native panel"}, {"help", "Show all commands"},
-	{"sessions", "Choose an active or archived session"}, {"new", "Create a session with confirmation"},
+	{"sessions", "Choose a session shared with Ferry"}, {"new", "Create a session with confirmation"},
 	{"disconnect", "Detach without deleting the conversation"}, {"status", "Show session status"},
 	{"model", "Choose a model"}, {"thinking", "Set thinking level"},
 	{"settings", "Open settings"}, {"queue", "Manage queued work"},

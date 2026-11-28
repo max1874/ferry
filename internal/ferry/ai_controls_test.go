@@ -55,6 +55,11 @@ func TestAIControlsCatalogueAndVersionFence(t *testing.T) {
 		j := f.runControl("/" + name)
 		f.publish(f.resultBody(j, "native reply"), 200)
 	}
+	// Web, iOS and Android show this text in their command menus; a live Pi Web
+	// connector lists only the sessions explicitly shared with Ferry.
+	if d := f.settings.Commands[2].Description; d != "Choose a session shared with Ferry" {
+		t.Fatalf("sessions description = %q", d)
+	}
 	id := f.submit("command", "/model pinned/model:2")
 	// Lost first response or a crossed client must not silently downgrade the
 	// protocol. Neither can retrieve this extended command.
