@@ -125,6 +125,8 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 
 ## Chat and export
 
+**Filter the Web timeline:** Use the funnel in the top bar to choose **Media** (photos and videos), **GIFs**, **Links** (messages with an HTTP or HTTPS address), **Voice** (audio with a Ferry recording filename), **Music** (other audio) or **Files** (remaining attachments). Results include older matches from this timeline. Choose **Go to message** to see a result in context, or **All messages** to return to chat. Filtering does not send or clear your draft. An imported or renamed voice clip can appear under Music; Ferry does not listen to audio to classify it.
+
 Your messages appear on the right, other devices’ on the left. Files from one Send can share an expanded bubble (grouping is on by default); each is still its own message. The chat opens at the latest 50 messages. Scroll up to read farther back: Ferry fetches the previous 50 before you reach the top, keeping the message you’re reading in place. You don’t need to load a message into chat to find it: Search looks through the full timeline for text and attachment **names**, not file contents. Search and Favorites show the newest matches first. Scroll down and Ferry fetches the next 50 before you reach the end of the list. Loading older pages does not remove messages from the server. If the native app asks for a server update, upgrade the server first and reconnect; an older server cannot supply the latest-page snapshot.
 
 In the Web app, [Settings → Writing and sending](images/features/paste-options.png) controls two separate choices:

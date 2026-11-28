@@ -59,6 +59,8 @@ Opening a conversation must show the latest **50** messages without replaying ea
 
 In Web chat, scrolling away from the bottom reveals a down-arrow above the composer. It returns to the end without sending a draft or loading more history. While the arrow is visible, incoming messages must not pull the reader away from older ones.
 
+The Web timeline’s top bar filters the entire current timeline, not just the loaded chat bubbles. Offer All messages, Media, Files, Links, Music, Voice and GIFs. Filtering is a browsing action: preserve the draft and timeline, exclude nonmatching batch members, and never apply a whole-timeline deletion to a filtered selection.
+
 ## Web sidebar acceptance (current source)
 
 Web Settings stays searchable on one page. Group profile and appearance, timeline and sending, and access and integrations by task. Section shortcuts must work with keyboard and touch without changing the current timeline, submitting a form or discarding an in-progress setting. Clearly distinguish this browser’s preferences and lock from server-wide access and connector settings.

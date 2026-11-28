@@ -63,6 +63,7 @@ function fixture({room=A, capability=true} = {}) {
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
     createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMessageSearch:()=>idle,createFavorites:()=>idle,
+    createTimelineFilter:()=>({...idle,kind:'all',feedChanged:noop}),
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{
       const p=new URL(url).pathname, body=o.body?JSON.parse(o.body):undefined;

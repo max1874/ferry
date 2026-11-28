@@ -281,6 +281,13 @@ func playbackMediaType(file *FileInfo) string {
 	if err != nil {
 		return ""
 	}
+	if mediaType == "application/octet-stream" {
+		return playbackTypeByExt(strings.ToLower(path.Ext(file.Name)))
+	}
+	return canonicalPlaybackType(mediaType)
+}
+
+func canonicalPlaybackType(mediaType string) string {
 	switch mediaType {
 	case "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav", "audio/ogg", "audio/flac", "audio/webm",
 		"video/mp4", "video/webm", "video/ogg", "video/quicktime", "video/x-matroska":
@@ -299,33 +306,36 @@ func playbackMediaType(file *FileInfo) string {
 		return "audio/flac"
 	case "video/x-m4v":
 		return "video/mp4"
-	case "application/octet-stream":
-		switch strings.ToLower(path.Ext(file.Name)) {
-		case ".m4a":
-			return "audio/mp4"
-		case ".mp3":
-			return "audio/mpeg"
-		case ".aac":
-			return "audio/aac"
-		case ".wav":
-			return "audio/wav"
-		case ".ogg", ".oga", ".opus":
-			return "audio/ogg"
-		case ".flac":
-			return "audio/flac"
-		case ".weba":
-			return "audio/webm"
-		case ".mp4", ".m4v":
-			return "video/mp4"
-		case ".webm":
-			return "video/webm"
-		case ".ogv":
-			return "video/ogg"
-		case ".mov", ".qt":
-			return "video/quicktime"
-		case ".mkv":
-			return "video/x-matroska"
-		}
+	}
+	return ""
+}
+
+func playbackTypeByExt(ext string) string {
+	switch ext {
+	case ".m4a":
+		return "audio/mp4"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".aac":
+		return "audio/aac"
+	case ".wav":
+		return "audio/wav"
+	case ".ogg", ".oga", ".opus":
+		return "audio/ogg"
+	case ".flac":
+		return "audio/flac"
+	case ".weba":
+		return "audio/webm"
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".ogv":
+		return "video/ogg"
+	case ".mov", ".qt":
+		return "video/quicktime"
+	case ".mkv":
+		return "video/x-matroska"
 	}
 	return ""
 }

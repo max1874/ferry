@@ -1,9 +1,9 @@
-// Shared by Search and Favorites. messageFrame/paintTextMessage and fileBatchLayout
+// Shared by Search, Favorites and the timeline filter. messageFrame/paintTextMessage and fileBatchLayout
 // also build the timeline: this adapter adds navigation, not a second bubble design.
 // Filter first. Importing a whole timeline batch would expose nonmatching members.
-function createResultList(element) {
+function createResultList(element, {flat = false} = {}) {
   const rows = new Map();
-  const layout = fileBatchLayout(element, () => preferences['group-files'], {newestFirst: true});
+  const layout = flat ? null : fileBatchLayout(element, () => preferences['group-files'], {newestFirst: true});
 
   function add(message, open, context = '') {
     const row = messageFrame(message);
@@ -23,7 +23,11 @@ function createResultList(element) {
     go.addEventListener('click', open);
     controls.append(go); row.article.append(controls);
     rows.set(message.id, row);
-    layout.add(row);
+    if (layout) layout.add(row);
+    else { // Server order; no batch menus or actions on this surface.
+      row.article.dataset.sequence = message.sequence;
+      element.append(row.article);
+    }
     return row;
   }
 
@@ -35,16 +39,16 @@ function createResultList(element) {
     if (!row) return;
     imageGallery?.removed(row.body);
     release(row); row.article.remove();
-    layout.removed(row); rows.delete(id);
+    layout?.removed(row); rows.delete(id);
   }
   function clear() {
     if (imageGallery?.origin === element) imageGallery.close();
-    layout.reset();
+    layout?.reset();
     for (const row of rows.values()) release(row);
     rows.clear(); element.replaceChildren(); // Disconnect site cards and thumbnails too.
   }
   function preferenceChanged(id) {
-    if (id === 'group-files') layout.refresh();
+    if (id === 'group-files') layout?.refresh();
     if (!['images', 'links', 'auto-youtube-thumbnails'].includes(id)) return;
     for (const {message, body} of rows.values()) {
       if (id === 'images' && message.kind === 'file') displayFile(body, message);

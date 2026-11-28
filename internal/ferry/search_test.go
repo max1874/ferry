@@ -1,6 +1,7 @@
 package ferry
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -88,6 +89,109 @@ func TestSearchHistory(t *testing.T) {
 	for _, query := range []string{"q=version", "q=pending", "q=searchable", "q=corrected&kind=file"} {
 		get(query)
 	}
+}
+
+func TestSearchAttachmentKind(t *testing.T) {
+	const web = "Voice-2026-01-02T03-04-05-678Z"
+	for _, tc := range []struct{ name, mime, want string }{
+		{"no suffix", "IMAGE/GIF; version=89a", "gif"},
+		{"animation.GiF", "", "gif"},
+		{"not-gif.gif", "image/webp", "media"},
+		{"clip.gif", "video/mpeg", "media"},
+		{"still.HEIC", "application/octet-stream", "media"},
+		{"still.jpG", "image/jpeg; bad-parameter", "media"}, // Stored as generic binary.
+		{"clip.MOV", "binary/octet-stream", "media"},
+		{"clip.AVI", "application/octet-stream", "media"},
+		{"page.mp4", "text/html", "document"},
+		{"slide.jpg", "application/pdf", "document"},
+		{"image.gif.exe", "application/octet-stream", "document"},
+		{"archive.zip", "application/zip", "document"},
+		{"unknown", "application/octet-stream", "document"},
+		{"score.flac", "application/octet-stream", "music"},
+		{"no suffix", "audio/aiff", "music"},
+		{web + ".m4a", "audio/mp4", "voice"},
+		{web + ".ogg", "audio/ogg; codecs=opus", "voice"},
+		{web + ".weba", "application/octet-stream", "voice"},
+		{"Voice 2026-01-02 03-04-05.m4a", "audio/mp4", "voice"},
+		{"voice-0123abcd.m4a", "audio/mp4", "voice"},
+		{"voice-0123abcd.m4a", "audio/x-m4a", "voice"},
+		{"voice-0123ABCD.m4a", "audio/mp4", "music"},
+		{"Voice 2026-1-2 03-04-05.m4a", "audio/mp4", "music"},
+		{"take.m4a", "audio/mp4", "music"}, // Web picker fallback preserves the original name.
+		{"voice-0123abcd.m4a", "audio/mpeg", "music"},
+		{"voice-0123abcd.m4a", "text/plain", "document"},
+		{"voice-0123abcd.ogg", "audio/ogg", "music"},
+		{"voice-0123abcd-copy.m4a", "audio/mp4", "music"},
+		{"Voice memo.m4a", "audio/mp4", "music"},
+		{web + ".webm", "audio/webm", "music"},
+		{web + ".ogg.mp3", "audio/mpeg", "music"},
+	} {
+		if got := searchAttachmentKind(tc.name, normalizeMediaType(tc.mime)); got != tc.want {
+			t.Errorf("%q (%q): got %s, want %s", tc.name, tc.mime, got, tc.want)
+		}
+	}
+}
+
+func TestSearchScopedAttachmentPages(t *testing.T) {
+	h, store := newRawTestApp(t, false)
+	dev := joinEditDevice(t, h, "Reader")
+	room := addSyntheticRoom(t, store, "Attachments")
+	file := func(ctx context.Context, name, mime string) Message {
+		t.Helper()
+		m, err := store.CreateFileForDevice(ctx, dev.Device, name, mime, strings.NewReader(""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	photo := file(room, "trip.JPG", "application/octet-stream")
+	animation := file(room, "loop.png", "image/gif")
+	doc := file(room, "notes.pdf", "application/pdf")
+	song := file(room, "take.ogg", "audio/ogg")
+	voice := file(room, "Voice-2026-01-02T03-04-05-678Z.ogg", "audio/ogg")
+	// Put the oldest matching file beyond the first full history page.
+	for range 51 {
+		if _, err := store.CreateTextForDevice(room, dev.Device, "trip.JPG"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clip := file(room, "trip.mov", "video/quicktime")
+	gone := file(room, "recalled.jpg", "image/jpeg")
+	if err := store.RetractMessage(room, dev.Device.ID, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	pending := file(room, "pending.jpg", "image/jpeg")
+	if _, err := store.db.ExecContext(room, `INSERT INTO retractions(message_id,timeline_id) VALUES (?,?)`, pending.ID, timelineID(room)); err != nil {
+		t.Fatal(err)
+	}
+	foreign := file(t.Context(), "trip.mov", "video/quicktime")
+	get := func(route, query string, next int64, want ...string) {
+		t.Helper()
+		r := authenticatedRequest(t, h, "GET", route+"/search?"+query, "", dev.Token)
+		assertStatus(t, r, 200)
+		var p messagePage
+		decodeResponse(t, r, &p)
+		var ids []string
+		for _, m := range p.Messages {
+			ids = append(ids, m.ID)
+		}
+		if !slices.Equal(ids, want) || p.NextBefore != next || p.HasMore != (next != 0) {
+			t.Fatalf("%s %s: got %v, next=%d, more=%t; want %v, next=%d", route, query, ids, p.NextBefore, p.HasMore, want, next)
+		}
+	}
+	base := "/api/v1/timelines/" + timelineID(room)
+	get(base, "kind=media&limit=1", clip.Sequence, clip.ID)
+	get(base, fmt.Sprintf("kind=media&limit=1&before=%d", clip.Sequence), 0, photo.ID)
+	get(base, "kind=media&q=JpG", 0, photo.ID)
+	get(base, "kind=gif", 0, animation.ID)
+	get(base, "kind=document", 0, doc.ID)
+	get(base, "kind=music", 0, song.ID)
+	get(base, "kind=voice", 0, voice.ID)
+	// Legacy MIME-only filters still include GIFs as images and generic photos as files.
+	get(base, "kind=image", 0, animation.ID)
+	get(base, "kind=file", 0, clip.ID, voice.ID, song.ID, doc.ID, photo.ID)
+	get("/api/v1", "kind=media", 0, foreign.ID)
+	get("/api/v1/timelines/default", "kind=voice", 0)
 }
 
 func TestSearchQueryBoundaries(t *testing.T) {

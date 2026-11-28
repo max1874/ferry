@@ -20,6 +20,7 @@
     <script src="/voice-recorder.js" defer></script>
     <script src="/message-results.js" defer></script>
     <script src="/search.js" defer></script>
+    <script src="/timeline-filter.js" defer></script>
     <script src="/confirmation.js" defer></script>
     <script src="/favorites.js" defer></script>
     <script src="/local-lock.js" defer></script>
@@ -214,7 +215,14 @@
           <button class="secondary welcome-connect" id="welcome-connect" type="button">Connect another device</button>
         </div>
       </section>
-      <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Message selection" hidden>
+      <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Timeline controls" hidden>
+        <label class="timeline-filter-control" title="Filter timeline">
+          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg>
+          <select id="timeline-filter" aria-label="Filter timeline" aria-controls="timeline-filter-panel messages">
+            <option value="all">All messages</option><option value="media">Media</option><option value="document">Files</option>
+            <option value="link">Links</option><option value="music">Music</option><option value="voice">Voice</option><option value="gif">GIFs</option>
+          </select>
+        </label>
         <span id="recall-result" role="status"></span>
         <button class="secondary" id="select-messages" type="button">Select messages</button>
         <button class="secondary danger-quiet" id="clear-history" type="button" hidden>Clear history</button>
@@ -242,6 +250,14 @@
         </div>
       </nav>
       <div class="messages" id="messages"></div>
+      <section id="timeline-filter-panel" aria-label="Filtered timeline" hidden>
+        <div class="timeline-filter-summary">
+          <p id="timeline-filter-status" role="status"></p>
+          <button type="button" class="secondary" id="timeline-filter-refresh" hidden>Refresh</button>
+        </div>
+        <div class="messages" id="timeline-filter-results"></div>
+        <button type="button" class="secondary" id="timeline-filter-more" hidden>Show more</button>
+      </section>
       <footer class="composer-shell" id="composer-shell" hidden>
         <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>

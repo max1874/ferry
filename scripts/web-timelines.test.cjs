@@ -193,7 +193,7 @@ async function layout(p, width, height, currentName) {
     await screenshot(p, 'rail-desktop-review.png');
   } else {
     assert.ok(await rail.locator('#profile-button').isHidden());
-    assert.equal(await p.getByRole('combobox').count(), 0, 'Compact chat has no in-content selector');
+    assert.deepEqual(await p.getByRole('combobox').evaluateAll(es => es.map(e => e.id)), ['timeline-filter'], 'Compact chat offers a content filter, not a second room switcher');
     assert.ok(selection.y < bottom(boxes[0]), 'Do not reserve an empty selector row above the chat toolbar');
   }
   const menu = await manager(p, mobile ? currentName : null, 'keyboard'); await inside(menu);

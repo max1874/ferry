@@ -454,8 +454,25 @@ paths:
           schema: { type: string }
         - name: kind
           in: query
-          description: Links are texts containing an HTTP(S) URL. Files excludes images.
-          schema: { type: string, enum: [all, text, link, image, file], default: all }
+          description: |
+            link matches text containing an HTTP(S) URL. The legacy image and file filters use only
+            stored MIME: image includes all image/* (including GIF); file includes every other attachment.
+
+            media, document, music, voice and gif partition attachments before pagination. The stored
+            MIME type wins: image/gif is gif, other image/* and video/* are media, audio/* is music
+            unless it matches voice, and all remaining files are document. Only application/octet-stream
+            (also used for missing or malformed upload types) and binary/octet-stream use a known,
+            case-insensitive final filename extension as fallback. Classification does not read bytes
+            or determine whether a client can safely preview or play the file.
+
+            voice matches the whole, case-sensitive uploaded basename and corresponding audio container:
+            Web `Voice-YYYY-MM-DDTHH-mm-ss-SSSZ.{m4a,ogg,weba}`, Android `Voice YYYY-MM-DD HH-mm-ss.m4a`,
+            or iOS `voice-<8 lowercase hex digits>.m4a`. Timestamp fields match digit widths, not calendar
+            validity. The container must resolve to audio/mp4 (m4a), audio/ogg (ogg) or audio/webm (weba).
+            This is not a provenance or speech signal. The Web recorder's picker fallback uploads the
+            original name: renamed or picked audio without a matching name is music; an unrelated file
+            with matching metadata is indistinguishable from a Ferry take.
+          schema: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif], default: all }
         - name: before
           in: query
           description: Exclusive result sequence; zero starts with the newest.

@@ -1,5 +1,7 @@
 const messagesElement = document.querySelector("#messages");
 const recallToolbar = document.querySelector("#recall-toolbar");
+const filterSelect = document.querySelector('#timeline-filter');
+let restoreChatPosition = null;
 const selectMessagesButton = document.querySelector("#select-messages");
 const cancelSelectionButton = document.querySelector("#cancel-selection");
 const recallSelectedButton = document.querySelector("#recall-selected");
@@ -140,19 +142,23 @@ const favorites = createFavorites({rows: rendered, recalled: retracted, messages
   checkOriginals: timelineEdits.commit,
   fetchPage: (before, signal) => readCurrentOriginals(`/api/v1/messages?history=favorites&limit=${RESULT_PAGE_SIZE}${before ? `&before=${before}` : ''}`, signal),
 });
+// A stale hit no longer proves a match. Do not import its obsolete body into Favorites.
+function hydrateSearchPage(page) {
+  const stale = new Set(page.messages.filter(staleSearchHit).map(m => m.id));
+  favorites.seedSearch(stale.size ? {...page, messages: page.messages.filter(m => !stale.has(m.id)),
+    favorite_changes: page.favorite_changes?.filter(c => !stale.has(c.id))} : page);
+}
+function fetchSearchPage(params, signal) {
+  if (pager.opening) throw new Error('The timeline is still opening. Try again.');
+  return readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal);
+}
+const timelineFilter = createTimelineFilter({
+  isActive: () => currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
+  fetchPage: fetchSearchPage, hydrate: hydrateSearchPage, isStale: staleSearchHit, reveal: openTimelineOriginal,
+});
 const messageSearch = createMessageSearch({
   isActive: () => currentDevice && activeView === 'search' && !searchPage.hidden,
-  fetchPage: (params, signal) => {
-    if (pager.opening) throw new Error('The timeline is still opening. Try searching again.');
-    return readSearchJSON(`/api/v1/search?${new URLSearchParams(params)}`, signal);
-  },
-  hydrate(page) {
-    // A stale hit no longer proves a match. Do not import its obsolete body
-    // into Favorites either; Search reports it as changed and offers a fresh query.
-    const stale = new Set(page.messages.filter(staleSearchHit).map(m => m.id));
-    favorites.seedSearch(stale.size ? {...page, messages: page.messages.filter(m => !stale.has(m.id)),
-      favorite_changes: page.favorite_changes?.filter(c => !stale.has(c.id))} : page);
-  },
+  fetchPage: fetchSearchPage, hydrate: hydrateSearchPage,
   addStar: favorites.addStar, isStale: staleSearchHit,
   goToMessage: openSearchMessage,
 });
@@ -169,7 +175,7 @@ const timelines = createTimelines({
   busy: () => !!(voice.busy || interactions.busy || sendProgress || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
   onListChange: () => localAI.syncOpen(),
-  onReadyChange() { selectView(activeView); updateComposer(); renderRecallToolbar(); },
+  onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
     invalidateConfirmation();
@@ -177,10 +183,11 @@ const timelines = createTimelines({
     // on screen. Invalidate snapshots, then consume recalls from all four
     // existing cursors; don't let a read started before the ACK race this one.
     if (!localAI.ordinary) { localAI.invalidate(); void localAI.refresh(); }
+    resetTimelineFilter(); restoreChatPosition = null;
     historyError = ''; pager.cleared();
     batches.clearActions(); messageSearch.reset(); exportManager.reset();
     setRecallResult(`Cleared ${count} ${count === 1 ? 'message' : 'messages'}.`);
-    selectView('timeline'); renderRecallToolbar(); void loadMessages();
+    selectView('timeline'); void loadMessages();
     textInput.focus({preventScroll: true});
   },
 });
@@ -197,7 +204,7 @@ const pager = createTimelinePager({
 });
 
 const historyMotion = createHistoryPrefetch({
-  measure: () => !pager.before || conversationElement.hidden ? null : {y: Math.max(0, -messagesElement.getBoundingClientRect().top),
+  measure: () => !pager.before || !chatVisible() ? null : {y: Math.max(0, -messagesElement.getBoundingClientRect().top),
     viewport: window.visualViewport?.height || window.innerHeight, extent: document.documentElement.scrollHeight},
   canLoad: () => pager.before && !pager.busy && !historyError && !document.hidden && !imageGallery && !document.querySelector('dialog[open]'),
   load: loadHistoryPage,
@@ -224,7 +231,7 @@ const localAI = createLocalAI({
       allowPreviews = localAI.ordinary;
       syncLinkPreviews();
       if (currentDevice) {
-        favorites.preferenceChanged('links'); messageSearch.preferenceChanged('links');
+        favorites.preferenceChanged('links'); messageSearch.preferenceChanged('links'); timelineFilter.preferenceChanged('links');
         for (const {body, message} of rendered.values()) if (message.kind === 'text') renderPreviewText(body, message);
       }
     }
@@ -234,7 +241,7 @@ const localAI = createLocalAI({
 const interactions = createTimelineInteractions({
   context: () => ({room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
     hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
-    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
+    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible(),
     blocked:!!(sendProgress || editor || selectingMessages || voice.busy), files:attachmentQueue.childElementCount, signal:authController.signal}),
   input:textInput, send:sendButton, changed:updateComposer, currentRow:id => rendered.get(id),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
@@ -249,7 +256,7 @@ const interactions = createTimelineInteractions({
 
 function voiceSession() {
   return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
-    !conversationElement.hidden && !selectingMessages && !editor && !sendProgress && !interactions.unresolved &&
+    chatVisible() && !selectingMessages && !editor && !sendProgress && !interactions.unresolved &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
 const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
@@ -402,6 +409,7 @@ function storeToken(token) {
 }
 
 function resetTimeline(supportsHistory = true) {
+  resetTimelineFilter(); restoreChatPosition = null;
   historyError = ''; initialNeedsBottom = false; touchY = null;
   pager.reset(supportsHistory);
   supportsEdit = false;
@@ -430,7 +438,7 @@ function setAttachmentError(message) {
 }
 
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!currentDevice || !timelines.ready || sendProgress || voice.busy || !files.length) return;
+  if (!currentDevice || !timelines.ready || !chatVisible() || sendProgress || voice.busy || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -475,7 +483,7 @@ function setAttachmentMenuOpen(open) {
 function syncLinkPreviews() {
   let root = null;
   if (currentDevice && localGate.open && !document.hidden && !document.querySelector('.viewer')) {
-    if (!conversationElement.hidden) root = messagesElement;
+    if (!conversationElement.hidden) root = messagesElement.hidden ? document.getElementById('timeline-filter-results') : messagesElement;
     else if (!searchPage.hidden) root = document.querySelector('#search-results');
     else if (!favoritesPage.hidden) root = document.querySelector('#favorites-results');
   }
@@ -506,6 +514,7 @@ function confirmationScope(origin) {
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   invalidateConfirmation();
+  resetTimelineFilter(); restoreChatPosition = null;
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   batches.clearActions();
   settingsPage.hidden = true;
@@ -559,6 +568,48 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   connectionError = "";
 }
 
+function chatVisible() { return !conversationElement.hidden && !messagesElement.hidden; }
+
+function canChangeFilter() {
+  return currentDevice && timelines.ready && !pager.opening && activeView === 'timeline' && !conversationElement.hidden &&
+    !editor && !selectingMessages && !recallingSelection && !sendProgress && !voice.busy && !interactions.busy;
+}
+
+function resetTimelineFilter() {
+  if (timelineFilter.kind !== 'all') timelineFilter.reset();
+  filterSelect.value = 'all'; messagesElement.hidden = false;
+}
+
+function syncTimelineSurface() {
+  messagesElement.hidden = timelineFilter.kind !== 'all';
+  const wasHidden = composerShell.hidden;
+  composerShell.hidden = !chatVisible();
+  if (wasHidden && !composerShell.hidden) resizeComposer();
+  updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
+  for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
+  syncLinkPreviews();
+}
+
+filterSelect.addEventListener('change', () => {
+  const kind = filterSelect.value;
+  if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') ||
+      !['all','media','document','link','music','voice','gif'].includes(kind)) {
+    filterSelect.value = timelineFilter.kind; return;
+  }
+  if (kind === timelineFilter.kind) return;
+  invalidateConfirmation(); touchY = null;
+  if (timelineFilter.kind === 'all') {
+    const y = window.scrollY, anchor = captureTimelineAnchor();
+    restoreChatPosition = () => { window.scrollTo({top: y, behavior: 'instant'}); anchor(); };
+    batches.clearActions(); setAttachmentMenuOpen(false); pager.leave();
+  }
+  if (kind === 'all') resetTimelineFilter();
+  else timelineFilter.show(kind);
+  syncTimelineSurface();
+  if (kind === 'all') { restoreChatPosition?.(); restoreChatPosition = null; }
+  historyMotion.sync();
+});
+
 function selectView(view) {
   if (!localGate.open) return;
   if (view !== activeView) { invalidateConfirmation(); imageGallery?.close(); }
@@ -608,11 +659,7 @@ function selectView(view) {
   if (exportActive) exportButton.setAttribute("aria-current", "page");
   else exportButton.removeAttribute("aria-current");
   conversationElement.hidden = !timelineActive;
-  if (timelineActive && initialNeedsBottom) updateHistoryControls();
-  // Abandon an in-flight timeline read before observers start result previews.
-  for (const [figure, request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
-  syncLinkPreviews();
-  composerShell.hidden = !timelineActive;
+  if (!timelineActive) resetTimelineFilter();
   devicesPage.hidden = !devicesActive;
   timelineButton.classList.toggle("is-active", timelineActive);
   deviceButton.classList.toggle("is-active", devicesActive);
@@ -624,7 +671,8 @@ function selectView(view) {
     localGate.settings();
     void sharedAccess.load(); void localAI.refresh();
   }
-  updateComposer();
+  syncTimelineSurface();
+  if (chatVisible() && restoreChatPosition) { restoreChatPosition(); restoreChatPosition = null; }
   historyMotion.sync(); // A view switch can change the document's offset without a scroll gesture.
 }
 
@@ -717,13 +765,18 @@ async function openFavoriteMessage(id, sequence, signal = authController.signal)
   return openTimelineOriginal(id, sequence, signal, () => activeView === 'favorites' && favorites.has(id));
 }
 
-async function openTimelineOriginal(id, sequence, signal, admitted) {
+async function openTimelineOriginal(id, sequence, signal, admitted, minVersion = 0) {
   if (pager.opening) throw new Error('The timeline is still opening. Try again.');
   if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error('Invalid message position.');
   // Re-read this exact creation position: a hit may predate a recall or edit,
   // or be outside the loaded timeline. This read never advances poll cursors.
   const unavailable = () => new DOMException('This message is no longer available.', 'NotFoundError');
-  const current = () => { signal.throwIfAborted(); if (!admitted() || retracted.has(id)) throw unavailable(); };
+  const visit = confirmationVisit;
+  const current = () => {
+    signal.throwIfAborted();
+    if (visit !== confirmationVisit) throw new DOMException('View changed. Open the message again.', 'AbortError');
+    if (!admitted() || retracted.has(id)) throw unavailable();
+  };
   const page = await timelineEdits.read(async () => {
     current();
     const p = await readSearchJSON(pager.originalPath(sequence), signal); current();
@@ -734,6 +787,9 @@ async function openTimelineOriginal(id, sequence, signal, admitted) {
     return p;
   }, signal);
   current(); timelineEdits.commit(page);
+  // Filter hits contain no interactive markup. Never patch a stale original
+  // with that partial snapshot merely to make its edit version look current.
+  if (editVersion(page.messages[0]) < minVersion) throw new Error('The message changed. Try opening it again.');
   renderMessage(page.messages[0]);
   focusTimelineMessage(id);
 }
@@ -741,9 +797,9 @@ async function openTimelineOriginal(id, sequence, signal, admitted) {
 function focusTimelineMessage(id) {
   const article = rendered.get(id)?.article;
   if (!article) return;
-  touchY = null;
+  touchY = null; restoreChatPosition = null;
+  resetTimelineFilter();
   selectView("timeline");
-  updateHistoryControls(); // A one-row jump does not fill the gap to the oldest contiguous page.
   batches.reveal(article);
   article.focus({preventScroll: true});
   article.scrollIntoView({block: 'center', behavior: 'instant'});
@@ -814,12 +870,13 @@ function updateComposer() {
   document.getElementById('voice-record').disabled = !voiceSession();
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
-  composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
+  filterSelect.disabled = !canChangeFilter();
+  composerControls.disabled = Boolean(sendProgress) || !timelines.ready || messagesElement.hidden;
   textInput.disabled = count > 0 || voice.busy;
   sendButton.disabled = Boolean(sendProgress) || voice.busy || (!count && !textInput.value.trim());
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   interactions.sync();
-  updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && !conversationElement.hidden && !document.hidden ? attachmentQueue.firstElementChild : null);
+  updatePreview(count === 1 && currentDevice && timelines.ready && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
 }
 
 function resizeComposer() {
@@ -845,6 +902,7 @@ function receiveEdit(message, creationCursor = Infinity) {
       FerryLinkPreview.forget(message.id);
       favorites.updateRow(message.id, message);
       messageSearch.invalidate(message.id, editVersion(message));
+      timelineFilter.invalidate(message.id, editVersion(message));
     }
   } else if (row.message.kind === "text" && editVersion(message) > editVersion(row.message)) {
     displayTextVersion(row, message);
@@ -869,6 +927,7 @@ function displayTextVersion(row, version) {
   const {article} = row;
   if (editVersion(row.message) < editVersion(version)) FerryLinkPreview.forget(row.message.id);
   messageSearch.invalidate(row.message.id, editVersion(version));
+  timelineFilter.invalidate(row.message.id, editVersion(version));
   row.message = {...row.message, text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || "",
     reply_markup:version.reply_markup};
   favorites.updateRow(row.message.id);
@@ -955,7 +1014,7 @@ function renderMessage(message) {
     actions.append(copyControl(text), edit);
   } else if (message.kind === "file") {
     const save = actionButton("Save file", ACTION_ICON_PATHS.save);
-    save.addEventListener("click", () => downloadMessageFile(message));
+    save.addEventListener("click", () => downloadMessageFile(message, article));
     actions.append(save);
   } else {
     return;
@@ -970,7 +1029,7 @@ function renderMessage(message) {
   else head.prepend(choice);
   const star = actionButton("Add to favorites", ACTION_ICON_PATHS.favorite);
   star.classList.add("favorite-action");
-  star.addEventListener("click", () => favorites.toggle(row, star));
+  star.addEventListener("click", () => { if (chatVisible()) void favorites.toggle(row, star); });
   actions.append(star, retractControl(row));
   article.append(actions);
   rendered.set(message.id, row);
@@ -984,7 +1043,7 @@ function renderMessage(message) {
 function removeMessage(id) {
   interactions.remove(id);
   FerryLinkPreview.forget(id);
-  messageSearch.invalidate(id);
+  messageSearch.invalidate(id); timelineFilter.invalidate(id);
   retracted.add(id);
   favorites.forget(id);
   timelineEdits.forget(id);
@@ -1004,7 +1063,7 @@ function removeMessage(id) {
   if (article) batches.removed(rendered.get(id));
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
-  welcome.hidden = rendered.size !== 0 || !!pager.before || pager.paused;
+  welcome.hidden = messagesElement.hidden || rendered.size !== 0 || !!pager.before || pager.paused;
   if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
   if (restoreFocus && activeView === 'timeline') {
@@ -1014,7 +1073,7 @@ function removeMessage(id) {
 }
 
 function openEditor(row) {
-  if (editor || !currentDevice || !supportsEdit || selectingMessages || row.message.kind !== "text" || rendered.get(row.message.id) !== row) return;
+  if (!chatVisible() || editor || !currentDevice || !supportsEdit || selectingMessages || row.message.kind !== "text" || rendered.get(row.message.id) !== row) return;
   const form = document.querySelector("#message-editor-template").content.firstElementChild.cloneNode(true);
   const input = form.querySelector("textarea");
   const e = editor = {row, form, input, base: editVersion(row.message), baseText: row.message.text, generation: authGeneration,
@@ -1180,13 +1239,16 @@ function checkedMessages() {
 
 function renderRecallToolbar() {
   updateComposer();
+  recallToolbar.classList.toggle('is-filtered', messagesElement.hidden);
+  recallToolbar.classList.toggle('is-selecting', selectingMessages);
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   if (selectingMessages) { FerryMedia.check(); batches.syncSelection(); }
   const clear = document.querySelector('#clear-history');
-  clear.hidden = !timelines.managed || selectingMessages;
-  clear.disabled = Boolean(editor);
-  recallToolbar.hidden = clear.hidden && !rendered.size && !recallingSelection && !recallResult.textContent;
-  selectMessagesButton.hidden = selectingMessages || !rendered.size;
+  clear.hidden = messagesElement.hidden || !timelines.managed || selectingMessages;
+  clear.disabled = messagesElement.hidden || Boolean(editor);
+  recallToolbar.hidden = !timelines.ready;
+  recallResult.hidden = messagesElement.hidden;
+  selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
@@ -1211,6 +1273,7 @@ function resetMessageSelection() {
 }
 
 selectMessagesButton.addEventListener('click', () => {
+  if (!chatVisible() || selectMessagesButton.disabled || selectMessagesButton.hidden) return;
   contextActions.close();
   selectingMessages = true;
   setRecallResult();
@@ -1478,7 +1541,7 @@ async function readImageOriginal(message, signal) {
 }
 
 function openMessageGallery(trigger) {
-  const root = trigger.closest('#messages, #search-results, #favorites-results');
+  const root = trigger.closest('#messages, #search-results, #favorites-results, #timeline-filter-results');
   if (!root || document.hidden || !currentDevice || !localGate.open || !trigger.isConnected || trigger.closest('[hidden], details:not([open])') || document.querySelector('.viewer')) return;
   // Result bodies are mounted only after their view admits the original. Never
   // resolve a result through the timeline or expand it through its batch ID.
@@ -1615,9 +1678,10 @@ async function responseError(response) {
 // short-lived link that needs no Bearer header, and the browser navigates to
 // it, so its own downloader (or the system browser it hands off to) saves it.
 async function downloadMessageFile(message, trigger) {
-  const generation = authGeneration;
-  const current = () => generation === authGeneration && !retracted.has(message.id) &&
-    (!trigger || trigger.isConnected && !trigger.closest('[hidden]'));
+  const generation = authGeneration, visit = confirmationVisit;
+  const current = () => generation === authGeneration && visit === confirmationVisit && !retracted.has(message.id) &&
+    trigger.isConnected && !trigger.closest('[hidden]');
+  if (!current()) return;
   const result = trigger?.closest('.message-result');
   result?.querySelector('.download-error')?.remove();
   activityStatus = "Downloading…";
@@ -1684,20 +1748,21 @@ function nearChatBottom(tolerance = 48) {
 }
 
 function updateJumpToBottom() {
-  jumpToBottom.hidden = conversationElement.hidden || !rendered.size || nearChatBottom();
+  jumpToBottom.hidden = !chatVisible() || !rendered.size || nearChatBottom();
 }
 
 function applyFeed(page, limit, more) {
-  const follow = !conversationElement.hidden && !imageGallery && !selectingMessages && !editor &&
+  const follow = chatVisible() && !imageGallery && !selectingMessages && !editor &&
     !document.activeElement?.closest('article.message, .file-batch, #history-paging') &&
     nearChatBottom();
-  const restore = !follow && !conversationElement.hidden && (page.edited_messages || []).some(m =>
+  const restore = !follow && chatVisible() && (page.edited_messages || []).some(m =>
     rendered.has(m.id) && (m.reply_markup || rendered.get(m.id).message.reply_markup)) ? resultAnchor(messagesElement) : null;
   timelineEdits.commit(page);
   for (const id of page.retracted_ids || []) removeMessage(id);
   for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
   for (const message of page.messages) renderMessage(message);
   timelineEdits.advanced(page.next_cursor);
+  timelineFilter.feedChanged(page);
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
   if (restore) { restore(); historyMotion.sync(); }
@@ -1707,7 +1772,8 @@ function applyFeed(page, limit, more) {
 
 function updateHistoryControls() {
   const legacy = pager.paused, hasPages = legacy || !!pager.before;
-  historyPaging.hidden = !hasPages;
+  filterSelect.disabled = !canChangeFilter();
+  historyPaging.hidden = messagesElement.hidden || !hasPages;
   historyMore.setAttribute('aria-disabled', String(pager.busy));
   historyMore.setAttribute('aria-busy', String(pager.busy));
   const label = legacy ? 'Load next page' : 'Load older messages';
@@ -1717,8 +1783,8 @@ function updateHistoryControls() {
     'Older server: reading oldest first. Live updates resume when caught up.' :
     isolated ? 'Some messages between the opened result and recent history are not loaded.' : '');
   if (historyStatus.textContent !== note) historyStatus.textContent = note;
-  welcome.hidden = rendered.size !== 0 || hasPages;
-  if (initialNeedsBottom && !conversationElement.hidden) {
+  welcome.hidden = messagesElement.hidden || rendered.size !== 0 || hasPages;
+  if (initialNeedsBottom && chatVisible()) {
     initialNeedsBottom = false;
     window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'});
   }
@@ -1731,7 +1797,7 @@ function captureTimelineAnchor() {
     delta => window.scrollBy({top: delta, behavior: 'instant'}));
   const focusedButton = document.activeElement === historyMore;
   return () => {
-    if (!anchor || conversationElement.hidden) return;
+    if (!anchor || !chatVisible()) return;
     anchor.restore();
     if (focusedButton && historyPaging.hidden) anchor.node.focus({preventScroll: true});
     historyMotion.sync(); // The compensation isn't another up-scroll, even if the document shrank.
@@ -1739,7 +1805,7 @@ function captureTimelineAnchor() {
 }
 
 function loadHistoryPage() {
-  if (conversationElement.hidden || pager.busy || (!pager.paused && !pager.before)) return;
+  if (!chatVisible() || pager.busy || (!pager.paused && !pager.before)) return;
   void pager.more(); // Keep the previous status/geometry until the read actually commits.
 }
 historyMore.addEventListener('click', loadHistoryPage);
@@ -2179,7 +2245,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || conversationElement.hidden || !localGate.open || sendProgress ||
+  if (!currentDevice || !timelines.ready || activeView !== 'timeline' || !chatVisible() || !localGate.open || sendProgress ||
     voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
   if (!total && !localAI.ordinary) { await interactions.sendDraft(); return; }
   const generation = authGeneration;
@@ -2229,7 +2295,7 @@ composer.addEventListener("submit", async (event) => {
     }
   }
   await loadMessages();
-  if (generation === authGeneration && activeView === "timeline" && !sendProgress) {
+  if (generation === authGeneration && activeView === "timeline" && chatVisible() && !sendProgress) {
     window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   }
 });
@@ -2299,7 +2365,7 @@ function isFileDrag(transfer) {
 
 function targetsChat(event) {
   const path = event.composedPath();
-  return !conversationElement.hidden && path.includes(conversationElement) && !path.includes(editor?.form);
+  return chatVisible() && path.includes(conversationElement) && !path.includes(editor?.form);
 }
 
 // Suppress browser file navigation everywhere, but only accept files in chat.
@@ -2367,6 +2433,7 @@ browserSettings.bind(id => {
   if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id);
   messageSearch.preferenceChanged(id);
+  timelineFilter.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   else if (id === 'images' || id === 'links' || id === 'auto-youtube-thumbnails') {
     if (id === 'links') syncLinkPreviews();

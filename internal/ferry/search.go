@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"unicode"
@@ -16,7 +17,7 @@ import (
 
 func init() {
 	// VolatileArgs provides length-delimited TEXT, including embedded NULs.
-	// Neither predicate retains its arguments or returns a view of them.
+	// No function retains its arguments or returns a view of them.
 	sqlite.MustRegisterFunction("ferry_contains_folded", &sqlite.FunctionImpl{
 		NArgs: 2, Deterministic: true, VolatileArgs: true,
 		Scalar: func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
@@ -30,6 +31,17 @@ func init() {
 		Scalar: func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			text, ok := args[0].(string)
 			return ok && hasHTTPURL(text), nil
+		},
+	})
+	sqlite.MustRegisterFunction("ferry_attachment_kind", &sqlite.FunctionImpl{
+		NArgs: 2, Deterministic: true, VolatileArgs: true,
+		Scalar: func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			name, nameOK := args[0].(string)
+			mediaType, typeOK := args[1].(string)
+			if !nameOK || !typeOK {
+				return nil, nil
+			}
+			return searchAttachmentKind(name, mediaType), nil
 		},
 	})
 }
@@ -71,6 +83,45 @@ func hasHTTPURL(text string) bool {
 	}
 }
 
+// Match the uploaded basename, not a local temporary path or an arbitrary
+// "voice" prefix. Web and Android use timestamps; iOS uses a UUID prefix.
+// The Web capture-picker fallback keeps the picked filename.
+var recorderName = regexp.MustCompile(`^(?:` +
+	`Voice-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.(?:m4a|ogg|weba)|` +
+	`Voice \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.m4a|` +
+	`voice-[0-9a-f]{8}\.m4a)$`)
+
+// The store has already normalized the basename and MIME type at upload.
+// These are browsing categories, not file validation or a playback allowlist.
+func searchAttachmentKind(name, mediaType string) string {
+	if mediaType == "application/octet-stream" || mediaType == "binary/octet-stream" {
+		ext := strings.ToLower(path.Ext(name))
+		switch ext {
+		case ".gif":
+			return "gif"
+		case ".jpg", ".jpeg", ".jfif", ".png", ".apng", ".webp", ".avif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".svg", ".ico",
+			".avi", ".mpg", ".mpeg", ".wmv", ".3gp", ".3g2":
+			return "media"
+		case ".aif", ".aiff", ".amr", ".wma", ".mid", ".midi", ".m4b":
+			return "music"
+		}
+		mediaType = playbackTypeByExt(ext)
+	}
+	switch {
+	case mediaType == "image/gif":
+		return "gif"
+	case strings.HasPrefix(mediaType, "image/"), strings.HasPrefix(mediaType, "video/"):
+		return "media"
+	case strings.HasPrefix(mediaType, "audio/"):
+		if recorderName.MatchString(name) && canonicalPlaybackType(mediaType) == playbackTypeByExt(path.Ext(name)) {
+			return "voice"
+		}
+		return "music"
+	default:
+		return "document"
+	}
+}
+
 type searchQuery struct {
 	text   string
 	kind   string
@@ -78,12 +129,19 @@ type searchQuery struct {
 	limit  int
 }
 
+const attachmentFilter = ` AND m.kind = 'file' AND ferry_attachment_kind(m.file_name, m.media_type) = `
+
 var searchKinds = map[string]string{
-	"all":   "",
-	"text":  ` AND m.kind = 'text'`,
-	"link":  ` AND m.kind = 'text' AND ferry_has_http_url(m.text_body)`,
-	"image": ` AND m.kind = 'file' AND m.media_type GLOB 'image/*'`,
-	"file":  ` AND m.kind = 'file' AND m.media_type NOT GLOB 'image/*'`,
+	"all":      "",
+	"text":     ` AND m.kind = 'text'`,
+	"link":     ` AND m.kind = 'text' AND ferry_has_http_url(m.text_body)`,
+	"image":    ` AND m.kind = 'file' AND m.media_type GLOB 'image/*'`,
+	"file":     ` AND m.kind = 'file' AND m.media_type NOT GLOB 'image/*'`,
+	"media":    attachmentFilter + `'media'`,
+	"document": attachmentFilter + `'document'`,
+	"music":    attachmentFilter + `'music'`,
+	"voice":    attachmentFilter + `'voice'`,
+	"gif":      attachmentFilter + `'gif'`,
 }
 
 func parseSearchQuery(rawQuery string) (searchQuery, error) {
@@ -101,7 +159,7 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 		query.kind = "all"
 	}
 	if _, ok := searchKinds[query.kind]; !ok {
-		return searchQuery{}, errors.New("kind must be all, text, link, image or file")
+		return searchQuery{}, errors.New("kind must be all, text, link, image, file, media, document, music, voice or gif")
 	}
 	if !utf8.ValidString(query.text) || len(query.text) > 256 {
 		return searchQuery{}, errors.New("q must be valid UTF-8 and at most 256 bytes after trimming")
