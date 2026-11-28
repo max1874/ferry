@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
+require('./assets/file-limit.js');
+const {maxBytes, maxMiB} = globalThis.FerryFileLimit;
+const limitMessage = new RegExp(`The limit is ${maxMiB} MiB per file`);
 const MiB = 1024 * 1024;
 const previewID = '1'.repeat(32), cardID = '2'.repeat(32);
 const previewPath = `/api/v1/files/${previewID}`, cardPath = `/api/v1/files/${cardID}`;
@@ -14,14 +17,14 @@ async function fixture(t, onUpload, preview = png) {
   const browser = await chromium.launch({ executablePath: process.env.FERRY_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage();
-  await page.addInitScript(({ MiB }) => {
+  await page.addInitScript(limit => {
     const getSize = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get;
     Object.defineProperty(File.prototype, 'size', { get() {
-      if (this.name === 'over.png' || document.documentElement.dataset.grew) return 512 * MiB + 1;
-      if (this.name === 'limit.png') return 512 * MiB;
+      if (this.name === 'over.png' || document.documentElement.dataset.grew) return limit + 1;
+      if (this.name === 'limit.png') return limit;
       return getSize.call(this);
     }});
-  }, { MiB });
+  }, maxBytes);
   const mediaRequests = [];
   const fileRow = (id, name, size) => ({ id, kind: 'file', sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z',
     file: { name, size, media_type: 'image/png', download_url: `/api/v1/files/${id}` } });
@@ -64,14 +67,14 @@ test('both pickers, drop and paste enforce the inclusive per-file ceiling withou
   const {page, mediaRequests} = await fixture(t);
   for (const source of ['file', 'photo', 'drop', 'paste']) {
     await selectFile(page, source, 'over.png');
-    assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
+    assert.match(await page.locator('#status').innerText(), limitMessage);
     assert.equal(await page.locator('#send').isDisabled(), true);
     await selectFile(page, source, 'limit.png');
     assert.equal(await page.locator('.file-name').innerText(), 'limit.png');
-    assert.equal(await page.locator('.file-preview').getAttribute('src'), null);
+    if (maxBytes > 8 * MiB) assert.equal(await page.locator('.file-preview').getAttribute('src'), null);
     assert.equal(await page.locator('#send').isEnabled(), true);
     await selectFile(page, source, 'over.png');
-    assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
+    assert.match(await page.locator('#status').innerText(), limitMessage);
     assert.equal(await page.locator('.file-name').innerText(), 'limit.png');
     await page.locator('.remove-file').click();
   }
@@ -80,7 +83,7 @@ test('both pickers, drop and paste enforce the inclusive per-file ceiling withou
   // Exercise the final send check independently of staging.
   await page.evaluate(() => { document.documentElement.dataset.grew = 'yes'; });
   await page.locator('#send').click();
-  assert.match(await page.locator('#status').innerText(), /512 MiB per file/);
+  assert.match(await page.locator('#status').innerText(), limitMessage);
   assert.deepEqual(mediaRequests, [`GET ${previewPath}`]);
 });
 
@@ -111,7 +114,7 @@ test('mixed selections append in order; serial retry starts at the first unackno
   await dropFiles(page, ['no.txt', 'nor-this.txt']);
   assert.equal(await page.locator('.file-chip').count(), 0);
   await page.locator('#file').setInputFiles([picked('dup.txt', 'remove'), picked('over.png'), picked('dup.txt', 'keep')]);
-  assert.match(await page.locator('#status').innerText(), /512 MiB/);
+  assert.match(await page.locator('#status').innerText(), limitMessage);
   await page.locator('#photo').setInputFiles([picked('2.png'), picked('3.png')]);
   await dropFiles(page, ['4.txt', '5.txt']);
   const names = page.locator('#attachment-queue .file-name');

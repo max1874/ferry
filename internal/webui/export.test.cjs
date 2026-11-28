@@ -7,6 +7,9 @@ const {readFile} = require('node:fs/promises');
 const {createServer} = require('node:http');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
+require('./assets/file-limit.js');
+const {maxBytes} = globalThis.FerryFileLimit;
+
 const archive = 'a'.repeat(32), directory = `Ferry-${archive}`;
 const marker = `Ferry export v1\n${archive}\n`;
 const id = i => i.toString(16).padStart(32, '0');
@@ -347,7 +350,7 @@ test('plain HTTP: prepared manifest downloads actual UTF-8 and original file byt
   assert.equal(await page.locator('#export-start').isDisabled(), true);
   assert.deepEqual(queries, []); assert.deepEqual(requests, []);
   const a = attachment(2, bytes.length); a.file.name = name;
-  const large = attachment(3, 512 * 1024 * 1024);
+  const large = attachment(3, maxBytes);
   state.items = [message(1, 'São Paulo 👋\r\n\n'), a, large]; state.pageSize = 2;
   const post = a.file.download_url + '/link';
   state.data.set(post, () => ({status: 201, json: {url: ticket}}));
@@ -726,7 +729,7 @@ test('folder permission failure offers explicit downloads; malformed manifest or
   await page.evaluate(() => { sessionStorage.denyFolder = 'yes'; });
   await start(page); await wait(page, 'Folder denied');
   assert.deepEqual(queries, []);
-  const a = attachment(1, 512 * 1024 * 1024 + 1); state.items = [a];
+  const a = attachment(1, maxBytes + 1); state.items = [a];
   await prepare(page); await wait(page, 'Invalid export manifest');
   assert.equal(await page.locator('#export-downloads').isVisible(), false);
   a.file.size = 0;

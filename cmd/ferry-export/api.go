@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/max1874/ferry/internal/limits"
 )
 
 type apiClient struct {
@@ -201,7 +203,7 @@ func (a *apiClient) page(ctx context.Context, after int64, archive, revision str
 		after = it.Sequence
 		if f := it.File; f != nil {
 			base, ok := strings.CutPrefix(f.Path, "files/"+it.ID+"-")
-			if !ok || !basenameRE.MatchString(base) || strings.HasSuffix(base, ".") || f.Name == "" || len(f.Name) > 255 || f.Size == nil || *f.Size < 0 || *f.Size > 512<<20 || f.URL != "/api/v1/files/"+it.ID {
+			if !ok || !basenameRE.MatchString(base) || strings.HasSuffix(base, ".") || f.Name == "" || len(f.Name) > 255 || f.Size == nil || *f.Size < 0 || *f.Size > limits.MaxFileBytes || f.URL != "/api/v1/files/"+it.ID {
 				return nil, errors.New("invalid attachment path, size or download URL")
 			}
 		}

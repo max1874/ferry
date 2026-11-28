@@ -78,7 +78,7 @@ class FerryApiException(val status: Int, val code: String, message: String, val 
 
 object FerryJson {
     private val idPattern = Regex("^[0-9a-f]{32}$")
-    const val MAX_FILE_BYTES = 512L shl 20
+    const val MAX_FILE_BYTES = FerryFileLimit.MAX_BYTES
     const val MAX_TEXT_BYTES = 64 shl 10
     const val MESSAGE_PAGE_LIMIT = 2
     const val MAX_JSON_BYTES = 2 shl 20

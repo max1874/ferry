@@ -180,7 +180,7 @@ const FerryExport = (() => {
       const {name, path, size, download_url} = item.file;
       const prefix = `files/${item.id}-`;
       if (typeof name !== 'string' || !name || typeof path !== 'string' || !path.startsWith(prefix) ||
-          !Number.isSafeInteger(size) || size < 0 || size > 512 * 1024 * 1024 || download_url !== `/api/v1/files/${item.id}`) invalid();
+          !Number.isSafeInteger(size) || size < 0 || size > FerryFileLimit.maxBytes || download_url !== `/api/v1/files/${item.id}`) invalid();
       const base = path.slice(prefix.length);
       if (!/^[A-Za-z0-9._-]{1,120}$/.test(base) || base.endsWith('.')) invalid();
     }

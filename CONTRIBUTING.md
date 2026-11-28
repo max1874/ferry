@@ -15,7 +15,7 @@ Ferry publishes its Server, embedded Web app and signed Android APK in [versione
 
 - Prefer platform-native code and existing repository mechanisms.
 - **Web message rendering:** change the shared `messageFrame` in `internal/webui/assets/app.js` for bubble layout and `fileBatchLayout` in `file-batches.js` for groups. Search and Favorites both use `message-results.js` to add navigation to those same rows. Filter before grouping: a result must never pull in an unmatched or unstarred sibling. Check changes in all three views.
-- Keep Server/OpenAPI/Web/iOS/Android contracts aligned when a wire behavior changes.
+- Keep Server/OpenAPI/Web/iOS/Android contracts aligned when a wire behavior changes. To change the current attachment limit, edit `FileSizeBytes.maximum` in `api/openapi.yaml`, then run `python3 scripts/sync-file-limit.py` and commit the generated bindings. The legacy v1.0.5 read limit is fixed independently.
 - Add a regression test for every confirmed defect.
 - Report failures visibly; do not hide them behind retries or loading states.
 - Preserve `CLAUDE.md` as a symlink to `AGENTS.md`.

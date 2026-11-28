@@ -30,9 +30,9 @@ class DroppedFileTest {
     }
 
     @Test fun dropCopyWithUnknownSizeAdmitsTheExactLimitAndNeverWritesTheExcessByte() = runTest {
-        val cap = 512L shl 20
+        val cap = FerryFileLimit.MAX_BYTES
         for (size in listOf(cap, cap + 1)) {
-            val sink = CountingSink() // The same copy used by stageDrop; no 512 MiB temporary file.
+            val sink = CountingSink() // Exercise the stageDrop copy without a full-size temporary file.
             val result = runCatching { GeneratedBytes(size).copyUploadTo(sink, null, coroutineContext) }
             assertEquals(cap, sink.count)
             if (size == cap) assertEquals(cap, result.getOrThrow())

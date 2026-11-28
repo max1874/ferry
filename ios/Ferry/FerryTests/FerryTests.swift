@@ -356,14 +356,14 @@ final class FerryTests: XCTestCase {
         let fileURL = FileManager.default.temporaryDirectory.appending(path: "oversized-\(UUID().uuidString).bin")
         FileManager.default.createFile(atPath: fileURL.path, contents: nil)
         let handle = try FileHandle(forWritingTo: fileURL)
-        try handle.truncate(atOffset: UInt64(SelectedFile.maximumBytes + 1))
+        try handle.truncate(atOffset: UInt64(FerryFileLimit.maxBytes + 1))
         try handle.close()
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         model.selectFile(fileURL)
 
         XCTAssertNil(model.selectedFile)
-        XCTAssertEqual(model.sendError, "Files must be 512 MiB or smaller.")
+        XCTAssertEqual(model.sendError, "Files must be \(FerryFileLimit.maxMiB) MiB or smaller.")
     }
 
     func testSendFailureSurvivesAHealthyMessagePoll() async throws {
@@ -488,7 +488,7 @@ final class FerryTests: XCTestCase {
         let fileURL = FileManager.default.temporaryDirectory.appending(path: "bypass-\(UUID().uuidString).bin")
         FileManager.default.createFile(atPath: fileURL.path, contents: nil)
         let handle = try FileHandle(forWritingTo: fileURL)
-        try handle.truncate(atOffset: UInt64(SelectedFile.maximumBytes + 1))
+        try handle.truncate(atOffset: UInt64(FerryFileLimit.maxBytes + 1))
         try handle.close()
         defer { try? FileManager.default.removeItem(at: fileURL) }
         let client = FerryClient(session: URLSession(configuration: configuration()))
@@ -504,7 +504,7 @@ final class FerryTests: XCTestCase {
             )
             XCTFail("Expected the actual byte count to be rejected")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Files must be 512 MiB or smaller.")
+            XCTAssertEqual(error.localizedDescription, "Files must be \(FerryFileLimit.maxMiB) MiB or smaller.")
         }
     }
 

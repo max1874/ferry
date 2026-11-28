@@ -58,6 +58,8 @@ grep -Fxq "trap 'exit 129' HUP" scripts/ferry-data.sh || fail "HUP must remain n
 grep -Fxq "trap 'exit 130' INT" scripts/ferry-data.sh || fail "INT must remain non-zero"
 grep -Fxq "trap 'exit 143' TERM" scripts/ferry-data.sh || fail "TERM must remain non-zero"
 
+python3 scripts/sync-file-limit.py --check
+
 for script in scripts/*.sh; do
     sh -n "$script"
 done

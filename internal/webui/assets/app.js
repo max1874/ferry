@@ -97,8 +97,6 @@ const IMAGE_LOAD_TIMEOUT_MS = 60000;
 const historyPaging = document.querySelector('#history-paging');
 const historyMore = document.querySelector('#history-more');
 const historyStatus = document.querySelector('#history-status');
-const MAX_FILE_MIB = 512;
-const MAX_FILE_BYTES = MAX_FILE_MIB * 1024 * 1024;
 // Automatic previews decode in the browser. Larger images use the file card
 // and browser-managed download, not an authenticated fetch into a blob.
 const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
@@ -393,7 +391,7 @@ function resetTimeline(supportsHistory = true) {
 }
 
 function fileSizeError(file) {
-  return file.size > MAX_FILE_BYTES ? `“${file.name}” is too large. The limit is ${MAX_FILE_MIB} MiB per file.` : "";
+  return file.size > FerryFileLimit.maxBytes ? `“${file.name}” is too large. The limit is ${FerryFileLimit.maxMiB} MiB per file.` : "";
 }
 
 function setAttachmentError(message) {

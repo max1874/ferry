@@ -7,7 +7,7 @@ import kotlinx.coroutines.ensureActive
 
 internal fun checkUploadSize(bytes: Long?) {
     if (bytes != null && bytes !in 0..FerryJson.MAX_FILE_BYTES) {
-        throw FerryApiException(413, "payload_too_large", "Files must be 512 MiB or smaller.")
+        throw FerryApiException(413, "payload_too_large", "Files must be ${FerryFileLimit.MAX_MIB} MiB or smaller.")
     }
 }
 

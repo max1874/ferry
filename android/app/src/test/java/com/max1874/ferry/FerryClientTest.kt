@@ -306,8 +306,8 @@ class FerryClientTest {
         assertEquals(true, (error as FerryApiException).cleanupFailed)
     }
 
-    @Test fun knownAndUnknownUploadSizesAcceptExactly512MiBAndRejectOneByteMore() = runBlocking {
-        val cap = 512L shl 20
+    @Test fun knownAndUnknownUploadSizesAcceptTheLimitAndRejectOneByteMore() = runBlocking {
+        val cap = FerryFileLimit.MAX_BYTES
         val endpoint = ServerEndpoint.parse("http://10.0.0.2:42817")
         val response = """{"id":"$id","sequence":1,"kind":"file","sender_name":"Pixel","sender_kind":"android","created_at":"2026-08-30T10:00:00Z",
             "file":{"name":"file","media_type":"application/octet-stream","size":$cap,"download_url":"/api/v1/files/$id"}}"""
@@ -328,14 +328,16 @@ class FerryClientTest {
                 assertEquals(cap, (result.getOrThrow() as FerryMessage.File).file.size)
                 assertTrue(sink.count in (cap + 1)..(cap + 1024)) // The limit excludes multipart framing.
             } else {
-                assertEquals(413, (result.exceptionOrNull() as FerryApiException).status)
+                val error = result.exceptionOrNull() as FerryApiException
+                assertEquals(413, error.status)
+                assertEquals("Files must be ${FerryFileLimit.MAX_MIB} MiB or smaller.", error.message)
                 assertEquals(if (declared == null) 1 else 0, requests)
             }
         }
     }
 
-    @Test fun downloads512MiBByStreamingAndRemovesAnOverlongDownload() = runBlocking {
-        val cap = 512L shl 20
+    @Test fun streamsAMaximumSizeDownloadAndRemovesAnOverlongDownload() = runBlocking {
+        val cap = FerryFileLimit.MAX_BYTES
         val file = FerryFile("photo.jpg", "image/jpeg", cap, "/api/v1/files/$id")
         for (size in listOf(cap, cap + 1)) {
             val sink = CountingSink()

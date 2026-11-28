@@ -858,7 +858,7 @@ paths:
                 file:
                   type: string
                   contentMediaType: application/octet-stream
-                  description: Exactly one file part, from zero through 536,870,912 file bytes (512 MiB) inclusive. Multipart framing does not count toward the file size.
+                  description: Exactly one file part whose byte count must satisfy FileSizeBytes. Multipart framing does not count toward the file size.
               additionalProperties: false
       responses:
         "201":
@@ -1510,6 +1510,7 @@ components:
           description: Complete UTF-8 transcript record including trailing separator, original UTC timestamp and sender, [★] if marked as a shared favorite, latest editor if edited, and the full current text or original filename and exact relative path.
         file: { $ref: "#/components/schemas/ExportFile" }
       additionalProperties: false
+    FileSizeBytes: { type: integer, minimum: 0, maximum: 536870912 }
     ExportFile:
       type: object
       required: [name, path, size, download_url]
@@ -1519,7 +1520,7 @@ components:
           type: string
           pattern: '^files/[0-9a-f]{32}-[A-Za-z0-9._-]{1,120}$'
           description: Relative to the export directory. One ASCII filename prefixed by the item's ID, at most 153 bytes and never ending in a dot.
-        size: { type: integer, minimum: 0, maximum: 536870912 }
+        size: { $ref: '#/components/schemas/FileSizeBytes' }
         download_url: { $ref: '#/components/schemas/AuthenticatedFilePath' }
       additionalProperties: false
     TextMessage:
@@ -1561,7 +1562,7 @@ components:
       properties:
         name: { type: string }
         media_type: { type: string }
-        size: { type: integer, minimum: 0, maximum: 536870912 }
+        size: { $ref: '#/components/schemas/FileSizeBytes' }
         download_url: { $ref: '#/components/schemas/AuthenticatedFilePath' }
       additionalProperties: false
     AuthenticatedFilePath:

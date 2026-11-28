@@ -480,7 +480,8 @@ class FerryViewModelTest {
     @Test fun oversizedImagesUseSaveableFileCardsWithoutFetchingPreviewBytes() = runTest {
         val service = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
         val image = imageMessage()
-        val images = listOf(FerryFile.MAX_INLINE_IMAGE_BYTES + 1, 512L shl 20).mapIndexed { i, size ->
+        val sizes = listOf(FerryFile.MAX_INLINE_IMAGE_BYTES + 1, FerryFileLimit.MAX_BYTES)
+        val images = sizes.filter { it > FerryFile.MAX_INLINE_IMAGE_BYTES }.mapIndexed { i, size ->
             image.copy(id = "large$i", sequence = i + 1L, file = image.file.copy(size = size))
         }
         val model = connectedTimeline(service, *images.toTypedArray())

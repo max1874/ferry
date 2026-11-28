@@ -266,7 +266,9 @@ class FerryViewModel(
         val bytes = try { text.toByteArray() } catch (_: OutOfMemoryError) {
             rejectDrop("Not enough memory for this paste. Attach a file instead."); return
         }
-        if (bytes.size > FerryJson.MAX_FILE_BYTES) { rejectDrop("Text exceeds the file limit. Nothing queued."); return }
+        if (bytes.size > FerryJson.MAX_FILE_BYTES) {
+            rejectDrop("Text exceeds the ${FerryFileLimit.MAX_MIB} MiB file limit. Nothing queued."); return
+        }
         val file = SelectedContent("", "Pasted text.txt", "text/plain", bytes.size.toLong(), bytes)
         mutableState.update { it.copy(files = it.files + QueuedFile(++nextFileId, file), sendError = null) }
     }

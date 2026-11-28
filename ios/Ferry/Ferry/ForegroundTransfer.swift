@@ -39,10 +39,10 @@ nonisolated final class TransferFile: Equatable, Identifiable, Sendable {
 }
 
 nonisolated enum TransferIO {
-    static let fileLimit: Int64 = 512 << 20
+    static let fileLimit = FerryFileLimit.maxBytes
     static let pasteLimit: Int64 = 64 << 20
     static let queueLimit = 16
-    static let tooLarge = TransferIssue("Files must be 512 MiB or smaller.")
+    static let tooLarge = TransferIssue("Files must be \(FerryFileLimit.maxMiB) MiB or smaller.")
 
     struct Stamp: Codable, Equatable, Sendable {
         let bytes: Int64

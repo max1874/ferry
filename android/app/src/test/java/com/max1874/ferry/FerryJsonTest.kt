@@ -30,10 +30,10 @@ class FerryJsonTest {
         assertEquals(2, page.nextCursor)
     }
 
-    @Test fun fileMetadataAccepts512MiBInclusive() {
+    @Test fun fileMetadataAcceptsTheFileLimitInclusive() {
         fun message(size: Long) = """{"id":"$id1","sequence":1,"sender_name":"Mac","sender_kind":"mac","created_at":"2026-08-30T10:00:00Z","kind":"file",
             "file":{"name":"large.jpg","media_type":"image/jpeg","size":$size,"download_url":"/api/v1/files/$id1"}}""".toByteArray()
-        val cap = 512L shl 20
+        val cap = FerryFileLimit.MAX_BYTES
         assertEquals(cap, (FerryJson.message(message(cap)) as FerryMessage.File).file.size)
         assertThrows(FerryProtocolException::class.java) { FerryJson.message(message(cap + 1)) }
     }

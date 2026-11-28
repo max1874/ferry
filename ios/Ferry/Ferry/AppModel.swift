@@ -261,7 +261,7 @@ final class AppModel {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey, .isRegularFileKey, .isSymbolicLinkKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true, let length = values.fileSize else { throw TransferIssue("Choose a readable file, not a folder.") }
             let size = Int64(length)
-            guard (0...SelectedFile.maximumBytes).contains(size) else { throw TransferIO.tooLarge }
+            guard (0...TransferIO.fileLimit).contains(size) else { throw TransferIO.tooLarge }
             files.append(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
             sendError = nil
         } catch { sendError = error.localizedDescription }

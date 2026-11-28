@@ -10,12 +10,14 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/max1874/ferry/internal/limits"
 )
 
 const (
 	MaxTextBytes   = 64 << 10
 	MaxSenderBytes = 64
-	MaxFileBytes   = 512 << 20
+	MaxFileBytes   = limits.MaxFileBytes
 	MaxFileName    = 255
 )
 

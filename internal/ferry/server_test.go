@@ -206,16 +206,15 @@ func TestHTTPRejectsUnexpectedMultipartField(t *testing.T) {
 
 func TestHTTPFileSizeBoundary(t *testing.T) {
 	if testing.Short() {
-		t.Skip("streams real 512 MiB multipart bodies")
+		t.Skip("streams real multipart bodies at the attachment limit")
 	}
-	const maximum = 512 << 20 // API contract, independent of the implementation limit
 	for _, tc := range []struct {
 		name   string
 		size   int64
 		status int
 	}{
-		{"exact", maximum, http.StatusCreated},
-		{"one_byte_over", maximum + 1, http.StatusRequestEntityTooLarge},
+		{"exact", MaxFileBytes, http.StatusCreated},
+		{"one_byte_over", MaxFileBytes + 1, http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := openTestStore(t)

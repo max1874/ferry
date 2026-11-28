@@ -10,6 +10,8 @@ const { createHash } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
+require('../internal/webui/assets/file-limit.js');
+
 const row = (page, text) => page.locator('article.message').filter({hasText: text});
 
 async function dropFiles(page, files) {
@@ -1191,11 +1193,11 @@ async function checksum(file) {
   return hash.digest('hex');
 }
 
-test('a 512 MiB file arrives byte-for-byte; one extra byte cannot be sent', async t => {
+test('a maximum-size file arrives byte-for-byte; one extra byte cannot be sent', async t => {
   const {page, peer, errors} = await startFixture(t);
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-boundary-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
-  const size = 512 * 1024 * 1024;
+  const {maxBytes: size, maxMiB} = globalThis.FerryFileLimit;
   const source = path.join(dir, 'boundary.bin');
   const file = await open(source, 'w');
   try {
@@ -1215,7 +1217,7 @@ test('a 512 MiB file arrives byte-for-byte; one extra byte cannot be sent', asyn
   const oversized = await open(path.join(dir, 'too-big.bin'), 'w');
   try { await oversized.truncate(size + 1); } finally { await oversized.close(); }
   await page.locator('#file').setInputFiles(path.join(dir, 'too-big.bin'));
-  await page.locator('#status').filter({hasText: /512/}).waitFor();
+  await page.locator('#status').filter({hasText: `${maxMiB} MiB per file`}).waitFor();
   assert.equal(await page.locator('#send').isDisabled(), true);
   assert.equal(uploads, 1);
   assert.equal(await page.locator('article.message').count(), 1);

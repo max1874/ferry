@@ -134,7 +134,6 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     let id = UUID()
     var batchID: String?
     var assignedToSend = false
-    nonisolated static let maximumBytes = TransferIO.fileLimit
     // Provider snapshots must outlive presentation, retries, and any in-flight upload.
     private var ownedFile: TransferFile?
 
