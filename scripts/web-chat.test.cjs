@@ -105,6 +105,14 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
         if (view === 'timeline') { reference = style; surfaces.push(style[0]); }
         assert.deepEqual(style, reference, name);
         assert.equal(style[3], '1', 'Selected option has a trailing checkmark');
+        if (name === 'theme') {
+          const checked = control.locator('option:checked'), other = control.locator('option:not(:checked)').first();
+          const fill = option => option.evaluate(o => getComputedStyle(o).backgroundColor);
+          await other.hover();
+          assert.notEqual(await fill(other), style[2], 'Hover must not look selected');
+          await checked.hover();
+          assert.equal(await fill(checked), style[2], 'The selected fill stays put under the pointer');
+        }
         if (view === 'search') assert.ok(await control.evaluate(s => [...s.options].every(o => {
           const text = document.createRange(); text.selectNodeContents(o);
           return text.getClientRects().length === 1;
@@ -127,6 +135,31 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
   await page.locator('#search-submit').click();
   await page.getByRole('heading', {name:'Results: Images', exact:true}).waitFor();
   assert.deepEqual(errors, []);
+});
+
+test('dropdowns prefer below, even when there is more room above or the inline edge must flip', async t => {
+  const {page} = await startFixture(t);
+  await page.bringToFront();
+  if (!await page.evaluate(() => CSS.supports('appearance: base-select') && CSS.supports('selector(::picker(select))'))) {
+    return t.skip('The platform owns native picker placement in this browser');
+  }
+  await page.locator('#settings-button').click();
+  for (const width of [940, 320]) {
+    await page.setViewportSize({width, height:600});
+    for (const [id, spaceBelow] of [['theme', 160], ['enter-mode', 160], ['theme', 12]]) {
+      const control = page.locator(`#${id}`);
+      await control.evaluate((s, gap) => window.scrollBy(0, s.getBoundingClientRect().bottom - innerHeight + gap), spaceBelow);
+      await control.click();
+      await control.and(page.locator(':open')).waitFor();
+      const rows = await control.locator('option').evaluateAll(opts => opts.map(o => o.getBoundingClientRect().toJSON()));
+      const box = await control.boundingBox();
+      assert.ok(Math.abs(600 - box.y - box.height - spaceBelow) <= 1, 'Control is at the intended viewport edge');
+      assert.ok(rows.every(r => r.left >= 0 && r.right <= width + 1 && r.top >= 0 && r.bottom <= 601));
+      if (spaceBelow === 12) assert.ok(rows.at(-1).bottom <= box.y, 'Near the bottom the menu can flip above');
+      else assert.ok(rows[0].top >= box.y + box.height, `Open ${id} below at ${width}px`);
+      await page.keyboard.press('Escape');
+    }
+  }
 });
 
 async function visibleServerNotice(page) {

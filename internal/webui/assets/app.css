@@ -33,6 +33,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
     align-items: center;
     &::picker(select) {
       appearance: base-select;
+      /* Prefer below even when there is more space above. Try the other inline edge before flipping up. */
+      position-area: block-end span-inline-end;
+      position-try-order: normal;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
       box-sizing: border-box; inline-size: anchor-size(width); max-block-size: min(19rem, 50dvh);
       margin-block: 4px; padding: 4px; overflow: auto; overscroll-behavior: contain;
       color: var(--contrast); background: var(--raised); border: 1px solid var(--focus-border);
@@ -42,8 +46,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
     &:open::picker-icon { transform: rotate(225deg); }
     selectedcontent { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     option { min-height: 36px; padding: 6px 9px; gap: 8px; border-radius: 7px; font: inherit; font-weight: 400; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-    option:checked { background: var(--hover); font-weight: 600; }
-    option:enabled:is(:hover, :focus-visible) { color: var(--contrast); background: var(--hover); }
+    option:checked { background: color-mix(in srgb, var(--contrast) 9%, var(--raised)); font-weight: 600; }
+    option:enabled:not(:checked):is(:hover, :focus-visible) { color: var(--contrast); background: color-mix(in srgb, var(--contrast) 4.5%, var(--raised)); }
     option:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
     option::checkmark { order: 1; margin-inline-start: auto; }
   }
