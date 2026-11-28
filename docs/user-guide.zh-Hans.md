@@ -167,7 +167,7 @@ env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817
 
 **Collapse sidebar**（收起侧栏）在个人资料名称右侧。侧栏收起后，头像的位置改为 **Expand sidebar**（展开侧栏）按钮。要打开本机资料，可先展开侧栏再点头像，也可直接进入 **Settings → Local profile**（设置 → 本机资料）。
 
-两种布局都能进入 **Timeline**（聊天）、**Search**（搜索）、**Favorites**（收藏）、**Export**（导出）、**Devices**（设备）和 **Settings**（设置）。在桌面布局下，用同一浏览器重新打开 Ferry 会恢复上次的侧栏状态。窗口宽度**不超过 640 像素**时，仍可直接使用图标导航；展开的面板只是临时覆盖在页面上。选择一个导航入口、轻点面板外部或按 Esc 即可收起面板，不会更改桌面设置。
+两种布局都能进入 **Timeline**（聊天）、**Export**（导出）、**Devices**（设备）和 **Settings**（设置）。**Favorites**（收藏）和 **Search**（搜索）从聊天栏的星标和放大镜打开；打开其中任一项时，**Timeline** 仍保持选中，点按即可回到聊天。在桌面布局下，用同一浏览器重新打开 Ferry 会恢复上次的侧栏状态。窗口宽度**不超过 640 像素**时，仍可直接使用图标导航；展开的面板只是临时覆盖在页面上。选择一个导航入口、轻点面板外部或按 Esc 即可收起面板，不会更改桌面设置。
 
 要查看[服务器提示](images/features/server-notice.png)，请悬停、用键盘聚焦或轻点 Settings 下方的 **Local**；侧栏收起时用服务器图标。普通时间线中的提示说明历史记录存放在哪里，并不表示链接预览不会对外发起请求。托管时间线的提示则说明：连接器会收到你提交的轮次，也可能把内容转发给其他服务。
 
@@ -203,7 +203,7 @@ env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817
 
 **在 Web 时间线中按类型浏览。** 顶部漏斗筛选**整条当前时间线**，不限于已加载的气泡。可选 **Media**（除 GIF 外的图片和视频）、**Files**（其余非媒体附件）、**Links**（含 HTTP 或 HTTPS 地址的文本）、**Music**（其他音频）、**Voice**（文件名与类型符合 Ferry 录音格式的音频）或 **GIFs**。导入或改名的录音可能归入 Music；Ferry 不会分析音频内容来判断。结果由新到旧逐条显示，不会捎带同组的不匹配文件。滚动或点 **Show more** 可查看较早的匹配项；时间线有变化时可点 **Refresh** 重新筛选。此视图只供浏览，没有输入框、批量选择或 **More options（⋮）**。点 **Go to message** 可定位到对应原消息；选 **All messages** 则回到原阅读位置，草稿与待发文件都还在。
 
-**找一段文字、网址或文件名。** **Search**（侧栏中，或聊天栏里 **Favorites** 星标旁的放大镜）在当前文本或文件名中按字面匹配连续字符，不区分大小写，不检索附件内容。去掉首尾空白后的查询最多 256 个 UTF-8 字节；选择 **All messages** 以外的类型时可留空。类型与漏斗相同：**All messages**、**Media**、**Files**、**Links**、**Music**、**Voice** 和 **GIFs**，Web、Android 和 iOS 一致。搜索结果和共享 **Favorites** 均从当前时间线由新到旧分页读取，每页 50 条。每页反映当前记录，不是固定快照；结果有变时请重新搜索。即使结果早于聊天中已载入的消息，也可点 **Go to message** 跳回原消息。查询词只发给你的 Ferry 服务器，不会发给第三方搜索服务。
+**找一段文字、网址或文件名。** **Search**（聊天栏里 **Favorites** 星标旁的放大镜）在当前文本或文件名中按字面匹配连续字符，不区分大小写，不检索附件内容。去掉首尾空白后的查询最多 256 个 UTF-8 字节；选择 **All messages** 以外的类型时可留空。类型与漏斗相同：**All messages**、**Media**、**Files**、**Links**、**Music**、**Voice** 和 **GIFs**，Web、Android 和 iOS 一致。搜索结果和共享 **Favorites** 均从当前时间线由新到旧分页读取，每页 50 条。每页反映当前记录，不是固定快照；结果有变时请重新搜索。即使结果早于聊天中已载入的消息，也可点 **Go to message** 跳回原消息。查询词只发给你的 Ferry 服务器，不会发给第三方搜索服务。
 
 Web 版的 [Settings → Writing and sending](images/features/paste-options.png)（设置 → 撰写与发送）里有两项独立的偏好：
 

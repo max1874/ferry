@@ -1,7 +1,7 @@
 // Synthetic app/API origin. Only the browser-managed ZIP GET reaches a loopback server.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {clickChatAction} = require('./test-actions.cjs');
+const {clickChatAction, openView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const {readFile} = require('node:fs/promises');
 const path = require('node:path');
@@ -92,7 +92,7 @@ async function fixture(t, {touch = false, files = trio(), stars = [1,3]} = {}) {
   t.after(() => assert.deepEqual(api.errors, []));
   const poll = () => page.evaluate(() => dispatchEvent(new Event('test-poll')));
   async function visit(view) {
-    await page.locator(`#${view}-button`).click();
+    await openView(page, view);
     if (view === 'search') { await page.locator('#search-query').fill('file'); await page.locator('#search-submit').click(); }
     return page.locator(`#${view === 'timeline' ? 'messages' : view+'-results'} .file-batch`);
   }

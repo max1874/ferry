@@ -4,7 +4,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
-const {clickMessageAction, clickChatAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, clickChatAction, openChatView} = require('../internal/webui/test-actions.cjs');
 const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 
 const name = 'Harbor trip', phrase = 'Delete all', removePhrase = 'Delete timeline';
@@ -124,14 +124,14 @@ async function seed(p, text, payload) {
   return {text, textID, f, fileID};
 }
 async function search(p) {
-  await click(p, '#search-button'); await p.locator('#search-query').fill('crossing'); await click(p, '#search-submit');
+  await openChatView(p, 'search'); await p.locator('#search-query').fill('crossing'); await click(p, '#search-submit');
 }
 async function checkViews(p, {text, textID, f, fileID}) {
   await article(p, f.name).waitFor(); assert.deepEqual(await ids(p, '#messages'), [textID, fileID]);
   // Both timelines match the same query and have the same starred filename. IDs and bytes, not labels, distinguish them.
   await search(p); await p.locator('#search-status').filter({hasText:'shown'}).waitFor();
   assert.deepEqual(await ids(p, '#search-results'), [fileID, textID]);
-  await click(p, '#favorites-button'); await p.locator('#favorites-status').filter({hasText:/^1 favorite,/}).waitFor();
+  await openChatView(p, 'favorites'); await p.locator('#favorites-status').filter({hasText:/^1 favorite,/}).waitFor();
   assert.deepEqual(await ids(p, '#favorites-results'), [fileID]);
   await click(p, '#export-button'); await click(p, '#export-prepare');
   await p.locator('#export-files button').filter({hasText:f.name}).waitFor();
@@ -166,15 +166,15 @@ async function layout(p, width, height, currentName) {
   if (mobile) assert.equal(railBox.width, 56, `${width}px: preserve the icon rail`);
   const right = b => b.x+b.width, bottom = b => b.y+b.height;
   const boxes = [];
-  for (const id of ['sidebar-toggle', ...(mobile ? ['timeline-switcher'] : []), 'timeline-button','search-button','favorites-button','export-button','device-button','settings-button']) {
+  for (const id of ['sidebar-toggle', ...(mobile ? ['timeline-switcher'] : []), 'timeline-button','export-button','device-button','settings-button']) {
     const b = await inside(rail.locator(`#${id}`));
     assert.ok(b.x >= railBox.x && right(b) <= right(railBox), `${width}px: ${id} stays in the rail`);
     boxes.push(b);
   }
   for (let i=1; i<boxes.length; i++) assert.ok(boxes[i].y >= bottom(boxes[i-1])-1, 'Rail controls must not overlap');
-  const [timeline, , favorites, exportButton, devices] = boxes.slice(-6);
-  assert.ok(devices.y > height/2 && devices.y-exportButton.y > exportButton.y-favorites.y, 'Global navigation is separated at the bottom');
-  assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','search-button','favorites-button','export-button']);
+  const [timeline, exportButton, devices] = boxes.slice(-4);
+  assert.ok(devices.y > height/2 && devices.y-exportButton.y > exportButton.y-timeline.y, 'Global navigation is separated at the bottom');
+  assert.deepEqual(await rail.getByRole('navigation', {name:'Timeline views'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['timeline-button','export-button']);
   assert.deepEqual(await rail.getByRole('navigation', {name:'Server and browser'}).locator('button').evaluateAll(es=>es.map(e=>e.id)), ['device-button','settings-button']);
   // The chat bar: the filter, then Favorites, Search and More options on one row.
   const tools = ['#timeline-filter','#chat-favorites','#chat-search','#chat-more'], toolBoxes = [];
@@ -414,7 +414,7 @@ test('clear requires exact current confirmation and affects only one timeline; a
   // on the peer, not merely return an empty list on its next manual search.
   const watching = await peer.context().newPage(); await watching.goto(peer.url());
   await search(watching); await watching.locator('#search-status').filter({hasText:'3 shown'}).waitFor();
-  await peer.bringToFront(); await click(peer, '#favorites-button'); await peer.locator('#favorites-results article').waitFor();
+  await peer.bringToFront(); await openChatView(peer, 'favorites'); await peer.locator('#favorites-results article').waitFor();
   await confirmation(page, '#clear-history', 3);
   assert.deepEqual(await (await confirm(page, clear, 'POST', 200)).json(), {id,cleared:3});
   assert.deepEqual(writes, [snapshot.revision,changed.revision].map(revision=>({confirmation:phrase,revision})));
@@ -425,7 +425,7 @@ test('clear requires exact current confirmation and affects only one timeline; a
   for (const p of [peer,page]) {
     await p.locator('#welcome-guide').waitFor(); assert.equal(room(p), id); assert.deepEqual(await ids(p, '#messages'), []);
     await search(p); await p.locator('#search-status').filter({hasText:'No matching messages'}).waitFor(); assert.deepEqual(await ids(p, '#search-results'), []);
-    await click(p, '#favorites-button'); await p.locator('#favorites-status').filter({hasText:'No favorites'}).waitFor(); assert.deepEqual(await ids(p, '#favorites-results'), []);
+    await openChatView(p, 'favorites'); await p.locator('#favorites-status').filter({hasText:'No favorites'}).waitFor(); assert.deepEqual(await ids(p, '#favorites-results'), []);
     await click(p, '#timeline-button');
   }
   assert.equal((await api(peer, scope+'/files/'+b.fileID)).status, 404);

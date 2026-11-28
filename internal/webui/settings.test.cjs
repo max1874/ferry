@@ -1,7 +1,7 @@
 // Real Chromium controls and local persistence; controlled API responses, no live data.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {openMessageActions, clickMessageAction, clickChatAction} = require('./test-actions.cjs');
+const {openMessageActions, clickMessageAction, clickChatAction, openChatView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -568,9 +568,9 @@ test('only authoritative send members group; jumps open originals and recall sel
   await row(page,4).locator('figure:not(.is-loading) img').waitFor();
   await row(page,4).press('Shift+F10'); await row(page,4).getByRole('button',{name:'Add to favorites'}).click();
   await row(page,4).locator('.favorite-action[aria-pressed="true"]').waitFor({state:'attached'}); await header.click();
-  await page.locator('#favorites-button').click(); await page.locator('#favorites-results .go-to-message').click();
+  await openChatView(page, 'favorites'); await page.locator('#favorites-results .go-to-message').click();
   await page.locator(`article[data-message-id="${id(4)}"]:focus`).waitFor(); assert.equal(await header.getAttribute('aria-expanded'),'true');
-  await header.click(); await page.locator('#search-button').click(); await page.locator('#search-query').fill('part-4'); await page.locator('#search-submit').click();
+  await header.click(); await openChatView(page, 'search'); await page.locator('#search-query').fill('part-4'); await page.locator('#search-submit').click();
   await page.locator('#search-results .go-to-message').click(); await page.locator(`article[data-message-id="${id(4)}"]:focus`).waitFor();
   await clickChatAction(page, '#select-messages'); await row(page,2).getByRole('checkbox').check();
   await settings(page); await page.locator('#group-files').uncheck(); await timeline(page);

@@ -1,6 +1,6 @@
 // Search uses the real Web UI with a controlled same-origin server and polling clock.
 const {test} = require('node:test');
-const {clickMessageAction} = require('./test-actions.cjs');
+const {clickMessageAction, openChatView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -75,7 +75,7 @@ async function fixture(t, holdRequests = false) {
 
 test('explicit local search: validate terms, render message bodies safely and page the submitted query even after input changes', async t => {
   const {page, state, searches} = await fixture(t);
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   const query = page.locator('#search-query'), kind = page.locator('#search-kind');
   assert.equal(await query.evaluate(el => document.activeElement === el), true);
   await submit(page); await status(page, 'Enter text or choose a type');
@@ -119,10 +119,11 @@ test('Search offers the timeline filter categories and narrows a text query by a
   const options = sel => page.locator(`${sel} option`).evaluateAll(os => os.map(o => [o.value, o.textContent]));
   const filter = await options('#timeline-filter');
   assert.deepEqual(filter.map(([value]) => value), ['all', 'media', 'document', 'link', 'music', 'voice', 'gif']);
-  // The bar shortcut opens the same view as the sidebar item and focuses the query.
+  // The bar shortcut opens Search and focuses the query; Timeline stays marked as its section.
   await page.getByRole('group', {name: 'Timeline controls'}).getByRole('button', {name: 'Search', exact: true}).click();
   await page.locator('#search-query:focus').waitFor();
-  assert.equal(await page.locator('#search-button').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('#search-button').count(), 0, 'Search is not a sidebar destination');
+  assert.equal(await page.locator('#timeline-button').getAttribute('aria-current'), 'true');
   assert.equal(await page.locator('#conversation').isVisible(), false);
   assert.deepEqual(await options('#search-kind'), filter, 'Same wire values, labels and order as the filter');
   state.search = () => hits([]);
@@ -147,7 +148,7 @@ test('an unloaded old hit opens its current original in order without losing dra
   const old = msg(12, 'old search hit'), current = edited(old, 'now corrected', 9);
   state.search = () => hits([old]);
   state.locate = () => ({status: 503, json: {error: {message: 'Read failed'}}});
-  await page.locator('#search-button').click(); await page.locator('#search-query').fill('hit'); await submit(page);
+  await openChatView(page, 'search'); await page.locator('#search-query').fill('hit'); await submit(page);
   await open(page, old.id); await status(page, 'Read failed');
   assert.equal(await page.locator('#messages article[data-message-id="m12"]').count(), 0);
   state.locate = () => ({json: {messages: [current]}});
@@ -171,7 +172,7 @@ test('recalls and edits invalidate hits, including stale pages received after th
   const {page, state} = await fixture(t);
   const a = msg(10), b = msg(9), c = msg(8);
   state.search = q => q.before === '0' ? hits([a, b], true) : hits([c, msg(7)]);
-  await page.locator('#search-button').click(); await page.locator('#search-kind').selectOption('link'); await submit(page);
+  await openChatView(page, 'search'); await page.locator('#search-kind').selectOption('link'); await submit(page);
   await status(page, '2 shown');
   state.feed = feed([], 250, {edited_messages: [edited(a, 'changed', 1)], next_edit_cursor: 1,
     retracted_ids: [b.id, c.id], next_retraction_cursor: 2});
@@ -188,7 +189,7 @@ test('recalls and edits invalidate hits, including stale pages received after th
 test('an observed edit invalidates an old hit even while its original lookup is pending', async t => {
   const {page, state} = await fixture(t, true), old = msg(5,'match');
   state.search = () => hits([old]);
-  await page.locator('#search-button').click(); await page.locator('#search-query').fill('match'); await submit(page);
+  await openChatView(page, 'search'); await page.locator('#search-query').fill('match'); await submit(page);
   await open(page, old.id); await status(page,'Finding the message');
   state.feed = feed([],250,{edited_messages:[edited(old,'unrelated',2)], next_edit_cursor:2});
   await poll(page); await page.locator(results).waitFor({state:'detached'});
@@ -203,7 +204,7 @@ test('replacing a search, leaving during a jump and losing the session cancel th
   const release = (status, body) => page.evaluate(detail => window.dispatchEvent(new CustomEvent('test-release', {detail})), {status, body});
   const query = page.locator('#search-query');
   state.search = () => hits([msg(5)]);
-  await page.locator('#search-button').click(); await query.fill('held'); await submit(page);
+  await openChatView(page, 'search'); await query.fill('held'); await submit(page);
   await query.fill('fresh'); await submit(page); await status(page, '1 shown');
   assert.equal(await page.locator('body').getAttribute('data-aborted'), 'yes');
   await release(401, {});
@@ -213,14 +214,14 @@ test('replacing a search, leaving during a jump and losing the session cancel th
   await release(200, {messages: [msg(5)]});
   assert.equal(await page.locator('#export-page').isVisible(), true);
   assert.equal(await page.locator('article[data-message-id="m5"]').count(), 0);
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   assert.equal(await query.inputValue(), 'fresh');
   assert.equal(await page.locator(results).count(), 0);
   state.search = () => ({status: 401, json: {}});
   await submit(page); await page.locator('#access-error').filter({hasText: 'no longer connected'}).waitFor();
   assert.equal(await page.locator('#search-page').isVisible(), false);
   await page.getByRole('button', {name: 'Enter Ferry'}).click();
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   assert.equal(await query.inputValue(), '');
   assert.equal(await page.locator('#search-kind').inputValue(), 'all');
   assert.equal(await page.locator(results).count(), 0);

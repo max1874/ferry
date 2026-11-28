@@ -2,7 +2,7 @@
 // Requires an installed Playwright-compatible Chromium driver and its browser. No live Ferry data is used.
 const { test } = require('node:test');
 const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
-const {clickMessageAction, openMessageActions, clickChatAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, openMessageActions, clickChatAction, openChatView, openView} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const {startFixture, sendText, readZIPMembers} = require('./web-test-fixture.cjs');
 const { mkdtemp, open, readFile, rm } = require('node:fs/promises');
@@ -104,7 +104,7 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
     await page.emulateMedia({colorScheme:theme});
     await page.locator(`html[data-theme=${theme}]`).waitFor();
     for (const [view, controls] of [['timeline', '#sidebar select'], ['search', '#search-page select'], ['settings', '#settings-page select:visible']]) {
-      await page.locator(`#${view}-button`).click();
+      await openView(page, view);
       for (const control of await page.locator(controls).all()) {
         if (await control.isDisabled() || !customizable) continue;
         const name = await control.getAttribute('id');
@@ -140,7 +140,7 @@ test('native dropdown menus share the timeline theme in Search and Settings', as
   if (customizable) assert.notEqual(surfaces[0], surfaces[1], 'The picker changes with the theme');
   assert.equal(await page.locator('#settings-page').getByRole('combobox', {name:/language/i}).count(), 0);
   await page.setViewportSize({width:320,height:600});
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   await search.focus();
   if (customizable) await search.press('Enter');
   await page.keyboard.press('v');
@@ -354,8 +354,8 @@ test('narrow sidebar overlays the timeline without disturbing the draft, checked
   await toggle.tap(); await drawer(true);
   const b = await shade.boundingBox(); // The center of a full-width shade is behind the drawer at 320px.
   await shade.tap({position:{x:b.width - 3, y:b.height / 2}}); await drawer(false);
-  await toggle.tap(); await drawer(true); await page.locator('#search-button').tap();
-  await page.locator('#search-query').waitFor(); await sidebarState(page, false); assert.ok(!await shade.isVisible());
+  await toggle.tap(); await drawer(true); await page.locator('#export-button').tap();
+  await page.locator('#export-page').waitFor(); await sidebarState(page, false); assert.ok(!await shade.isVisible());
   await page.locator('#timeline-button').tap(); assert.equal(await page.locator('#text').inputValue(), 'Unsent crossing');
   assert.deepEqual(errors, []);
 });
@@ -398,7 +398,7 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
     if (height !== 250) continue;
     const header = expanded ? ['profile-button', 'sidebar-toggle', 'timeline-select', 'timeline-manage']
       : ['sidebar-toggle', 'timeline-switcher'];
-    const ids = [...header, 'timeline-button', 'search-button', 'favorites-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
+    const ids = [...header, 'timeline-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
     const reachable = async id => {
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id} in visual order`);
       await page.waitForFunction(id => {
@@ -737,7 +737,7 @@ test('filtered group actions save, favorite and recall just those originals acro
     assert.ok(await group.evaluate(e => e.classList.contains('context-target')));
     await groupMenu.getByRole('button', {name, exact:true}).click();
   };
-  await page.locator('#search-button').click(); await page.locator('#search-query').fill('map.bin');
+  await openChatView(page, 'search'); await page.locator('#search-query').fill('map.bin');
   await page.locator('#search-submit').click(); await page.locator('#search-results .file-batch article').nth(1).waitFor();
   const requests = [], downloads = [];
   page.on('request', req => { if (req.method() !== 'GET') requests.push(req); });
@@ -749,9 +749,9 @@ test('filtered group actions save, favorite and recall just those originals acro
   assert.equal(new URL(requests[0].url()).pathname, '/api/v1/export/group-zip-link');
   assert.deepEqual([...requests[0].postDataJSON().message_ids].sort(), [...selected].sort());
   await apply('search', 'Favorite group');
-  await peer.locator('#favorites-button').click(); await peer.locator('#favorites-results .file-batch article').nth(1).waitFor();
+  await openChatView(peer, 'favorites'); await peer.locator('#favorites-results .file-batch article').nth(1).waitFor();
   assert.deepEqual(await peer.locator('#favorites-results article').evaluateAll(els => els.map(e => e.dataset.messageId).sort()), [...selected].sort());
-  await page.bringToFront(); await page.locator('#favorites-button').click(); await page.locator('#favorites-results .file-batch article').nth(1).waitFor();
+  await page.bringToFront(); await openChatView(page, 'favorites'); await page.locator('#favorites-results .file-batch article').nth(1).waitFor();
   const countBefore = requests.length;
   await Promise.all([decideConfirmation(page, false), apply('favorites','Unfavorite group')]);
   await Promise.all([decideConfirmation(page, false), apply('favorites','Delete group')]);
@@ -1005,7 +1005,7 @@ test('Search and Favorites show the original bytes in a filtered photo mosaic, n
   }
   await page.locator('#text').fill('unsent');
   for (const view of ['favorites','search']) {
-    await page.locator(`#${view}-button`).click();
+    await openView(page, view);
     if (view === 'search') { await page.locator('#search-query').fill('match-'); await page.locator('#search-submit').click(); }
     const list = page.locator(`#${view}-results`), mosaic = list.locator('.file-batch[open] .batch-photos');
     await mosaic.locator('figure:not(.is-loading)').nth(1).waitFor();
@@ -1040,7 +1040,7 @@ test('full-history search finds an old original and a filename without losing th
     }
   });
   await page.locator('#text').fill('keep draft');
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   const query = page.locator('#search-query'), hits = page.locator('#search-results .message-result');
   await query.fill('sÃO PAULO'); await query.press('Enter');
   await hits.nth(49).waitFor();
@@ -1075,7 +1075,7 @@ test('favorites synchronize across joined browsers and removing a star keeps the
   await openMessageActions(row(peer, 'keep-me.txt'));
   await row(peer, 'keep-me.txt').getByRole('button', {name: 'Remove from favorites', exact: true}).waitFor();
   await page.locator('#text').fill('draft stays here');
-  await page.locator('#favorites-button').click();
+  await openChatView(page, 'favorites');
   await page.locator('#favorites-results').getByText('keep-me.txt', {exact: true}).waitFor();
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'shared-favorites.png')});
   await peer.bringToFront(); await peer.reload();

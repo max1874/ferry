@@ -1,6 +1,7 @@
 // Invoked by web-local-ai.test.cjs against the packaged loopback server and
 // isolated Chromium profiles. Only the connector and its two files are fixtures.
 const {test} = require('node:test');
+const {openChatView} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const {readFile} = require('node:fs/promises');
 
@@ -39,7 +40,7 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   // Only the managed chat owns controls. Even while this same file is mounted
   // in Favorites, its menu edit is metadata, not an edit to the file content.
   ok(await call(origin,device,root+'/messages/'+message_id+'/favorite','PUT',{favorite:true}),200);
-  await page.locator('#favorites-button').click(); const saved = page.locator('#favorites-results '+tile); await saved.waitFor();
+  await openChatView(page, 'favorites'); const saved = page.locator('#favorites-results '+tile); await saved.waitFor();
   assert.equal(await saved.locator('.reply-keyboard').count(),0);
   const chatEdit = page.waitForResponse(async r=>new URL(r.url()).pathname===root+'/messages' &&
     (await r.json()).edited_messages?.some(m=>m.id===message_id && m.reply_markup?.inline_keyboard[0][0].text==='Updated choice'));
@@ -48,7 +49,7 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
   await chatEdit; assert.ok(await saved.locator('.file-card').isVisible());
   const outdated = await post('menu',{generation:leased.generation,message_id,expected_edit_sequence:0,inline_keyboard:keys('Invalid overwrite')});
   assert.equal(outdated.status,409);
-  await page.locator('#search-button').click(); await page.locator('#search-query').fill('fixture.png'); await page.locator('#search-submit').click();
+  await openChatView(page, 'search'); await page.locator('#search-query').fill('fixture.png'); await page.locator('#search-submit').click();
   await page.locator('#search-results '+tile).waitFor(); assert.equal(await page.locator('#search-results .reply-keyboard').count(),0);
   await page.locator('#timeline-button').click(); await choice('Updated choice').waitFor(); assert.equal(await choice('Original choice').count(),0);
   await stale.evaluate(b=>b.click()); assert.equal((await claim()).job,null); assert.deepEqual(sent,[]);

@@ -1,7 +1,7 @@
 // Real browser, disposable same-origin storage and controlled API responses only.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {clickChatAction} = require('./test-actions.cjs');
+const {clickChatAction, openChatView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -120,8 +120,9 @@ for (const width of [320, 1280]) test(`${width}px: profile shortcut focuses Loca
   await Promise.all([decideConfirmation(page), page.locator('#remove-access').click()]);
   await seen(page, 'access-settings-status', 'No password'); assert.equal(await field.getAttribute('placeholder'), '********');
   await timeline.click(); assert.ok(await page.getByRole('checkbox').isChecked()); assert.deepEqual(await positions(), before);
-  await page.locator('#favorites-button').click();
-  for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Tab');
+  // From another sidebar view (Export sits right after Timeline), Shift+Tab reaches the toggle.
+  await page.locator('#export-button').click();
+  for (let i = 0; i < 2; i++) await page.keyboard.press('Shift+Tab');
   await fromToggleToProfile();
   await page.keyboard.press('Enter'); await inViewport(heading); await seen(page, 'access-settings-status', 'No password');
   assert.equal(policyReads(), 2);

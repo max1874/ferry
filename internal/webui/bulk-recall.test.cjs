@@ -2,7 +2,7 @@
 // node --test internal/webui/bulk-recall.test.cjs (uses the same driver options as the Web journey tests)
 const { test } = require('node:test');
 const { decideConfirmation } = require('./confirmation-test.cjs');
-const { clickChatAction } = require('./test-actions.cjs');
+const { clickChatAction, openChatView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -61,7 +61,7 @@ test('right-click and keyboard offer only individual actions; dismissal and view
   await page.keyboard.press('Enter');
   await actions.waitFor();
   assert.equal(await targets.getAttribute('data-message-id'), 'a');
-  await page.locator('#search-button').click();
+  await openChatView(page, 'search');
   assert.equal(await targets.count(), 0);
   await page.locator('#timeline-button').click();
   assert.equal(await actions.isVisible(), false);
@@ -119,7 +119,7 @@ for (const width of [1280, 320]) test(`bulk mode reserves the checkbox on the se
   await row(page,'b').press('Shift+F10');
   assert.equal(await page.getByRole('group', {name:'Message actions'}).count(), 0);
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
-  assert.deepEqual(await page.locator('#recall-toolbar').getByRole('button').allTextContents(), ['Cancel','Delete']);
+  assert.deepEqual(await page.locator('#recall-toolbar').getByRole('button').evaluateAll(es => es.map(e => e.id)), ['chat-favorites','cancel-selection','recall-selected']);
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('checkbox').count(), 0);
   assert.deepEqual(requests, []);
@@ -141,8 +141,8 @@ test('More options lists only available items, hides when none is, and opens and
   await menu.waitFor({state: 'hidden'});
   assert.equal(await more.getAttribute('aria-expanded'), 'false'); assert.ok(await focused(more));
   await more.tap(); await menu.getByRole('menuitem', {name: 'Select messages'}).tap(); await menu.waitFor({state: 'hidden'});
-  // Selection mode keeps only its own controls in the bar.
-  assert.deepEqual(await bar.getByRole('button').allTextContents(), ['Cancel', 'Delete']);
+  // Selection mode keeps its own controls and Favorites, which a selection survives.
+  assert.deepEqual(await barButtons(), ['chat-favorites', 'cancel-selection', 'recall-selected']);
   assert.ok(await focused(page.locator('#cancel-selection')));
   await page.getByRole('button', {name: 'Cancel'}).tap();
   assert.deepEqual(await barButtons(), ['chat-favorites', 'chat-search', 'chat-more']); assert.ok(await focused(more));

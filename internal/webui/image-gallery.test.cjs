@@ -1,5 +1,6 @@
 // Synthetic originals with distinct pixels and dimensions; exercise the actual mounted Web app.
 const {test} = require('node:test');
+const {openChatView, openView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {readFile} = require('node:fs/promises');
@@ -163,7 +164,7 @@ for (const mobile of [false,true]) test(`${mobile?'touch':'desktop'}: arrows cyc
 for (const view of ['search','favorites']) test(`${view}: filtered identities only, newest first, pruning and singleton`, async t => {
   const {page,requests,state,search} = await fixture(t,{tap:true});
   assert.deepEqual(requests,[]);
-  await page.locator(`#${view}-button`).click();
+  await openView(page, view);
   if (view==='search') { await page.locator('#search-query').fill('admitted'); await page.locator('#search-submit').click(); }
   const root = `#${view}-results`;
   await open(page,7,root);
@@ -209,7 +210,7 @@ test('error, retry, original URL release, and deliberately late reads on close, 
     await page.getByRole('button',{name:new RegExp('^Show Harbor study 2\\.png,')}).click();
     await page.waitForFunction(n=>Number(document.body.dataset.held)===n,i+1);
     if (why==='recall') {state.recalls=[id(2)]; await poll(page);}
-    else if (why==='source') await page.locator('#favorites-button').evaluate(b=>b.click());
+    else if (why==='source') await openChatView(page, 'favorites', 'evaluate');
     else await page.getByRole('button',{name:'Close image viewer'}).click();
     await page.waitForFunction(n=>Number(document.body.dataset.aborted)===n,i+1);
     assert.equal(await page.locator('.image-gallery').count(),0);

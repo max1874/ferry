@@ -67,7 +67,7 @@ Opening a conversation must show the latest **50** messages without replaying ea
 
 In Web chat, scrolling away from the bottom reveals a down-arrow above the composer. It returns to the end without sending a draft or loading more history. While the arrow is visible, incoming messages must not pull the reader away from older ones.
 
-The Web timeline’s top bar filters the entire current timeline, not just the loaded chat bubbles. Offer All messages, Media, Files, Links, Music, Voice and GIFs. Filtering is read-only: show individual matches newest first, without the composer, batch actions, bulk selection or **Clear history**. Beside the filter, the bar has icon shortcuts to Favorites and Search and **More options** (⋮) with **Select messages** then **Clear history**. Returning to **All messages** restores the chat and its draft.
+The Web timeline’s top bar filters the entire current timeline, not just the loaded chat bubbles. Offer All messages, Media, Files, Links, Music, Voice and GIFs. Filtering is read-only: show individual matches newest first, without the composer, batch actions, bulk selection or **Clear history**. Beside the filter, the bar has the only entry points to Favorites and Search, as icon buttons, and **More options** (⋮) with **Select messages** then **Clear history**. The sidebar does not list Favorites or Search; Timeline stays marked while either is open. Returning to **All messages** restores the chat and its draft.
 
 ## Web sidebar acceptance (current source)
 

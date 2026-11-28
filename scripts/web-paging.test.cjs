@@ -1,5 +1,6 @@
 // Packaged-server regression. Uses only the fixture's disposable database and browser profiles.
 const {test} = require('node:test');
+const {openChatView, openView} = require('../internal/webui/test-actions.cjs');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
@@ -84,7 +85,7 @@ test('10,000 messages: open only the latest 50, read older on demand and keep li
   assert.deepEqual(await rowSeqs(chat),seqs(9851,151));
 
   await page.locator('#text').fill('keep my draft');
-  await page.locator('#favorites-button').click();
+  await openChatView(page, 'favorites');
   const favorites = page.locator('#favorites-results article');
   await favorites.nth(49).waitFor({state:'attached'});
   assert.deepEqual(await rowSeqs(favorites),seqs(101,50,-1));
@@ -96,7 +97,7 @@ test('10,000 messages: open only the latest 50, read older on demand and keep li
   await favorites.last().getByRole('button',{name:'Go to message'}).click();
   await page.locator('#messages article[data-sequence="2"]:focus').waitFor();
   assert.equal(await page.locator('#text').inputValue(), 'keep my draft');
-  await page.locator('#search-button').click(); await page.locator('#search-query').fill('note');
+  await openChatView(page, 'search'); await page.locator('#search-query').fill('note');
   await page.locator('#search-submit').click();
   const matches = page.locator('#search-results article');
   await matches.nth(49).waitFor({state:'attached'});
@@ -142,8 +143,8 @@ test('a mobile web reader can page chat and results by touch without reaching th
   await drag('#messages',true);
   // Switch fixtures by keyboard: a tap can be consumed by Chromium to end the
   // preceding synthetic fling. The page requests themselves must all be driven by touch.
-  await page.locator('#favorites-button').press('Enter'); await page.locator('#favorites-page').waitFor(); await drag('#favorites-results',false);
-  await page.locator('#search-button').press('Enter'); await page.locator('#search-query').fill('note');
+  await openChatView(page, 'favorites', 'press'); await page.locator('#favorites-page').waitFor(); await drag('#favorites-results',false);
+  await openChatView(page, 'search', 'press'); await page.locator('#search-query').fill('note');
   await page.locator('#search-submit').press('Enter'); await drag('#search-results',false);
   assert.deepEqual(errors,[]);
 });
@@ -224,7 +225,7 @@ for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch
   await readUp(); // Leave chat while its control is showing.
   assert.deepEqual(requests, [], 'Jumping must not send or page; ordinary live polls are allowed');
   for (const view of ['favorites', 'search', 'export', 'devices', 'settings']) {
-    await page.locator(`#${view === 'devices' ? 'device' : view}-button`).click();
+    await openView(page, view);
     await page.locator(`#${view}-page`).waitFor();
     assert.ok(await control.isHidden(), `Jump to bottom leaked into ${view}`);
   }

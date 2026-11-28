@@ -1,7 +1,7 @@
 // Real Web UI, deterministic timeline pages and independently delivered PUT replies.
 const {test} = require('node:test');
 const {decideConfirmation} = require('./confirmation-test.cjs');
-const {openMessageActions, clickMessageAction, clickChatAction} = require('./test-actions.cjs');
+const {openMessageActions, clickMessageAction, clickChatAction, openChatView} = require('./test-actions.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
@@ -76,7 +76,7 @@ async function fixture(t, api) {
     }
     unexpected.push(req.url()); return route.abort();
   });
-  await page.goto('http://localhost/'); await page.locator('#favorites-button').waitFor();
+  await page.goto('http://localhost/'); await page.locator('#chat-favorites').waitFor();
   return {page, polls, writes};
 }
 
@@ -89,7 +89,7 @@ test('independent favorites snapshot and favorite-only feed drain; old results s
   const {page, polls} = await fixture(t, {initial:snapshot([msg(250)], [], 0),
     favorites: () => ++reads === 1 ? snapshot([], [], 0) : snapshot([image], [change('m2',true,1)], 200),
     list: n => n === 1 ? first.promise : n === 2 ? second.promise : feed});
-  await page.locator('#favorites-button').click(); await status(page, 'No favorites yet');
+  await openChatView(page, 'favorites'); await status(page, 'No favorites yet');
   const batch = Array.from({length:200}, (_,i) => change(`m${i+2}`, i === 0, i+1));
   const draining = page.waitForRequest(r => new URL(r.url()).searchParams.get('after_favorite') === '200');
   await poll(page); first.resolve(pageOf([], 250, batch, 200, {next_retraction_cursor:0})); await draining;
@@ -125,7 +125,7 @@ for (const view of ['favorites','search']) test(`${view}: downward wheel prefetc
   function read(params) { reads.push(Number(params.get('before'))); return reads.length === 1 ? result(200,true) : held.promise; }
   const {page} = await fixture(t,{initial:pageOf([msg(200)],200,[],200,{has_more:true,next_before:200}),
     list:()=>pageOf([],200,[],200), favorites:read, extra:(_,u)=>u.pathname === '/api/v1/search' ? read(u.searchParams) : null});
-  await row(page,'m200').waitFor(); await page.locator(`#${view}-button`).click();
+  await row(page,'m200').waitFor(); await openChatView(page, view);
   if (view==='search') {await page.locator('#search-query').fill('Message'); await page.locator('#search-submit').click();}
   const list=page.locator(`#${view}-results`), articles=list.locator('article');
   await articles.nth(49).waitFor({state:'attached'});
@@ -176,7 +176,7 @@ test('PUT never advances the poll cursor; newer per-ID state wins and a jump pre
   await page.locator('#text').fill('unsent');
   await page.locator('#file').setInputFiles({name:'queued.bin', mimeType:'text/plain', buffer:Buffer.from('bytes')});
   await clickChatAction(page, '#select-messages'); await row(page,'m2').getByRole('checkbox').check();
-  await page.locator('#favorites-button').click(); await hit(page,'m1').locator('.go-to-message').click();
+  await openChatView(page, 'favorites'); await hit(page,'m1').locator('.go-to-message').click();
   await page.locator('#messages article[data-message-id="m1"]:focus').waitFor();
   assert.equal(await row(page,'m2').getByRole('checkbox').isChecked(), true);
   assert.equal(await page.locator('#text').inputValue(), 'unsent');
@@ -192,7 +192,7 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
   feed = pageOf([],3,[change('m1',true,8)],8,{retracted_ids:['m1'],next_retraction_cursor:1});
   await poll(page); await row(page,'m1').waitFor({state:'detached'});
   late.resolve({json:change('m1',true,9)});
-  await page.locator('#favorites-button').click(); await status(page,'1 favorite,');
+  await openChatView(page, 'favorites'); await status(page,'1 favorite,');
   assert.equal(await hit(page,'m1').count(), 0);
   await page.locator('#timeline-button').click(); await toggle(page,'m2',false);
   const staleRemove = await (await star(page,'m3',true)).elementHandle();
@@ -203,7 +203,7 @@ test('recall defeats a pending PUT; session loss clears all stars, pending repli
   // A late activation of the old Remove button must not toggle the new row with the same ID.
   await staleRemove.evaluate(button => button.click());
   oldSession.resolve({json:change('m2',true,10)});
-  await page.locator('#favorites-button').click(); await status(page,'No favorites yet');
+  await openChatView(page, 'favorites'); await status(page,'No favorites yet');
   assert.deepEqual(writes, [['m1',true],['m2',true],['m3',false]]);
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0','7','0']);
 });
@@ -253,7 +253,7 @@ for (const view of ['favorites', 'search']) test(`${view}: only admitted origina
   const originalURL = await img(row(page,a.id)).getAttribute('src');
   const bytes = url => page.evaluate(async url => Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())), url);
   await page.locator('#text').fill('still a draft');
-  await page.locator(`#${view}-button`).click();
+  await openChatView(page, view);
   const changes = admitted.map((m,i) => change(m.id,true,i+1));
   feed = pageOf([hidden,b,broken,big,text], 6, changes, changes.length);
   await poll(page);
@@ -333,7 +333,7 @@ test('navigation aborts a hidden figure; unstar closes only its viewer, and lock
   }});
   const finish = i => page.evaluate(detail => window.dispatchEvent(new CustomEvent('finish-read',{detail})),i);
   await page.waitForFunction(()=>document.body.dataset.reads === '1');
-  await page.locator('#favorites-button').click(); await page.waitForFunction(()=>document.body.dataset.reads === '2' && document.body.dataset.abortedRead === '0');
+  await openChatView(page, 'favorites'); await page.waitForFunction(()=>document.body.dataset.reads === '2' && document.body.dataset.abortedRead === '0');
   await finish(1); await hit(page,id).locator('figure:not(.is-loading) img').click();
   await page.locator('.gallery-image').waitFor();
   const src = await page.locator('.gallery-image').getAttribute('src');
@@ -343,7 +343,7 @@ test('navigation aborts a hidden figure; unstar closes only its viewer, and lock
   await finish(0);
   await page.locator('#timeline-button').click(); await page.waitForFunction(()=>document.body.dataset.reads === '3');
   await finish(2); await row(page,id).locator('figure:not(.is-loading) img').waitFor();
-  await page.locator('#favorites-button').click();
+  await openChatView(page, 'favorites');
   feed = pageOf([],1,[change(id,true,3)],3); await poll(page); await page.waitForFunction(()=>document.body.dataset.reads === '4');
   await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
   assert.ok(await page.evaluate(()=>document.body.dataset.abortedRead === '3' && document.querySelector('#app-shell').hidden));
@@ -356,20 +356,21 @@ test('a server without both extension fields remains usable and is not probed on
   await row(page,'m1').waitFor();
   await openMessageActions(row(page,'m1'));
   assert.equal(await row(page,'m1').locator('.favorite-action').isVisible(), false);
-  await page.locator('#favorites-button').click(); await status(page,'does not support favorites');
+  await openChatView(page, 'favorites'); await status(page,'does not support favorites');
   await poll(page); await page.locator('#timeline-button').click(); await row(page,'m2').waitFor();
   assert.deepEqual(polls.map(q=>q.after_favorite), ['0',undefined]); assert.deepEqual(writes, []);
 });
 
-test('the chat bar Favorites shortcut opens the same view as the sidebar item', async t => {
+test('the chat bar Favorites shortcut is the only way to Favorites and moves focus into the view', async t => {
   const {page} = await fixture(t, {list:n => ({json:{messages:[msg(n)],next_cursor:n}})});
   await row(page,'m1').waitFor();
   const shortcut = page.getByRole('group', {name:'Timeline controls'}).getByRole('button', {name:'Favorites', exact:true});
   assert.equal(await shortcut.getAttribute('title'), 'Favorites'); assert.equal(await shortcut.getAttribute('aria-controls'), 'favorites-page');
   await shortcut.focus(); await page.keyboard.press('Enter'); await status(page,'does not support favorites');
-  assert.equal(await page.locator('#favorites-button').getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('#favorites-button').count(), 0, 'Favorites is not a sidebar destination');
+  assert.equal(await page.locator('#timeline-button').getAttribute('aria-current'), 'true');
   assert.equal(await page.locator('#conversation').isVisible(), false);
-  // The shortcut left the screen with the chat; focus moves to the current view's sidebar item.
-  assert.ok(await page.locator('#favorites-button').evaluate(el => el === document.activeElement));
+  // The shortcut left the screen with the chat; focus moves to the view's heading.
+  assert.ok(await page.locator('#favorites-title').evaluate(el => el === document.activeElement));
   await page.locator('#timeline-button').click(); await shortcut.waitFor();
 });

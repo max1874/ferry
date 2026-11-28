@@ -7,7 +7,7 @@ const {mkdir, mkdtemp, readFile, rm} = require('node:fs/promises');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {startFixture} = require('./web-test-fixture.cjs');
-const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, openView} = require('../internal/webui/test-actions.cjs');
 
 const mp4 = 'Signal.mp4', webm = 'Signal.webm', mkv = 'Signal.mkv', bad = 'Truncated.mp4', wav = 'Tone.wav';
 const controls = '.video-player video[controls][playsinline]';
@@ -69,7 +69,7 @@ test('inline uploaded video: idle listings, native decode and controls, shared a
     await row(page, name).locator('.favorite-action[aria-pressed=true]').waitFor({state:'attached'});
   }
   for (const view of ['search', 'favorites']) {
-    await page.locator(`#${view}-button`).click();
+    await openView(page, view);
     if (view === 'search') {
       await page.locator('#search-query').fill('Signal'); await page.locator('#search-submit').click();
     }

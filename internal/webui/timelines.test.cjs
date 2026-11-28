@@ -2,7 +2,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {clickMessageAction, clickChatAction} = require('./test-actions.cjs');
+const {clickMessageAction, clickChatAction, openChatView} = require('./test-actions.cjs');
 const {decideConfirmation} = require('./confirmation-test.cjs');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const origin = 'http://ferry.test', api = '/api/v1/', catalog = `${api}timelines`;
@@ -375,9 +375,7 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
   const ids = () => bar.getByRole('button').evaluateAll(es => es.map(e => e.id));
   assert.deepEqual(await bar.getByRole('button').evaluateAll(es => es.map(e => [e.id, e.getAttribute('aria-label'), e.title, e.textContent.trim()])),
     [['chat-favorites','Favorites','Favorites',''],['chat-search','Search','Search',''],['chat-more','More options','More options','']]);
-  for (const [shortcut, item] of [['#chat-favorites','#favorites-button'],['#chat-search','#search-button']]) {
-    assert.equal(await p.locator(`${shortcut} svg`).innerHTML(), await p.locator(`${item} svg`).innerHTML(), `${shortcut} reuses the sidebar icon`);
-  }
+  assert.equal(await p.locator('#sidebar #search-button, #sidebar #favorites-button').count(), 0, 'Search and Favorites live only in the chat bar');
   const x = await Promise.all(['#timeline-filter','#chat-favorites','#chat-search','#chat-more'].map(async s => (await p.locator(s).boundingBox()).x));
   assert.deepEqual([...x].sort((a,b) => a-b), x, 'Filter, then Favorites, Search and More options');
   assert.deepEqual(await more.evaluate(e => ['aria-haspopup','aria-expanded','aria-controls'].map(a => e.getAttribute(a))), ['menu','false','chat-more-menu']);
@@ -413,7 +411,7 @@ test('chat bar: Favorites, Search, then More options with Select messages and Cl
   await p.locator('.edit-cancel').click();
 
   await clickChatAction(p,'#select-messages'); await menu.waitFor({state:'hidden'});
-  assert.deepEqual(await bar.getByRole('button').allTextContents(), ['Cancel','Delete']); assert.equal(await focusedID(),'cancel-selection');
+  assert.deepEqual(await ids(), ['chat-favorites','cancel-selection','recall-selected']); assert.equal(await focusedID(),'cancel-selection');
   await p.keyboard.press('Escape'); assert.equal(await focusedID(),'chat-more');
   assert.deepEqual(await ids(), ['chat-favorites','chat-search','chat-more']);
 
@@ -496,7 +494,7 @@ test('clear ACK continues every feed past outstanding recalls and never removes 
   await p.locator(`#messages [data-message-id="${msg}"]`).waitFor({state:'detached'});
   oldRead.resolve({status:401,json:{}}); // Superseded; no right to disconnect this tab.
   assert.deepEqual(await p.locator('#messages .message-text').allTextContents(),[newRow.text]);
-  await p.locator('#favorites-button').click(); await waitText(p,'#favorites-status','1 favorite,');
+  await openChatView(p, 'favorites'); await waitText(p,'#favorites-status','1 favorite,');
   assert.deepEqual(await p.locator('#favorites-results .message-text').allTextContents(),[newRow.text]);
   await p.locator('#timeline-button').click(); await p.locator('#send').click(); await waitText(p,'#messages','send this only on click');
   assert.deepEqual(f.calls.filter(c=>c.p.endsWith('/messages/text')).map(c=>[c.p,c.body]),[[root+'messages/text',{text:'send this only on click'}]]);

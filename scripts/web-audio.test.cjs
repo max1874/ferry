@@ -8,7 +8,7 @@ const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {startFixture} = require('./web-test-fixture.cjs');
-const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, openView} = require('../internal/webui/test-actions.cjs');
 
 const seconds = 20, rate = 16000;
 const controls = '.audio-player audio[controls]';
@@ -264,7 +264,7 @@ test('Search and Favorites render without byte reads and play only within the na
   const scopedLink = `/api/v1/timelines/${room}/files/${id}/link`;
   for (const view of ['search', 'favorites']) {
     const before = transfers.length;
-    await page.locator(`#${view}-button`).click();
+    await openView(page, view);
     if (view === 'search') {
       await page.locator('#search-query').fill(path.basename(file)); await page.locator('#search-submit').click();
     }

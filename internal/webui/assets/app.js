@@ -38,11 +38,11 @@ const deviceNameInput = document.querySelector("#device-name");
 const timelineButton = document.querySelector("#timeline-button");
 const deviceButton = document.querySelector("#device-button");
 const devicesPage = document.querySelector("#devices-page");
-const favoritesButton = document.querySelector("#favorites-button");
+// Favorites and Search open from the chat bar only; the sidebar keeps Timeline as their section.
+const favoritesButton = document.querySelector("#chat-favorites");
 const favoritesPage = document.querySelector("#favorites-page");
-const searchButton = document.querySelector("#search-button");
+const searchButton = document.querySelector("#chat-search");
 const searchPage = document.querySelector("#search-page");
-const chatShortcuts = [[document.querySelector("#chat-favorites"), favoritesButton], [document.querySelector("#chat-search"), searchButton]];
 const settingsButton = document.querySelector("#settings-button");
 const settingsPage = document.querySelector("#settings-page");
 const preferences = browserSettings.values;
@@ -681,14 +681,8 @@ function selectView(view) {
     favoritesPage.hidden = !favoritesActive;
     favorites.viewChanged();
   }
-  favoritesButton.classList.toggle("is-active", favoritesActive);
-  if (favoritesActive) favoritesButton.setAttribute("aria-current", "page");
-  else favoritesButton.removeAttribute("aria-current");
   const searchActive = roomActive && view === "search";
   searchPage.hidden = !searchActive;
-  searchButton.classList.toggle("is-active", searchActive);
-  if (searchActive) searchButton.setAttribute("aria-current", "page");
-  else searchButton.removeAttribute("aria-current");
   const exportActive = roomActive && view === "export";
   if (!exportActive) exportManager.stop();
   exportPage.hidden = !exportActive;
@@ -698,9 +692,11 @@ function selectView(view) {
   conversationElement.hidden = !timelineActive;
   if (!timelineActive) resetTimelineFilter();
   devicesPage.hidden = !devicesActive;
-  timelineButton.classList.toggle("is-active", timelineActive);
+  // Search and Favorites belong to the timeline section: Timeline stays marked and returns to the chat.
+  const timelineSection = timelineActive || favoritesActive || searchActive;
+  timelineButton.classList.toggle("is-active", timelineSection);
   deviceButton.classList.toggle("is-active", devicesActive);
-  if (timelineActive) timelineButton.setAttribute("aria-current", "page");
+  if (timelineSection) timelineButton.setAttribute("aria-current", timelineActive ? "page" : "true");
   else timelineButton.removeAttribute("aria-current");
   if (devicesActive) deviceButton.setAttribute("aria-current", "page");
   else deviceButton.removeAttribute("aria-current");
@@ -1309,7 +1305,8 @@ function renderRecallToolbar() {
   recallResult.hidden = messagesElement.hidden;
   selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor || messagesElement.querySelector(".message-action:not(.favorite-action):disabled"));
-  for (const [shortcut, item] of chatShortcuts) { shortcut.hidden = item.hidden || selectingMessages; shortcut.disabled = item.disabled; }
+  // A selection survives a visit to Favorites (and its Go to message), but opening Search ends it.
+  favoritesButton.hidden = false; searchButton.hidden = selectingMessages;
   chatMenu.sync();
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
@@ -2147,16 +2144,16 @@ async function loadDevices() {
 
 timelineButton.addEventListener("click", () => selectView("timeline"));
 
-favoritesButton.addEventListener("click", () => selectView("favorites"));
+// The shortcuts leave with the chat, so focus moves into the view they opened.
+favoritesButton.addEventListener("click", () => {
+  selectView("favorites");
+  if (!favoritesPage.hidden && [favoritesButton, document.body].includes(document.activeElement)) {
+    document.querySelector("#favorites-title").focus({preventScroll: true});
+  }
+});
 searchButton.addEventListener("click", () => {
   selectView("search");
   document.querySelector("#search-query").focus();
-});
-// The chat bar repeats two sidebar views; the sidebar items stay their only owners.
-for (const [shortcut, item] of chatShortcuts) shortcut.addEventListener("click", () => {
-  item.click();
-  // Search focuses its field. Otherwise focus would stay on a control that left with the chat.
-  if (shortcut.closest("[hidden]") && [shortcut, document.body].includes(document.activeElement)) item.focus({preventScroll: true});
 });
 exportButton.addEventListener("click", () => selectView("export"));
 window.addEventListener("storage", event => {

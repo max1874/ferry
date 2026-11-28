@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const {readFile} = require('node:fs/promises');
 const {startFixture, sendText} = require('./web-test-fixture.cjs');
-const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
+const {clickMessageAction, openChatView} = require('../internal/webui/test-actions.cjs');
 
 const id = () => randomBytes(16).toString('hex');
 test('only attributed final text gets rich display; chat, search, favorites and export share the original', async t => {
@@ -58,12 +58,12 @@ test('only attributed final text gets rich display; chat, search, favorites and 
   await peer.locator('#text').focus(); await checkRich(row); // Native manual copy fallback releases the raw selection.
   await clickMessageAction(row, 'Edit'); assert.equal(await row.locator('.edit-text').inputValue(), raw);
   await row.locator('.edit-cancel').click();
-  await peer.locator('#search-button').click(); await peer.locator('#search-query').fill('**Needle**');
+  await openChatView(peer, 'search'); await peer.locator('#search-query').fill('**Needle**');
   await peer.locator('#search-submit').click();
   const hit = peer.locator('#search-results article'); await checkRich(hit);
   assert.match(await hit.locator('.match-context').textContent(), /\*\*Needle\*\*/);
   assert.equal(await hit.locator('.reply-keyboard').count(), 0);
-  await peer.locator('#favorites-button').click();
+  await openChatView(peer, 'favorites');
   const favorite = peer.locator('#favorites-results article'); await checkRich(favorite);
   await peer.setViewportSize({width:360, height:760});
   assert.ok(await favorite.locator('.agent-rich *').evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().right <= innerWidth)));

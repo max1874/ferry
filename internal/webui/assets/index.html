@@ -111,14 +111,6 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 3z"></path></svg>
             <span>Timeline</span>
           </button>
-          <button class="sidebar-item" id="search-button" type="button" aria-controls="search-page">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 5 5"></path></svg>
-            <span>Search</span>
-          </button>
-          <button class="sidebar-item" id="favorites-button" type="button" aria-controls="favorites-page">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"></path></svg>
-            <span>Favorites</span>
-          </button>
           <button class="sidebar-item" id="export-button" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"></path></svg>
             <span>Export</span>
@@ -395,7 +387,7 @@
 
     <main class="devices-page" id="favorites-page" hidden>
       <div class="devices-content">
-        <header class="devices-head"><p>Ferry timeline</p><h1>Favorites</h1></header>
+        <header class="devices-head"><p>Ferry timeline</p><h1 id="favorites-title" tabindex="-1">Favorites</h1></header>
         <p>Star a message in the timeline to save it here for all connected devices.</p>
         <p id="favorites-status" role="status"></p>
         <section class="messages" id="favorites-results" aria-label="Favorite messages"></section>
