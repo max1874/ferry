@@ -8,6 +8,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -138,7 +143,6 @@ private fun AppearancePreview(display: DisplayOptions) {
 @Composable
 private fun AuthenticationSettings(state: FerryUiState, panel: AccessPanel, model: FerryViewModel) {
     Column(Modifier.fillMaxWidth().semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Authentication", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
         Text("Local app lock", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
         Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
         key(state.serverAddress, state.currentDevice?.id, state.lockConfigured) {
@@ -148,18 +152,35 @@ private fun AuthenticationSettings(state: FerryUiState, panel: AccessPanel, mode
         state.lockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         HorizontalDivider()
         Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Text("This password controls new devices joining the server. It does not lock this app.")
+        Text("If set, new devices need it to join this server. It does not lock this app.")
         Text(state.serverAddress)
         if (state.currentDevice == null) Text("Connect to a server to manage access.") else {
             Text(when { panel.busy -> "Checking server…"; panel.required == null -> "Access setting unavailable"; panel.required -> "Join password enabled"; else -> "No join password" })
             panel.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            TextButton({ model.requestAccess() }, enabled = !panel.busy) { Text("Refresh access") }
+            TextButton({ model.requestAccess() }, enabled = !panel.busy) { Text("Retry password status") }
             panel.required?.let { configured -> key(state.serverAddress, state.currentDevice.id, configured) {
                 SharedPasswordControl(configured, model)
             } }
         }
     }
 }
+
+/** One task group, visually separated from the next. [scope] says who the settings apply to. */
+@Composable
+private fun SettingsGroup(title: String, scope: String?, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            scope?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 
 @Composable
 internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhoto: () -> Unit) {
@@ -168,62 +189,223 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
         if (state.currentDevice != null && panel.required == null && !panel.busy && panel.error == null) model.requestAccess()
     }
     BackHandler(onBack = model::closeSettings)
+    state.integrations.manager?.let { TokenDialog(it, state, model) }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             TextButton(model::closeSettings) { Text("Done") }
         }
         state.settingsMessage?.let { Text(it) }
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Local profile", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            LocalProfileAvatar(display.photo, 96.dp)
-            Text("Your alias and photo stay on this device. Sent messages keep their device name.")
-            var alias by remember(display.alias) { mutableStateOf(display.alias) }
-            OutlinedTextField(alias, { if (it.length <= 64) alias = it }, label = { Text("Display alias") }, singleLine = true)
-            TextButton({ model.updateDisplay(display.copy(alias = alias.trim())) }, enabled = alias != display.alias) { Text("Save alias") }
-            FlowRow {
-                OutlinedButton(pickPhoto) { Text("Choose header photo") }
-                if (display.photo != null) TextButton(model::removeHeaderPhoto) { Text("Remove photo") }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            SettingsGroup("Profile & appearance", "This device") {
+                SectionTitle("Local profile")
+                Text("Doesn’t change device or sender names.", style = MaterialTheme.typography.bodySmall)
+                LocalProfileAvatar(display.photo, 96.dp)
+                var alias by remember(display.alias) { mutableStateOf(display.alias) }
+                OutlinedTextField(alias, { if (it.length <= 64) alias = it }, label = { Text("Display name") }, singleLine = true,
+                    placeholder = { Text(state.currentDevice?.name ?: "Ferry") }, modifier = Modifier.fillMaxWidth())
+                TextButton({ model.updateDisplay(display.copy(alias = alias.trim())) }, enabled = alias != display.alias) { Text("Save name") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(pickPhoto) { Text("Choose photo") }
+                    if (display.photo != null) OutlinedButton(model::removeHeaderPhoto) { Text("Remove photo") }
+                }
+                Text("A raster photo under 8 MiB. Only a small copy is kept on this device.", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                SectionTitle("Appearance")
+                Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }
+                Choice("Message text size", display.size.name, MessageSize.entries.map { it.name }) { model.updateDisplay(display.copy(size = MessageSize.entries[it])) }
+                Choice("Timeline spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
+                CheckOption("Show storage indicator", display.showStorageIndicator) { model.updateDisplay(display.copy(showStorageIndicator = it)) }
+                Choice("Indicator style", display.storageStyle.label, StorageStyle.entries.map { it.label }, enabled = display.showStorageIndicator) {
+                    model.updateDisplay(display.copy(storageStyle = StorageStyle.entries[it]))
+                }
+                Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
+                AppearancePreview(display)
             }
-            HorizontalDivider()
-            AuthenticationSettings(state, panel, model)
-            HorizontalDivider()
-            Text("Appearance", style = MaterialTheme.typography.titleMedium)
-            Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }
-            Choice("Message text size", display.size.name, MessageSize.entries.map { it.name }) { model.updateDisplay(display.copy(size = MessageSize.entries[it])) }
-            Choice("Message spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
-            Row(Modifier.fillMaxWidth().toggleable(display.showStorageIndicator, role = Role.Switch) {
-                model.updateDisplay(display.copy(showStorageIndicator = it))
-            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Show storage indicator", Modifier.weight(1f))
-                Switch(display.showStorageIndicator, onCheckedChange = null)
+            SettingsGroup("Timeline & sending", "This device · All timelines") {
+                SectionTitle("Timeline content")
+                CheckOption("Group files from the same send", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
+                Choice("Inline images", if (display.automaticImages) "Preview automatically" else "Tap to preview", listOf("Preview automatically", "Tap to preview")) {
+                    model.updateDisplay(display.copy(automaticImages = it == 0))
+                }
+                Choice("Supported links", if (display.linkCards) "Automatic previews" else "Address only", listOf("Automatic previews", "Address only")) {
+                    model.updateDisplay(display.copy(linkCards = it == 0))
+                }
+                CheckOption("Show YouTube video previews", display.automaticYouTubeThumbnails) {
+                    model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
+                }
+                Text("Ferry contacts linked sites for previews; this device loads YouTube thumbnails.", style = MaterialTheme.typography.bodySmall)
+                var limits by remember { mutableStateOf(false) }
+                TextButton({ limits = !limits }) { Text(if (limits) "Hide preview limits & privacy" else "Preview limits & privacy") }
+                if (limits) Text("Images over 8 MiB are download-only. For a visible link, the site sees your server’s IP address and the requested path and query. " +
+                    "Choose Address only to skip preview requests. For YouTube videos, Ferry looks up the title and this device requests the thumbnail from Google, " +
+                    "sharing your IP address and the video ID.", style = MaterialTheme.typography.bodySmall)
+                TimelineContentPreview(display)
+                HorizontalDivider()
+                SectionTitle("Writing and sending")
+                CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
+                if (display.offerTextFile) {
+                    val pasteChoices = listOf("Ask before queuing a .txt", "Queue a .txt directly")
+                    Choice("Pasted text over 64 KiB", pasteChoices[display.paste.ordinal], pasteChoices) { model.updateDisplay(display.copy(paste = PasteChoice.entries[it])) }
+                }
+                Text("Pasting never sends. Files are searchable by name only.", style = MaterialTheme.typography.bodySmall)
             }
-            Choice("Indicator style", display.storageStyle.label, StorageStyle.entries.map { it.label }, enabled = display.showStorageIndicator) {
-                model.updateDisplay(display.copy(storageStyle = StorageStyle.entries[it]))
+            SettingsGroup("Access & integrations", null) {
+                SectionTitle("Authentication")
+                AuthenticationSettings(state, panel, model)
+                HorizontalDivider()
+                SectionTitle("Integrations")
+                IntegrationsSettings(state, model)
             }
-            AppearancePreview(display)
-            HorizontalDivider()
-            Text("Timeline content", style = MaterialTheme.typography.titleMedium)
-            TimelineContentPreview(display)
-            Choice("Image previews", if (display.automaticImages) "Automatic" else "Tap to load", listOf("Automatic", "Tap to load")) { model.updateDisplay(display.copy(automaticImages = it == 0)) }
-            Choice("Links", if (display.linkCards) "Automatic previews" else "Address only", listOf("Automatic previews", "Address only")) { model.updateDisplay(display.copy(linkCards = it == 0)) }
-            CheckOption("Show YouTube video previews", display.automaticYouTubeThumbnails) {
-                model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
-            }
-            Text("For visible public links, your Ferry server fetches published previews. For YouTube videos, Ferry looks up the title and this device requests the thumbnail from Google, sharing your IP address and the video ID. Turn video previews off to skip both. Address only skips all link previews.", style = MaterialTheme.typography.bodySmall)
-            CheckOption("Group files", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
-            HorizontalDivider()
-            Text("Writing and sending", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            CheckOption("Offer .txt for long pastes", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
-            if (display.offerTextFile) {
-                val pasteChoices = listOf("Ask first", "Queue .txt directly")
-                Choice("On long paste", pasteChoices[display.paste.ordinal], pasteChoices) { model.updateDisplay(display.copy(paste = PasteChoice.entries[it])) }
-            }
-            Text("Over 64 KiB, offer to queue pasted text as a .txt file or queue it directly. Only Send publishes it. Search finds the filename, not the contents.")
-            HorizontalDivider()
-            Text("General", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            TextButton({}, enabled = false) { Text("Language — TO-DO: English") }
-            Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+@Composable
+private fun IntegrationsSettings(state: FerryUiState, model: FerryViewModel) {
+    val panel = state.integrations
+    val connected = state.currentDevice != null
+    Text("API tokens", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    Text("Give apps access to shared timelines. Manage tokens on the issuing device.")
+    OutlinedButton({ model.openTokens() }, enabled = connected && !state.lockBusy) { Text("Manage API tokens") }
+    HorizontalDivider()
+    Text("Agent timeline", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    Text("Allow a connector on the shared Agent timeline. Enabling this won’t issue a token or send a prompt.")
+    val ai = panel.ai
+    if (!panel.aiSupported) Text("AI compatibility is not available on this server.") else {
+        Row(Modifier.fillMaxWidth().toggleable(ai?.enabled == true, enabled = ai?.canOperate == true && !panel.aiBusy, role = Role.Checkbox) {
+            model.refreshAi(enabled = it)
+        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Checkbox(ai?.enabled == true, onCheckedChange = null, enabled = ai?.canOperate == true && !panel.aiBusy); Text("AI compatibility")
+        }
+        Text(when {
+            panel.aiBusy -> "Updating…"
+            ai == null -> panel.aiError ?: if (connected) "Checking AI compatibility…" else "Connect to a server to manage AI compatibility."
+            else -> (if (ai.enabled) "${ai.timelineName} · Connector ${if (ai.online) "online" else "offline"}" else "Off") +
+                if (ai.canOperate) "" else " · Use an authorized device to change this setting."
+        }, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val bound = ai?.takeIf { it.timelineId.isNotEmpty() }
+            val binding = bound?.takeIf { it.enabled && it.canOperate }
+            if (bound != null && panel.aiTokenOwned != null && (binding != null || panel.aiTokenOwned == true)) OutlinedButton({ model.openTokens(bound.timelineId) },
+                enabled = !panel.aiBusy && !state.lockBusy) { Text(if (panel.aiTokenOwned == false) "Generate AI token" else "Manage AI token") }
+            if (ai?.enabled == true && state.timelines.any { it.id == ai.timelineId }) OutlinedButton(model::openAgent, enabled = !panel.aiBusy) {
+                Text("Open ${ai.timelineName}")
+            }
+            if (connected) OutlinedButton({ model.refreshAi(); model.loadTimelines() }, enabled = !panel.aiBusy) { Text("Refresh status") }
+        }
+    }
+    panel.notice?.let { Text(it) }
+}
+
+@Composable
+private fun TokenDialog(manager: TokenManager, state: FerryUiState, model: FerryViewModel) {
+    // Inputs live only while this dialog shows; pausing the app closes the manager and drops any secret.
+    var name by remember(manager.action) { mutableStateOf("") }
+    var scope by remember(manager.action) { mutableStateOf(TokenScope.Read) }
+    var password by remember(manager.action, manager.status) { mutableStateOf("") }
+    var shown by remember(manager.issued) { mutableStateOf(manager.aiTimeline == null) }
+    var copied by remember(manager.issued) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val ai = manager.aiTimeline != null
+    Dialog(onDismissRequest = { if (!manager.busy) model.closeTokens() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth(0.94f), shape = MaterialTheme.shapes.large) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(manager.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    TextButton(model::closeTokens, enabled = !manager.busy) { Text("Close") }
+                }
+                val issued = manager.issued
+                when {
+                    issued != null -> {
+                        OutlinedTextField(issued.secret, {}, readOnly = true, label = { Text("New token") }, modifier = Modifier.fillMaxWidth(),
+                            visualTransformation = if (shown) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
+                        Text(if (ai) "Copy this token into your connector, not into chat. Ferry won’t show it again after you leave."
+                            else "Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (ai) OutlinedButton({ shown = !shown }) { Text(if (shown) "Hide token" else "Show token") }
+                            OutlinedButton({ copied = copySecret(context, issued.secret) }) { Text("Copy token") }
+                            Button(model::finishTokenReveal) { Text("Done") }
+                        }
+                        copied?.let { Text(it) }
+                    }
+                    manager.action != null -> {
+                        val target = manager.target
+                        if (manager.action == TokenAction.Create && !ai) {
+                            ScopeHelp()
+                            OutlinedTextField(name, { if (it.length <= 64) name = it }, label = { Text("Token name") }, singleLine = true,
+                                placeholder = { Text("e.g. Reading list") }, enabled = !manager.busy, modifier = Modifier.fillMaxWidth())
+                            Choice("Access scope", scope.label, listOf(TokenScope.Read.label, TokenScope.ReadWrite.label), enabled = !manager.busy) {
+                                scope = if (it == 0) TokenScope.Read else TokenScope.ReadWrite
+                            }
+                        }
+                        Text(when (manager.action) {
+                            TokenAction.Create -> if (ai) "Use this token in your AI connector to receive turns and reply in Agent." else "Choose the least access your integration needs."
+                            TokenAction.Regenerate -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}. The current token will stop working. " +
+                                "Update ${if (ai) "your connector" else "your integration"} with the new token."
+                            TokenAction.Revoke -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}. This token will stop working. This cannot be undone."
+                        })
+                        if (state.lockConfigured) {
+                            Secret("Current local app password", password) { password = it }
+                            Text("Checked only on this device. Not sent to Ferry.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(model::cancelTokenReview, enabled = !manager.busy && !manager.sent) { Text("Cancel") }
+                            val label = manager.title
+                            Button({ model.applyToken(name, scope, password); password = "" },
+                                enabled = !manager.busy && (manager.action != TokenAction.Create || ai || name.isNotBlank()) &&
+                                    (!state.lockConfigured || password.isNotEmpty())) {
+                                Text(label)
+                            }
+                        }
+                    }
+                    else -> {
+                        if (!ai) ScopeHelp()
+                        manager.rows?.forEach { row ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(row.name, style = MaterialTheme.typography.titleSmall)
+                                    Text("${row.scope.label} · Ending in ${row.last4}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                val canRegenerate = !ai || (state.integrations.ai?.let { it.enabled && it.canOperate && it.timelineId == row.timelineId } == true)
+                                TextButton({ model.reviewToken(TokenAction.Regenerate, row) }, enabled = canRegenerate,
+                                    modifier = Modifier.semantics { contentDescription = "Regenerate ${row.name} ending in ${row.last4}" }) { Text("Regenerate") }
+                                TextButton({ model.reviewToken(TokenAction.Revoke, row) },
+                                    modifier = Modifier.semantics { contentDescription = "Revoke ${row.name} ending in ${row.last4}" }) {
+                                    Text("Revoke", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val rows = manager.rows
+                            if (rows != null && (!ai || (rows.isEmpty() && state.integrations.ai?.let { it.enabled && it.canOperate } == true))) {
+                                OutlinedButton({ model.reviewToken(TokenAction.Create) }) { Text(if (ai) "Generate AI token" else "Generate API token") }
+                            }
+                            OutlinedButton({ model.loadTokens() }, enabled = !manager.loading) { Text("Refresh list") }
+                        }
+                    }
+                }
+                manager.status?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScopeHelp() {
+    Text("Read only can read and search messages across all shared timelines and read files and export manifests directly.", style = MaterialTheme.typography.bodySmall)
+    Text("Read and write can also post text and files, edit text, add or remove shared favorites, and recall individual messages.", style = MaterialTheme.typography.bodySmall)
+    Text("Neither scope can manage devices, settings or timelines, or issue download tickets.", style = MaterialTheme.typography.bodySmall)
+}
+
+/** The user's explicit Copy. Marked sensitive so the system clipboard preview hides it. */
+private fun copySecret(context: android.content.Context, secret: String): String {
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return "Select the token and use your device’s Copy command."
+    val clip = android.content.ClipData.newPlainText("Ferry token", secret)
+    clip.description.extras = android.os.PersistableBundle().apply {
+        putBoolean(if (android.os.Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
+    }
+    clipboard.setPrimaryClip(clip)
+    return "Token copied."
 }

@@ -1,12 +1,29 @@
 package com.max1874.ferry
 import java.net.URI
 import java.util.Locale
-class ServerEndpoint private constructor(val origin: String) {
+class ServerEndpoint private constructor(val origin: String, val timeline: String = DEFAULT_TIMELINE) {
     fun url(path: String, query: String = ""): String {
         require(path.startsWith("/") && !path.startsWith("//"))
         return origin + path + if (query.isEmpty()) "" else "?$query"
     }
+
+    /** The same server, addressing content in one timeline. Server-wide routes ignore the scope. */
+    fun scoped(id: String): ServerEndpoint {
+        require(id == DEFAULT_TIMELINE || TIMELINE_ID.matches(id)) { "Invalid timeline ID" }
+        return if (id == timeline) this else ServerEndpoint(origin, id)
+    }
+
+    /** Content routes (messages, files, search, export). Default keeps the unprefixed paths that older
+     * servers already serve; a named timeline uses only the explicitly listed scoped paths, never a fallback. */
+    fun content(path: String, query: String = ""): String {
+        require(path.startsWith("/api/v1/") && !path.startsWith("/api/v1/timelines/"))
+        return if (timeline == DEFAULT_TIMELINE) url(path, query)
+        else url("/api/v1/timelines/$timeline/" + path.removePrefix("/api/v1/"), query)
+    }
+
     companion object {
+        const val DEFAULT_TIMELINE = "default"
+        private val TIMELINE_ID = Regex("^[0-9a-f]{32}$")
         fun parse(input: String): ServerEndpoint {
             val trimmed = input.trim()
             val uri = try { URI(trimmed) } catch (_: Exception) { throw invalidEndpoint() }

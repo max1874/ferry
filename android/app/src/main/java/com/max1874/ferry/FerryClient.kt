@@ -35,7 +35,21 @@ interface FerryService {
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
     suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
+    // Optional on older servers and in narrow test doubles. Each caller reports the failure.
+    suspend fun timelines(endpoint: ServerEndpoint, token: String): List<TimelineInfo> = unsupported()
+    suspend fun timelineDetail(endpoint: ServerEndpoint, token: String, id: String): TimelineDetail = unsupported()
+    suspend fun clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long = unsupported()
+    /** Streams one exact group ZIP of [ids] into [destinationUri]; [limit] bounds the response bytes. */
+    suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long): Unit = unsupported()
+    suspend fun integrations(endpoint: ServerEndpoint, token: String): List<IntegrationToken> = unsupported()
+    suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken = unsupported()
+    suspend fun regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String): IssuedToken = unsupported()
+    suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    /** GET when [enabled] is null, otherwise PUT against the reviewed binding [revision]. */
+    suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null, revision: String? = null): LocalAiStatus = unsupported()
 }
+
+private fun unsupported(): Nothing = throw FerryApiException(404, "not_found", "This Ferry server does not support this action.")
 
 class FerryClient(
     private val contentStore: ContentStore,
@@ -43,7 +57,7 @@ class FerryClient(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : FerryService, ExportApi {
     override suspend fun exportPage(endpoint: ServerEndpoint, token: String, after: Long, revision: String?): ExportPage =
-        ExportManifest.parse(jsonRequest(endpoint.url("/api/v1/export", ExportManifest.query(after, revision)), "GET", token), after, revision)
+        ExportManifest.parse(jsonRequest(endpoint.content("/api/v1/export", ExportManifest.query(after, revision)), "GET", token), after, revision)
 
     override suspend fun exportBytes(endpoint: ServerEndpoint, token: String, file: ExportFile, output: OutputStream) =
         withContext(dispatcher) {
@@ -70,13 +84,13 @@ class FerryClient(
         FerryJson.serverStorage(jsonRequest(endpoint.url("/api/v1/server/storage"), "GET", token, limit = 4096, expectedStatus = 200))
 
     override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage = withContext(dispatcher) {
-        FerryJson.searchPage(readPage(endpoint.url("/api/v1/search", query.parameters(before)), token), before)
+        FerryJson.searchPage(readPage(endpoint.content("/api/v1/search", query.parameters(before)), token), before)
     }
 
     override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long): HistoryPage = withContext(dispatcher) {
         require(before >= 0)
         val query = "history=${kind.wire}&limit=${FerryJson.HISTORY_LIMIT}" + if (before == 0L) "" else "&before=$before"
-        FerryJson.history(readPage(endpoint.url("/api/v1/messages", query), token), kind, before)
+        FerryJson.history(readPage(endpoint.content("/api/v1/messages", query), token), kind, before)
     }
 
     private suspend fun readPage(url: String, token: String): ByteArray = try {
@@ -102,27 +116,27 @@ class FerryClient(
     }
 
     private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
-        FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "live_only=1&$query"), "GET", token))
+        FerryJson.messages(jsonRequest(endpoint.content("/api/v1/messages", "live_only=1&$query"), "GET", token))
 
     override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview = withContext(dispatcher) {
         FerryJson.requireId(id)
         require(url.length in 1..4096)
         val body = org.json.JSONObject().put("url", url).toString().toByteArray()
-        val bytes = jsonRequest(endpoint.url("/api/v1/messages/$id/link-preview"), "POST", token, body,
+        val bytes = jsonRequest(endpoint.content("/api/v1/messages/$id/link-preview"), "POST", token, body,
             limit = LinkPreview.MAX_RESPONSE_BYTES)
         LinkPreview.decode(bytes, url)
     }
 
     override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {
         FerryJson.requireId(id)
-        val change = FerryJson.favorite(jsonRequest(endpoint.url("/api/v1/messages/$id/favorite"), "PUT", token,
+        val change = FerryJson.favorite(jsonRequest(endpoint.content("/api/v1/messages/$id/favorite"), "PUT", token,
             FerryJson.favoriteBody(favorite)))
         if (change.id != id || change.favorite != favorite) throw FerryProtocolException("Favorite response does not match the request")
         return change
     }
 
     override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text {
-        val message = FerryJson.message(jsonRequest(endpoint.url("/api/v1/messages/$id/text"), "PUT", token,
+        val message = FerryJson.message(jsonRequest(endpoint.content("/api/v1/messages/$id/text"), "PUT", token,
             FerryJson.editBody(text, expectedEditSequence)))
         if (message !is FerryMessage.Text || message.id != id || message.text != text || message.editSequence <= expectedEditSequence) {
             throw FerryProtocolException("Edit response does not match the request")
@@ -131,12 +145,12 @@ class FerryClient(
     }
 
     override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
-        jsonRequest(endpoint.url("/api/v1/messages/$id"), "DELETE", token)
+        jsonRequest(endpoint.content("/api/v1/messages/$id"), "DELETE", token)
     }
 
     override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage =
         FerryJson.message(
-            jsonRequest(endpoint.url("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text)),
+            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text)),
         )
 
     override suspend fun sendFile(
@@ -148,7 +162,7 @@ class FerryClient(
         batchId?.let(FerryJson::requireId)
         checkUploadSize(file.size)
         val boundary = "Ferry-${UUID.randomUUID()}"
-        val connection = configured(endpoint.url("/api/v1/messages/file"), "POST", token)
+        val connection = configured(endpoint.content("/api/v1/messages/file"), "POST", token)
         val cancellation = disconnectOnCancellation(connection)
         batchId?.let { connection.setRequestProperty("X-Ferry-Batch-ID", it) }
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
@@ -191,7 +205,7 @@ class FerryClient(
 
     private suspend fun withDownload(endpoint: ServerEndpoint, token: String, path: String, size: Long, receive: suspend (InputStream) -> Unit) {
         require(size in 0..FerryJson.MAX_FILE_BYTES)
-        val connection = configured(endpoint.url(path), "GET", token)
+        val connection = configured(endpoint.content(path), "GET", token)
         val cancellation = disconnectOnCancellation(connection)
         try {
             connection.setRequestProperty("Accept-Encoding", "identity")
@@ -224,9 +238,94 @@ class FerryClient(
         FerryJson.requireId(message.id)
         val path = "/api/v1/files/${message.id}"
         require(message.file.downloadUrl == path && message.file.playbackKind != null)
-        val bytes = jsonRequest(endpoint.url("$path/link"), "POST", token, limit = 4096, expectedStatus = 201)
+        val bytes = jsonRequest(endpoint.content("$path/link"), "POST", token, limit = 4096, expectedStatus = 201)
         return FerryJson.playbackUrl(bytes, endpoint, token)
     }
+
+    override suspend fun timelines(endpoint: ServerEndpoint, token: String): List<TimelineInfo> =
+        TimelineJson.catalog(jsonRequest(endpoint.url("/api/v1/timelines"), "GET", token, expectedStatus = 200))
+
+    override suspend fun timelineDetail(endpoint: ServerEndpoint, token: String, id: String): TimelineDetail =
+        TimelineJson.detail(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}"), "GET", token, expectedStatus = 200), id)
+
+    override suspend fun clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long =
+        TimelineJson.cleared(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/clear"), "POST", token,
+            TimelineJson.clearBody(revision), expectedStatus = 200), id)
+
+    private fun checkedTimeline(id: String) = id.also { endpointScope(it) }
+    private fun endpointScope(id: String) = require(id == ServerEndpoint.DEFAULT_TIMELINE || Regex("^[0-9a-f]{32}$").matches(id))
+
+    override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String,
+                                   destinationUri: String, limit: Long) = withContext(dispatcher) {
+        try {
+            val path = TimelineJson.zipPath(jsonRequest(endpoint.content("/api/v1/export/group-zip-link"), "POST", token,
+                TimelineJson.groupBody(ids, batch), limit = 4096, expectedStatus = 201))
+            // The ticket selects the timeline. Navigate to it exactly as issued, without a bearer.
+            val connection = configured(endpoint.url(path), "GET", null)
+            val cancellation = disconnectOnCancellation(connection)
+            try {
+                connection.setRequestProperty("Accept", "application/zip")
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                val status = connection.responseCode
+                if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+                connection.inputStream.use { input ->
+                    contentStore.create(destinationUri).use { output ->
+                        var written = 0L
+                        val buffer = ByteArray(BUFFER_BYTES)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            written += count
+                            if (written > limit) throw FerryProtocolException("The group ZIP is larger than its files allow.")
+                            output.write(buffer, 0, count)
+                        }
+                        // A ZIP that was not sealed ends before its central directory.
+                        if (written < 22) throw FerryProtocolException("The group ZIP ended early.")
+                    }
+                }
+            } finally {
+                cancellation?.dispose()
+                connection.disconnect()
+            }
+        } catch (error: Exception) {
+            if (contentStore.delete(destinationUri)) throw error
+            val message = (error.message ?: "Group ZIP failed") + " The incomplete destination file could not be removed."
+            throw if (error is FerryApiException) FerryApiException(error.status, error.code, message, cleanupFailed = true)
+            else FerryProtocolException(message, error)
+        }
+    }
+
+    override suspend fun integrations(endpoint: ServerEndpoint, token: String): List<IntegrationToken> =
+        IntegrationJson.list(jsonRequest(endpoint.url("/api/v1/settings/integrations"), "GET", token, expectedStatus = 200))
+
+    override suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken =
+        IntegrationJson.issued(jsonRequest(endpoint.url("/api/v1/settings/integrations"), "POST", token,
+            IntegrationJson.createBody(name, scope, timeline), limit = 4096, expectedStatus = 201))
+
+    override suspend fun regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String): IssuedToken {
+        FerryJson.requireId(id)
+        return IntegrationJson.issued(jsonRequest(endpoint.url("/api/v1/settings/integrations/$id/regenerate"), "POST", token,
+            limit = 4096, expectedStatus = 200))
+    }
+
+    override suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        val connection = configured(endpoint.url("/api/v1/settings/integrations/$id"), "DELETE", token)
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 204) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?): LocalAiStatus =
+        IntegrationJson.ai(if (enabled == null) jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "GET", token, expectedStatus = 200)
+            else jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "PUT", token, IntegrationJson.aiBody(enabled, checkNotNull(revision)),
+                expectedStatus = 200))
 
     // Inline preview only. Refuse over-budget metadata before making a request.
     override suspend fun attachment(
@@ -235,7 +334,7 @@ class FerryClient(
         file: FerryFile,
     ): ByteArray = withContext(dispatcher) {
         if (!file.canPreviewInline) throw FerryProtocolException("Save this file to view it.")
-        val connection = configured(endpoint.url(file.downloadUrl), "GET", token)
+        val connection = configured(endpoint.content(file.downloadUrl), "GET", token)
         val cancellation = disconnectOnCancellation(connection)
         try {
             val status = connection.responseCode

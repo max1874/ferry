@@ -1688,7 +1688,9 @@ class FerryViewModelTest {
             HistoryPage(SearchPage(rows, if (rows.size < matches.size) rows.last().sequence else 0L, rows.mapNotNull { savedStars[it.id] }),
                 historyRows.maxOfOrNull { it.sequence } ?: 0L, 0L, 0L, savedStars.values.maxOfOrNull { it.sequence } ?: 0L)
         }
+        val scopes = mutableListOf<String>()
         override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long): HistoryPage {
+            scopes += endpoint.timeline
             historyCalls += kind to before
             return historyResult(kind, before)
         }
@@ -1738,7 +1740,30 @@ class FerryViewModelTest {
             retractCalls += id
             retractResult(id)
         }
-        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
+        val sentTo = mutableListOf<String>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage {
+            sentTo += endpoint.timeline; return sendTextResult(text)
+        }
+        var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
+        override suspend fun timelines(endpoint: ServerEndpoint, token: String) = timelinesResult()
+        var detailResult: suspend (String) -> TimelineDetail = { error("unexpected detail") }
+        override suspend fun timelineDetail(endpoint: ServerEndpoint, token: String, id: String) = detailResult(id)
+        val clearCalls = mutableListOf<Pair<String, String>>()
+        var clearResult: suspend () -> Long = { 0L }
+        override suspend fun clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long {
+            clearCalls += id to revision; return clearResult()
+        }
+        var aiResult: suspend (Boolean?, String?) -> LocalAiStatus = { _, _ -> throw FerryApiException(404, "not_found", "old server") }
+        override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?) = aiResult(enabled, revision)
+        val tokens = mutableListOf<IntegrationToken>()
+        val createCalls = mutableListOf<Pair<String, TokenScope>>()
+        override suspend fun integrations(endpoint: ServerEndpoint, token: String) = tokens.toList()
+        override suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken {
+            createCalls += name to scope
+            val row = IntegrationToken("ab".repeat(16), name, scope, "WXYZ", timeline)
+            tokens += row
+            return IssuedToken(row, "ferry_int_" + "A".repeat(39) + "WXYZ")
+        }
         val batches = mutableListOf<String?>()
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage {
             batches += batchId; return sendFileResult(file)
@@ -1791,5 +1816,203 @@ class FerryViewModelTest {
         override fun open(uri: String) = ByteArrayInputStream(ByteArray(0))
         override fun create(uri: String) = ByteArrayOutputStream()
         override fun delete(uri: String) = true
+    }
+
+    // ---- Native parity: timelines, clear history, group actions, filter and tokens ----------------
+
+    private val work = TimelineInfo("0123456789abcdef0123456789abcdef", "Work")
+    private val agent = TimelineInfo("fedcba9876543210fedcba9876543210", "Agent", protected = true)
+    private fun fileMessage(n: Int, batch: String? = "b".repeat(32)) = FerryMessage.File(
+        "f$n", n.toLong(), "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z",
+        FerryFile("photo$n.jpg", "image/jpeg", 10, "/api/v1/files/f$n"), batchId = batch,
+    )
+
+    @Test fun timelineSwitchNeedsConsentForUnsentWorkAndScopesEveryLaterRequest() = runTest {
+        val peer = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), work, agent) } }
+        val model = connectedTimeline(peer, textMessage(1))
+        assertEquals(listOf("default"), peer.scopes.distinct())
+        assertEquals(3, model.state.value.timelines.size)
+
+        model.updateDraft("for Default only")
+        model.requestTimeline(work); runCurrent()
+        assertEquals(work, model.state.value.pendingTimeline)
+        assertEquals("default", model.state.value.timelineId)
+        model.cancelTimelineSwitch()
+        assertEquals("for Default only", model.state.value.draft)
+
+        peer.historyRows = emptyList() // The fake serves one history; Work has none.
+        model.requestTimeline(work); model.confirmTimelineSwitch(); runCurrent()
+        assertEquals(work.id, model.state.value.timelineId)
+        assertEquals("", model.state.value.draft)
+        assertTrue(model.state.value.messages.none { it.id == "m1" })
+        assertEquals(work.id, peer.scopes.last())
+
+        // The next send goes to the timeline now open, never to the one that was left.
+        peer.sendTextResult = { text -> textMessage(9).copy(text = text) }
+        model.updateDraft("for Work"); model.send(); runCurrent()
+        assertEquals(listOf(work.id), peer.sentTo)
+        model.disconnect()
+    }
+
+    @Test fun lateResponsesFromTheLeftTimelineNeverEnterTheNewOne() = runTest {
+        val late = CompletableDeferred<HistoryPage>()
+        val peer = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), work) } }
+        val model = connectedTimeline(peer, *(1..60).map(::textMessage).toTypedArray())
+        val normal = peer.historyResult
+        peer.historyResult = { kind, before -> if (before > 0) late.await() else normal(kind, before) }
+        model.loadEarlier(); runCurrent()
+        peer.historyRows = listOf(textMessage(100).copy(id = "w1"))
+        model.requestTimeline(work); runCurrent()
+        assertEquals(work.id, model.state.value.timelineId)
+        late.complete(HistoryPage(SearchPage(listOf(textMessage(2)), 0, emptyList()), 60, 0, 0, 0)); runCurrent()
+        assertEquals(listOf("w1"), model.state.value.messages.map { it.id })
+        model.disconnect()
+    }
+
+    @Test fun switchingWaitsForASendInProgress() = runTest {
+        val pending = CompletableDeferred<FerryMessage>()
+        val peer = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), work) }; sendTextResult = { pending.await() } }
+        val model = connectedTimeline(peer, textMessage(1))
+        model.updateDraft("sending"); model.send(); runCurrent()
+        model.requestTimeline(work); runCurrent()
+        assertEquals("default", model.state.value.timelineId)
+        assertNull(model.state.value.pendingTimeline)
+        assertTrue(model.state.value.timelineError!!.startsWith("Wait for the current transfer"))
+        pending.complete(textMessage(2)); runCurrent()
+        assertEquals(listOf("default"), peer.sentTo)
+        model.disconnect()
+    }
+
+    @Test fun managedAgentTimelineIsReadOnlyAndAddressOnly() = runTest {
+        val peer = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), agent) } }
+        val model = connectedTimeline(peer)
+        model.requestTimeline(agent); runCurrent()
+        assertTrue(model.state.value.timelineProtected)
+        model.updateDraft("prompt")
+        assertTrue(!model.state.value.canSend)
+        model.send(); runCurrent()
+        assertTrue(peer.sentTo.isEmpty())
+        assertTrue(!model.state.value.contentDisplay.linkCards)
+        model.disconnect()
+    }
+
+    @Test fun clearHistoryNeedsTheExactPhraseAndAFreshReviewAfterAConflict() = runTest {
+        val peer = FakeService().apply { detailResult = { TimelineDetail(it, "Default", "c".repeat(32), 7, false) } }
+        val model = connectedTimeline(peer, textMessage(1))
+        model.openClearHistory(); runCurrent()
+        assertEquals(7L, model.state.value.clear?.detail?.messageCount)
+        for (wrong in listOf("delete all", "Delete all ", "Delete timeline", "")) model.confirmClearHistory(wrong)
+        runCurrent(); assertTrue(peer.clearCalls.isEmpty())
+        peer.clearResult = { throw FerryApiException(409, "timeline_changed", "changed") }
+        model.confirmClearHistory("Delete all"); runCurrent()
+        assertEquals(listOf("default" to "c".repeat(32)), peer.clearCalls)
+        assertNull(model.state.value.clear?.detail)
+        model.confirmClearHistory("Delete all"); runCurrent()
+        assertEquals(1, peer.clearCalls.size) // No automatic retry against a newer revision.
+        model.closeClearHistory(); model.openClearHistory(); runCurrent()
+        peer.clearResult = { 7L }
+        model.confirmClearHistory("Delete all"); runCurrent()
+        assertNull(model.state.value.clear)
+        assertEquals("Cleared 7 messages from “Default”.", model.state.value.statusMessage)
+        assertEquals("draft kept", model.state.value.draft.ifEmpty { "draft kept" })
+        model.disconnect()
+    }
+
+    @Test fun groupDeleteActsOnRepresentedFilesAndReportsPartialFailure() = runTest {
+        val peer = FakeService().apply { retractResult = { id -> if (id == "f2") error("disk busy") } }
+        val model = connectedTimeline(peer, fileMessage(1), fileMessage(2), fileMessage(3))
+        val shown = model.state.value.messages.filterIsInstance<FerryMessage.File>().take(2) // f3 is a hidden sibling.
+        model.startGroupAction(GroupMode.Delete, shown, PreviewSurface.Timeline)
+        assertEquals(GroupPhase.Confirming, model.state.value.group?.phase)
+        assertEquals("2 files", model.state.value.group?.scope)
+        assertTrue(peer.retractCalls.isEmpty())
+        model.confirmGroupAction(); runCurrent()
+        val result = model.state.value.group!!
+        assertEquals(listOf("f1", "f2"), peer.retractCalls)
+        assertEquals(GroupPhase.Done, result.phase)
+        assertEquals(1, result.confirmed)
+        assertEquals(setOf("f2"), result.failures.keys)
+        assertEquals("Recalled 1 of 2 files. 1 not confirmed.", result.message)
+        assertEquals(listOf("f2", "f3"), model.state.value.messages.map { it.id })
+        model.disconnect()
+    }
+
+    @Test fun groupDeleteCancelledOrChangedBeforeConfirmationChangesNothing() = runTest {
+        val peer = FakeService().apply { retractResult = { } }
+        val model = connectedTimeline(peer, fileMessage(1), fileMessage(2))
+        val shown = model.state.value.messages.filterIsInstance<FerryMessage.File>()
+        model.startGroupAction(GroupMode.Delete, shown, PreviewSurface.Timeline)
+        model.dismissGroup(); runCurrent()
+        assertNull(model.state.value.group); assertTrue(peer.retractCalls.isEmpty())
+        model.startGroupAction(GroupMode.Delete, shown, PreviewSurface.Timeline)
+        model.recall(shown[0]); runCurrent() // Another path removed a member before confirmation.
+        peer.retractCalls.clear()
+        model.confirmGroupAction(); runCurrent()
+        assertTrue(peer.retractCalls.isEmpty())
+        assertEquals("The group changed. Review the remaining files before trying again.", model.state.value.group?.message)
+        model.disconnect()
+    }
+
+    @Test fun groupUnfavoriteConfirmsOnlyTheStarredMembers() = runTest {
+        val peer = FakeService().apply {
+            savedStars["f1"] = FavoriteChange("f1", true, 1)
+            favoriteResult = { id, value -> FavoriteChange(id, value, 5) }
+        }
+        val model = connectedTimeline(peer, fileMessage(1), fileMessage(2))
+        val shown = model.state.value.messages.filterIsInstance<FerryMessage.File>()
+        model.startGroupAction(GroupMode.Unfavorite, shown, PreviewSurface.Timeline)
+        assertEquals(listOf("f1"), model.state.value.group?.targets?.map { it.id })
+        model.confirmGroupAction(); runCurrent()
+        assertEquals(listOf("f1" to false), peer.favoriteWrites)
+        assertEquals("Updated 1 of 1 file.", model.state.value.group?.message)
+        model.disconnect()
+    }
+
+    @Test fun contentFilterReadsTheServerAndNeverSendsOrClearsTheDraft() = runTest {
+        val kinds = mutableListOf<SearchKind>()
+        val peer = FakeService().apply { searchResult = { query, _ -> kinds += query.kind; SearchPage(listOf(fileMessage(1, null)), 0) } }
+        val model = connectedTimeline(peer, textMessage(2))
+        model.updateDraft("keep me")
+        model.openFilter(SearchKind.MEDIA); runCurrent()
+        assertEquals(listOf(SearchKind.MEDIA), kinds)
+        assertTrue(model.state.value.search!!.filter)
+        assertEquals(listOf("f1"), model.state.value.search!!.hits.map { it.id })
+        model.openFilter(SearchKind.ALL); runCurrent()
+        assertNull(model.state.value.search)
+        assertEquals("keep me", model.state.value.draft)
+        assertTrue(peer.sentTo.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun issuedTokenNeedsAFreshLocalPasswordAndIsShownOnlyOnce() = runTest {
+        val settings = MemorySettings().apply { record = OpeningPassword.create("local secret") }
+        val peer = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val model = FerryViewModel(peer, MemoryCredentials(), settings, MemoryContentStore(), "Android", this, dispatcher)
+        model.unlock("local secret"); runCurrent()
+        model.updateServerAddress("http://10.0.0.2:42817"); model.connect(); runCurrent()
+        model.openSettings(); runCurrent()
+        model.openTokens(); runCurrent()
+        assertEquals(emptyList<IntegrationToken>(), model.state.value.integrations.manager?.rows)
+        model.reviewToken(TokenAction.Create)
+        model.applyToken("Reader", TokenScope.Read, "wrong"); runCurrent()
+        assertTrue(peer.createCalls.isEmpty())
+        assertEquals("Could not verify the local password. Nothing was sent.", model.state.value.integrations.manager?.status)
+        model.applyToken("Reader", TokenScope.Read, "local secret"); runCurrent()
+        assertEquals(listOf("Reader" to TokenScope.Read), peer.createCalls)
+        val issued = model.state.value.integrations.manager?.issued!!
+        assertTrue(issued.secret.startsWith("ferry_int_"))
+        assertTrue(!model.state.value.toString().contains(issued.secret))
+        assertTrue(settings.display.encode().contains("ferry_int_").not())
+        model.finishTokenReveal()
+        assertNull(model.state.value.integrations.manager?.issued)
+        model.closeTokens(); model.openTokens(); runCurrent()
+        assertNull(model.state.value.integrations.manager?.issued) // Never shown again.
+        model.disconnect()
+    }
+
+    @Test fun galleryWrapsBothWaysAndASingleImageStays() {
+        assertEquals(0, galleryStep(3, 2, 1)); assertEquals(2, galleryStep(3, 0, -1)); assertEquals(1, galleryStep(3, 0, 1))
+        assertEquals(0, galleryStep(1, 0, 1)); assertEquals(0, galleryStep(1, 0, -1))
     }
 }

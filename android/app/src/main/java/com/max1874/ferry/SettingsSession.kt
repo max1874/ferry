@@ -7,8 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 /** Null required = not loaded, never "no password". Separate from both device auth and local lock. */
 data class AccessPanel(val required: Boolean? = null, val busy: Boolean = false, val error: String? = null)
 
-internal enum class PickKind { Photos, Files, HeaderPhoto, Save, Folder }
-internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val message: FerryMessage.File? = null)
+internal enum class PickKind { Photos, Files, HeaderPhoto, Save, Folder, GroupZip }
+internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val message: FerryMessage.File? = null,
+                                val group: GroupSave? = null)
 
 /** Stable registrations even when the private composition is removed. Request identity lives only in
  * the retained model: rotation can finish a request, process recreation cannot resurrect one. */
@@ -26,18 +27,27 @@ internal class Pickers(activity: ComponentActivity, private val model: FerryView
         model.pickerResult(PickKind.Save, listOfNotNull(it.data?.data?.takeIf { uri ->
             it.resultCode == android.app.Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
     }
+    private val groupZip = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.pickerResult(PickKind.GroupZip, listOfNotNull(it.data?.data?.takeIf { uri ->
+            it.resultCode == android.app.Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
+    }
     private val folder = activity.registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         model.pickerResult(PickKind.Folder, listOfNotNull(it?.takeIf { uri -> uri.scheme == "content" }?.toString()))
     }
 
-    fun launch(kind: PickKind, message: FerryMessage.File? = null) {
-        if (!model.startPicker(kind, message)) return
+    fun launch(kind: PickKind, message: FerryMessage.File? = null, group: GroupSave? = null) {
+        if (!model.startPicker(kind, message, group)) return
         try {
             when (kind) {
                 PickKind.Photos -> photos.launch(PickVisualMediaRequest.Builder().setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo).setOrderedSelection(true).build())
                 PickKind.Files -> files.launch(arrayOf("*/*"))
                 PickKind.HeaderPhoto -> photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 PickKind.Folder -> folder.launch(model.state.value.export?.tree?.let(android.net.Uri::parse))
+                PickKind.GroupZip -> groupZip.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                    putExtra(android.content.Intent.EXTRA_TITLE, "Ferry-group-${requireNotNull(group).batch.take(8)}.zip")
+                })
                 PickKind.Save -> save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(android.content.Intent.CATEGORY_OPENABLE)
                     type = requireNotNull(message).file.mediaType

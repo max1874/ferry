@@ -73,6 +73,12 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, open: (
     PrefetchHistory(list, page.before, page.loading || page.error != null || state.incompatible, model::loadMoreFavorites)
     val rows = remember(state.favoriteRows, state.display.groupFiles) { timelineEntries(state.favoriteRows, state.display.groupFiles) }
     val viewport = remember { LayoutBoundsHolder() }
+    var gallery by remember { mutableStateOf<String?>(null) }
+    val images = remember(rows, state.images) { galleryImages(rows, state) }
+    gallery?.let { id ->
+        if (images.none { it.id == id }) SideEffect { gallery = null }
+        else ImageGallery(images, id, state, model, PreviewSurface.Favorites, save, select = { gallery = it }) { gallery = null }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Favorites", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
@@ -80,11 +86,13 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, open: (
         }
         Text("Shared across this Ferry server. Removing a favorite keeps the original message.", style = MaterialTheme.typography.bodySmall)
         lookupError?.let { ErrorText(it) }
+        state.group?.takeIf { it.surface == PreviewSurface.Favorites }?.let { GroupFeedback(it, model) }
         if (state.phase == ConnectionPhase.OFFLINE) Text(state.statusMessage ?: "Server offline", color = MaterialTheme.colorScheme.error)
         when {
             page.before == null && page.loading && rows.isEmpty() -> Text("Loading favorites…")
             !state.incompatible && rows.isEmpty() && page.before == 0L -> Text("No favorites yet. Star a message in the timeline to find it here.")
         }
+        CompositionLocalProvider(LocalGallery provides { id: String -> gallery = id }) {
         LazyColumn(Modifier.fillMaxWidth().layoutBounds(viewport), state = list, verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
             items(rows, key = { it.key }) { row -> HistoryEntry(row, state, model, save, viewport, actions) }
             if (!state.incompatible && page.before != 0L) item(key = "favorites:more") {
@@ -94,5 +102,11 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, open: (
                 }
             }
         }
+        }
     }
 }
+
+/** Eligible images a history view lists, in its order. Batches here are always shown expanded. */
+internal fun galleryImages(rows: List<TimelineEntry>, state: FerryUiState): List<FerryMessage.File> = rows.flatMap { row ->
+    when (row) { is TimelineEntry.Item -> listOfNotNull(row.message as? FerryMessage.File); is TimelineEntry.Batch -> row.members }
+}.filter { it.file.canPreviewInline && !(state.images.containsKey(it.id) && state.images[it.id] == null) }

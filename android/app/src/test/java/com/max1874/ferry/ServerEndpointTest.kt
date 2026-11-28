@@ -25,4 +25,17 @@ class ServerEndpointTest {
         assertEquals("http://10.0.0.2:42817/api/v1/messages?after=2", endpoint.url("/api/v1/messages", "after=2"))
         assertThrows(IllegalArgumentException::class.java) { endpoint.url("//attacker.test") }
     }
+
+    @Test fun contentRoutesUseOnlyTheChosenTimelineScope() {
+        val origin = ServerEndpoint.parse("http://10.0.0.2:42817")
+        assertEquals("http://10.0.0.2:42817/api/v1/messages?history=timeline", origin.content("/api/v1/messages", "history=timeline"))
+        val work = origin.scoped("0123456789abcdef0123456789abcdef")
+        assertEquals(origin.origin, work.origin)
+        assertEquals("http://10.0.0.2:42817/api/v1/timelines/0123456789abcdef0123456789abcdef/files/abc/link", work.content("/api/v1/files/abc/link"))
+        assertEquals("http://10.0.0.2:42817/api/v1/timelines/0123456789abcdef0123456789abcdef/search?q=x", work.content("/api/v1/search", "q=x"))
+        assertEquals("http://10.0.0.2:42817/api/v1/session", work.url("/api/v1/session"))
+        assertEquals("http://10.0.0.2:42817/api/v1/messages", work.scoped("default").content("/api/v1/messages"))
+        assertThrows(IllegalArgumentException::class.java) { origin.scoped("Work") }
+        assertThrows(IllegalArgumentException::class.java) { work.content("/api/v1/timelines/x/messages") }
+    }
 }

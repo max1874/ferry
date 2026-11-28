@@ -35,11 +35,19 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
     val list = rememberLazyListState()
     PrefetchHistory(list, panel.nextBefore, panel.busy || panel.error != null) { model.search(more = true) }
     val rows = remember(panel.hits, state.display.groupFiles) { timelineEntries(panel.hits, state.display.groupFiles) }
+    var gallery by remember(panel.query) { mutableStateOf<String?>(null) }
+    val images = remember(rows, state.images) { galleryImages(rows, state) }
+    gallery?.let { id ->
+        if (images.none { it.id == id }) SideEffect { gallery = null }
+        else ImageGallery(images, id, state, model, PreviewSurface.Search, save, select = { gallery = it }) { gallery = null }
+    }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = model::closeSearch) { Text("Close") }
         }
+        state.group?.takeIf { it.surface == PreviewSurface.Search }?.let { GroupFeedback(it, model) }
+        CompositionLocalProvider(LocalGallery provides { id: String -> gallery = id }) {
         LazyColumn(Modifier.fillMaxWidth().layoutBounds(viewport), state = list, verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
             item {
                 OutlinedTextField(value = panel.query.text, onValueChange = { model.updateSearch(panel.query.copy(text = it)) },
@@ -52,7 +60,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
                         var expanded by remember { mutableStateOf(false) }
                         OutlinedButton(onClick = { expanded = true }) { Text("Type: ${panel.query.kind.label}") }
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                            SearchKind.entries.forEach { kind -> DropdownMenuItem(text = { Text(kind.label) }, onClick = {
+                            SearchKind.search.forEach { kind -> DropdownMenuItem(text = { Text(kind.label) }, onClick = {
                                 expanded = false
                                 model.updateSearch(panel.query.copy(kind = kind))
                             }) }
@@ -79,6 +87,7 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
             if (panel.nextBefore != 0L) item(key = "search:more") {
                 OutlinedButton(onClick = { model.search(more = true) }, enabled = !panel.busy) { Text("Load more") }
             }
+        }
         }
     }
 }

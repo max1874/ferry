@@ -3,8 +3,19 @@ package com.max1874.ferry
 import java.net.URLEncoder
 
 enum class SearchKind(val wire: String, val label: String) {
-    ALL("all", "All"), TEXT("text", "Text"), LINK("link", "Links"), IMAGE("image", "Images"), FILE("file", "Files")
+    ALL("all", "All"), TEXT("text", "Text"), LINK("link", "Links"), IMAGE("image", "Images"), FILE("file", "Files"),
+    // Content-type partitions used by the chat filter. The server classifies by stored MIME, then name.
+    MEDIA("media", "Media"), GIF("gif", "GIFs"), VOICE("voice", "Voice"), MUSIC("music", "Music"), DOCUMENT("document", "Files");
+
+    companion object {
+        /** The search dialog's legacy types. */
+        val search = listOf(ALL, TEXT, LINK, IMAGE, FILE)
+        /** The chat filter, in menu order; All messages restores the chat. */
+        val filters = listOf(MEDIA, GIF, LINK, VOICE, MUSIC, DOCUMENT, ALL)
+    }
 }
+
+internal val SearchKind.filterLabel: String get() = if (this == SearchKind.ALL) "All messages" else label
 
 data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL) {
     val term = text.trim()
@@ -44,6 +55,8 @@ data class ChatSearch(
     val locating: String? = null,
     val jump: SearchJump? = null,
     val error: String? = null,
+    // An inline content-type filter of the chat rather than the Search dialog.
+    val filter: Boolean = false,
 ) {
     val busy: Boolean get() = loading || locating != null
 

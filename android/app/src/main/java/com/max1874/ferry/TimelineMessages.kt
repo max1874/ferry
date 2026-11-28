@@ -38,10 +38,17 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                          save: (String, FerryFile) -> Unit, focus: String?, reveal: String?, revealed: () -> Unit,
                          expanded: Boolean, toggle: () -> Unit, thumbnailViewport: LayoutBoundsHolder? = null, history: HistoryActions? = null) {
     val mine = row.members.first().isCurrentDevice
+    val surface = history?.surface ?: PreviewSurface.Timeline
+    // The group's own menu: header or background, never a member tile (each keeps its file menu).
+    var groupMenu by remember(row.key) { mutableStateOf<Offset?>(null) }
+    val canGroup = state.bulkRecall == null && state.activePreviewSurface == surface
+    val groupGesture = if (canGroup) Modifier.messageContext("Group actions") { groupMenu = it } else Modifier
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(Modifier.fillMaxWidth(.94f), shape = MaterialTheme.shapes.large, tonalElevation = 2.dp) {
+          Box {
+            Box(Modifier.matchParentSize().then(groupGesture))
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
+                Row(Modifier.fillMaxWidth().then(groupGesture).clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
                     .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val first = row.members.first()
                     OriginIcon(first)
@@ -49,6 +56,11 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleSmall)
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
+                groupMenu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
+                    DropdownMenu(true, { groupMenu = null }) {
+                        GroupMenuItems(row.members, surface, state, model) { groupMenu = null }
+                    }
+                } }
                 if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = if (maxWidth < 220.dp) 1 else 2
                     val prepend = history == null
@@ -69,6 +81,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     }
                 }
             }
+          }
         }
     }
 }
@@ -117,9 +130,9 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     val viewport = thumbnailViewport.takeIf { !recalling && !confirm && state.activePreviewSurface == surface }
                     if (mine) Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
                         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
-                            MessageText(message, state.display, viewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, surface, model)
+                            MessageText(message, state.contentDisplay, viewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, surface, model)
                         }
-                    } else MessageText(message, state.display, viewport, Modifier.fillMaxWidth(), interactive, surface, model)
+                    } else MessageText(message, state.contentDisplay, viewport, Modifier.fillMaxWidth(), interactive, surface, model)
                 }
                 is FerryMessage.File -> Box {
                     Column {
@@ -193,6 +206,7 @@ private fun OriginIcon(message: FerryMessage) {
 private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?, load: suspend () -> Unit, save: () -> Unit) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
+    val gallery = LocalGallery.current
     var tapped by remember(message.id, state.display.automaticImages) { mutableStateOf(false) }
     val preview = file.canPreviewInline && (state.display.automaticImages || tapped)
     val resolved = message.id in state.images
@@ -202,7 +216,7 @@ private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Bo
     when {
         preview && bitmap != null -> {
             Image(bitmap.asImageBitmap(), file.name, imageSize.clip(MaterialTheme.shapes.medium)
-                .then(if (interactive) Modifier.clickable(onClickLabel = "View image") { viewing = true } else Modifier),
+                .then(if (interactive) Modifier.clickable(onClickLabel = "View image") { gallery?.invoke(message.id) ?: run { viewing = true } } else Modifier),
                 contentScale = if (tile) ContentScale.Crop else ContentScale.Fit)
             if (viewing && interactive) Dialog(onDismissRequest = { viewing = false }) {
                 Column(horizontalAlignment = Alignment.End) {

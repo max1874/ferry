@@ -8,6 +8,8 @@ import android.view.KeyEvent
 import android.widget.EditText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
@@ -21,6 +23,10 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
     init {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         maxLines = 5; minLines = 1; hint = "Message Ferry"; isSaveEnabled = false
+        // No platform underline. The composer draws the focus outline around the whole field.
+        background = null
+        val inset = (12 * resources.displayMetrics.density).toInt()
+        setPadding(inset, inset, inset, inset)
         setText(model.state.value.draft); setSelection(length())
         doAfterTextChanged { val text = it.toString(); if (text != model.state.value.draft) model.updateDraft(text) }
         ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/*")) { _, payload ->
@@ -66,9 +72,10 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
 }
 
 @Composable
-internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: Modifier) {
+internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: Modifier, onFocus: (Boolean) -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
-    AndroidView(modifier = modifier, factory = { PasteEditor(it, model) }, update = {
+    val focus by rememberUpdatedState(onFocus)
+    AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
         it.isEnabled = state.files.isEmpty()
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
         // Native editing updates the model synchronously. Only programmatic draft resets write back.

@@ -11,7 +11,7 @@ enum class ThemeChoice { System, Light, Dark }
 enum class MessageSize(val sp: Int) { Small(14), Standard(16), Large(20) }
 enum class Spacing(val gap: Int) { Comfortable(20), Compact(8) }
 enum class PasteChoice { Ask, Queue }
-enum class StorageStyle(val label: String) { Ring("Ring"), Line("Continuous line"), Segments("Segments") }
+enum class StorageStyle(val label: String) { Ring("Ring (default)"), Line("Continuous line"), Segments("Segments") }
 
 data class DisplayOptions(
     val alias: String = "", val photo: String? = null, val theme: ThemeChoice = ThemeChoice.System,

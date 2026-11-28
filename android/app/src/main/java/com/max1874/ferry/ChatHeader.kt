@@ -2,7 +2,6 @@ package com.max1874.ferry
 
 import android.text.format.Formatter
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -21,11 +20,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,32 +32,43 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.roundToInt
 
+internal val menuIconPaths = listOf("M4 6h16", "M4 12h16", "M4 18h16")
+internal val filterIconPaths = listOf("M4 5h16l-6 7.5V19l-4 1.5v-8z")
+
+/** Chat top bar: menu, local profile with the server storage ring, then filter, search and more actions. */
 @Composable
-internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boolean, changeServer: () -> Unit) {
+internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boolean, openMenu: () -> Unit) {
     val style = state.display.storageStyle.takeIf { state.display.showStorageIndicator }
     val sample = state.serverStorage.takeIf { state.phase == ConnectionPhase.CONNECTED }
     var detail by remember(style, state.currentDevice, state.serverAddress) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var filters by remember { mutableStateOf(false) }
     if (!covered && state.canReadStorage && LocalWindowInfo.current.isWindowFocused) {
         LifecycleResumeEffect(model) {
             model.setStorageHeaderVisible(true)
             onPauseOrDispose { model.setStorageHeaderVisible(false) }
         }
     }
-    LifecycleResumeEffect(Unit) { onPauseOrDispose { detail = false; menu = false } }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { detail = false; menu = false; filters = false } }
     val showDetail = { detail = true }
-    // Also allow taps directly on the line/segments. The server button provides the
+    // Also allow taps directly on the line/segments. The profile button provides the
     // same action as a single named accessibility target, independent of meter size.
     val tapMeter = Modifier.clearAndSetSemantics {}.clickable(onClick = showDetail)
+    val name = state.display.alias.ifBlank { state.currentDevice?.name ?: "FerryDrop" }
+    val canBrowse = state.timelinePage.before != null && !state.incompatible
+    val filter = state.search?.takeIf { it.filter }?.query?.kind
     Box(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(openMenu, Modifier.semantics { contentDescription = "Open menu" }) {
+                StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
+            }
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                val action = if (style == null) Modifier else Modifier.clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = showDetail).semantics { contentDescription = "Server storage" }
+                // With an indicator the photo is its control: tap for capacity, or the profile from there.
+                val action = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = { if (style == null) model.openSettings() else showDetail() })
+                    .semantics { contentDescription = if (style == null) "Open profile settings" else "Server storage and profile" }
                 Box(Modifier.fillMaxSize().then(action), contentAlignment = Alignment.Center) {
-                    Image(painterResource(R.drawable.ferry_server), if (style == null) "Ferry server" else null,
-                        Modifier.size(28.dp).clip(CircleShape))
-                    if (style == StorageStyle.Ring) StorageMeter(style, sample, Modifier.size(36.dp))
+                    LocalProfileAvatar(state.display.photo, if (style == StorageStyle.Ring) 32.dp else 36.dp, decorative = true)
+                    if (style == StorageStyle.Ring) StorageMeter(style, sample, Modifier.size(42.dp))
                 }
                 DropdownMenu(detail && style != null, { detail = false }, modifier = Modifier.semantics { paneTitle = "Server storage" }) {
                     val context = LocalContext.current
@@ -70,35 +80,46 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                             Text("Server storage · ${sample.usedPercent.roundToInt()}% used", style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem({ Text("Local profile") }, { detail = false; model.openSettings() })
                 }
             }
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Text("Ferry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(state.display.alias.ifBlank { state.currentDevice?.name ?: "Android" }, style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Open profile settings", onClick = model::openSettings)
+                .padding(horizontal = 6.dp, vertical = 2.dp)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(state.currentTimeline.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (style == StorageStyle.Segments) Box(Modifier.size(width = 48.dp, height = 48.dp).then(tapMeter), contentAlignment = Alignment.Center) {
                 StorageMeter(style, sample, Modifier.size(width = 46.dp, height = 9.dp))
             }
-            IconButton(model::openSettings, Modifier.semantics { contentDescription = "Open profile settings" }) {
-                LocalProfileAvatar(state.display.photo, 30.dp, decorative = true)
+            Box {
+                IconButton({ filters = true }, Modifier.semantics { contentDescription = "Filter timeline" + (filter?.let { ": ${it.filterLabel}" } ?: "") },
+                    enabled = canBrowse && state.bulkRecall == null && (state.search == null || filter != null)) {
+                    StrokeIcon(filterIconPaths, if (filter != null) MaterialTheme.colorScheme.primary else LocalContentColor.current, size = 20.dp)
+                }
+                DropdownMenu(filters, { filters = false }) {
+                    SearchKind.filters.forEach { kind ->
+                        val selected = (filter ?: SearchKind.ALL) == kind
+                        DropdownMenuItem({ Text(kind.filterLabel) }, { filters = false; model.openFilter(kind) },
+                            trailingIcon = { if (selected) Text("✓") },
+                            modifier = Modifier.semantics { this.selected = selected })
+                    }
+                }
             }
-            val canBrowse = state.timelinePage.before != null && !state.incompatible
-            IconButton(model::openSearch, Modifier.semantics { contentDescription = "Search history" }, enabled = canBrowse) {
+            IconButton(model::openSearch, Modifier.semantics { contentDescription = "Search history" }, enabled = canBrowse && state.bulkRecall == null) {
                 StrokeIcon(searchIconPaths, LocalContentColor.current, size = 20.dp)
             }
             Box {
-                IconButton({ menu = true }, Modifier.semantics { contentDescription = "Menu" }) {
-                    Text("⋯", style = MaterialTheme.typography.titleLarge)
+                IconButton({ menu = true }, Modifier.semantics { contentDescription = "More options" }) {
+                    Text("⋮", style = MaterialTheme.typography.titleLarge)
                 }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Select messages") }, { menu = false; model.startRecallSelection() },
                         leadingIcon = { StrokeIcon(selectIconPaths, LocalContentColor.current, size = 18.dp) },
-                        enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
-                    DropdownMenuItem({ Text("Favorites") }, { menu = false; model.openFavorites() },
-                        leadingIcon = { StrokeIcon(starIconPaths, LocalContentColor.current, size = 18.dp) }, enabled = canBrowse)
-                    DropdownMenuItem({ Text("Settings") }, { menu = false; model.openSettings() })
-                    DropdownMenuItem({ Text("Change server") }, { menu = false; changeServer() })
+                        enabled = filter == null && state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                    DropdownMenuItem({ Text("Clear history", color = MaterialTheme.colorScheme.error) }, { menu = false; model.openClearHistory() },
+                        enabled = filter == null && state.phase == ConnectionPhase.CONNECTED && !state.incompatible && !state.timelineBusy)
                 }
             }
         }

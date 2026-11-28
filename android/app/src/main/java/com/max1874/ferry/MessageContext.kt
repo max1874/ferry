@@ -19,9 +19,9 @@ import android.view.KeyEvent
 
 /** Observe before clickable children (links, previews) but leave their normal taps and scrolls alone. */
 @Composable
-internal fun Modifier.messageContext(open: (Offset) -> Unit): Modifier {
+internal fun Modifier.messageContext(label: String = "Message actions", open: (Offset) -> Unit): Modifier {
     val show by rememberUpdatedState(open)
-    return semantics { onLongClick("Message actions") { show(Offset.Zero); true } }
+    return semantics { onLongClick(label) { show(Offset.Zero); true } }
         .onPreviewKeyEvent {
             val key = it.nativeKeyEvent
             val menu = key.keyCode == KeyEvent.KEYCODE_MENU || (key.isShiftPressed && key.keyCode == KeyEvent.KEYCODE_F10)

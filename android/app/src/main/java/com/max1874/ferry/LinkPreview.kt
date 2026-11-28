@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.Base64
 
-internal enum class PreviewSurface { Timeline, Favorites, Search }
+enum class PreviewSurface { Timeline, Favorites, Search }
 
 internal val FerryUiState.activePreviewSurface: PreviewSurface? get() = when {
     locked || access != null || currentDevice == null || export != null || edit != null ||
