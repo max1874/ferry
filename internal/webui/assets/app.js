@@ -8,7 +8,6 @@ const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
 const sidebar = document.querySelector("#sidebar");
-const sidebarUI = createSidebar(sidebar);
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
 const composerShell = document.querySelector("#composer-shell");
@@ -199,7 +198,7 @@ const pager = createTimelinePager({
   failed(reason, older) {
     if (older) { historyError = `Could not load older messages: ${reason}`; return; }
     connectionElement.textContent = 'Offline';
-    connectionError = reason; favorites.failed(reason); renderStatus();
+    connectionError = reason; void sidebarUI.sync(); favorites.failed(reason); renderStatus();
   },
 });
 
@@ -554,7 +553,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
     updateComposer();
   }
   accessElement.hidden = !localGate.open;
-  sidebar.hidden = true; sidebarUI.reset();
+  sidebar.hidden = true; sidebarUI.reset(); void sidebarUI.sync();
   passwordField.hidden = !passwordRequired;
   // Behind a deployer's TLS proxy the page itself is HTTPS, and the warning
   // would be false.
@@ -699,6 +698,7 @@ async function showApp(device, headers) {
   deviceButton.hidden = false;
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
+  void sidebarUI.sync();
   accessError.textContent = "";
   interactions.reset(); localAI.reset(headers.get('X-Ferry-Local-AI') === '1');
   if (!localAI.ordinary) await localAI.refresh(); // Classify named drafts and links before opening history.
@@ -1967,6 +1967,7 @@ async function joinAccess(password) {
 function pollServer() {
   if (!localGate.open) return;
   if (currentDevice) {
+    void sidebarUI.sync();
     loadMessages();
     void timelines.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
@@ -2430,6 +2431,7 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
+  if (id === 'storage-enabled' || id === 'storage-style') { sidebarUI.appearance(); return; }
   if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id);
   messageSearch.preferenceChanged(id);
@@ -2460,4 +2462,6 @@ const localGate = createLocalGate({
     currentDeviceElement.textContent = '';
   },
 });
+const sidebarUI = createSidebar(sidebar, {preferences, request: authenticatedFetch, online: () => !connectionError,
+  session: () => localGate.open && !sidebar.hidden && deviceToken && (storageError || deviceToken === readStoredToken()) ? currentDevice : null});
 localGate.check();

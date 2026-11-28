@@ -32,6 +32,18 @@ class DeviceSettingsTest {
         assertEquals(PasteChoice.Ask, DisplayOptions.decode("""{"paste":"unknown"}""").paste)
     }
 
+    @Test fun serverStorageDefaultsOnAndRingAndKeepsItsLocalStyleWhileDisabled() {
+        val legacy = DisplayOptions.decode("""{"alias":"Tablet"}""")
+        assertTrue(legacy.showStorageIndicator); assertEquals(StorageStyle.Ring, legacy.storageStyle)
+        assertEquals(StorageStyle.Ring, DisplayOptions.decode("""{"storageStyle":"obsolete"}""").storageStyle)
+        for (style in StorageStyle.entries) {
+            val off = legacy.copy(showStorageIndicator = false, storageStyle = style)
+            val restored = DisplayOptions.decode(off.encode())
+            assertEquals(off, restored)
+            assertEquals(style, DisplayOptions.decode(restored.copy(showStorageIndicator = true).encode()).storageStyle)
+        }
+    }
+
     @Test fun legacySettingsDefaultYouTubeOnAndPersistOptOutSeparatelyFromLanPreviews() {
         val legacy = DisplayOptions.decode("""{"autoImages":false}""")
         assertTrue(legacy.automaticYouTubeThumbnails); assertFalse(legacy.automaticImages)

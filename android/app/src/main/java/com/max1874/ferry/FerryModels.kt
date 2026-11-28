@@ -107,6 +107,10 @@ object FerryJson {
         endpoint.url(path, "play=1")
     }
 
+    fun serverStorage(bytes: ByteArray): ServerStorage = decode(bytes) {
+        ServerStorage(integer(it, "available_bytes"), integer(it, "total_bytes"))
+    }
+
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
 
     fun messages(bytes: ByteArray): MessagesPage = decode(bytes) { root ->

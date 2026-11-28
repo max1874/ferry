@@ -123,6 +123,12 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 - **Confirm the target:** read the name and total message count. Type `Delete timeline` to remove the timeline, or `Delete all` to clear its history and keep it. Use the exact English phrase even if your browser translates the page, then activate the confirmation button. Pressing Enter in the text field does not confirm. Cancel or press Esc to leave the history alone. If the timeline changed, close the dialog and review it again, even if the count looks the same. If another device removed the timeline while you were writing, use the unavailable-timeline screen to copy any unsent text or save queued files before leaving. Choose where to go next; Ferry does not resend your work to Default.
 - **If cleanup fails:** an error after confirmation does not mean your history is still there. The server may already have recorded the recalls or removed the timeline entry. If it reports `timeline_cleanup_incomplete`, check the server logs and resolve the storage error before restarting to resume cleanup. Don’t start an older server as a workaround.
 
+## Check free space on your server
+
+Look for the ring around the server icon in the Web sidebar or the native chat header. Hover over it, focus it with the keyboard, or tap it to see how much space is available, the volume’s capacity and the percentage used. The ring fills as the volume fills, including files from outside Ferry on that same volume. It does not measure your phone or computer.
+
+In **Settings → Appearance**, choose a ring, continuous line or segments, or turn the indicator off for just this installation. Turning it back on restores your chosen style. If the server cannot report capacity (including older servers), the indicator has no reading; that does **not** mean the disk is full.
+
 ## Chat and export
 
 **Filter the Web timeline:** Use the funnel in the top bar to choose **Media** (photos and videos), **GIFs**, **Links** (messages with an HTTP or HTTPS address), **Voice** (audio with a Ferry recording filename), **Music** (other audio) or **Files** (remaining attachments). Results include older matches from this timeline. Choose **Go to message** to see a result in context, or **All messages** to return to chat. Filtering does not send or clear your draft. An imported or renamed voice clip can appear under Music; Ferry does not listen to audio to classify it.

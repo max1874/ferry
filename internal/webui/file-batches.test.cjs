@@ -27,6 +27,7 @@ async function fixture(t, messages, images = 'auto') {
     const json = body => route.fulfill({json: body});
     if (p === '/api/v1/access') return json({password_required: false});
     if (p === '/api/v1/access/join') return json({token: 'fixture', device: {id: 'me', name: 'Local'}});
+    if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
     if (p === '/api/v1/messages') return json({messages: messages.filter(m => m.sequence > Number(url.searchParams.get('after'))), next_cursor: messages.at(-1).sequence});
     if (p.startsWith('/api/v1/files/')) {
       media.push(`${req.method()} ${p}`);

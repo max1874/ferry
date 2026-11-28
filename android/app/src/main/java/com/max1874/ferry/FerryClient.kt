@@ -21,6 +21,7 @@ interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
+    suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
     suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0, afterFavorite: Long? = null): MessagesPage
@@ -64,6 +65,9 @@ class FerryClient(
 
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
         FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
+
+    override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
+        FerryJson.serverStorage(jsonRequest(endpoint.url("/api/v1/server/storage"), "GET", token, limit = 4096, expectedStatus = 200))
 
     override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage = withContext(dispatcher) {
         FerryJson.searchPage(readPage(endpoint.url("/api/v1/search", query.parameters(before)), token), before)

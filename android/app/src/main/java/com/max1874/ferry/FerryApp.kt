@@ -1,7 +1,6 @@
 package com.max1874.ferry
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -55,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.layoutBounds
@@ -252,36 +250,13 @@ private fun TimelineScreen(
         )
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (batch == null) {
-                IconButton(onClick = model::openSettings, modifier = Modifier.size(48.dp).semantics {
-                    contentDescription = "Open profile settings"
-                }) { LocalProfileAvatar(state.display.photo, 36.dp, decorative = true) }
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text("Ferry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(state.display.alias.ifBlank { state.currentDevice?.name ?: "Android" }, style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                ActionButton(selectIconPaths, "Select messages", enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() &&
-                    !state.isSending && !state.preparingFile, onClick = model::startRecallSelection)
-                ActionButton(starIconPaths, "Favorites", enabled = state.timelinePage.before != null && !state.incompatible, onClick = model::openFavorites)
-                ActionButton(searchIconPaths, "Search history", enabled = state.timelinePage.before != null && !state.incompatible, onClick = model::openSearch)
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    TextButton({ menu = true }) { Text("Menu") }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Settings") }, { menu = false; model.openSettings() })
-                        DropdownMenuItem({ Text("Change server") }, {
-                            menu = false
-                            if (state.files.isNotEmpty() || state.preparingFile || state.draft.isNotEmpty()) confirmDisconnect = true else model.disconnect()
-                        })
-                    }
-                }
-            } else {
+        if (batch == null) {
+            ChatHeader(state, model, confirmDisconnect) {
+                if (state.files.isNotEmpty() || state.preparingFile || state.draft.isNotEmpty()) confirmDisconnect = true else model.disconnect()
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically) {
                 val stopping = batch.phase == BulkRecallPhase.STOPPING
                 TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
                     Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
@@ -389,18 +364,6 @@ private fun EditDialog(edit: MessageEdit, latest: FerryMessage.Text, status: Str
 }
 
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
-
-// Compact toolbar controls; timeline actions live in the message's context menu.
-@Composable
-private fun ActionButton(paths: List<String>, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        StrokeIcon(paths, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .45f), size = 18.dp)
-    }
-}
 
 @Composable
 private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {

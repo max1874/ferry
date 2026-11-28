@@ -48,6 +48,12 @@ struct SettingsView: View {
                     Text("Small").tag(LocalPreferences.TextSize.small); Text("Standard").tag(LocalPreferences.TextSize.standard); Text("Large").tag(LocalPreferences.TextSize.large)
                 }
                 Picker("Timeline spacing", selection: prefs.$compact) { Text("Comfortable").tag(false); Text("Compact").tag(true) }
+                Toggle("Show storage indicator", isOn: prefs.$showStorageIndicator)
+                Picker("Indicator style", selection: prefs.$storageStyle) {
+                    Text("Ring (default)").tag(StorageIndicatorStyle.ring)
+                    Text("Continuous line").tag(StorageIndicatorStyle.line)
+                    Text("Segments").tag(StorageIndicatorStyle.segments)
+                }.disabled(!prefs.showStorageIndicator)
             }
             Section {
                 TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,

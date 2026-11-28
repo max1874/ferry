@@ -1,15 +1,13 @@
 // Resizing is presentation only: keep the same navigation, timeline and draft.
-function createSidebar(sidebar) {
+function createSidebar(sidebar, storage) {
   const shell = document.getElementById('app-shell'), toggle = document.getElementById('sidebar-toggle');
-  const shade = document.getElementById('sidebar-shade'), info = document.getElementById('server-info');
-  const tip = document.getElementById('server-notice'), anchor = info.parentElement;
+  const shade = document.getElementById('sidebar-shade'), footer = createServerFooter(sidebar, storage);
   const chooser = document.getElementById('timeline-chooser'), switcher = document.getElementById('timeline-switcher');
   const menu = document.getElementById('timeline-menu'), current = document.getElementById('timeline-current');
   const select = document.getElementById('timeline-select'), manage = document.getElementById('timeline-manage');
   const narrow = matchMedia('(max-width: 640px)'), key = 'ferry.sidebar.collapsed';
-  let collapsed = false, drawer = false, pinned = false;
+  let collapsed = false, drawer = false;
   try { collapsed = localStorage.getItem(key) === 'true'; } catch { /* Keep an in-memory preference. */ }
-  function hideTip() { pinned = false; tip.hidden = true; }
   function render() {
     const compact = narrow.matches ? !drawer : collapsed;
     const focused = document.activeElement;
@@ -31,7 +29,7 @@ function createSidebar(sidebar) {
     const action = compact ? 'Expand sidebar' : 'Collapse sidebar';
     toggle.setAttribute('aria-expanded', String(!compact));
     toggle.setAttribute('aria-label', action); toggle.title = action;
-    hideTip();
+    footer.layout(compact);
   }
   function reset() { drawer = false; render(); }
   function closeDrawer() { reset(); toggle.focus({preventScroll:true}); }
@@ -56,19 +54,13 @@ function createSidebar(sidebar) {
   document.addEventListener('focusin', e => {
     if (drawer && e.target !== shade && !sidebar.contains(e.target) && !e.target.closest('dialog[open]')) reset();
   });
-  anchor.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') tip.hidden = false; });
-  anchor.addEventListener('pointerleave', () => { if (!pinned && !info.matches(':focus-visible')) hideTip(); });
-  info.addEventListener('focus', () => { if (info.matches(':focus-visible')) tip.hidden = false; });
-  info.addEventListener('blur', hideTip);
-  info.onclick = () => { pinned = !pinned; tip.hidden = !pinned; };
-  document.addEventListener('pointerdown', e => { if (!anchor.contains(e.target)) hideTip(); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
     // The first Escape belongs to an open timeline list, not the drawer behind it.
     if (CSS.supports('selector(select:open)') && sidebar.querySelector('select:open')) return;
-    if (!tip.hidden) hideTip(); else if (drawer) closeDrawer(); else return;
+    if (!footer.dismiss()) { if (!drawer) return; closeDrawer(); }
     e.preventDefault();
   });
   render();
-  return {reset};
+  return {reset, sync: footer.poll, appearance: footer.appearance};
 }

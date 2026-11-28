@@ -30,6 +30,7 @@ async function fixture(t, {query='', capable=true, width=1280} = {}) {
     if (p === `${api}access`) return route.fulfill({json:{password_required:false}});
     if (p === `${api}access/join`) return route.fulfill({status:201,headers,json:{token:'fixture-token', device}});
     if (call.auth !== 'Bearer fixture-token') f.errors.push('Missing authorization: '+p);
+    if (p === `${api}server/storage` && method === 'GET') return route.fulfill({status:404});
     if (p === `${api}session`) return route.fulfill({headers,json:{device}});
     const [,id,suffix] = p.match(/^\/api\/v1\/timelines\/(default|[a-f0-9]{32})(?:\/(.*))?$/) || [,'default',p.slice(api.length)];
     let result;

@@ -53,6 +53,7 @@ data class FerryUiState(
     val draft: String = "",
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
+    val serverStorage: ServerStorage? = null,
     val messages: List<FerryMessage> = emptyList(),
     val timelinePage: PagePosition = PagePosition(),
     val favoritePage: PagePosition = PagePosition(),
@@ -81,6 +82,8 @@ data class FerryUiState(
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
+    internal val canReadStorage: Boolean get() = display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
+        activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null && !capturing
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
     internal val captureEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         timelinePage.before != null && !incompatible && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
@@ -99,6 +102,7 @@ class FerryViewModel(
     private val externalScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val exportDestination: ExportDestination? = null,
+    private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) : ViewModel() {
     private fun hasOpeningLock() = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -145,6 +149,9 @@ class FerryViewModel(
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
     private var pollRevision = 0L
+    private var storageHeaderVisible = false
+    private var storageJob: Job? = null
+    private var nextStorageRead = 0L
     private val favoriteJobs = mutableMapOf<String, Job>()
     private var sendJob: Job? = null
     private var exportJob: Job? = null
@@ -1191,7 +1198,7 @@ class FerryViewModel(
 
     fun setActive(value: Boolean, keepOpening: Boolean = false) {
         active = value
-        if (!value) { discardVoice(); playbackJob?.cancel() }
+        if (!value) { stopStorageRead(clear = true); discardVoice(); playbackJob?.cancel() }
         if (value) {
             if (!state.value.lockConfigured && hasOpeningLock()) {
                 mutableState.update { it.copy(lockConfigured = true) }; sealOpening(keepOpening = false)
@@ -1232,6 +1239,7 @@ class FerryViewModel(
     private fun sealOpening(keepOpening: Boolean) {
         discardVoice()
         generation++; pollRevision++
+        stopStorageRead(clear = true)
         metadata.clear(); videoImages.clear()
         sessionJob?.cancel(); restoreJob?.cancel(); pollJob?.cancel(); sendJob?.cancel(); editJob?.cancel(); downloadJob?.cancel()
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
@@ -1278,6 +1286,7 @@ class FerryViewModel(
         if (state.value.locked || !active || state.value.access == null) return
         try {
             settings.display = value
+            if (!value.showStorageIndicator) stopStorageRead(clear = true)
             mutableState.update { it.copy(display = value, settingsMessage = null) }
         } catch (error: Exception) { settingsNotice(readable(error)) }
     }
@@ -1385,6 +1394,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        stopStorageRead(clear = true)
+        nextStorageRead = 0L
         discardCamera(); discardVoice()
         playbackJob?.cancel()
         generation++
@@ -1425,6 +1436,47 @@ class FerryViewModel(
         favoriteJobs.clear()
     }
 
+    // Visibility belongs to the resumed chat header; navigation/rotation isn't a new read budget.
+    internal fun setStorageHeaderVisible(visible: Boolean) {
+        storageHeaderVisible = visible
+        if (visible) {
+            if (state.value.serverStorage != null && elapsedMillis() >= nextStorageRead) mutableState.update { it.copy(serverStorage = null) }
+            readStorageIfDue()
+        } else stopStorageRead(clear = false)
+    }
+
+    private fun stopStorageRead(clear: Boolean) {
+        val job = storageJob
+        storageJob = null
+        job?.cancel()
+        if (clear && state.value.serverStorage != null) mutableState.update { it.copy(serverStorage = null) }
+    }
+
+    // Piggyback on foreground feed wakeups, not its cursor, request or failure handling.
+    // Remember attempts (including failures and cancellations) across brief visibility changes.
+    private fun readStorageIfDue() {
+        fun allowed() = active && storageHeaderVisible && state.value.canReadStorage
+        if (!allowed() || storageJob != null) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (elapsedMillis() < nextStorageRead) return
+        val current = generation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun live() = storageJob === owner && current == generation && allowed()
+            try {
+                if (!live()) return@launch
+                nextStorageRead = elapsedMillis() + 60_000L
+                val sample = try { service.serverStorage(server, credential) }
+                    catch (error: CancellationException) { throw error }
+                    catch (_: Exception) { null } // Optional endpoint. Never change chat status or invent capacity.
+                if (live()) mutableState.update { it.copy(serverStorage = sample) }
+            } finally { if (storageJob === owner) storageJob = null }
+        }
+        storageJob = job
+        job.start()
+    }
+
     private fun startPolling() {
         if (!active || state.value.locked || pollJob != null || endpoint == null || token == null) return
         val current = generation
@@ -1432,6 +1484,7 @@ class FerryViewModel(
             while (current == generation) {
                 val more = refresh(current)
                 if (state.value.incompatible) return@launch
+                readStorageIfDue()
                 if (more) yield() else delay(2_000)
             }
         }
@@ -1576,6 +1629,7 @@ class FerryViewModel(
 
     private fun handle(error: Exception, current: Long, authenticated: Boolean) {
         if (current != generation || error is CancellationException) return
+        stopStorageRead(clear = true)
         if (authenticated && isUnauthorized(error)) {
             val oldEndpoint = endpoint
             val editWarning = if (mutableState.value.edit != null) " The message editor was closed." else ""

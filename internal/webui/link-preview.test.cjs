@@ -104,6 +104,7 @@ async function fixture(t, {texts=[mixed], before, onPreview, onExternal, origin=
       if (url.href===thumbnail) return route.fulfill(jpgResponse);
       errors.push(`Unexpected external request: ${url.href}`); return route.abort();
     }
+    if (p==='/api/v1/server/storage' && req.method()==='GET') return route.fulfill({status:404});
     if (p==='/api/v1/access') return route.fulfill({json:{password_required:false}});
     if (p==='/api/v1/access/join' || p==='/api/v1/session') return route.fulfill({json:{token:'test-secret',device:{name:'PC'}}});
     if (p==='/api/v1/messages') {

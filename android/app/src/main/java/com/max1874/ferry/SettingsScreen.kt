@@ -46,13 +46,13 @@ internal fun OpeningScreen(state: FerryUiState, model: FerryViewModel) {
 }
 
 @Composable
-private fun Choice(label: String, selected: String, options: List<String>, choose: (Int) -> Unit) {
+private fun Choice(label: String, selected: String, options: List<String>, enabled: Boolean = true, choose: (Int) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Box {
-            OutlinedButton({ menu = true }) { Text(selected) }
-            DropdownMenu(menu, { menu = false }) { options.forEachIndexed { i, name ->
+            OutlinedButton({ menu = true }, enabled = enabled) { Text(selected) }
+            DropdownMenu(menu && enabled, { menu = false }) { options.forEachIndexed { i, name ->
                 DropdownMenuItem({ Text(name) }, { menu = false; choose(i) })
             } }
         }
@@ -192,6 +192,15 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
             Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }
             Choice("Message text size", display.size.name, MessageSize.entries.map { it.name }) { model.updateDisplay(display.copy(size = MessageSize.entries[it])) }
             Choice("Message spacing", display.spacing.name, Spacing.entries.map { it.name }) { model.updateDisplay(display.copy(spacing = Spacing.entries[it])) }
+            Row(Modifier.fillMaxWidth().toggleable(display.showStorageIndicator, role = Role.Switch) {
+                model.updateDisplay(display.copy(showStorageIndicator = it))
+            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Show storage indicator", Modifier.weight(1f))
+                Switch(display.showStorageIndicator, onCheckedChange = null)
+            }
+            Choice("Indicator style", display.storageStyle.label, StorageStyle.entries.map { it.label }, enabled = display.showStorageIndicator) {
+                model.updateDisplay(display.copy(storageStyle = StorageStyle.entries[it]))
+            }
             AppearancePreview(display)
             HorizontalDivider()
             Text("Timeline content", style = MaterialTheme.typography.titleMedium)

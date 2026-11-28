@@ -27,6 +27,7 @@ async function fixture(t, site = 'http://localhost', before) {
     if (p === '/api/v1/messages') return json({messages:[], next_cursor:0});
     if (p === '/api/v1/settings/access') return json({password_required:false});
     assert.equal(req.headers().authorization, 'Bearer fixture-device');
+    if (p === '/api/v1/server/storage' && method === 'GET') return route.fulfill({status:404});
     if (p === base && method === 'GET') { state.reads++; return json({tokens:state.row ? [state.row] : []}); }
     writes.push({method, path:p, body:req.postData()});
     if (p === base && method === 'POST') { state.row = {...req.postDataJSON(), id}; return json(issue(), 201); }

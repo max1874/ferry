@@ -11,6 +11,7 @@ enum class ThemeChoice { System, Light, Dark }
 enum class MessageSize(val sp: Int) { Small(14), Standard(16), Large(20) }
 enum class Spacing(val gap: Int) { Comfortable(20), Compact(8) }
 enum class PasteChoice { Ask, Queue }
+enum class StorageStyle(val label: String) { Ring("Ring"), Line("Continuous line"), Segments("Segments") }
 
 data class DisplayOptions(
     val alias: String = "", val photo: String? = null, val theme: ThemeChoice = ThemeChoice.System,
@@ -19,12 +20,14 @@ data class DisplayOptions(
     val linkCards: Boolean = true, val groupFiles: Boolean = true, val offerTextFile: Boolean = true,
     val paste: PasteChoice = PasteChoice.Ask,
     val automaticYouTubeThumbnails: Boolean = true,
+    val showStorageIndicator: Boolean = true, val storageStyle: StorageStyle = StorageStyle.Ring,
 ) {
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name)
         .put("autoImages", automaticImages).put("cards", linkCards).put("group", groupFiles)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
-        .put("autoYouTubeThumbnails", automaticYouTubeThumbnails).toString()
+        .put("autoYouTubeThumbnails", automaticYouTubeThumbnails)
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, default: T): T =
@@ -34,7 +37,8 @@ data class DisplayOptions(
                 option("theme", ThemeChoice.System), option("size", MessageSize.Standard), option("spacing", Spacing.Comfortable),
                 optBoolean("autoImages", true), optBoolean("cards", true), optBoolean("group", true),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                automaticYouTubeThumbnails = optBoolean("autoYouTubeThumbnails", true))
+                automaticYouTubeThumbnails = optBoolean("autoYouTubeThumbnails", true),
+                showStorageIndicator = optBoolean("showStorageIndicator", true), storageStyle = option("storageStyle", StorageStyle.Ring))
         }
     }
 }

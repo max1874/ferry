@@ -109,6 +109,65 @@ class FerryViewModelTest {
         )
     }
 
+    @Test fun storageUsesOneReadBudgetAcrossHeaderMountsAndKeepsFailuresLocalToTheMeter() = runTest {
+        val sample = ServerStorage(3, 8)
+        val peer = FakeService().apply { storageResult = { sample } }
+        val model = connectedTimeline(peer)
+        advanceTimeBy(60_000); runCurrent(); assertEquals(0, peer.storageCalls)
+        model.setStorageHeaderVisible(true); runCurrent(); assertEquals(sample, model.state.value.serverStorage)
+        repeat(3) { model.setStorageHeaderVisible(false); model.setStorageHeaderVisible(true); runCurrent() }
+        peer.storageResult = { throw FerryApiException(404, "not_found", "old server") }
+        advanceTimeBy(59_999); runCurrent(); assertEquals(1, peer.storageCalls)
+        advanceTimeBy(1); runCurrent(); assertEquals(2, peer.storageCalls); assertNull(model.state.value.serverStorage)
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase); assertNull(model.state.value.statusMessage)
+        peer.storageResult = { sample }; advanceTimeBy(60_000); runCurrent(); assertEquals(sample, model.state.value.serverStorage)
+        peer.messagesResult = { _, _, _ -> error("offline") }; advanceTimeBy(2_000); runCurrent()
+        assertEquals(ConnectionPhase.OFFLINE, model.state.value.phase); assertNull(model.state.value.serverStorage)
+        advanceTimeBy(120_000); runCurrent(); assertEquals(3, peer.storageCalls)
+        model.disconnect()
+    }
+
+    @Test fun storageNeverReadsBeforeJoinBehindCoveredChatDuringLockOrWhenDisabled() = runTest {
+        val peer = FakeService().apply { joinResult = { AccessClaim(device(), "token") }; storageResult = { ServerStorage(1, 4) } }
+        val model = model(peer, this)
+        fun minute() { advanceTimeBy(60_000); runCurrent() }
+        model.start(); model.setStorageHeaderVisible(true); minute(); assertEquals(0, peer.storageCalls)
+        model.openSettings(); model.updateDisplay(DisplayOptions(showStorageIndicator = false, storageStyle = StorageStyle.Line)); model.closeSettings()
+        model.updateServerAddress("http://ferry.local"); model.connect(); minute(); assertEquals(0, peer.storageCalls)
+        model.openSettings(); model.updateDisplay(model.state.value.display.copy(showStorageIndicator = true)); minute()
+        assertEquals(StorageStyle.Line, model.state.value.display.storageStyle); assertEquals(0, peer.storageCalls)
+        model.changeLock("", "local"); runCurrent(); model.closeSettings(); model.openFavorites(); minute()
+        model.closeFavorites(); model.openSearch(); minute(); model.closeSearch(); model.openExport(); minute()
+        assertEquals(0, peer.storageCalls); model.closeExport(); model.setStorageHeaderVisible(true); runCurrent()
+        assertEquals(1, peer.storageCalls); model.setActive(false); minute(); assertNull(model.state.value.serverStorage)
+        model.setActive(true); minute(); assertTrue(model.state.value.locked); assertEquals(1, peer.storageCalls)
+        model.unlock("local"); runCurrent(); assertEquals(2, peer.storageCalls); model.disconnect()
+    }
+
+    @Test fun canceledStorageResponseCannotPublishAfterPauseDisableOrRejoin() = runTest {
+        lateinit var held: Continuation<ServerStorage>
+        lateinit var request: kotlinx.coroutines.Job
+        val peer = FakeService().apply { storageResult = {
+            request = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!
+            suspendCoroutine { held = it }
+        } }
+        val model = connectedTimeline(peer)
+        model.setStorageHeaderVisible(true); runCurrent()
+        model.setStorageHeaderVisible(false); assertTrue(request.isCancelled)
+        model.setStorageHeaderVisible(true); held.resume(ServerStorage(2, 8)); runCurrent()
+        assertNull(model.state.value.serverStorage); assertEquals(1, peer.storageCalls)
+        advanceTimeBy(60_000); runCurrent(); val disabled = held
+        model.openSettings(); model.updateDisplay(model.state.value.display.copy(showStorageIndicator = false)); model.closeSettings()
+        assertTrue(request.isCancelled); advanceTimeBy(120_000); runCurrent(); assertEquals(2, peer.storageCalls)
+        model.openSettings(); model.updateDisplay(model.state.value.display.copy(showStorageIndicator = true)); model.closeSettings()
+        model.setStorageHeaderVisible(true); runCurrent(); disabled.resume(ServerStorage(0, 8)); runCurrent()
+        assertNull(model.state.value.serverStorage); val oldServer = held
+        model.disconnect(); assertTrue(request.isCancelled); peer.storageResult = { ServerStorage(7, 8) }
+        model.updateServerAddress("https://second.local"); model.connect(); runCurrent()
+        oldServer.resume(ServerStorage(0, 100)); runCurrent(); assertEquals(ServerStorage(7, 8), model.state.value.serverStorage)
+        model.disconnect()
+    }
+
     @Test fun localSendDoesNotAdvanceTheServerPollCursor() = runTest {
         val service = FakeService().apply {
             joinResult = { AccessClaim(device(), "token") }
@@ -1601,6 +1660,7 @@ class FerryViewModelTest {
         val dispatcher = StandardTestDispatcher(scope.testScheduler)
         return FerryViewModel(
             service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher,
+            elapsedMillis = { scope.testScheduler.currentTime },
         )
     }
 
@@ -1609,6 +1669,12 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var storageCalls = 0
+        var storageResult: suspend () -> ServerStorage = { error("unexpected storage request") }
+        override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage {
+            storageCalls++
+            return storageResult()
+        }
         var historyRows: List<FerryMessage> = emptyList()
         var liveResult: suspend (String, Long, Long) -> FerryMessage? = { id, seq, _ -> historyRows.singleOrNull { it.id == id && it.sequence == seq } }
         override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long, afterRetraction: Long) =

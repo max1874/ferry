@@ -217,6 +217,33 @@ class FerryClientTest {
         assertTrue(!LinkPreview.validDimensions(1, 2049)); assertTrue(!LinkPreview.validDimensions(-1, -1))
     }
 
+    @Test fun serverStorageReadsOnlyTheJoinedOriginAndRejectsInvalidOrMissingCapacity() = runBlocking {
+        val server = ServerEndpoint.parse("https://ferry.local:42817")
+        var status = 200
+        var response = """{"available_bytes":123,"total_bytes":5000000000}"""
+        lateinit var connection: FakeConnection
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            assertEquals("${server.origin}/api/v1/server/storage", url.toString())
+            FakeConnection(status, response.toByteArray(), "application/json").also { connection = it }
+        })
+        assertEquals(ServerStorage(123, 5_000_000_000), client.serverStorage(server, "device"))
+        assertEquals("GET", connection.requestMethod); assertEquals("Bearer device", connection.getRequestProperty("Authorization"))
+        assertTrue(!connection.instanceFollowRedirects && !connection.useCaches && connection.sent.size() == 0)
+        for (code in listOf(404, 503, 401)) {
+            status = code
+            assertEquals(code, (runCatching { client.serverStorage(server, "device") }.exceptionOrNull() as FerryApiException).status)
+        }
+        status = 200
+        for (invalid in listOf("{}", "null", "[]", "{", """{"total_bytes":5}""", """{"available_bytes":0}""") +
+            listOf("null", "-1", "6", "2.5", "\"2\"", "true", "9223372036854775808").map { """{"available_bytes":$it,"total_bytes":5}""" } +
+            listOf("null", "-1", "0", "2.5", "\"5\"", "true", "9223372036854775808").map { """{"available_bytes":0,"total_bytes":$it}""" }) {
+            response = invalid
+            assertTrue(invalid, runCatching { client.serverStorage(server, "device") }.exceptionOrNull() is FerryProtocolException)
+        }
+        response = " ".repeat(4096) + """{"available_bytes":1,"total_bytes":1}"""
+        assertTrue(runCatching { client.serverStorage(server, "device") }.exceptionOrNull() is FerryProtocolException)
+    }
+
     @Test fun sharedAccessUsesAuthenticatedExistingEndpointAndStrictStatus() = runBlocking {
         val server = ServerEndpoint.parse("http://ferry.local")
         for (password in listOf(null, "shared secret", "")) {

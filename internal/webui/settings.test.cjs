@@ -28,6 +28,7 @@ async function fixture(t, before, messages = [text], site = origin) {
       const method = req.method();
       requests.push(`${method} ${p}`);
       const json = body => route.fulfill({json:body});
+      if (method === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
       if (p === '/api/v1/access') return json({password_required:false});
       if (p === '/api/v1/access/join' || p === '/api/v1/session') return json({token:'device-token',device:{id:'me',name:'Joined browser'}});
       if (p === '/api/v1/messages') {

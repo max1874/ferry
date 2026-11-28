@@ -53,6 +53,14 @@ The following requirements describe unreleased changes. The iOS source uses nati
 
 15. In Android and iOS chat, a camera button beside the microphone opens the system camera for a photo or video. Confirming the capture adds one ordinary attachment to the outgoing queue, not to shared history. Only **Send** publishes it. Cancelling, denying permission or returning from a camera opened in an old session must leave the existing files and text draft untouched.
 
+### Server storage indicator
+
+**Decided**: Web, Android and iOS show the available headroom on the server’s attachment volume, not the client’s disk or the size of the chat. In **Settings → Appearance**, each installation can hide the indicator without losing its selected style. The ring around the server icon is on by default; a continuous line and segments are alternatives.
+
+- Fill grows with the occupied fraction (`1 − available / total`). All styles keep the same continuous color scale: blue through 50% occupied, then through teal and green toward yellow at 80%, then toward red, reaching red at 95%.
+- At rest show no capacity text. Hovering, focusing or tapping the indicator reveals available space, total capacity and percentage used. The existing Web server privacy notice remains accessible.
+- Only a joined, unlocked, visible client with the feature enabled reads capacity. A missing, failed or invalid reading must not be presented as a full or empty disk.
+
 ### Browsing long histories
 
 Opening a conversation must show the latest **50** messages without replaying earlier history. Older messages, shared favorites and search matches are read in pages of **50**. As the reader scrolls toward the end of the loaded range, fetch the next page before that edge enters view. Do not walk the history while idle, shift the message under the reader’s eyes, or require a button press for ordinary scrolling. The visible chat window must not limit what Search, Favorites, clear history or full export can reach. Loading an older page must not advance the live feed or move the message being read out of view. The Web individual-download list pages through **25 attachments** at a time with keyboard- and touch-accessible Previous and Next controls; the transcript is separate from that count.

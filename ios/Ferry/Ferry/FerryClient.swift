@@ -10,6 +10,7 @@ protocol FerryServicing: Sendable {
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
     func favorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
@@ -84,6 +85,10 @@ struct FerryClient: FerryServicing {
         // Bound the envelope (including base64) on the wire, even without Content-Length.
         let response = try await ForegroundHTTP.fetch(request, session: session, name: "preview", limit: 384 << 10)
         return try withExtendedLifetime(response) { try JSONDecoder().decode(LinkPreviewPayload.self, from: Data(contentsOf: response.url)) }
+    }
+
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage {
+        try await json(endpoint: endpoint, path: "/api/v1/server/storage", token: token)
     }
 
     // nil reads the policy; an explicitly empty password removes the shared join barrier.

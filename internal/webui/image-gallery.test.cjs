@@ -79,6 +79,7 @@ async function fixture(t, {mobile, tap, held, size = 11} = {}) {
     if (p === '/api/v1/access/join') return route.fulfill({json:{token:'fixture',device:{name:'Gallery fixture'}}});
     if (!p.startsWith('/api/')) return route.fulfill({path:path.join(__dirname,'assets',p === '/' ? 'index.html' : p)});
     assert.equal(req.headers().authorization,'Bearer fixture');
+    if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
     if (p === '/api/v1/messages') return route.fulfill({json:{messages: state.timeline.filter(m => m.sequence > Number(url.searchParams.get('after'))),
       next_cursor:81, favorite_changes:state.changes.filter(c=>c.sequence > Number(url.searchParams.get('after_favorite'))),
       next_favorite_cursor:state.changes.at(-1)?.sequence || 0, retracted_ids:state.recalls, next_retraction_cursor:state.recalls.length}});

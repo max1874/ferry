@@ -32,6 +32,7 @@ async function fixture(t, onUpload, preview = png) {
   await page.route('http://localhost/**', route => {
     const req = route.request();
     const name = new URL(req.url()).pathname;
+    if (req.method() === 'GET' && name === '/api/v1/server/storage') return route.fulfill({status:404});
     if (name === '/api/v1/access') return route.fulfill({json: {password_required: false}});
     if (name === '/api/v1/access/join') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
     if (name === '/api/v1/messages') return route.fulfill({json: feed});

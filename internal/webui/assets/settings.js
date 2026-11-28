@@ -2,7 +2,7 @@
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
   const defaults = {'profile-name': '', 'profile-photo': '', theme: 'system', 'text-size': 'standard', density: 'comfortable',
-    images: 'auto', links: 'card', 'auto-youtube-thumbnails': true, 'group-files': true, 'offer-long-paste': true, 'long-paste': 'ask', 'enter-mode': 'enter'};
+    'storage-enabled': true, 'storage-style': 'ring', images: 'auto', links: 'card', 'auto-youtube-thumbnails': true, 'group-files': true, 'offer-long-paste': true, 'long-paste': 'ask', 'enter-mode': 'enter'};
   const values = {...defaults};
   const $ = id => document.getElementById(id);
   const notice = text => { $('preferences-status').textContent = text; };
@@ -44,6 +44,7 @@ const browserSettings = (() => {
       $('profile-button').title = `${name} — Open local profile settings`;
     }
     if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
+    if (id === 'storage-enabled') $('storage-style').disabled = !value;
     if (id === 'links') $('auto-youtube-thumbnails').disabled = value === 'address';
     if (id === 'offer-long-paste') $('long-paste').disabled = !value;
     if (id === 'text-size') document.documentElement.dataset.textSize = value;

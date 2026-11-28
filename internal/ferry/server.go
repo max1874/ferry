@@ -71,6 +71,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := newProtectedAPI()
 	api.HandleFunc("GET /api/v1/session", s.session)
+	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	s.registerTimelineRoutes(api)
 	api.HandleFunc("GET /api/v1/settings/local-ai", s.localAISettings)
 	api.HandleFunc("PUT /api/v1/settings/local-ai", s.updateLocalAISettings)

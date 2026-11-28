@@ -52,6 +52,7 @@ async function fixture(t, api) {
       if (reply) return route.fulfill(reply);
     }
     if (url.origin === 'http://localhost') {
+      if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
       if (p === '/api/v1/access') return route.fulfill({json:{password_required:false}});
       if (p === '/api/v1/access/join') return route.fulfill({headers:api.initial ? {'X-Ferry-History':'1'} : {},json:{token:'test', device:{name:'PC'}}});
       if (p === '/api/v1/messages') {

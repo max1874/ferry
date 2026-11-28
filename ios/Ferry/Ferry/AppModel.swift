@@ -75,6 +75,10 @@ final class AppModel {
     private var generation = UUID() { didSet { previewMemory = LinkPreviewMemory() } }
     var sessionID: UUID { generation }
     private var loadingImages: [String: UUID] = [:]
+    private let storageClock = ContinuousClock()
+    private var storageNotBefore: ContinuousClock.Instant?
+    private var lastStorage: ServerStorage?
+    private static let storageInterval: Duration = .seconds(60)
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
     private var draftRevision: UInt64 = 0
@@ -358,6 +362,7 @@ final class AppModel {
         setActive(false)
         if voice.busy { voice.cancel() } // Revoke even a not-yet-answered permission prompt.
         guard localLock.locked else { return }
+        lastStorage = nil // Drop the reading behind the lock but keep this join's probe deadline.
         generation = UUID()
         releaseHistoryRows()
         accessPassword = ""
@@ -438,6 +443,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        lastStorage = nil; storageNotBefore = nil
         camera.cancel()
         voice.cancel()
         playback.stop()
@@ -761,6 +767,36 @@ final class AppModel {
         }
         guard session == generation, !retracting.contains(message.id), isCurrentHit(message) else { throw CancellationError() }
         return result
+    }
+
+    var storageSession: UUID? {
+        phase == .connected && currentDevice != nil && isActive && !localLock.locked ? generation : nil
+    }
+
+    var serverStorage: ServerStorage? {
+        guard storageSession != nil, let storageNotBefore, storageClock.now < storageNotBefore else { return nil }
+        return lastStorage
+    }
+
+    // The view owns the task, but the join owns the cadence. Reserve before
+    // suspension, including for failures and cancelled, uncooperative reads.
+    func refreshServerStorageIfDue(session: UUID) async throws -> ContinuousClock.Instant {
+        try Task.checkCancellation()
+        guard storageSession == session else { throw CancellationError() }
+        let now = storageClock.now
+        if let storageNotBefore, now < storageNotBefore { return storageNotBefore }
+        let reservation = now.advanced(by: Self.storageInterval)
+        storageNotBefore = reservation; lastStorage = nil
+        let sample: ServerStorage? = try await foreground { client, endpoint, token in
+            guard self.storageSession == session else { throw CancellationError() }
+            // Optional endpoint failures are unknown, not chat/authentication failures.
+            return try? await client.serverStorage(endpoint: endpoint, token: token)
+        }
+        guard !Task.isCancelled, storageSession == session, storageNotBefore == reservation else { throw CancellationError() }
+        lastStorage = sample
+        let next = storageClock.now.advanced(by: Self.storageInterval)
+        storageNotBefore = next
+        return next
     }
 
     func sharedAccess(password: String?) async throws -> Bool {

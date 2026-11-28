@@ -43,6 +43,7 @@ async function fixture(t, {touch = false, files = trio(), stars = [1,3]} = {}) {
       if (!p.startsWith('/api/')) return route.fulfill({path:path.join(__dirname,'assets',p === '/' ? 'index.html' : p)});
       if (p === ticket.url) return route.continue();
       assert.equal(r.headers().authorization, 'Bearer synthetic');
+      if (method === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
       if (method === 'GET' && (p === '/api/v1/messages' || p === '/api/v1/search')) {
         const q = u.searchParams, history = q.get('history'), searching = p === '/api/v1/search';
         const live = api.feed.filter(m => !api.recalled.includes(m.id));

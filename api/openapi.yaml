@@ -141,6 +141,25 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/server/storage:
+    get:
+      summary: Read capacity of the server volume that stores attachments
+      description: Joined devices only. Counts describe the filesystem, not space used by Ferry or by one timeline. Available bytes exclude space unavailable to the server account. No filesystem paths are returned.
+      responses:
+        "200":
+          description: Current capacity; not cached. Zero available bytes is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available_bytes, total_bytes]
+                properties:
+                  available_bytes: { type: integer, format: int64, minimum: 0, description: Cannot exceed total_bytes. }
+                  total_bytes: { type: integer, format: int64, minimum: 1 }
+                additionalProperties: false
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { description: Storage information is unavailable on this volume or platform. }
   /api/v1/settings/access:
     get:
       responses:

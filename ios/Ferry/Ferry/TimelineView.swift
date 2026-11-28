@@ -205,7 +205,11 @@ struct TimelineView: View {
             .settingsDestination(model: model)
             .onChange(of: path) { if !path.isEmpty { composerFocused = false; earlierJob?.cancel() } }
             .onChange(of: tool) { if tool != nil { earlierJob?.cancel() } }
-            .navigationTitle("FerryDrop")
+            .navigationTitle(selection.active ? "FerryDrop" : "")
+            .navigationBarTitleDisplayMode(.inline)
+            .modifier(ServerStorageHeader(model: model, selecting: selection.active,
+                                          uncovered: timelineUncovered && !model.camera.busy,
+                                          style: prefs.showStorageIndicator ? prefs.storageStyle : nil))
             .toolbar {
                 if selection.active {
                     ToolbarItem(placement: .topBarLeading) {
@@ -264,7 +268,7 @@ struct TimelineView: View {
             .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
             .accessibilityIdentifier("current-device")
         }
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 SettingsLink()
                 Button("Search history", systemImage: "magnifyingglass") { tool = .search }.disabled(model.timelineBefore == nil)

@@ -27,6 +27,7 @@ test('timeline example follows local settings at 320px without navigation or req
   });
   await ctx.addInitScript(() => {
     localStorage.setItem('ferry_device_token', 'synthetic');
+    localStorage.setItem('ferry.web.v1.storage-enabled', 'false'); // Isolate the traffic of the fictional example.
     const interval = window.setInterval;
     // Only silence the unrelated conversation poll, not timers used by previews.
     window.setInterval = (fn, ms, ...args) => ms === 1500 ? 0 : interval(fn, ms, ...args);

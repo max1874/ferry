@@ -50,6 +50,7 @@ async function fixture(t, holdRequests = false) {
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
     if (url.origin === 'http://localhost') {
+      if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
       if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
       if (p === '/api/v1/access/join') return route.fulfill({headers:{'X-Ferry-History':'1'}, json: {token: 'test', device: {name: 'PC'}}});
       if (p === '/api/v1/messages/m71/link-preview') return route.fulfill({json:{title:'Repository handbook'}});

@@ -21,6 +21,7 @@ async function fixture(t, width) {
       const json = body => route.fulfill({json:body});
       if (op === 'GET /api/v1/access') return json({password_required:shared});
       if (op === 'POST /api/v1/access/join' || op === 'GET /api/v1/session') return json({token:'fixture-token', device:{id:'me', name:'Joined browser'}});
+      if (op === 'GET /api/v1/server/storage') return route.fulfill({status:404});
       if (op === 'GET /api/v1/messages') {
         const m = {id:'1'.padStart(32,'0'), sequence:1, kind:'text', text:'Profile fixture', sender_name:'Joined browser', created_at:'2026-11-01T12:00:00Z'};
         return json({messages:url.searchParams.get('after') === '0' ? [m] : [], next_cursor:1, next_edit_cursor:0});
