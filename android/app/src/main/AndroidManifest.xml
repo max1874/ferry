@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The background notification job declares a network constraint; JobScheduler refuses it without this. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Notifications: asked for only after an explicit action (Android 13+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
