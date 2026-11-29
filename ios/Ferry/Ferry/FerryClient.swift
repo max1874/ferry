@@ -49,6 +49,8 @@ protocol FerryServicing: Sendable {
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?,
                   afterTag: Int64?, limit: Int) async throws -> MessagesPage
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults
+    /// The timeline filter: several types (any) AND several tags (any), as repeated `kind` and `tag`.
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults
     func tags(endpoint: ServerEndpoint, token: String) async throws -> TagCatalog
     func createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft) async throws -> TagInfo
     func updateTag(endpoint: ServerEndpoint, token: String, id: String, update: TagUpdate, expectedRevision: String) async throws -> TagSaved
@@ -184,6 +186,10 @@ struct FerryClient: FerryServicing {
 
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
         try await LibraryAPI(endpoint: endpoint, token: token, session: session).search(term, kind: kind, tag: tag, before: before)
+    }
+
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
+        try await LibraryAPI(endpoint: endpoint, token: token, session: session).search(term, kinds: kinds, tags: tags, before: before)
     }
 
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {

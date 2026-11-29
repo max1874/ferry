@@ -88,6 +88,60 @@ extension FerryTests {
         catch { XCTAssertTrue(error is TransferIssue) }
     }
 
+    // MARK: Timeline filters
+
+    func testTimelineFilterLabelsAndToggleOrderMatchTheWeb() {
+        XCTAssertEqual(TimelineFilterQuery.types.map(\.label), ["Media", "Files", "Links", "Music", "Voice", "GIFs"])
+        var query = TimelineFilterQuery()
+        XCTAssertTrue(query.isEmpty)
+        XCTAssertEqual(query.typeText, "All")
+        XCTAssertEqual(query.typeName, "Filter by type: all")
+        query.kinds = TimelineFilterQuery.toggled(query.kinds, .link, order: TimelineFilterQuery.types)
+        XCTAssertEqual(query.typeText, "Links")
+        query.kinds = TimelineFilterQuery.toggled(query.kinds, .media, order: TimelineFilterQuery.types)
+        query.kinds = TimelineFilterQuery.toggled(query.kinds, .gif, order: TimelineFilterQuery.types)
+        XCTAssertEqual(query.kinds, [.media, .link, .gif], "Menu order, not tap order")
+        XCTAssertEqual(query.typeText, "Media +2")
+        XCTAssertEqual(query.typeName, "Filter by type: Media, Links, GIFs")
+        query.kinds = TimelineFilterQuery.toggled(query.kinds, .link, order: TimelineFilterQuery.types)
+        XCTAssertEqual(query.kinds, [.media, .gif])
+        XCTAssertEqual(TimelineFilterQuery.tagText([]), "Tags")
+        XCTAssertEqual(TimelineFilterQuery.tagText(["Work"]), "Work")
+        XCTAssertEqual(TimelineFilterQuery.tagText(["Work", "Home"]), "2 tags")
+        XCTAssertEqual(TimelineFilterQuery.tagName([]), "Filter by tag: all tags")
+        XCTAssertEqual(query.title([]), "Media or GIFs")
+        XCTAssertEqual(query.title(["Work", "Home"]), "Media or GIFs · Tags: Work or Home")
+        XCTAssertEqual(TimelineFilterQuery(tags: ["a"]).title(["Work"]), "All · Tag: Work")
+        XCTAssertFalse(TimelineFilterQuery(tags: ["a"]).isEmpty)
+    }
+
+    func testTimelineFilterSendsRepeatedKindsAndTags() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        let endpoint = try ServerEndpoint("http://127.0.0.1:8080"), origin = endpoint.origin
+        defer { URLStub.handler = nil }
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32)
+        let cases: [([HistoryFilter], [String], String)] = [
+            ([.media, .link], [], "/api/v1/search?q=&kind=media&kind=link&before=0&limit=50"),
+            ([], [a, b], "/api/v1/search?kind=all&before=0&limit=50&tag=\(a)&tag=\(b)"),
+            ([.gif], [a], "/api/v1/search?kind=gif&before=0&limit=50&tag=\(a)"),
+        ]
+        for (kinds, tags, expected) in cases {
+            URLStub.handler = { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(url.absoluteString.replacingOccurrences(of: origin, with: ""), expected)
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        Data(#"{"messages":[],"has_more":false,"next_before":0,"favorite_changes":[]}"#.utf8))
+            }
+            _ = try await client.search(endpoint: endpoint, token: "session", term: "", kinds: kinds, tags: tags, before: 0)
+        }
+        URLStub.handler = { _ in XCTFail("A malformed filter reached the network"); throw URLError(.badURL) }
+        let malformed: [([HistoryFilter], [String])] = [([.all, .media], []), ([.media, .media], []), ([], [a, a]), ([], ["Work"])]
+        for (kinds, tags) in malformed {
+            do { _ = try await client.search(endpoint: endpoint, token: "session", term: "", kinds: kinds, tags: tags, before: 0); XCTFail("Accepted") }
+            catch { XCTAssertEqual(error as? FerryClient.ClientError, .invalidResponse) }
+        }
+    }
+
     // MARK: Playback gate
 
     func testTransientChromeKeepsChatPlayersWhileBackgroundEndsThem() throws {

@@ -1,12 +1,47 @@
 import SwiftUI
 
+/// The chat's two filters, as on Web: types (any) AND tags (any). Each list keeps its menu's order; empty is All.
+nonisolated struct TimelineFilterQuery: Equatable, Sendable {
+    /// The type filter's entries, in the Web's order and labels.
+    static let types: [HistoryFilter] = [.media, .document, .link, .music, .voice, .gif]
+    var kinds: [HistoryFilter] = []
+    var tags: [String] = []
+
+    var isEmpty: Bool { kinds.isEmpty && tags.isEmpty }
+
+    /// Checking an entry adds it to that filter's alternatives; the list keeps the menu's order.
+    static func toggled<Value: Equatable>(_ chosen: [Value], _ value: Value, order: [Value]) -> [Value] {
+        let next = chosen.contains(value) ? chosen.filter { $0 != value } : chosen + [value]
+        return order.filter { next.contains($0) }
+    }
+
+    /// The type button's compact label: `All`, one name, or `Media +2`.
+    var typeText: String {
+        guard let first = kinds.first else { return "All" }
+        return kinds.count == 1 ? first.label : "\(first.label) +\(kinds.count - 1)"
+    }
+    var typeName: String { "Filter by type: " + (kinds.isEmpty ? "all" : kinds.map(\.label).joined(separator: ", ")) }
+
+    /// The tag button's compact label: `Tags`, one name, or `2 tags`. `names` follows `tags`.
+    static func tagText(_ names: [String]) -> String {
+        names.isEmpty ? "Tags" : names.count == 1 ? names[0] : "\(names.count) tags"
+    }
+    static func tagName(_ names: [String]) -> String { "Filter by tag: " + (names.isEmpty ? "all tags" : names.joined(separator: ", ")) }
+
+    /// The results heading, e.g. `Media or Links · Tags: Work or Home`.
+    func title(_ names: [String]) -> String {
+        let types = kinds.isEmpty ? "All" : kinds.map(\.label).joined(separator: " or ")
+        guard !names.isEmpty else { return types }
+        return types + " · " + (names.count > 1 ? "Tags: " : "Tag: ") + names.joined(separator: " or ")
+    }
+}
+
 /// Read-only server filter of the whole open timeline, newest first and flat: no composer,
 /// grouping, selection or Clear history. It never sends or clears the draft or the queue.
 struct FilteredTimeline: View {
     let model: AppModel
-    let kind: HistoryFilter
-    /// One tag available in the open timeline, from the filter's `Tags` section. `kind` is then All.
-    var tag: String? = nil
+    /// Never empty: an empty query shows the chat instead.
+    let query: TimelineFilterQuery
     let close: () -> Void
     let jump: (MessagePayload) -> Void
     var prefs = LocalPreferences()
@@ -22,7 +57,7 @@ struct FilteredTimeline: View {
     @State private var selection = MessageSelection() // Never activated here.
 
     private var rows: [MessagePayload] { hits.filter { model.isCurrentHit($0) } }
-    private var title: String { tag.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? kind.filterLabel }
+    private var title: String { query.title(query.tags.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" }) }
     private var changed: Bool { rows.count != hits.count }
 
     private var status: String {
@@ -38,11 +73,8 @@ struct FilteredTimeline: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
-                HStack {
-                    Text(verbatim: title).font(.headline)
-                    Spacer()
-                    Button("All", action: close).buttonStyle(.borderless)
-                }
+                // The top bar's Reset filters returns to the chat.
+                Text(verbatim: title).font(.headline)
                 Text(status).font(.footnote).foregroundStyle(issue == nil ? Color.secondary : Color.red)
                 if changed || (issue != nil && before == 0) {
                     Button("Refresh") { load(more: false) }.buttonStyle(.borderless).disabled(job != nil || locating != nil)
@@ -64,7 +96,7 @@ struct FilteredTimeline: View {
         .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
             ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID)
         }
-        .onChange(of: [kind.rawValue, tag ?? ""], initial: true) { load(more: false) }
+        .onChange(of: query, initial: true) { load(more: false) }
         .onChange(of: model.sessionID) { close() }
         .onDisappear {
             job?.cancel(); job = nil; locating?.cancel(); locating = nil
@@ -82,11 +114,11 @@ struct FilteredTimeline: View {
             model.releaseHistoryRows()
         }
         issue = nil
-        let cursor = more ? before : 0, session = model.sessionID, current = revision, filter = kind, label = tag
+        let cursor = more ? before : 0, session = model.sessionID, current = revision, filter = query
         job = Task {
             defer { if revision == current { job = nil } }
             do {
-                let page = try await model.search("", kind: filter, tag: label, before: cursor)
+                let page = try await model.search("", kinds: filter.kinds, tags: filter.tags, before: cursor)
                 guard !Task.isCancelled, revision == current, session == model.sessionID else { return }
                 var known = Set(hits.map(\.id))
                 hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })

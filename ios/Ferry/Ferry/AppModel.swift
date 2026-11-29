@@ -757,10 +757,15 @@ final class AppModel {
 
     /// `tag` narrows to one tag available in the open timeline.
     func search(_ term: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
+        try await search(term, kinds: kind == .all ? [] : [kind], tags: tag.map { [$0] } ?? [], before: before)
+    }
+
+    /// Any of `kinds` (none is All) AND any of `tags`, which are available in the open timeline.
+    func search(_ term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
         let current = generation
         guard timelineBefore != nil else { throw TransferIssue("Load the timeline before searching.") }
         let read = beginPageRead(); defer { endPageRead(read) }
-        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, tag: tag, before: before) }
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kinds: kinds, tags: tags, before: before) }
         guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
         result.messages.forEach(mergeRecord)
         result.favorite_changes.forEach(mergeFavorite)

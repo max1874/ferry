@@ -828,6 +828,11 @@ extension ScriptedServiceAPI {
         guard tag == nil else { throw FerryClient.ClientError.invalidResponse }
         return try await search(endpoint: endpoint, token: token, term: term, kind: kind, before: before)
     }
+    // The multi-value filter read falls back to the single-value one the doubles already script.
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
+        guard kinds.count <= 1, tags.count <= 1 else { throw FerryClient.ClientError.invalidResponse }
+        return try await search(endpoint: endpoint, token: token, term: term, kind: kinds.first ?? .all, tag: tags.first, before: before)
+    }
     func tags(endpoint: ServerEndpoint, token: String) async throws -> TagCatalog {
         throw FerryAPIError(status: 404, code: "not_found", message: "Not found")
     }

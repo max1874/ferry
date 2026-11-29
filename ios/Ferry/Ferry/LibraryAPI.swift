@@ -173,14 +173,21 @@ struct LibraryAPI {
 
     /// `tag` narrows to one tag's messages (AND with the text and type); with it the text is optional.
     func search(_ input: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
+        try await search(input, kinds: kind == .all ? [] : [kind], tags: tag.map { [$0] } ?? [], before: before)
+    }
+
+    /// Repeated `kind` and `tag` (explode form): any listed type AND any listed tag. No kind is `all`;
+    /// one kind or tag sends exactly the single-value request.
+    func search(_ input: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
         let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard term.utf8.count <= 256, !term.isEmpty || kind != .all || tag != nil, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
-        guard tag.map(TimelineJSON.hex) ?? true else { throw FerryClient.ClientError.invalidResponse }
+        guard term.utf8.count <= 256, !term.isEmpty || !kinds.isEmpty || !tags.isEmpty, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes or choose a filter.") }
+        guard tags.allSatisfy(TimelineJSON.hex), !kinds.contains(.all), Set(kinds).count == kinds.count, Set(tags).count == tags.count
+        else { throw FerryClient.ClientError.invalidResponse }
         // With a tag the text is optional even for all kinds; an empty text is then left out.
-        var query: [URLQueryItem] = term.isEmpty && tag != nil ? [] : [.init(name: "q", value: term)]
-        query += [.init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)),
-                  .init(name: "limit", value: String(HistoryResults.limit))]
-        if let tag { query.append(.init(name: "tag", value: tag)) }
+        var query: [URLQueryItem] = term.isEmpty && !tags.isEmpty ? [] : [.init(name: "q", value: term)]
+        query += (kinds.isEmpty ? [.all] : kinds).map { URLQueryItem(name: "kind", value: $0.rawValue) }
+        query += [.init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))]
+        query += tags.map { URLQueryItem(name: "tag", value: $0) }
         let result = try await historyPage("/api/v1/search", query, as: HistoryResults.self)
         try result.validate(before: before)
         return result

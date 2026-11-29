@@ -11,7 +11,6 @@ struct ServerStorageHeader: ViewModifier {
     let style: StorageIndicatorStyle?
     let name: String
     let timelineName: String
-    let openMenu: () -> Void
     let openProfile: () -> Void
     /// The open timeline's auto-cleanup age in seconds; nil when off.
     var autoCleanup: Int? = nil
@@ -34,10 +33,6 @@ struct ServerStorageHeader: ViewModifier {
         content
             .toolbar {
                 if !selecting {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Open menu", systemImage: "line.3.horizontal", action: openMenu)
-                            .labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
-                    }
                     ToolbarItem(placement: .topBarLeading) {
                         HStack(spacing: 6) {
                             photo

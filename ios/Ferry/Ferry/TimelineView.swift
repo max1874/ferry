@@ -119,14 +119,16 @@ struct TimelineView: View {
     @State private var media: [PhotosPickerItem] = []
     @State private var pendingFiles: [URL] = []
     @State private var pickerSession: UUID?
-    @State private var filter: HistoryFilter?
-    /// A tag filter shows with `filter` set to All.
-    @State private var tagFilter: String?
+    /// The type and tag filters' applied query; empty shows the chat.
+    @State private var query = TimelineFilterQuery()
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
     @State private var galleryID: String?
     @State private var awayFromNewest = false
     @State private var expirySheet: ExpirySheet?
+
+    /// The applied filter, nil while the chat shows.
+    private var filter: TimelineFilterQuery? { query.isEmpty ? nil : query }
 
     private var blocks: [TimelineBlock] { TimelineBlock.collect(model.messages, grouped: prefs.groupFiles) }
 
@@ -249,7 +251,7 @@ struct TimelineView: View {
                 .accessibilityHidden(filter != nil)
                 .overlay {
                     if let filter {
-                        FilteredTimeline(model: model, kind: filter, tag: tagFilter, close: closeFilter) { target in
+                        FilteredTimeline(model: model, query: filter, close: closeFilter) { target in
                             closeFilter(); reveal(target, proxy: proxy)
                         }
                     }
@@ -306,7 +308,6 @@ struct TimelineView: View {
                                           uncovered: timelineUncovered && !model.camera.busy,
                                           style: prefs.showStorageIndicator ? prefs.storageStyle : nil,
                                           name: profileName, timelineName: model.timeline.name,
-                                          openMenu: { composerFocused = false; model.loadTimelines(); showingMenu = true },
                                           openProfile: { path.append(.settings) },
                                           autoCleanup: model.retentionSeconds))
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
@@ -365,11 +366,12 @@ struct TimelineView: View {
             Text(verbatim: "Leave “\(model.timeline.name)” for “\(next.name)” and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.")
         }
         .onChange(of: media) { consumePicks() }
+        .onChange(of: model.tags.available(in: model.timeline.id).map(\.id)) { _, ids in pruneTagFilter(ids) }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
         .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
         .onChange(of: model.sessionID) {
             // A new timeline or session: nothing view-owned from the previous one carries over.
-            earlierJob?.cancel(); earlierIssue = nil; selection.close(); filter = nil; tagFilter = nil; galleryID = nil
+            earlierJob?.cancel(); earlierIssue = nil; selection.close(); query = TimelineFilterQuery(); galleryID = nil
             collapsed = []; readingID = nil; memberJump = nil; keepMemberVisible = nil; pendingJump = nil
             visibleBatchMembers = []; pickerSession = nil; prep.stop()
             expirySheet = nil
@@ -382,20 +384,19 @@ struct TimelineView: View {
     }
 
     @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            // Changes what is shown, not which timeline is open.
-            Menu {
-                Picker("Filter timeline", selection: Binding<HistoryFilter?>(get: { tagFilter == nil ? filter ?? .all : nil },
-                                                                             set: { if let kind = $0 { openFilter(kind) } })) {
-                    ForEach(HistoryFilter.chatFilters, id: \.self) { kind in Text(kind.filterLabel).tag(Optional(kind)) }
-                }.pickerStyle(.inline)
-                tagFilterSection
-            } label: {
-                Label("Filter timeline", systemImage: filter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        // Leading: the menu, then the type and tag filters side by side, as on Web.
+        ToolbarItemGroup(placement: .topBarLeading) {
+            Button("Open menu", systemImage: "line.3.horizontal", action: openMenu)
+                .labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
+            typeFilterMenu
+            tagFilterMenu
+            if !query.isEmpty {
+                Button("Reset filters", systemImage: "xmark.circle") { closeFilter() }
+                    .labelStyle(.iconOnly).disabled(model.timelineBefore == nil)
+                    .accessibilityIdentifier("reset-filters")
             }
-            .disabled(model.timelineBefore == nil)
-            .accessibilityValue(tagFilter.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? filter?.filterLabel ?? HistoryFilter.all.filterLabel)
-            .accessibilityIdentifier("timeline-filter")
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
             // Favorites, Search and ⋮ (Select messages, Auto-cleanup, Clear history) don't apply to a type
             // or tag filter's results; they return with All, as on Web.
             if filter == nil {
@@ -419,38 +420,70 @@ struct TimelineView: View {
         }
     }
 
-    private func openFilter(_ kind: HistoryFilter) {
-        guard kind != .all else { closeFilter(); return }
-        guard model.timelineBefore != nil, !selection.active, filter != kind else { return }
-        composerFocused = false
-        tagFilter = nil
-        filter = kind
+    private func openMenu() { composerFocused = false; model.loadTimelines(); showingMenu = true }
+
+    /// Changes what is shown, not which timeline is open. Several types are alternatives.
+    private var typeFilterMenu: some View {
+        Menu {
+            Toggle("All", isOn: Binding(get: { query.kinds.isEmpty }, set: { _ in changeFilter(kinds: [], tags: query.tags) }))
+            ForEach(TimelineFilterQuery.types, id: \.self) { kind in
+                Toggle(isOn: Binding(get: { query.kinds.contains(kind) }, set: { _ in
+                    changeFilter(kinds: TimelineFilterQuery.toggled(query.kinds, kind, order: TimelineFilterQuery.types), tags: query.tags)
+                })) { Text(kind.label) }
+            }
+        } label: {
+            Text(verbatim: query.typeText).lineLimit(1)
+        }
+        .menuActionDismissBehavior(.disabled)
+        .disabled(model.timelineBefore == nil)
+        .accessibilityLabel(Text(verbatim: query.typeName))
+        .accessibilityIdentifier("timeline-filter")
     }
 
-    /// The filter's `Tags` section: the tags available in the open timeline.
-    @ViewBuilder private var tagFilterSection: some View {
+    /// The tags available in the open timeline; hidden when there are none. Several tags are alternatives.
+    @ViewBuilder private var tagFilterMenu: some View {
         let available = model.tags.available(in: model.timeline.id)
         if !available.isEmpty {
-            Section("Tags") {
+            let names = query.tags.map { id in available.first { $0.id == id }?.name ?? "Tag" }
+            Menu {
+                Toggle("All tags", isOn: Binding(get: { query.tags.isEmpty }, set: { _ in changeFilter(kinds: query.kinds, tags: []) }))
                 ForEach(available) { tag in
-                    Toggle(isOn: Binding(get: { tagFilter == tag.id }, set: { on in if on { openTagFilter(tag.id) } else { closeFilter() } })) {
+                    Toggle(isOn: Binding(get: { query.tags.contains(tag.id) }, set: { _ in
+                        changeFilter(kinds: query.kinds, tags: TimelineFilterQuery.toggled(query.tags, tag.id, order: available.map(\.id)))
+                    })) {
                         Label { Text(verbatim: tag.name) } icon: { tag.color.menuImage() }
                     }
                 }
+            } label: {
+                Text(verbatim: TimelineFilterQuery.tagText(names)).lineLimit(1)
             }
+            .menuActionDismissBehavior(.disabled)
+            .disabled(model.timelineBefore == nil)
+            .accessibilityLabel(Text(verbatim: TimelineFilterQuery.tagName(names)))
+            .accessibilityIdentifier("timeline-tag-filter")
         }
     }
 
-    private func openTagFilter(_ id: String) {
-        guard model.timelineBefore != nil, !selection.active, tagFilter != id else { return }
+    /// Both filters propose a query; types and tags narrow the same results. Empty returns to the chat.
+    private func changeFilter(kinds: [HistoryFilter], tags: [String]) {
+        guard model.timelineBefore != nil, !selection.active else { return }
+        let next = TimelineFilterQuery(kinds: kinds, tags: tags)
+        guard next != query else { return }
+        if next.isEmpty { closeFilter(); return }
         composerFocused = false
-        tagFilter = id
-        filter = .all
+        query = next
+    }
+
+    /// A chosen tag that was deleted or left this timeline drops out; the rest stays applied.
+    private func pruneTagFilter(_ available: [String]) {
+        let kept = query.tags.filter { available.contains($0) }
+        guard kept.count != query.tags.count else { return }
+        if kept.isEmpty && query.kinds.isEmpty { closeFilter() } else { query.tags = kept }
     }
 
     private func closeFilter() {
         guard filter != nil else { return }
-        filter = nil; tagFilter = nil
+        query = TimelineFilterQuery()
         model.releaseHistoryRows()
     }
 
