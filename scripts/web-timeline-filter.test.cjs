@@ -165,6 +165,13 @@ test('timeline filters browse scoped history read-only and restore the normal ch
   assert.deepEqual(await typesOf(page), ['gif']); await shown(page,f.gif);
   // Several types: any of them, newest first; the button stays short and the heading names them.
   await setTypes(page, ['media','gif']); await shown(page,[...f.gif, ...f.media]);
+  // Reset filters shows only while a filter is applied; it clears every filter at once and restores the chat.
+  const reset = page.locator('#timeline-filter-reset');
+  assert.ok(await reset.isVisible()); await reset.click();
+  await page.locator('#timeline-filter-panel').waitFor({state:'hidden'}); await page.locator('#messages').waitFor();
+  assert.ok(await reset.isHidden()); assert.equal(await page.evaluate(() => document.activeElement.id), 'timeline-filter');
+  await page.locator(selector).click(); assert.deepEqual(await typesOf(page), ['all']); await page.keyboard.press('Escape');
+  await setTypes(page, ['media','gif']); await shown(page,[...f.gif, ...f.media]);
   assert.equal(await page.locator(selector).innerText(), 'Media +1');
   assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'Media or GIFs');
   assert.equal(searches.at(-1).kinds, 'media,gif');

@@ -517,6 +517,13 @@ test('filter by tag, Search by tag, and pills in filter results, Search and Favo
   assert.deepEqual(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).getAll('tag'), [local, work]);
   assert.equal(await page.locator('#timeline-tag-filter').innerText(), '2 tags');
   assert.deepEqual(await tagFilterEntries(page), ['All tags:false:', 'Local:true:green', 'Work:true:blue']);
+  // Reset filters clears the tag filter too, then goes away.
+  await page.keyboard.press('Escape'); await page.locator('#timeline-filter-reset').click();
+  await page.locator('#timeline-filter-panel').waitFor({state: 'hidden'});
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Tags'); assert.ok(await page.locator('#timeline-filter-reset').isHidden());
+  await chooseTag(page, 'Work'); await chooseTag(page, 'Local');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tags: Local or Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
   // A chosen tag deleted on another device drops out; the rest stays applied, without an error.
   await ok(peer, `/api/v1/tags/${local}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
   await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tag: Work');

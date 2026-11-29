@@ -1,6 +1,7 @@
 const messagesElement = document.querySelector("#messages");
 const recallToolbar = document.querySelector("#recall-toolbar");
 const typeFilterButton = document.querySelector('#timeline-filter');
+const filterResetButton = document.querySelector('#timeline-filter-reset');
 const TYPE_FILTERS = Object.freeze({media: 'Media', document: 'Files', link: 'Links', music: 'Music', voice: 'Voice', gif: 'GIFs'});
 let restoreChatPosition = null;
 const selectMessagesButton = document.querySelector("#select-messages");
@@ -227,6 +228,11 @@ const tagFilter = createFilterMenu({
   menu: document.querySelector('#timeline-tag-filter-menu'), multiple: true, allLabel: 'All tags',
   onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: toggled(timelineFilter.tags, id, messageTags.filterTags().map(entry => entry.value))}),
   onClear: () => changeFilter({kinds: timelineFilter.kinds, tags: []}),
+});
+// Reset filters clears both menus at once; it exists only while a filter is applied.
+filterResetButton.addEventListener('click', () => {
+  changeFilter({kinds: [], tags: []});
+  if (filterResetButton.hidden) typeFilterButton.focus({preventScroll: true});
 });
 const messageSearch = createMessageSearch({
   isActive: () => currentDevice && activeView === 'search' && !searchPage.hidden,
@@ -708,6 +714,7 @@ function syncFilterControls() {
   const names = tags.map(id => entries.find(entry => entry.value === id)?.label || 'Tag');
   tagFilter.render({entries, chosen: tags, hidden: !entries.length, disabled,
     text: !names.length ? 'Tags' : names.length === 1 ? names[0] : `${names.length} tags`, name: `Filter by tag: ${names.length ? names.join(', ') : 'all tags'}`});
+  filterResetButton.hidden = !kinds.length && !tags.length; filterResetButton.disabled = disabled;
 }
 function syncFilterDisabled() {
   if (typeFilterButton.disabled === canChangeFilter() || !document.querySelector('#timeline-filter-menu').children.length) syncFilterControls();
