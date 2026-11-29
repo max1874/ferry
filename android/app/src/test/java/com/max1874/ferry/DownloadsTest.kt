@@ -72,4 +72,9 @@ class DownloadsTest {
         assertEquals(listOf(65_536L, 131_072L, 150_000L), seen)
         assertEquals(150_000, out.size())
     }
+
+    @Test fun theSendQueueNamesHowManyFilesAreReady() {
+        assertEquals("1 file ready to send", readyLabel(1))
+        assertEquals("3 files ready to send", readyLabel(3))
+    }
 }

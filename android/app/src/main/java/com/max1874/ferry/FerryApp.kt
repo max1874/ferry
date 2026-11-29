@@ -74,6 +74,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.onSizeChanged
@@ -669,6 +670,59 @@ private fun DownloadBannerBar(downloads: Downloads, model: FerryViewModel) {
 
 private const val DOWNLOAD_BANNER_MILLIS = 6_000L
 
+/**
+ * The files waiting to be sent, on a surface of their own so they do not read as chat: primary at 10% over the
+ * background (light #E1EBF5 on #FAFAFA, dark #1E2A36 on #202020), a blue hue apart from both bubble colours
+ * (secondaryContainer and surfaceVariant, both lavender/grey), and a primary border at 75% whose contrast with the
+ * background is 3.4:1 (light) and 3.1:1 (dark). Text on it is onSurface (14.2:1 light, 11.3:1 dark). Each file is a
+ * chip on `surface` with an outlineVariant edge and a visible × to remove it.
+ */
+@Composable
+private fun SendQueue(state: FerryUiState, model: FerryViewModel) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth().padding(bottom = 6.dp), shape = RoundedCornerShape(16.dp),
+        color = colors.primary.copy(alpha = .10f).compositeOver(colors.background), contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = .75f))) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            val upload = state.upload
+            if (upload != null) UploadBar(upload, state.stoppingUploads, model::cancelUploads)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (state.isSending) "Sending ${state.files.first().file.name}…" else readyLabel(state.files.size),
+                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!state.isSending) TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
+            }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(state.files, key = { it.id }) { entry ->
+                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.surface,
+                        border = BorderStroke(1.dp, colors.outlineVariant)) {
+                        Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StrokeIcon(fileIconPaths, colors.onSurfaceVariant, size = 20.dp)
+                            Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                Text(entry.file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(entry.file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant)
+                                entry.error?.let { ErrorText(it) }
+                            }
+                            entry.file.droppedFile?.voicePreview?.let { fd ->
+                                if (!state.isSending && !state.capturing && state.activePreviewSurface == PreviewSurface.Timeline) {
+                                    VoicePreviewButton(entry.file.name, fd)
+                                }
+                            }
+                            IconButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile && state.cameraTicket == null,
+                                modifier = Modifier.semantics { contentDescription = "Remove ${entry.file.name}" }) {
+                                StrokeIcon(listOf("m6 6 12 12", "M18 6 6 18"), LocalContentColor.current, size = 18.dp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.draft.isNotEmpty() && !state.timelineProtected) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+internal fun readyLabel(count: Int) = if (count == 1) "1 file ready to send" else "$count files ready to send"
+
 /** The Web's upload bar: "Sending 2 of 3: <name>", the bytes of the whole queue, the percentage and Cancel. */
 @Composable
 private fun UploadBar(upload: UploadProgress, stopping: Boolean, cancel: () -> Unit) {
@@ -711,33 +765,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                 TextButton(onClick = model::cancelPreparation) { Text("Cancel") }
             }
         }
-        if (state.files.isNotEmpty()) {
-            val upload = state.upload
-            if (upload != null) UploadBar(upload, state.stoppingUploads, model::cancelUploads)
-            else Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (state.isSending) "Sending ${state.files.first().file.name}…" else "${state.files.size} queued",
-                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!state.isSending) TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
-            }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
-                items(state.files, key = { it.id }) { entry ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(entry.file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall)
-                            entry.error?.let { ErrorText(it) }
-                        }
-                        entry.file.droppedFile?.voicePreview?.let { fd ->
-                            if (!state.isSending && !state.capturing && state.activePreviewSurface == PreviewSurface.Timeline) {
-                                VoicePreviewButton(entry.file.name, fd)
-                            }
-                        }
-                        TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile && state.cameraTicket == null) { Text("Remove") }
-                    }
-                }
-            }
-            if (state.draft.isNotEmpty() && !state.timelineProtected) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
-        }
+        if (state.files.isNotEmpty()) SendQueue(state, model)
         if (state.timelineProtected) AgentBar(state, model)
         if (state.reply != null) ReplyPreview(state, model)
         // The field has no underline; keyboard focus outlines the whole composer instead.
