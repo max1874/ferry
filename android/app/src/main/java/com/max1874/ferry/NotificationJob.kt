@@ -17,10 +17,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * New messages while Ferry is in the background: a platform periodic job (Android's minimum is 15 minutes)
- * that reads each watched timeline's forward feed from its stored cursor and posts what is new. It needs a
- * network and is not persisted (no RECEIVE_BOOT_COMPLETED): the app schedules it again on every start.
- * It cancels itself when New messages is off, notifications are blocked or the credential is gone.
+ * Agent replies and new messages while Ferry is in the background: a platform periodic job that reads each
+ * watched timeline's forward feed from its stored cursor and posts what is new. Without push this is the only
+ * reader once the app is closed, e.g. for an Agent turn started on another device. Android runs periodic jobs at
+ * most every 15 minutes and defers them further in Doze and app standby. It needs a network and is not persisted
+ * (no RECEIVE_BOOT_COMPLETED): the app schedules it again on every start. It cancels itself when both options
+ * are off, notifications are blocked or the credential is gone.
  */
 class NotificationJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,7 +68,10 @@ class NotificationJob : JobService() {
 
     companion object {
         private const val JOB_ID = 0x46524e4d // "FRNM"
-        private const val PERIOD_MS = 15 * 60_000L
+        private const val PERIOD_MS = 15 * 60_000L // JobInfo.getMinPeriodMillis()
+        // Run in the last 5 minutes of each period (the platform minimum flex), not anywhere in it: two runs are
+        // then 10 to 20 minutes apart instead of up to 30.
+        private const val FLEX_MS = 5 * 60_000L
 
         /** Keep an existing schedule: replacing it would restart its period on every app start. */
         fun schedule(context: Context, enabled: Boolean) {
@@ -74,7 +79,7 @@ class NotificationJob : JobService() {
             if (!enabled) { scheduler.cancel(JOB_ID); return }
             if (scheduler.getPendingJob(JOB_ID) != null) return
             val job = JobInfo.Builder(JOB_ID, ComponentName(context, NotificationJob::class.java))
-                .setPeriodic(PERIOD_MS)
+                .setPeriodic(PERIOD_MS, FLEX_MS)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPersisted(false)
                 .build()

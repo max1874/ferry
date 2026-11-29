@@ -247,13 +247,13 @@ internal suspend fun checkTimelines(service: FerryService, store: NotificationSt
     return posted
 }
 
-/** One run of the background job; returns whether it stays scheduled. It stops when New messages is off,
- * notifications are blocked, no server is saved or its credential is gone (missing or refused). */
+/** One run of the background job; returns whether it stays scheduled. It reads Agent replies (any turn, from any
+ * device) and New messages, and stops when both are off, notifications are blocked, no server is saved or its credential is gone (missing or refused). */
 internal suspend fun backgroundCheck(service: FerryService, store: NotificationStore, origin: String?, credential: (String) -> String?,
                                      allowed: Boolean, hidePreview: Boolean, post: (List<FerryAlert>) -> Unit): Boolean {
     val prefs = store.prefs
     val server = origin?.let { runCatching { ServerEndpoint.parse(it) }.getOrNull() }
-    if (!prefs.newMessages || !allowed || server == null) return false
+    if (!prefs.anyOn || !allowed || server == null) return false
     val token = try { credential(server.origin) } catch (_: Exception) {
         return true // Unreadable this time is not gone.
     } ?: return false

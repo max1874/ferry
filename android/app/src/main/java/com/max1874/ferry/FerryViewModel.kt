@@ -3908,7 +3908,9 @@ class FerryViewModel(
     private fun reconcileNotifications() {
         val prefs = noticePanel.value.prefs
         val allowed = notices.allowed()
-        if (!prefs.newMessages || !allowed) notices.scheduleChecks(false)
+        // Agent replies too: a turn started on another device (or this device's turn once the 30-minute wait is
+        // over or was refused) is only seen by the background job while the app is closed.
+        if (!prefs.anyOn || !allowed) notices.scheduleChecks(false)
         else if (token != null && state.value.currentDevice != null) notices.scheduleChecks(true)
         if (prefs.anyOn && allowed) startNotificationWatch() else stopNotificationWatch()
         // A tap waiting for the session: try once the caller (often a timeline switch) has finished.

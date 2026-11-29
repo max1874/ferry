@@ -188,7 +188,8 @@ class NotificationsTest {
         val posts = mutableListOf<FerryAlert>()
         suspend fun run(credential: String? = "token", allowed: Boolean = true) =
             backgroundCheck(peer, store, origin, { credential }, allowed, hidePreview = false) { posts += it }
-        assertFalse(run()) // New messages is off: the job is not needed.
+        store.prefs = NotificationPrefs(agentReplies = false)
+        assertFalse(run()) // Both options are off: the job is not needed.
         assertEquals(0, peer.catalogReads)
         store.prefs = NotificationPrefs(newMessages = true, timelines = NotifyScope.Selected, selected = setOf(work.id))
         assertFalse(run(allowed = false))
@@ -205,6 +206,47 @@ class NotificationsTest {
         peer.catalogError = java.io.IOException("offline")
         assertTrue(run())
         assertTrue(peer.sends.isEmpty())
+    }
+
+    @Test fun anAgentReplyToATurnStartedOnAnotherDeviceNotifiesOnlyWhileItsTimelineIsNotViewed() {
+        val defaults = NotificationPrefs() // Agent replies on, New messages off.
+        val reply = text(2, "Done", sender = "Agent", agentRow = true) // A reply never comes from this device.
+        assertEquals(FerryAlert(agent.id, true, "The Agent replied"), alertFor(reply, agent, defaults, viewing = false, hidePreview = false))
+        assertNull(alertFor(reply, agent, defaults, viewing = true, hidePreview = false))
+        assertNull(alertFor(text(1, "From the PC"), agent, defaults, viewing = false, hidePreview = false)) // The PC's prompt itself.
+        assertNull(alertFor(reply, agent, NotificationPrefs(agentReplies = false), viewing = false, hidePreview = false))
+    }
+
+    @Test fun withTheDefaultsTheClosedAppStillReportsAnAgentReplyToATurnFromThePc() = runBlocking {
+        val peer = Peer().apply { catalog = listOf(default, agent); rows[default.id] = mutableListOf(text(1)); rows[agent.id] = mutableListOf(text(1)) }
+        val store = MemoryNotificationStore() // NotificationPrefs(): only Agent replies, the default.
+        val posts = mutableListOf<FerryAlert>()
+        suspend fun run() = backgroundCheck(peer, store, origin, { "token" }, allowed = true, hidePreview = false) { posts += it }
+        assertTrue(run()) // Stays scheduled; seeds only the managed timeline.
+        assertEquals(listOf(agent.id), peer.headReads)
+        peer.rows.getValue(agent.id) += listOf(text(2, "Summarize this", sender = "Mac"), text(3, "Done", sender = "Agent", agentRow = true))
+        peer.rows.getValue(default.id) += text(2)
+        assertTrue(run())
+        assertEquals(listOf(FerryAlert(agent.id, true, "The Agent replied")), posts)
+        assertTrue(run())
+        assertEquals(1, posts.size) // Claimed once.
+    }
+
+    @Test fun theBackgroundJobIsScheduledForAgentRepliesAloneAndCancelledWhenEverythingIsOff() = runTest {
+        val peer = Peer().apply { rows[default.id] = mutableListOf() }
+        val host = FakeHost()
+        val model = connected(peer, host) // Defaults: Agent replies only.
+        assertEquals(true, host.schedules.last())
+        model.enteredBackground() // Closing the app keeps it; nothing cancels it on the way out.
+        assertEquals(true, host.schedules.last())
+        model.enteredForeground()
+        model.openSettings(); runCurrent()
+        model.updateNotifications(NotificationPrefs(agentReplies = false))
+        assertEquals(false, host.schedules.last())
+        model.updateNotifications(NotificationPrefs())
+        assertEquals(true, host.schedules.last())
+        model.disconnect()
+        assertEquals(false, host.schedules.last())
     }
 
     // ---- Background Agent wait --------------------------------------------------------------------
