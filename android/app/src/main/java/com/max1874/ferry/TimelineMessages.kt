@@ -138,7 +138,9 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine && !grouped) Alignment.End else Alignment.Start) {
             if (focused) Text("Original message", color = MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge)
-            if (!grouped) Row(verticalAlignment = Alignment.CenterVertically) {
+            // The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts;
+            // the checkbox itself takes room only while Select messages is on.
+            if (!grouped) Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
                 if (mine) TagPills(state.tags.of(message, state.timelineId))
                 if (mine) ExpiryBadge(message.expiresAt)
                 if (message.agent) Text("Agent", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium,
@@ -150,7 +152,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 TimeLabel(message)
                 if (!mine) ExpiryBadge(message.expiresAt)
                 if (!mine) TagPills(state.tags.of(message, state.timelineId))
-                SelectionSlot(batch, selected)
+                if (batch != null) SelectionSlot(batch, selected)
             }
             when (message) {
                 is FerryMessage.Text -> {
@@ -227,11 +229,13 @@ private fun TimeLabel(message: FerryMessage) = Text(formatTime(message.createdAt
     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun SelectionSlot(batch: BulkRecall?, selected: Boolean) {
-    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        if (batch != null) Checkbox(selected, onCheckedChange = null, enabled = batch.phase == BulkRecallPhase.SELECTING)
+private fun SelectionSlot(batch: BulkRecall, selected: Boolean) {
+    Box(Modifier.size(SelectionSlotSize), contentAlignment = Alignment.Center) {
+        Checkbox(selected, onCheckedChange = null, enabled = batch.phase == BulkRecallPhase.SELECTING)
     }
 }
+
+private val SelectionSlotSize = 32.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
