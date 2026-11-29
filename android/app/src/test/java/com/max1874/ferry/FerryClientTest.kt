@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,6 +85,23 @@ class FerryClientTest {
         }
         assertEquals(SearchPage(emptyList(), 0), FerryJson.searchPage("""{"messages":[],"favorite_changes":[],"has_more":false,"next_before":0}""".toByteArray(), 0))
         assertTrue(runCatching { FerryJson.searchPage("""{"messages":[],"has_more":false,"next_before":0}""".toByteArray(), 0) }.exceptionOrNull() is PagingUnavailable)
+    }
+
+    @Test fun replyToParsesAndTheSendBodyNamesTheOriginal() {
+        val id = "0123456789abcdef0123456789abcdef"
+        val base = """{"id":"$id","sequence":5,"sender_name":"Phone","sender_kind":"android","created_at":"2026-08-30T10:00:00Z","kind":"text","text":"re""""
+        val live = FerryJson.message(("$base," + "\"reply_to\":{\"id\":\"$id\",\"available\":true,\"sequence\":2,\"kind\":\"file\",\"sender_name\":\"Mac\",\"file\":{\"name\":\"a.png\",\"media_type\":\"image/png\"}}}").toByteArray()) as FerryMessage.Text
+        val ref = live.replyTo!!
+        assertTrue(ref.live); assertEquals("Mac", ref.sender); assertEquals("a.png · image/png", ref.excerpt); assertEquals(2L, ref.sequence)
+        val gone = FerryJson.message("$base,\"reply_to\":{\"id\":\"$id\",\"available\":false}}".toByteArray()) as FerryMessage.Text
+        assertEquals(ReplyRef(id, false), gone.replyTo); assertTrue(!gone.replyTo!!.live)
+        assertNull((FerryJson.message("$base}".toByteArray()) as FerryMessage.Text).replyTo)
+        assertTrue(runCatching { FerryJson.message("$base,\"reply_to\":{\"id\":\"x\",\"available\":true}}".toByteArray()) }.isFailure)
+        val sent = org.json.JSONObject(String(FerryJson.textBody("hi", replyTo = id)))
+        assertEquals(id, sent.getString("reply_to")); assertEquals("hi", sent.getString("text")); assertEquals(2, sent.length())
+        assertTrue(!org.json.JSONObject(String(FerryJson.textBody("hi"))).has("reply_to"))
+        val body = org.json.JSONObject(String(IntegrationJson.interactionBody(id, "r", "prompt", "hi", null, emptyList(), id)))
+        assertEquals(id, body.getString("reply_to"))
     }
 
     @Test fun chatFiltersRepeatKindAndTagAndKeepCompactLabels() {

@@ -334,15 +334,14 @@ function createTimelineInteractions({context, input, send, prefill, accepted, ca
       if (!quote.sync(c, !!pending)) { changed(); return; }
       if (!draft.trim() || !canSend(c) || composing) return;
       // The server derives the connector's reference text from reply_to.
-      const replyTo = quote.state ? quote.target() : '', replyGroup = !!replyTo && quote.group;
+      const replyTo = quote.state ? quote.target() : '';
       if (new Blob([draft]).size > 65536) { draftNotice('Text exceeds 64 KiB. Shorten the message.'); changed(); return; }
-      return submit({kind:!replyTo && isCommandDraft(c,draft) ? 'command' : 'prompt', text:draft, ...(replyTo ? {reply_to:replyTo} : {}),
-        ...(replyGroup ? {reply_to_group:true} : {})}, draft);
+      return submit({kind:!replyTo && isCommandDraft(c,draft) ? 'command' : 'prompt', text:draft, ...(replyTo ? {reply_to:replyTo} : {})}, draft);
     },
     // Ordinary timelines: null without a reply, false while it has no valid target.
     replyTarget() {
       if (!quote.state) return null;
-      return quote.sync(context(), false) ? {id:quote.target(), group:quote.group, key:quote.state.key} : false;
+      return quote.sync(context(), false) ? {id:quote.target(), key:quote.state.key} : false;
     },
     replySent(key) { quote.clear(key); },
     get busy() { return !!pending?.busy; }, get unresolved() { return pending?.unknown ? pending.id : null; },

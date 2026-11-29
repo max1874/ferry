@@ -11,6 +11,8 @@ data class AgentSubmission(
     /** The reply message whose one-shot menu this choice consumed. */
     val menu: String? = null,
     val media: Boolean = false,
+    /** The reply this prompt quotes; cleared once the receipt confirms the turn. */
+    val reply: PendingReply? = null,
 )
 
 /** A file turn: every original is shared on Ferry first, then one prompt names their acknowledged IDs in order. */

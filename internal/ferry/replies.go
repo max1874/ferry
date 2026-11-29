@@ -31,31 +31,14 @@ type ReplyRef struct {
 	SenderName string     `json:"sender_name,omitempty"`
 	Text       *string    `json:"text,omitempty"`
 	File       *ReplyFile `json:"file,omitempty"`
-	// Set when the reply quotes the original's whole send: the live files of
-	// its batch right now. Fewer than two means the group no longer exists.
-	GroupCount int64 `json:"group_count,omitempty"`
 }
-
-// What a send quotes: one message, or (Group) that file's whole batch.
-type replyTarget struct {
-	ID    string
-	Group bool
-}
-
-// Live files sharing q's batch; NULL batch_id never matches, so a lone file counts 0.
-const replyGroupCount = `(SELECT count(*) FROM messages g WHERE g.timeline_id=q.timeline_id AND g.batch_id=q.batch_id AND g.history_starred IS NOT NULL)`
-
-// The admission test for a quoted original in timeline ?2 (placeholders: id, timeline, group flag).
-const replyOriginalAdmissible = `EXISTS (SELECT 1 FROM messages q WHERE q.id = ? AND q.timeline_id = ? AND q.history_starred IS NOT NULL
-	AND (? = 0 OR ` + replyGroupCount + ` >= 2))`
 
 const replyLiveOriginal = `q.id=m.reply_to_id AND q.timeline_id=m.timeline_id AND q.history_starred IS NOT NULL`
 
 // Appended to every full message row after messageLifecycleColumns. The
 // excerpt is at most 300 characters; clients clamp it further for display.
 const replyColumns = `, m.reply_to_id, (SELECT json_object('sequence',q.sequence,'kind',q.kind,'sender_name',q.sender_name,
- 'text',substr(q.text_body,1,300),'file_name',q.file_name,'media_type',q.media_type,
- 'group_count',CASE WHEN m.reply_to_group = 1 THEN ` + replyGroupCount + ` END) FROM messages q WHERE ` + replyLiveOriginal + `)`
+ 'text',substr(q.text_body,1,300),'file_name',q.file_name,'media_type',q.media_type) FROM messages q WHERE ` + replyLiveOriginal + `)`
 
 type replyIDScanner struct{ m *Message }
 
@@ -102,7 +85,6 @@ func (s replyOriginalScanner) Scan(src any) error {
 		Text       *string `json:"text"`
 		FileName   *string `json:"file_name"`
 		MediaType  *string `json:"media_type"`
-		GroupCount *int64  `json:"group_count"`
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return fmt.Errorf("stored reply original is invalid: %w", err)
@@ -117,33 +99,18 @@ func (s replyOriginalScanner) Scan(src any) error {
 	default:
 		return errors.New("stored reply original is inconsistent")
 	}
-	if o.GroupCount != nil {
-		if o.Kind != KindFile {
-			return errors.New("stored group reply original is not a file")
-		}
-		r.GroupCount = *o.GroupCount
-	}
 	return nil
 }
 
 func migrateReplies(ctx context.Context, tx *sql.Tx) error {
 	exists, err := columnExists(ctx, tx, "messages", "reply_to_id")
-	if err != nil {
+	if err != nil || exists {
 		return err
 	}
 	// No foreign key: removing the original must never touch its replies.
-	if !exists {
-		if _, err := tx.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN reply_to_id TEXT
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN reply_to_id TEXT
 		CHECK(reply_to_id IS NULL OR (length(reply_to_id) = 32 AND reply_to_id NOT GLOB '*[^0-9a-f]*'))`); err != nil {
-			return fmt.Errorf("add messages.reply_to_id: %w", err)
-		}
-	}
-	if exists, err = columnExists(ctx, tx, "messages", "reply_to_group"); err != nil || exists {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN reply_to_group INTEGER NOT NULL DEFAULT 0
-		CHECK(reply_to_group IN (0, 1) AND (reply_to_group = 0 OR reply_to_id IS NOT NULL))`); err != nil {
-		return fmt.Errorf("add messages.reply_to_group: %w", err)
+		return fmt.Errorf("add messages.reply_to_id: %w", err)
 	}
 	return nil
 }
@@ -199,21 +166,4 @@ func (s *Store) messageByID(ctx context.Context, id string) (Message, error) {
 
 func writeReplyUnavailable(w http.ResponseWriter) {
 	writeError(w, http.StatusConflict, "reply_unavailable", errReplyUnavailable.Error())
-}
-
-// reply_to_group is a JSON boolean; anything else is malformed.
-func decodeReplyGroup(d *json.Decoder, dest *bool) error {
-	var raw json.RawMessage
-	if err := d.Decode(&raw); err != nil {
-		return err
-	}
-	switch string(raw) {
-	case "true":
-		*dest = true
-	case "false":
-		*dest = false
-	default:
-		return fmt.Errorf("%w: reply_to_group must be a boolean", ErrInvalid)
-	}
-	return nil
 }

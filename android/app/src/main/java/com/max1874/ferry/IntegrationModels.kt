@@ -111,10 +111,14 @@ internal object IntegrationJson {
     }
 
     /** kind is prompt, command or action. An action carries only its opaque choice; a file prompt carries IDs in order. */
-    fun interactionBody(id: String, revision: String, kind: String, text: String?, callback: String?, files: List<String>): ByteArray {
+    fun interactionBody(id: String, revision: String, kind: String, text: String?, callback: String?, files: List<String>,
+                        replyTo: String? = null): ByteArray {
         require(hex.matches(id) && kind in setOf("prompt", "command", "action") && (kind == "action") == (callback != null) && (text == null) == (callback != null))
+        // A reply is a text prompt only: the server derives the connector's reference text from reply_to.
+        require(replyTo == null || (hex.matches(replyTo) && kind == "prompt" && files.isEmpty()))
         return JSONObject().put("id", id).put("revision", revision).put("kind", kind).apply {
             if (text != null) put("text", text)
+            if (replyTo != null) put("reply_to", replyTo)
             if (callback != null) put("callback_data", callback)
             if (files.isNotEmpty()) put("file_ids", org.json.JSONArray(files))
         }.toString().toByteArray()

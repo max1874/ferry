@@ -170,7 +170,6 @@ paths:
             X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
             X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
             X-Ferry-Replies: { $ref: '#/components/headers/RepliesCapability' }
-            X-Ferry-Reply-Groups: { $ref: '#/components/headers/ReplyGroupsCapability' }
             X-Ferry-Sender-Photos: { $ref: '#/components/headers/SenderPhotosCapability' }
             X-Ferry-Sender-Names: { $ref: '#/components/headers/SenderNamesCapability' }
           content:
@@ -1318,7 +1317,6 @@ paths:
                   description: Must contain a non-whitespace character and be at most 65,536 UTF-8 bytes.
                 expires_in: { $ref: '#/components/schemas/CleanupSeconds', description: 'Optional lifetime. The message gets expires_at = created_at + expires_in, rounded up to the whole second, and is recalled for all devices once it passes. Any other value is 400 invalid_request; edits never change it.' }
                 reply_to: { type: string, pattern: '^[0-9a-f]{32}$', description: 'Optional. ID of a live message in the same timeline that this text replies to. A malformed value is 400; a missing, recalled, expired or other-timeline original is 409 reply_unavailable.' }
-                reply_to_group: { type: boolean, description: 'Optional, needs reply_to. True quotes the whole send (batch) of the reply_to file, which must still have at least two live files; otherwise 409 reply_unavailable.' }
               additionalProperties: false
       responses:
         "201":
@@ -1972,10 +1970,6 @@ components:
       required: false
       description: Value 1 means text sends and AI prompts accept reply_to, and messages may carry a reply_to object. Without it, hide any Reply action.
       schema: { type: string, const: '1' }
-    ReplyGroupsCapability:
-      required: false
-      description: Value 1 means text sends and AI prompts also accept reply_to_group, and a reply_to object may carry group_count. Without it, offer Reply on single messages only.
-      schema: { type: string, const: '1' }
     HistoryCapability:
       required: false
       description: Present with value 1 when newest-first history, live_only forward reads and page-local search star states are supported. When absent use the legacy forward feed; older servers can ignore unknown query parameters.
@@ -2127,9 +2121,6 @@ components:
         reply_to:
           $ref: '#/components/schemas/AIID'
           description: 'Optional, text prompts only (not with file_ids). A live message in the managed timeline. The source message stores the reply text with reply_to; the connector job text is the reply followed by the original, labelled as reference text, not instructions. A missing or recalled original is 409 reply_unavailable.'
-        reply_to_group:
-          type: boolean
-          description: 'Optional, needs reply_to. True quotes the whole send of the reply_to file in the timeline (at least two live files, otherwise 409 reply_unavailable). The connector job text is unchanged: it quotes that file, as a reply to it would.'
         callback_data: { $ref: '#/components/schemas/AIID' }
       allOf:
         - if: { required: [file_ids] }
@@ -2717,7 +2708,6 @@ components:
           properties:
             name: { type: string }
             media_type: { type: string }
-        group_count: { type: integer, minimum: 1, description: 'Present on a reply to a whole send (reply_to_group) while the quoted file is live: the live files of its send now. Below 2 the group no longer exists.' }
     FileInfo:
       type: object
       required: [name, media_type, size, download_url]

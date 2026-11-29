@@ -39,6 +39,27 @@ data class FerryFile(
     }
 }
 
+/** Optional capabilities from the session's response headers. Absent on an older server. */
+data class ServerFeatures(val replies: Boolean = false, val senderPhotos: Boolean = false, val senderNames: Boolean = false)
+data class SessionInfo(val device: FerryDevice, val features: ServerFeatures = ServerFeatures())
+
+/** A reply's quoted original. When it was recalled, expired or cleaned up only [id] remains, with [available] false. */
+data class ReplyRef(val id: String, val available: Boolean, val sequence: Long? = null, val kind: String? = null,
+                    val senderName: String? = null, val text: String? = null, val file: ReplyFile? = null) {
+    /** The quote can be opened: the server resolved it with a position and a known kind. */
+    val live: Boolean get() = available && sequence != null && sequence > 0 && (kind == "text" || kind == "file")
+    val sender: String get() = senderName?.takeIf { it.isNotBlank() } ?: "Unknown device"
+    val excerpt: String get() = if (kind == "file" && file != null) "${file.name} · ${file.mediaType}" else text.orEmpty()
+}
+data class ReplyFile(val name: String, val mediaType: String)
+
+/** The quote's sender and excerpt as the composer preview shows them (the Web's replySender / replyExcerpt). */
+internal val FerryMessage.replySender: String get() = if (agent) "Agent" else senderName.ifBlank { "Unknown device" }
+internal val FerryMessage.replyExcerpt: String get() = when (this) {
+    is FerryMessage.File -> "${file.name} · ${file.mediaType}"
+    is FerryMessage.Text -> text
+}
+
 /** One one-shot choice on a connector reply. callback_data is opaque: never a prompt, command or URL. */
 data class ReplyChoice(val text: String, val callbackData: String)
 
@@ -73,6 +94,8 @@ sealed interface FerryMessage {
         override val replyMarkup: List<List<ReplyChoice>>? = null,
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
+        /** The original this text replies to, resolved by the server on every read. */
+        val replyTo: ReplyRef? = null,
     ) : FerryMessage {
         override val version: Long get() = editSequence
         val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
@@ -286,8 +309,9 @@ object FerryJson {
         else -> throw FerryProtocolException("Invalid $key")
     }
 
-    fun textBody(text: String, expiresIn: Long? = null): ByteArray = JSONObject().put("text", text).apply {
+    fun textBody(text: String, expiresIn: Long? = null, replyTo: String? = null): ByteArray = JSONObject().put("text", text).apply {
         if (expiresIn != null) put("expires_in", expiresIn.also { require(Durations.valid(it)) })
+        if (replyTo != null) put("reply_to", replyTo.also(::requireId))
     }.toString().toByteArray(Charsets.UTF_8)
 
     fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
@@ -328,7 +352,7 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 val editor = if (value.isNull("edited_by")) null else value.getString("edited_by").takeIf { it.isNotBlank() }
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor, agent, markup,
-                    expiresAt = expiresAt, tags = tags)
+                    expiresAt = expiresAt, tags = tags, replyTo = if (value.isNull("reply_to")) null else replyRef(value.get("reply_to")))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -350,6 +374,18 @@ object FerryJson {
             }
             else -> throw FerryProtocolException("Unknown message kind")
         }
+    }
+
+    /** A reply_to object. A resolved original missing its position or kind is shown as unavailable, never opened. */
+    internal fun replyRef(value: Any?): ReplyRef {
+        val ref = value as? JSONObject ?: throw FerryProtocolException("Invalid reply reference")
+        val id = requiredString(ref, "id").also(::requireId)
+        val available = ref.opt("available") as? Boolean ?: throw FerryProtocolException("Invalid reply reference")
+        if (!available) return ReplyRef(id, false)
+        fun text(key: String) = if (ref.has(key) && !ref.isNull(key)) ref.get(key) as? String ?: throw FerryProtocolException("Invalid reply $key") else null
+        val sequence = if (ref.has("sequence")) (ref.get("sequence") as? Number)?.toLong() ?: throw FerryProtocolException("Invalid reply sequence") else null
+        val file = ref.optJSONObject("file")?.let { ReplyFile(requiredString(it, "name"), requiredString(it, "media_type")) }
+        return ReplyRef(id, true, sequence, text("kind"), text("sender_name"), text("text"), file)
     }
 
     /** At most 8 rows of up to 4 choices, 16 in total, each nonblank with a unique opaque ID. */

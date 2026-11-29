@@ -133,6 +133,10 @@ data class FerryUiState(
     val autoCleanup: AutoCleanupPanel? = null, // the Auto-cleanup dialog while non-null
     val tags: Tags = Tags(),
     val tagsPanel: TagsPanel? = null, // the Tags screen while non-null
+    /** Optional server capabilities read with the session. */
+    val features: ServerFeatures = ServerFeatures(),
+    /** Reply with a quote: the original chosen with Reply, until sent, cancelled or the chat changes. */
+    val reply: PendingReply? = null,
 ) {
     val timelineId: String get() = timeline.id
     val currentTimeline: TimelineInfo get() = timeline
@@ -159,13 +163,15 @@ data class FerryUiState(
     internal val canReadStorage: Boolean get() = display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
         activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null && !capturing
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
-    internal val captureEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
+    internal val captureEligible: Boolean get() = reply == null && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (!timelineProtected || (agentFiles && agent.pending == null && agent.media?.uploadUnknown != true)) &&
         timelinePage.before != null && !incompatible && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
-    val canAddFiles: Boolean get() = !capturing && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES &&
+    val canAddFiles: Boolean get() = reply == null && !capturing && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES &&
         (!timelineProtected || (agentFiles && agent.pending == null && agent.media?.uploadUnknown != true))
+    /** Why the pending reply cannot be sent, if it cannot; the preview says so and Send stays off. */
+    val replyProblem: String? get() = reply?.let { pendingReplyProblem(it, messages) }
     val canSend: Boolean
-        get() = !capturing && !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
+        get() = replyProblem == null && !capturing && !isSending && !preparingFile && timelinePage.before != null && !incompatible && phase != ConnectionPhase.SETUP &&
             if (timelineProtected) agentReady && agent.pending == null && agent.media?.uploadUnknown != true &&
                 (if (files.isEmpty() && agent.media == null) draft.any { !it.isWhitespace() } else agentFiles)
             else files.isNotEmpty() || draft.any { !it.isWhitespace() }
@@ -345,6 +351,7 @@ class FerryViewModel(
                 startPolling()
                 loadTimelines()
                 loadTagCatalog()
+                readFeatures(current)
             } catch (error: Exception) {
                 handle(error, current, authenticated = false)
             }
@@ -635,6 +642,9 @@ class FerryViewModel(
         val snapshot = mutableState.value
         if (!active || snapshot.locked || !snapshot.canSend) return
         if (snapshot.timelineProtected) { sendAgent(); return }
+        // A reply carries no files; a reply without a valid target is never sent as a plain message.
+        val reply = snapshot.reply
+        if (reply != null && (snapshot.files.isNotEmpty() || snapshot.replyProblem != null)) return
         if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
             rejectDrop("Text exceeds 64 KiB. Shorten it or attach a .txt file. Your draft was kept."); return
         }
@@ -649,9 +659,11 @@ class FerryViewModel(
         sendJob = scope.launch {
             try {
                 if (snapshot.files.isEmpty()) {
-                    val message = service.sendText(parsed, credential, snapshot.draft, expiry)
+                    val message = if (reply == null) service.sendText(parsed, credential, snapshot.draft, expiry)
+                        else service.sendText(parsed, credential, snapshot.draft, expiry, reply.id)
                     if (current != generation) return@launch
                     mergeMessage(message)
+                    if (reply != null) mutableState.update { if (it.reply == reply) it.copy(reply = null) else it }
                     if (sentDraftRevision == draftRevision) updateDraft("")
                     if (expiry != null && message.expiresAt == null) { expiryIgnored(); return@launch }
                 } else {
@@ -688,6 +700,30 @@ class FerryViewModel(
                 if (current == generation) mutableState.update { it.copy(isSending = false, stoppingUploads = false) }
             }
         }
+    }
+
+    // ---- Reply with a quote ----------------------------------------------------------------------
+
+    /** Reply is offered on a server-confirmed chat row, on a server with replies, with no files queued (a reply carries none). */
+    fun canReply(message: FerryMessage): Boolean {
+        val s = state.value
+        if (!s.features.replies || s.locked || s.currentDevice == null || s.bulkRecall != null || s.edit != null || s.files.isNotEmpty() ||
+            s.capturing || s.activePreviewSurface != PreviewSurface.Timeline || message.id in s.recalling || message.id in retracted) return false
+        if (s.messages.none { it == message }) return false
+        return if (s.timelineProtected) s.agentReady && s.agent.pending == null && s.agent.media == null else true
+    }
+
+    fun beginReply(message: FerryMessage) {
+        if (!canReply(message)) return
+        mutableState.update { it.copy(reply = PendingReply(message.id, message, agent = it.timelineProtected, timeline = it.timelineId)) }
+    }
+
+    fun cancelReply() = mutableState.update { if (it.reply == null || it.agent.pending?.busy == true) it else it.copy(reply = null) }
+
+    /** A quote's tap: jump to the original, even when older than the loaded chat (the play bar's Go to message). */
+    suspend fun openQuoted(ref: ReplyRef): Boolean {
+        if (!ref.live) return false
+        return revealOriginal(ref.id, checkNotNull(ref.sequence))
     }
 
     fun beginEdit(id: String) = mutableState.update { state ->
@@ -1066,9 +1102,11 @@ class FerryViewModel(
         } finally { if (favoriteLookup === owner) favoriteLookup = null }
     }
 
-    private fun mergeOriginal(member: FerryMessage, target: FerryMessage?) {
-        if (target == null || target.id != member.id || target.sequence != member.sequence || member.id in retracted) {
-            removeMessage(member.id)
+    private fun mergeOriginal(member: FerryMessage, target: FerryMessage?) = mergeOriginal(member.id, member.sequence, target)
+
+    private fun mergeOriginal(id: String, sequence: Long, target: FerryMessage?) {
+        if (target == null || target.id != id || target.sequence != sequence || id in retracted) {
+            removeMessage(id)
             throw FerryProtocolException("That message is no longer available.")
         }
         mergeMessage(target)
@@ -1277,18 +1315,20 @@ class FerryViewModel(
     /** The play bar's Go to message: leave Settings, Devices, Favorites, Search or Export for the chat and reveal the
      * playing message there, as Search's Go to message does. One the chat hasn't loaded (played from Search or
      * Favorites) is first read at its exact position. False when the session, lock or a selection refuses it. */
-    suspend fun revealMessage(message: FerryMessage): Boolean {
+    suspend fun revealMessage(message: FerryMessage): Boolean = revealOriginal(message.id, message.sequence)
+
+    private suspend fun revealOriginal(id: String, sequence: Long): Boolean {
         val server = content ?: return false
         val credential = token ?: return false
         fun allowed() = active && !state.value.locked && state.value.currentDevice != null && state.value.bulkRecall == null &&
-            message.id !in retracted
+            id !in retracted
         if (!allowed()) return false
         val current = generation
-        if (state.value.messages.none { it.id == message.id }) try {
-            val target = service.liveMessage(server, credential, message.id, message.sequence, retractionCursor)
+        if (state.value.messages.none { it.id == id }) try {
+            val target = service.liveMessage(server, credential, id, sequence, retractionCursor)
             currentCoroutineContext().ensureActive()
             if (current != generation || !allowed()) return false
-            mergeOriginal(message, target)
+            mergeOriginal(id, sequence, target)
         } catch (error: FerryApiException) {
             currentCoroutineContext().ensureActive()
             if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
@@ -1300,7 +1340,7 @@ class FerryViewModel(
         if (state.value.viewingFavorites) closeFavorites()
         if (state.value.search != null) closeSearch()
         if (state.value.export != null) closeExport() // A running export keeps its panel.
-        mutableState.update { it.copy(reveal = SearchJump(message.id, ++revealRequest)) }
+        mutableState.update { it.copy(reveal = SearchJump(id, ++revealRequest)) }
         return true
     }
 
@@ -1461,7 +1501,7 @@ class FerryViewModel(
                 favorites = Favorites(), viewingFavorites = false, favoriteRows = emptyList(), favoritePage = PagePosition(),
                 incompatible = false, search = null, images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null,
                 export = null, downloadingMessageId = null, draft = "", files = emptyList(), pasteOffer = null, sendError = null,
-                statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel())
+                statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
         }
         stopTagWork() // The server-wide catalog stays; per-message state belongs to the timeline left.
         updateTags { it.forTimeline().copy(loading = false) }
@@ -1543,17 +1583,21 @@ class FerryViewModel(
             val text = s.draft
             if (text.isBlank()) return
             if (exceedsMessageLimit(text)) { agentNotice("Text exceeds 64 KiB. Shorten the message."); return }
-            submitAgent(if (AgentCommands.isCommand(status, text)) "command" else "prompt", text, null, emptyList(), text, null)
+            // The server derives the connector's reference text from reply_to; a reply is never a command.
+            val reply = s.reply
+            if (reply != null && s.replyProblem != null) return
+            submitAgent(if (reply == null && AgentCommands.isCommand(status, text)) "command" else "prompt", text, null, emptyList(), text, null,
+                reply = reply)
         } else sendAgentMedia(status)
     }
 
     private fun submitAgent(kind: String, text: String?, callback: String?, files: List<String>, draft: String?, menu: String?,
-                            media: Boolean = false) {
+                            media: Boolean = false, reply: PendingReply? = null) {
         val status = state.value.agentStatus ?: return
         val id = newRequestId()
-        val pending = AgentSubmission(id, draft = draft, draftRevision = draftRevision, menu = menu, media = media)
+        val pending = AgentSubmission(id, draft = draft, draftRevision = draftRevision, menu = menu, media = media, reply = reply)
         updateAgent { it.copy(pending = pending, feedback = "Submitting…") }
-        agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files))
+        agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files, reply?.id))
     }
 
     /** POST a new turn, or (with no body) reconcile an uncertain one by its receipt. Never resend. */
@@ -1570,6 +1614,7 @@ class FerryViewModel(
                 if (!live()) return@launch
                 // From here the receipt, not an admission banner, reports the outcome.
                 if (p.draft != null && p.draftRevision == draftRevision) updateDraft("")
+                if (p.reply != null) mutableState.update { if (it.reply == p.reply) it.copy(reply = null) else it }
                 updateAgent { a ->
                     val number = (a.receipts.firstOrNull()?.number ?: 0) + 1
                     a.copy(pending = null, feedback = null, media = if (p.media) null else a.media,
@@ -2767,7 +2812,7 @@ class FerryViewModel(
         if (state.value.preparingFile) cancelPreparation()
         stopTagWork(); updateTags { it.copy(pending = emptySet(), loading = false) }
         mutableState.update { s -> s.copy(locked = s.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
-            pasteOffer = null, edit = null, bulkRecall = null, recalling = emptySet(), search = null,
+            pasteOffer = null, edit = null, bulkRecall = null, recalling = emptySet(), search = null, reply = null,
             clear = null, pendingTimeline = null, group = s.group?.takeUnless { it.busy || it.phase == GroupPhase.Confirming },
             timelineEditor = null, agent = s.agent.copy(status = null, pending = s.agent.pending?.let { p -> if (p.busy) p.copy(busy = false, unknown = true) else p },
                 feedback = if (s.agent.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else s.agent.feedback,
@@ -3103,7 +3148,7 @@ class FerryViewModel(
         token = newToken
         mutableState.update {
             it.copy(
-                currentDevice = null,
+                currentDevice = null, features = ServerFeatures(), reply = null,
                 messages = emptyList(),
                 files = emptyList(),
                 draft = "",
@@ -3228,6 +3273,19 @@ class FerryViewModel(
         }
     }
 
+    /** After a join: read the session's capability headers once. A failure leaves the optional features off. */
+    private fun readFeatures(current: Long) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        auxiliaryLaunch {
+            try {
+                val session = service.sessionInfo(server, credential)
+                if (current == generation) mutableState.update { it.copy(features = session.features) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true) }
+        }
+    }
+
     private fun startRestoring() {
         if (!active || state.value.locked || restoreJob != null || endpoint == null || token == null) return
         val current = generation
@@ -3237,9 +3295,11 @@ class FerryViewModel(
                     val parsed = endpoint ?: return@launch
                     val credential = token ?: return@launch
                     try {
-                        val device = service.session(parsed, credential)
+                        val session = service.sessionInfo(parsed, credential)
+                        val device = session.device
                         if (current != generation) return@launch
-                        mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = device, statusMessage = null) }
+                        mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = device, statusMessage = null,
+                            features = session.features, reply = it.reply?.takeIf { session.features.replies }) }
                         startPolling()
                         loadTimelines()
                         loadTagCatalog()
@@ -3401,7 +3461,7 @@ class FerryViewModel(
             mutableState.update {
                 it.copy(
                     phase = ConnectionPhase.SETUP,
-                    currentDevice = null,
+                    currentDevice = null, features = ServerFeatures(), reply = null,
                     messages = emptyList(),
                     draft = "",
                     statusMessage = "This device is no longer connected." + destinationWarning + queueWarning + draftWarning + editWarning +

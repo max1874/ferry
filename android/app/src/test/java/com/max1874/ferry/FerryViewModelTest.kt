@@ -2016,6 +2016,13 @@ class FerryViewModelTest {
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage {
             sentTo += endpoint.timeline; return sendTextResult(text)
         }
+        val replies = mutableListOf<String?>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage {
+            replies += replyTo; return if (replyTo == null) sendText(endpoint, token, text, expiresIn) else { sentTo += endpoint.timeline; sendTextResult(text) }
+        }
+        var features: ServerFeatures? = null
+        override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo =
+            features?.let { SessionInfo(FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z"), it) } ?: SessionInfo(session(endpoint, token))
         var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
         override suspend fun timelines(endpoint: ServerEndpoint, token: String) = timelinesResult()
         var detailResult: suspend (String) -> TimelineDetail = { error("unexpected detail") }
@@ -2376,6 +2383,52 @@ class FerryViewModelTest {
         assertEquals(4, peer.interactions.map { it.getString("id") }.distinct().size)
         assertTrue(peer.sentTo.isEmpty()) // Never an ordinary text send in the managed timeline.
         assertEquals(4, model.state.value.agent.receipts.first().number)
+        model.disconnect()
+    }
+
+    @Test fun replyQuotesAChatRowSendsItsIdAndClearsOnSend() = runTest {
+        val peer = FakeService().apply { features = ServerFeatures(replies = true); sendTextResult = { textMessage(9) } }
+        val model = connectedTimeline(peer, textMessage(1), textMessage(2))
+        val original = model.state.value.messages.first { it.id == "m2" }
+        model.updateDraft("draft kept")
+        model.beginReply(original)
+        assertEquals("m2", model.state.value.reply?.id)
+        assertEquals("draft kept", model.state.value.draft)
+        assertEquals("Replying to Browser" to "Text 2", model.state.value.replyPreview())
+        assertTrue(!model.state.value.canAddFiles) // A reply carries no files.
+        model.send(); runCurrent()
+        assertEquals(listOf<String?>("m2"), peer.replies)
+        assertNull(model.state.value.reply)
+        // Cancel, and every reset, drops a pending reply.
+        model.beginReply(original); model.cancelReply(); assertNull(model.state.value.reply)
+        model.beginReply(original); model.disconnect(); assertNull(model.state.value.reply)
+    }
+
+    @Test fun replyIsHiddenOnAnOlderServerAndARemovedOriginalBlocksSend() = runTest {
+        val old = FakeService()
+        val legacy = connectedTimeline(old, textMessage(1))
+        assertTrue(!legacy.canReply(legacy.state.value.messages.single()))
+        legacy.beginReply(legacy.state.value.messages.single()); assertNull(legacy.state.value.reply)
+        legacy.disconnect()
+
+        val reply = PendingReply("m1", textMessage(1), agent = false, timeline = "default")
+        assertNull(pendingReplyProblem(reply, listOf(textMessage(1).copy(text = "edited")))) // an ordinary edit is a newer excerpt
+        assertEquals("The original message was removed. Choose “Reply” again or cancel the reply.", pendingReplyProblem(reply, emptyList()))
+        val agentReply = reply.copy(agent = true)
+        assertEquals("The original changed or was removed. Choose “Reply” again or cancel the reply.",
+            pendingReplyProblem(agentReply, listOf(textMessage(1).copy(text = "edited", editSequence = 1))))
+    }
+
+    @Test fun agentReplyIsAPromptWithReplyTo() = runTest {
+        val peer = FakeService().apply { features = ServerFeatures(replies = true) }
+        val source = FerryMessage.Text("a".repeat(32), 3, "Agent", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "Result", agent = true)
+        val model = agentTimeline(peer, source)
+        model.beginReply(model.state.value.messages.single())
+        model.updateDraft("/status") // a reply is never a command
+        model.send(); runCurrent()
+        assertEquals("prompt", peer.interactions.single().getString("kind"))
+        assertEquals(source.id, peer.interactions.single().getString("reply_to"))
+        assertNull(model.state.value.reply)
         model.disconnect()
     }
 

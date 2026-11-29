@@ -64,6 +64,11 @@ interface FerryService {
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> = unsupported()
     /** Revokes another device and every integration token it owns. The server refuses the current device with 409. */
     suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    /** The session with the optional capabilities its response headers advertise. A test double without headers advertises none. */
+    suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
+    /** A text reply naming the original's ID; only on a server advertising X-Ferry-Replies. */
+    suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage =
+        if (replyTo == null) sendText(endpoint, token, text, expiresIn) else unsupported()
     // Expiring sends: [expiresIn] is whole seconds (60…31536000), or null for a message that never expires.
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage =
         if (expiresIn == null) sendText(endpoint, token, text) else unsupported()
@@ -116,8 +121,16 @@ class FerryClient(
         return FerryJson.accessRequired(jsonRequest(endpoint.url("/api/v1/settings/access"), if (body == null) "GET" else "PUT", token, body))
     }
 
-    override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
-        FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
+    override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice = sessionInfo(endpoint, token).device
+
+    override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
+        var features = ServerFeatures()
+        val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token) { connection ->
+            fun on(name: String) = connection.getHeaderField(name) == "1"
+            features = ServerFeatures(replies = on("X-Ferry-Replies"), senderPhotos = on("X-Ferry-Sender-Photos"), senderNames = on("X-Ferry-Sender-Names"))
+        }
+        return SessionInfo(FerryJson.session(body), features)
+    }
 
     override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
         FerryJson.serverStorage(jsonRequest(endpoint.url("/api/v1/server/storage"), "GET", token, limit = 4096, expectedStatus = 200))
@@ -201,8 +214,11 @@ class FerryClient(
     override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage = sendText(endpoint, token, text, null)
 
     override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage =
+        sendText(endpoint, token, text, expiresIn, null)
+
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage =
         FerryJson.message(
-            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn)),
+            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn, replyTo)),
         )
 
     override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage =
@@ -511,6 +527,7 @@ class FerryClient(
         headers: Map<String, String> = emptyMap(),
         limit: Int = FerryJson.MAX_JSON_BYTES,
         expectedStatus: Int? = null,
+        responseHeaders: ((HttpURLConnection) -> Unit)? = null,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
         val cancellation = disconnectOnCancellation(connection)
@@ -524,6 +541,7 @@ class FerryClient(
             }
             readJsonResponse(connection, limit).also {
                 if (expectedStatus != null && connection.responseCode != expectedStatus) throw FerryProtocolException("Unexpected Ferry response status.")
+                responseHeaders?.invoke(connection)
             }
         } finally {
             cancellation?.dispose()

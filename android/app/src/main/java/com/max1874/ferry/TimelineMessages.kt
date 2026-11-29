@@ -36,6 +36,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: FerryViewModel,
@@ -148,7 +150,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             when (message) {
                 is FerryMessage.Text -> {
                     val viewport = thumbnailViewport.takeIf { !recalling && !confirm && state.activePreviewSurface == surface }
-                    MessageBubble(mine) { MessageText(message, state.contentDisplay, viewport, Modifier, interactive, surface, model) }
+                    MessageBubble(mine) {
+                        Column {
+                            message.replyTo?.let { ReplyQuote(it, model, enabled = interactive) }
+                            MessageText(message, state.contentDisplay, viewport, Modifier, interactive, surface, model)
+                        }
+                    }
                 }
                 is FerryMessage.File -> Box {
                     // A group member sits in its group's bubble; a lone file gets its own, the file card blending into it.
@@ -185,6 +192,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         unstar?.let { asked -> if (interactive) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(id, surface, asked) } }
         menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
             DropdownMenu(true, { menu = null }) {
+                if (history == null && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) },
+                    leadingIcon = { StrokeIcon(replyIconPaths, LocalContentColor.current, size = 18.dp) })
                 if (message is FerryMessage.Text) {
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
                     DropdownMenuItem({ Text("Edit") }, { menu = null; model.beginEdit(id) }, enabled = !recalling)
@@ -332,3 +341,39 @@ internal fun bubbleShape(mine: Boolean) = RoundedCornerShape(topStart = 20.dp, t
 @Composable
 internal fun bubbleColor(mine: Boolean): Color =
     if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+
+internal val replyIconPaths = listOf("M10 5L4 11l6 6", "M4 11h10a6 6 0 0 1 6 6v2")
+
+/** A reply's quote above its text, inside the bubble. Tap opens the original and highlights it, even from Search,
+ * Favorites or a filter; an original that was recalled or expired reads "Original message unavailable". */
+@Composable
+internal fun ReplyQuote(ref: ReplyRef, model: FerryViewModel, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
+    var opening by remember(ref) { mutableStateOf(false) }
+    var issue by remember(ref) { mutableStateOf<String?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
+    val open = Modifier.clickable(enabled = enabled && !opening, onClickLabel = "Go to original message") {
+        opening = true; issue = null
+        scope.launch {
+            try { model.openQuoted(ref) }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { issue = error.message ?: "Could not open the original message." }
+            finally { opening = false }
+        }
+    }
+    Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = .55f))
+        .then(if (ref.live) open.semantics(mergeDescendants = true) {
+            contentDescription = "Go to original message from ${ref.sender}: ${ref.excerpt.take(80)}"
+        } else Modifier).height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            if (!ref.live) Text("Original message unavailable", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else {
+                Text(ref.sender, style = MaterialTheme.typography.labelMedium, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(ref.excerpt, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            issue?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}

@@ -678,6 +678,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             if (state.draft.isNotEmpty() && !state.timelineProtected) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
         }
         if (state.timelineProtected) AgentBar(state, model)
+        if (state.reply != null) ReplyPreview(state, model)
         // The field has no underline; keyboard focus outlines the whole composer instead.
         var editing by remember { mutableStateOf(false) }
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp,
@@ -768,4 +769,25 @@ internal fun byteCount(value: Long): String {
         unit += 1
     }
     return if (unit == 0) "$value B" else String.format(java.util.Locale.ROOT, "%.1f %s", amount, units[unit])
+}
+
+/** The pending reply above the composer, with Cancel reply. Your draft stays as it is. */
+@Composable
+private fun ReplyPreview(state: FerryUiState, model: FerryViewModel) {
+    val preview = state.replyPreview()
+    val problem = state.replyProblem
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(preview?.first ?: "Original message unavailable", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            preview?.second?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            val note = problem ?: if (state.reply?.agent == true)
+                "The connector receives the quoted message as reference text, not instructions. Cancel the reply to add files." else null
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        IconButton(model::cancelReply, Modifier.semantics { contentDescription = "Cancel reply" }, enabled = state.agent.pending?.busy != true) {
+            StrokeIcon(listOf("m6 6 12 12", "M18 6 6 18"), LocalContentColor.current, size = 18.dp)
+        }
+    }
 }
