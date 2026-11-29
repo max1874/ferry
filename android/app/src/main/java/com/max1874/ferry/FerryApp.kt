@@ -472,11 +472,11 @@ private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: ()
             NavigationDrawerItem({ Text("Tags") }, selected = false, onClick = { close(); model.openTags() },
                 icon = { StrokeIcon(tagIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
-            NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },
-                icon = { StrokeIcon(devicesIconPaths, LocalContentColor.current, size = 18.dp) },
-                modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Export chat") }, selected = false, onClick = { close(); model.openExport() },
                 icon = { StrokeIcon(exportIconPaths, LocalContentColor.current, size = 18.dp) },
+                modifier = Modifier.padding(horizontal = 12.dp))
+            NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },
+                icon = { StrokeIcon(devicesIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Settings") }, selected = false, onClick = { close(); model.openSettings() },
                 icon = { StrokeIcon(settingsIconPaths, LocalContentColor.current, size = 18.dp) },
