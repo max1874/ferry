@@ -884,7 +884,7 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .tag-menu-status:empty { display: none; }
 .tag-error { margin: 4px 9px; font-size: 13px; }
 @media (pointer: coarse) { :is(.tag-menu-back, .tag-menu-item) { min-height: 44px; } }
-#tags-subtitle { margin: 8px 0 0; color: var(--muted); font-size: 15px; font-weight: 400; text-transform: none; letter-spacing: normal; overflow-wrap: anywhere; }
+#tags-subtitle { overflow-wrap: anywhere; }
 .tags-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
 .tags-toolbar .secondary:disabled { opacity: .55; cursor: default; }
 #tag-copy-note, #tags-status { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }

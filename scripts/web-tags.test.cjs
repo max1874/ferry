@@ -145,6 +145,11 @@ test('Tags page: add, edit, keep only here, delete and copy, with the exact copy
   assert.equal(await page.locator('#tags-button').getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('#tags-page h1').innerText(), 'Tags');
   assert.equal(await page.locator('#tags-subtitle').textContent(), 'Timeline: Default');
+  // The line above the title looks exactly like Export's and Favorites'.
+  assert.deepEqual(...await page.evaluate(() => ['#tags-subtitle', '#export-page .devices-head > p'].map(s => {
+    const c = getComputedStyle(document.querySelector(s));
+    return [c.fontSize, c.fontWeight, c.color, c.textTransform, c.letterSpacing, c.marginTop, c.marginBottom];
+  })));
   assert.equal(await page.locator('#tags-empty').innerText(), 'No tags yet. Add one to label messages and file groups.');
   assert.deepEqual(await page.locator('#tags-page .tags-toolbar button').evaluateAll(es => es.map(e => `${e.textContent}|${e.disabled}`)), ['Add tag|false', 'Copy tags…|true']);
   assert.equal(await page.locator('#tag-copy-note').innerText(), 'This timeline has no tags of its own.');
