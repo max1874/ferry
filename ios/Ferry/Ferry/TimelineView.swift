@@ -1,10 +1,24 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The chat's jump-to-latest arrow.
+enum JumpToLatest {
+    /// The newest rows are well out of view, not merely a few points away.
+    nonisolated static func isAway(bottomGap: CGFloat, viewportHeight: CGFloat) -> Bool {
+        bottomGap > max(120, viewportHeight / 3)
+    }
+
+    /// New messages scroll the chat on first load, for this device's own send, or while the arrow is hidden.
+    nonisolated static func follows(previousCount: Int, count: Int, away: Bool, newestIsMine: Bool) -> Bool {
+        count > previousCount && (previousCount == 0 || !away || newestIsMine)
+    }
+}
+
 struct TimelineView: View {
     @Bindable var model: AppModel
     @State private var importingFile = false
     @State private var composerFocused = false
+    @State private var awayFromNewest = false
 
     var body: some View {
         NavigationStack {
@@ -32,9 +46,20 @@ struct TimelineView: View {
                 // closing the keyboard; dragging or tapping the timeline closes it.
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                        viewportHeight: geometry.visibleRect.height)
+                } action: { _, away in awayFromNewest = away }
                 .onChange(of: model.messages.count) { oldCount, newCount in
-                    guard newCount > oldCount else { return }
-                    if let id = model.messages.last?.id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+                    // `awayFromNewest` still describes the reader's place before the new rows.
+                    guard JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest,
+                                               newestIsMine: model.messages.last?.isCurrentDevice == true),
+                          let id = model.messages.last?.id else { return }
+                    // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
+                    withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    composer.overlay(alignment: .topTrailing) { jumpArrow(proxy) }
                 }
             }
             .navigationTitle("FerryDrop")
@@ -44,7 +69,6 @@ struct TimelineView: View {
                         .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
                 }
             }
-            .safeAreaInset(edge: .bottom) { composer }
         }
         .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
             switch result {
@@ -53,6 +77,19 @@ struct TimelineView: View {
             case .failure(let error):
                 model.fileImportFailed(error)
             }
+        }
+    }
+
+    /// Returns to the newest message without sending the draft.
+    @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
+        if awayFromNewest, let last = model.messages.last {
+            Button("Jump to latest message", systemImage: "arrow.down") {
+                withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+            .padding(.trailing, 16)
+            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .accessibilityIdentifier("jump-to-latest")
         }
     }
 

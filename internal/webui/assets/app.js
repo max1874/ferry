@@ -3,6 +3,7 @@ const sidebar = document.querySelector("#sidebar");
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
 const composerShell = document.querySelector("#composer-shell");
+const jumpToBottom = document.querySelector("#jump-to-bottom");
 const composer = document.querySelector("#composer");
 const textInput = document.querySelector("#text");
 const photoInput = document.querySelector("#photo");
@@ -243,6 +244,7 @@ function selectView(view) {
   else timelineButton.removeAttribute("aria-current");
   if (devicesActive) deviceButton.setAttribute("aria-current", "page");
   else deviceButton.removeAttribute("aria-current");
+  updateJumpToBottom();
 }
 
 function showApp(device) {
@@ -640,11 +642,19 @@ async function downloadMessageFile(message) {
   }
 }
 
+// Use the same small end zone for following new messages and offering the arrow.
+function nearChatBottom(tolerance = 48) {
+  return document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= tolerance;
+}
+
+function updateJumpToBottom() {
+  jumpToBottom.hidden = conversationElement.hidden || !rendered.size || nearChatBottom();
+}
+
 async function loadMessages() {
   if (loading || !currentDevice) return;
   const generation = authGeneration;
   loading = true;
-  const nearBottom = window.innerHeight + window.scrollY >= document.body.offsetHeight - 140;
   try {
     const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
@@ -655,6 +665,8 @@ async function loadMessages() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration) return;
+    // Measured when the messages arrive: a reader who scrolled up meanwhile stays put.
+    const nearBottom = nearChatBottom();
     for (const id of payload.retracted_ids || []) removeMessage(id);
     for (const message of payload.messages) renderMessage(message);
     cursor = payload.next_cursor;
@@ -663,7 +675,11 @@ async function loadMessages() {
     connectionElement.textContent = "Local";
     connectionError = "";
     renderStatus();
-    if (nearBottom && payload.messages.length > 0) window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+    // Animate a single arrival. Opening the chat or catching up lands on the newest
+    // message at once, so the arrow does not show during a long animated scroll.
+    if (nearBottom && payload.messages.length > 0) {
+      window.scrollTo({ top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "auto" });
+    }
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
@@ -1075,6 +1091,28 @@ filePreview.addEventListener("error", () => {
   updateComposer();
 });
 window.addEventListener("resize", resizeComposer);
+window.addEventListener("scroll", updateJumpToBottom, { passive: true });
+window.addEventListener("resize", updateJumpToBottom);
+const chatLayout = new ResizeObserver((entries) => {
+  // Keep the last message above even a multiline draft or attachment preview.
+  for (const entry of entries) if (entry.target === composerShell && !composerShell.hidden) {
+    const root = document.documentElement;
+    const oldHeight = root.scrollHeight;
+    const atEnd = nearChatBottom(1);
+    conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
+    if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
+  }
+  updateJumpToBottom();
+});
+chatLayout.observe(messagesElement);
+chatLayout.observe(composerShell);
+jumpToBottom.addEventListener("click", () => {
+  if (jumpToBottom.hidden || composerShell.hidden || conversationElement.hidden) return;
+  // Move keyboard navigation to the composer without opening a touch keyboard.
+  composer.focus({ preventScroll: true });
+  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
+  updateJumpToBottom();
+});
 
 updateComposer();
 resizeComposer();

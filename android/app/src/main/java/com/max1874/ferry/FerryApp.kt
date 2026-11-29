@@ -51,6 +51,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +59,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -220,6 +224,17 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
     }
 }
 
+/** The chat's jump-to-latest arrow, for a list that shows the oldest message first. */
+internal object JumpToLatest {
+    /** The newest message has scrolled out of view, not merely a few pixels. */
+    fun away(lastVisibleIndex: Int?, itemCount: Int): Boolean =
+        itemCount > 0 && lastVisibleIndex != null && lastVisibleIndex < itemCount - 1
+
+    /** New messages pull the list down on first load, for this device's own send, or while the arrow is hidden. */
+    fun follows(previousCount: Int, count: Int, away: Boolean, newestIsMine: Boolean): Boolean =
+        count > previousCount && (previousCount == 0 || !away || newestIsMine)
+}
+
 @Composable
 private fun TimelineScreen(
     state: FerryUiState,
@@ -230,9 +245,16 @@ private fun TimelineScreen(
 ) {
     val listState = rememberLazyListState()
     var previousCount by remember { mutableStateOf(0) }
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.size > previousCount) listState.animateScrollToItem(state.messages.lastIndex)
-        previousCount = state.messages.size
+    val awayFromNewest by remember(listState) {
+        derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
+    }
+    // Decided against the layout from before the new rows; the request applies in the
+    // measure that adds them, instead of animating after they were placed out of view.
+    val count = state.messages.size
+    val follow = JumpToLatest.follows(previousCount, count, awayFromNewest, state.messages.lastOrNull()?.isCurrentDevice == true)
+    SideEffect {
+        previousCount = count
+        if (follow) listState.requestScrollToItem(count - 1)
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(
@@ -252,10 +274,10 @@ private fun TimelineScreen(
                     Text("Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else {
+        } else Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
@@ -266,6 +288,14 @@ private fun TimelineScreen(
                         recalling = message.id in state.recalling, onRecall = { model.recall(message) })
                 }
             }
+            // Return to the newest message without sending the draft.
+            if (awayFromNewest) SmallFloatingActionButton(
+                onClick = { listState.requestScrollToItem(state.messages.lastIndex) },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
+                    .semantics { contentDescription = "Jump to latest message" },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ) { Text("↓", Modifier.clearAndSetSemantics {}, fontSize = 18.sp) }
         }
         Composer(state, model, onPickPhoto, onPickFile)
     }
