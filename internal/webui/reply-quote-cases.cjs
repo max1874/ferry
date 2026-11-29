@@ -18,7 +18,8 @@ module.exports = ({fixture, post, root, message, turn}) => {
     assert.equal(f.get('text').value,'/stop'); assert.equal(f.get('reply-excerpt').textContent,text);
     assert.match(f.get('reply-source').textContent,/^Replying to /); assert.equal(f.get('interaction-menu').hidden,true);
     assert.ok(f.get('attach').disabled); assert.ok(f.get('voice-record').disabled); assert.ok(f.get('interaction-commands').disabled);
-    await f.type('é'.repeat(32768)); await f.send(); assert.match(f.get('interaction-feedback').textContent,/64 KiB/);
+    // Only the draft counts now (the server derives the quoted text): 65,538 bytes is over, 65,536 would fit.
+    await f.type('é'.repeat(32769)); await f.send(); assert.match(f.get('interaction-feedback').textContent,/64 KiB/);
     await f.type('/stop'); assert.equal(f.get('send').title,'Send as text'); assert.equal(f.requests.length,requestCount);
     await f.send(); assert.equal(post(f).length,1);
     const [{p,body}] = post(f); assert.equal(p,root+'/interactions'); assert.equal(body.kind,'prompt');
@@ -46,7 +47,8 @@ module.exports = ({fixture, post, root, message, turn}) => {
     f.get('timeline-select').value='default'; await f.get('timeline-select').fire('change');
     assert.match(f.prompts.at(-1).message,/discard unsent/i); assert.deepEqual(f.navigation,[]); assert.ok(!f.get('reply-quote').hidden);
     f.run('showAccess()'); await f.open(); await f.choose(old); assert.ok(f.get('reply-quote').hidden); assert.deepEqual(post(f),[]);
-    assert.equal((await open({room:'default'})).action(),null);
+    // Reply is offered in ordinary timelines too (fd386ad).
+    assert.ok((await open({room:'default'})).action());
   });
   test('reply quote: an old menu cannot choose an edited row; inline actions and file turns cannot bypass an empty reply', async () => {
     const f = await open(), stale = f.action();

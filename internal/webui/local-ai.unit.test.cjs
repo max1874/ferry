@@ -1,14 +1,31 @@
 // Run the shipped app, router, token dialog and interaction controllers. Only
 // transport, DOM primitives and unrelated surfaces are synthetic; no browser,
 // real device credential, build, or second polling clock is needed here.
-const {test} = require('node:test');
+const {test, afterEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync,readdirSync} = require('node:fs');
 const {join} = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
 const source = name => readFileSync(join(__dirname,'assets',name),'utf8');
-const shipped = ['file-limit','voice-recorder','link-preview','message-results','timelines','integrations','local-ai','turn-activity','reply-quote','timeline-interactions','agent-progress','app'].map(f=>source(f+'.js')).join('\n');
+// Shipped modules in index.html order; the rest are synthetic stand-ins below.
+const loaded = new Set(['file-limit','voice-recorder','link-preview','message-results','timeline-filter','timelines','integrations','local-ai','turn-activity',
+  'reply-quote','timeline-interactions','sender-runs','agent-progress','expiry','auto-cleanup','tags','app']);
+const order = [...source('index.html').matchAll(/<script src="\/([\w.-]+)\.js"/g)].map(m=>m[1]);
+for (const name of loaded) assert.ok(order.includes(name), name+' is no longer shipped');
+const modules = order.filter(name=>loaded.has(name) && name!=='app').map(name=>source(name+'.js')).join('\n'), app = source('app.js');
+// Every fixture's timers belong to the harness and are cleared after each test,
+// so polling, minute tickers and progress backoff cannot outlive their test.
+const disposers = new Set();
+afterEach(() => { for (const dispose of disposers) dispose(); disposers.clear(); });
+function ownedTimers() {
+  const handles = new Set();
+  const own = (start, stop) => [(fn, ms, ...args) => { const h = start(() => { if (start === setTimeout) handles.delete(h); fn(...args); }, ms); handles.add(h); return h; },
+    h => { handles.delete(h); stop(h); }];
+  const [timeout, clearT] = own(setTimeout, clearTimeout), [interval, clearI] = own(setInterval, clearInterval);
+  disposers.add(() => { for (const h of handles) { clearTimeout(h); clearInterval(h); } handles.clear(); });
+  return {setTimeout: timeout, clearTimeout: clearT, setInterval: interval, clearInterval: clearI};
+}
 const A = 'a'.repeat(32), B = 'b'.repeat(32), base = '/api/v1', root = `${base}/timelines/${A}`, settings = base+'/settings/local-ai';
 const descriptor = (fields = {}) => ({timeline_id:A,timeline_name:'Agent (2)',revision:'binding-01',enabled:true,online:true,can_operate:true,
   commands:[{command:'help',description:'Help'},{command:'status',description:'Status'}],...fields});
@@ -23,13 +40,14 @@ function fixture({room=A, capability=true, timers={}} = {}) {
       const names = new Set(); this.classList = {add:k=>names.add(k),remove:k=>names.delete(k),contains:k=>names.has(k),toggle:(k,v)=>v?names.add(k):names.delete(k)};
     }
     addEventListener(k,fn) { (this.listeners[k] ||= []).push(fn); }
+    removeEventListener(k,fn) { const a=this.listeners[k]||[]; if (a.includes(fn)) a.splice(a.indexOf(fn),1); }
     fire(k,event={}) { const e = {preventDefault:noop,target:this,...event}; return Promise.all([this['on'+k]?.(e),...(this.listeners[k]||[]).map(fn=>fn(e))]); }
     setAttribute(k,v) { this.attrs[k]=v; } getAttribute(k) { return this.attrs[k]; } removeAttribute(k) { delete this.attrs[k]; }
     focus() { focused=this; } select() {} showModal() { this.open=true; } close() { this.open=false; }
     append(...nodes) { for (const el of nodes) { if (!(el instanceof Element)) continue; el.remove(); el.parentElement=this; this.children.push(el); } }
     prepend(...nodes) { for (const el of nodes.reverse()) { if (!(el instanceof Element)) continue; el.remove(); el.parentElement=this; this.children.unshift(el); } }
     replaceChildren(...nodes) { for (const child of [...this.children]) child.remove(); this.append(...nodes); }
-    get childElementCount() { return this.children.length; } get firstElementChild() { return this.children[0]; }
+    get childElementCount() { return this.children.length; } get firstElementChild() { return this.children[0]; } get lastElementChild() { return this.children.at(-1); }
     get isConnected() { return !!this.root || !!this.parentElement?.isConnected; }
     contains(node) { return !!node && (node===this || this.contains(node.parentElement)); }
     remove() { if (this.parentElement) {const a=this.parentElement.children; a.splice(a.indexOf(this),1); this.parentElement=null;} }
@@ -41,11 +59,15 @@ function fixture({room=A, capability=true, timers={}} = {}) {
   const ids=new Map();
   const get=id=>{ if(!ids.has(id)) { const el=new Element('div',id); el.root=true; ids.set(id,el); } return ids.get(id); };
   const actions = new Element(); actions.className = 'timeline-buttons'; get('timeline-problem').append(actions);
+  // Static markup from index.html that the shipped modules look up by class or tag.
+  for (const id of ['timeline-filter','timeline-tag-filter']) { const label=new Element('span'); label.className='filter-menu-label'; get(id).append(label); }
+  for (const id of ['tags-shared','tags-local']) get(id).append(new Element('ul'));
+  get('auto-cleanup').append(new Element('span')); get('recall-toolbar').append(get('chat-auto-cleanup'));
   get('timeline-select').options = get('timeline-select').children;
   get('timeline-confirm-phrase').textContent = 'Delete all';
   class Option extends Element { constructor(name,value) { super('option'); this.textContent=name; this.value=value; } }
   for (const id of ['server-notice','ai-open','integration-reveal-hint']) get(id).textContent = source('index.html').match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))[1];
-  get('text').placeholder="Send to other devices"; get('interaction-menu').hidden=true; get('timeline-recovery').hidden=true;
+  get('text').placeholder="Send to other devices"; get('interaction-menu').hidden=true; get('timeline-filter-menu').hidden=true; get('timeline-tag-filter-menu').hidden=true; get('timeline-recovery').hidden=true;
   const document=Object.assign(new Element(),{hidden:false,body:get('body'),documentElement:get('html'),createElement:tag=>new Element(tag),
     createElementNS:(_,tag)=>new Element(tag),getElementById:get,querySelector:s=>s.startsWith('#')?get(s.slice(1)):null,querySelectorAll:()=>[]});
   Object.defineProperty(document,'activeElement',{get:()=>focused});
@@ -58,12 +80,11 @@ function fixture({room=A, capability=true, timers={}} = {}) {
   const storage=new Map([['ferry_device_token','test-device']]);
   const ctx=vm.createContext({document,window,location,URL,URLSearchParams,crypto:webcrypto,AbortController,Headers,Response,DOMException,Blob,FormData,navigator:{},
     requestConfirmation:async options=>{f.prompts.push(options); return f.confirm;},cancelConfirmation:noop,
-    devicePixelRatio:1,setTimeout,clearTimeout,...timers,queueMicrotask,Option,IntersectionObserver:class{},ResizeObserver:class{observe(){}},localStorage:{getItem:k=>storage.get(k)??null},
+    devicePixelRatio:1,...ownedTimers(),...timers,queueMicrotask,Option,IntersectionObserver:class{},MutationObserver:class{observe(){}},ResizeObserver:class{observe(){}},localStorage:{getItem:k=>storage.get(k)??null},
     FerryMedia:{check:noop,kind:()=>null},FerryLocalLock:{key:'fixture-lock',verify:p=>f.verify(p)},FerryExport:{bounded:(s,fn)=>fn(s),manager:()=>idle},FerryLinkPreview:{reset:noop,forget:noop,setActiveView:noop,
       forLink:(a,link)=>{f.previewCards.push(link.href);return new Element('ferry-link-preview');}},browserSettings:{bind:noop,suspend:noop,values:{links:'card','auto-youtube-thumbnails':true}},
     createLocalGate:()=>({open:true,check:noop,settings:noop,clearPasswords:noop}),createTimelineEdits:()=>idle,createTimelinePager:()=>idle,
     createHistoryPrefetch:()=>idle,createSidebar:()=>idle,createMenuButton:button=>({button,sync:noop,close:noop}),createMessageSearch:()=>idle,createFavorites:()=>idle,
-    createTimelineFilter:()=>({...idle,kind:'all',feedChanged:noop}),
     createNotifications:()=>({...idle,tick:noop,openFeed:noop,agentTurn:noop,catalogChanged:noop,followsOpen:false}),
     fileBatchLayout:el=>({...idle,context:idle,add:row=>el.append(row.article)}),
     fetch:async(url,o)=>{
@@ -85,9 +106,12 @@ function fixture({room=A, capability=true, timers={}} = {}) {
       if(p.endsWith('/messages/text')) return Response.json({},{status:201});
       throw Error('Unexpected fixture path: '+p);
     }});
-  vm.runInContext(shipped,ctx);
+  vm.runInContext(modules,ctx);
+  // timeline-filter.js ships the filter menus app.js uses; its result feed (search.js) stays synthetic.
+  ctx.createTimelineFilter=()=>({...idle,kinds:[],tags:[],feedChanged:noop});
+  vm.runInContext(app,ctx);
   const run=code=>vm.runInContext(code,ctx);
-  return Object.assign(f,{run,storage,open:()=>run(`deviceToken='test-device'; showApp({id:'operator-42',name:'Phone'}, new Headers(${JSON.stringify({'X-Ferry-Timelines':'1',...(capability?{'X-Ferry-Local-AI':'1'}:{})})}))`),
+  return Object.assign(f,{run,storage,open:()=>run(`deviceToken='test-device'; showApp({id:'operator-42',name:'Phone'}, new Headers(${JSON.stringify({'X-Ferry-Timelines':'1','X-Ferry-Replies':'1',...(capability?{'X-Ferry-Local-AI':'1'}:{})})}))`),
     status:()=>run('localAI.refresh()'),send:()=>get('composer').fire('submit'),type:async text=>{get('text').value=text;await get('text').fire('input');},
     row(message) { ctx.testMessage=message; run('renderMessage(testMessage)'); return get('messages').children.at(-1); },
   });
