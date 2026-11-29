@@ -562,6 +562,20 @@ class FerryViewModelTest {
         assertNull(previewSampleSize(-1, -1))
     }
 
+    @Test fun exifOrientationMapsToRotationThenMirror() {
+        // Values are the EXIF TIFF tag 0x0112; 6 is a phone held upright with the sensor sideways.
+        assertEquals(ExifTransform(0, false), exifTransform(1))
+        assertEquals(ExifTransform(0, true), exifTransform(2))
+        assertEquals(ExifTransform(180, false), exifTransform(3))
+        assertEquals(ExifTransform(180, true), exifTransform(4))
+        assertEquals(ExifTransform(90, true), exifTransform(5))
+        assertEquals(ExifTransform(90, false), exifTransform(6))
+        assertEquals(ExifTransform(270, true), exifTransform(7))
+        assertEquals(ExifTransform(270, false), exifTransform(8))
+        assertEquals(ExifTransform(0, false), exifTransform(0))
+        assertEquals(ExifTransform(0, false), exifTransform(9))
+    }
+
     @Test fun playbackIsTapOnlyExclusiveAndStaleTicketsCannotStartAPlayer() = runTest {
         val a = imageMessage().copy(file = FerryFile("voice.mp3", "audio/mpeg", 4, "/api/v1/files/m1"))
         val b = a.copy(id = "m2", sequence = 2, file = FerryFile("clip.webm", "video/webm", 8, "/api/v1/files/m2"))

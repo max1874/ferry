@@ -64,7 +64,8 @@ internal fun headerPhoto(input: InputStream): String {
     var sample = 1
     while (maxOf(options.outWidth, options.outHeight) > 144 * sample) sample *= 2
     options.inJustDecodeBounds = false; options.inSampleSize = sample
-    val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) { "Unsupported photo." }
+    // The stored PNG has no EXIF, so bake the camera's orientation into this small copy.
+    val bitmap = oriented(bytes, requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) { "Unsupported photo." })
     return try {
         require(bitmap.width in 1..144 && bitmap.height in 1..144) { "Unsupported photo dimensions." }
         out.reset(); check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "Could not prepare photo." }
