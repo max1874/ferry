@@ -51,8 +51,8 @@ struct NavigationMenu: View {
                 }
                 Section {
                     Button("Tags", systemImage: "tag") { choose(.tags) }.disabled(model.currentDevice == nil)
-                    Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
                     Button("Export chat", systemImage: "square.and.arrow.down") { choose(.export) }
+                    Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
                     Button("Settings", systemImage: "slider.horizontal.3") { choose(.settings) }
                     Button("Change server", systemImage: "server.rack") { choose(.changeServer) }
                 }
