@@ -525,7 +525,7 @@ textarea:disabled { color: var(--faint); }
 .devices-content { width: min(760px, 100%); margin: 0 auto; }
 .devices-head { margin-bottom: 36px; }
 .devices-head h1, .devices-head p, .devices-section h2 { margin: 0; }
-.devices-head > p:first-of-type { margin-bottom: 8px; color: var(--faint); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.devices-head > p:first-of-type, .settings-eyebrow { margin: 0 0 8px; color: var(--faint); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
 .devices-head h1 { font-size: 34px; letter-spacing: -.045em; }
 .devices-head #current-device { overflow-wrap: anywhere; margin-top: 8px; color: var(--muted); font-size: 13px; }
 .devices-section h2, .access-settings h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }

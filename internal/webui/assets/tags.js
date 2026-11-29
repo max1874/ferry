@@ -414,7 +414,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
   function renderPage() {
     if (page.hidden) return;
     const {name} = room();
-    subtitle.textContent = `In “${name}”`;
+    subtitle.textContent = `Timeline: ${name}`;
     localTitle.textContent = `Only in “${name}”`;
     const shared = catalog ? catalog.tags.filter(tag => tag.scope === 'all') : [], own = ownTags();
     const active = document.activeElement?.closest?.('.tag-row button');
@@ -673,7 +673,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     // A hidden page is not repainted: take the old session's rows and messages off it now.
     for (const list of page.querySelectorAll('.tag-list')) list.replaceChildren();
     sharedSection.hidden = localSection.hidden = empty.hidden = retry.hidden = true;
-    pageStatus.textContent = copyNote.textContent = subtitle.textContent = '';
+    pageStatus.textContent = copyNote.textContent = ''; subtitle.textContent = 'Ferry timeline';
     syncSupport(); paintAll(); renderPage();
   }
 

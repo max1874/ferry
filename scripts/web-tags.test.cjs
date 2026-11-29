@@ -138,7 +138,7 @@ test('Tags page: add, edit, keep only here, delete and copy, with the exact copy
   await openTags(page);
   assert.equal(await page.locator('#tags-button').getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('#tags-page h1').innerText(), 'Tags');
-  assert.equal(await page.locator('#tags-subtitle').innerText(), 'In “Default”');
+  assert.equal(await page.locator('#tags-subtitle').textContent(), 'Timeline: Default');
   assert.equal(await page.locator('#tags-empty').innerText(), 'No tags yet. Add one to label messages and file groups.');
   assert.deepEqual(await page.locator('#tags-page .tags-toolbar button').evaluateAll(es => es.map(e => `${e.textContent}|${e.disabled}`)), ['Add tag|false', 'Copy tags…|true']);
   assert.equal(await page.locator('#tag-copy-note').innerText(), 'This timeline has no tags of its own.');
@@ -616,7 +616,7 @@ test('sync and resets: catalog changes from another device, one read for an unkn
   // The server refuses another timeline's tag; the page never offers it.
   assert.equal((await api(page, `/api/v1/timelines/${harbor}/messages/tags`, 'POST', {message_ids: [second], add: [here]})).json.error.code, 'tag_not_allowed');
   await openTags(page);
-  assert.equal(await page.locator('#tags-subtitle').innerText(), 'In “Harbor”');
+  assert.equal(await page.locator('#tags-subtitle').textContent(), 'Timeline: Harbor');
   await waitLists(page, [['Shared with all timelines', ['purple Office · 2 messages']], ['Only in “Harbor”', ['teal Only harbor · 1 message']]]);
 
   // Keep only here from the other timeline: the shared tag leaves this one, pills and all, without an error.
