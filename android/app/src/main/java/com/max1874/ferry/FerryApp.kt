@@ -647,6 +647,13 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
         state.statusMessage?.let {
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
+        state.savedDownload?.let { saved ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Saved ${saved.name} to Downloads", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { model.openDownload(saved) }) { Text("Open") }
+                TextButton(onClick = model::dismissSavedDownload) { Text("Dismiss") }
+            }
+        }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
         if (state.cameraTicket != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {

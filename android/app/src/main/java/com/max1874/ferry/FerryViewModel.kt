@@ -57,10 +57,15 @@ data class GroupAction(
     val skipped: Int = 0,
     val failures: Map<String, String> = emptyMap(),
     val message: String? = null,
+    /** A ZIP saved to Downloads while the system shows no notification: the panel offers to open it. */
+    val saved: SavedDownload? = null,
 ) {
     val busy: Boolean get() = phase == GroupPhase.Running
     val scope: String get() = if (targets.size == 1) "1 file" else "${targets.size} files"
 }
+
+/** A file published to Downloads, reported in the app when notifications are not shown. */
+data class SavedDownload(val name: String, val uri: String)
 
 data class GroupSave(val ids: List<String>, val batch: String, val surface: PreviewSurface) {
     val zipName: String get() = "Ferry-group-${batch.take(8)}.zip"
@@ -107,6 +112,7 @@ data class FerryUiState(
     val export: ExportPanel? = null,
     val downloadingMessageId: String? = null,
     val statusMessage: String? = null,
+    val savedDownload: SavedDownload? = null,
     val sendError: String? = null,
     val credentialWarning: String? = null,
     // Decoded attachments by message id. A present-but-null value means the
@@ -1027,8 +1033,27 @@ class FerryViewModel(
             mutableState.update { it.copy(sendError = "Could not save ${message.file.name} to Downloads: ${readable(error)}") }
             return
         }
+        promptForDownloadNotices(host)
         download(message.file, message.id, uri, host)
     }
+
+    /** Save is the explicit action the system's download notifications need: without the permission (Android 13+)
+     * nothing is posted, so ask over the focused app. The system itself stops showing the prompt after refusals. */
+    private fun promptForDownloadNotices(host: DownloadHost) {
+        val prompt = notificationPrompt ?: return
+        if (active && windowFocused && host.requestable()) prompt()
+    }
+
+    /** The in-app "Open" for a file saved while notifications were not shown. */
+    fun openDownload(saved: SavedDownload) {
+        val host = downloads ?: return
+        mutableState.update { if (it.savedDownload == saved) it.copy(savedDownload = null) else it }
+        try { host.open(saved.name, saved.uri) } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not open ${saved.name}: ${readable(error)}") }
+        }
+    }
+
+    fun dismissSavedDownload() = mutableState.update { it.copy(savedDownload = null) }
 
     fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null) {
         val parsed = content
@@ -1054,7 +1079,7 @@ class FerryViewModel(
             return
         }
         val current = generation
-        mutableState.update { it.copy(downloadingMessageId = messageId, sendError = null) }
+        mutableState.update { it.copy(downloadingMessageId = messageId, sendError = null, savedDownload = null) }
         val key = "download:$messageId"
         var shown = -1L
         val progress: (Long) -> Unit = if (system == null) { _ -> } else { written ->
@@ -1071,7 +1096,8 @@ class FerryViewModel(
                 val notified = system?.notifies() == true
                 if (notified) system?.finished(key, file.name, destinationUri) else system?.dismiss(key)
                 if (current == generation && !notified) {
-                    mutableState.update { it.copy(statusMessage = if (system != null) "Saved ${file.name} to Downloads" else "Saved ${file.name}") }
+                    if (system != null) mutableState.update { it.copy(savedDownload = SavedDownload(file.name, destinationUri)) }
+                    else mutableState.update { it.copy(statusMessage = "Saved ${file.name}") }
                 }
             } catch (_: CancellationException) {
                 system?.dismiss(key)
@@ -1529,7 +1555,7 @@ class FerryViewModel(
                 favorites = Favorites(), viewingFavorites = false, favoriteRows = emptyList(), favoritePage = PagePosition(),
                 incompatible = false, search = null, images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null,
                 export = null, downloadingMessageId = null, draft = "", files = emptyList(), pasteOffer = null, sendError = null,
-                statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
+                statusMessage = null, savedDownload = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
         }
         dropSenders()
         stopTagWork() // The server-wide catalog stays; per-message state belongs to the timeline left.
@@ -2341,6 +2367,7 @@ class FerryViewModel(
                 message = "Could not save group: ${readable(error)}")) }
             return
         }
+        promptForDownloadNotices(host)
         saveGroup(request, uri, host)
     }
 
@@ -2371,11 +2398,13 @@ class FerryViewModel(
         }
         groupJob = scope.launch {
             var note = "Could not save group."
+            var saved: SavedDownload? = null
             try {
                 system?.progress(key, name, 0, null)
                 service.saveGroup(parsed, credential, request.ids, request.batch, destinationUri, limit, progress)
                 if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
-                if (system?.notifies() == true) system.finished(key, name, destinationUri) else system?.dismiss(key)
+                if (system?.notifies() == true) system.finished(key, name, destinationUri)
+                else if (system != null) { system.dismiss(key); saved = SavedDownload(name, destinationUri) }
                 note = if (system != null) "Saved ${action.scope} to Downloads as $name." else "Saved ${action.scope} as one ZIP."
             } catch (error: CancellationException) { system?.dismiss(key); throw error }
             catch (error: Exception) {
@@ -2383,7 +2412,7 @@ class FerryViewModel(
                 if (current == generation && isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 note = "Could not save group: ${readable(error)}"
             } finally {
-                if (current == generation) mutableState.update { it.copy(group = action.copy(phase = GroupPhase.Done, message = note)) }
+                if (current == generation) mutableState.update { it.copy(group = action.copy(phase = GroupPhase.Done, message = note, saved = saved)) }
             }
         }
     }

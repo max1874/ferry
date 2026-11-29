@@ -1,13 +1,16 @@
 package com.max1874.ferry
 
+import android.Manifest
 import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ContentValues
+import android.graphics.drawable.Icon
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -34,6 +37,10 @@ interface DownloadHost {
     fun publish(uri: String)
     /** Whether the system shows this app's notifications; otherwise the app reports completion itself. */
     fun notifies(): Boolean
+    /** Whether the notification permission is missing and the system prompt can still be shown (Android 13+). */
+    fun requestable(): Boolean
+    /** Opens a published entry the way its "Download complete" notification does. Throws when nothing can. */
+    fun open(name: String, uri: String)
     /** [total] null: the size is not known in advance (a group ZIP). */
     fun progress(key: String, name: String, written: Long, total: Long?)
     /** [uri] is the published entry from [create]; tapping the notification opens it. */
@@ -78,11 +85,30 @@ internal fun downloadOpen(name: String, lookup: (String) -> String?, canOpen: (S
 
 private const val ANY_TYPE = "*/*"
 
+internal enum class DownloadStage { Running, Done, Failed }
+
+/** What each download notification shows. Progress stays quiet; the result alerts once, so it is seen. */
+internal data class DownloadNotice(val channel: String, val text: String, val ongoing: Boolean, val opens: Boolean, val actions: List<String>)
+
+internal fun downloadNotice(stage: DownloadStage) = when (stage) {
+    DownloadStage.Running -> DownloadNotice(DOWNLOAD_PROGRESS_CHANNEL, "Downloading…", ongoing = true, opens = false, actions = emptyList())
+    DownloadStage.Done -> DownloadNotice(DOWNLOAD_RESULT_CHANNEL, "Download complete", ongoing = false, opens = true, actions = listOf("Open"))
+    DownloadStage.Failed -> DownloadNotice(DOWNLOAD_RESULT_CHANNEL, "Download failed", ongoing = false, opens = false, actions = emptyList())
+}
+
+internal const val DOWNLOAD_PROGRESS_CHANNEL = "downloads"
+internal const val DOWNLOAD_RESULT_CHANNEL = "download_results"
+
 internal class AndroidDownloadHost(private val context: Context) : DownloadHost {
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     init {
-        manager?.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
+        // Progress on a low channel (no sound per update); the result on a default one. A finished download posted to
+        // the low channel landed silently in the shade's "Silent" section, where it went unnoticed.
+        manager?.createNotificationChannels(listOf(
+            NotificationChannel(DOWNLOAD_PROGRESS_CHANNEL, "Downloads in progress", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(DOWNLOAD_RESULT_CHANNEL, "Completed downloads", NotificationManager.IMPORTANCE_DEFAULT),
+        ))
     }
 
     override val available = Build.VERSION.SDK_INT >= 29
@@ -107,38 +133,50 @@ internal class AndroidDownloadHost(private val context: Context) : DownloadHost 
 
     override fun notifies() = FerryNotices.allowed(context)
 
-    private fun builder(name: String) = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ferry_notification)
-        .setContentTitle(name).setVisibility(Notification.VISIBILITY_PRIVATE)
+    override fun requestable() = Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
-    private fun viewDownloads(): PendingIntent = PendingIntent.getActivity(context, 0,
-        Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+    override fun open(name: String, uri: String) = context.startActivity(openIntent(name, uri))
+
+    private fun builder(name: String, stage: DownloadStage): Notification.Builder {
+        val notice = downloadNotice(stage)
+        return Notification.Builder(context, notice.channel).setSmallIcon(R.drawable.ferry_notification)
+            .setContentTitle(name).setContentText(notice.text).setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOngoing(notice.ongoing).setAutoCancel(!notice.ongoing)
+    }
+
+    private fun viewDownloads() = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun view(uri: Uri, type: String) = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /** The saved file itself; the Downloads app only when no installed app can open it. */
-    private fun openFile(key: String, name: String, uri: String): PendingIntent {
+    private fun openIntent(name: String, uri: String): Intent {
         val entry = Uri.parse(uri)
         val packages = context.packageManager
         // The manifest's <queries> makes viewer apps visible to this check on Android 11+.
-        val intent = when (val open = downloadOpen(name, { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) },
+        return when (val open = downloadOpen(name, { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) },
             { type -> view(entry, type).resolveActivity(packages) != null })) {
             is DownloadOpen.View -> view(entry, open.mimeType)
             DownloadOpen.Choose -> Intent.createChooser(view(entry, ANY_TYPE), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            DownloadOpen.Downloads -> return viewDownloads()
+            DownloadOpen.Downloads -> viewDownloads()
         }
-        return PendingIntent.getActivity(context, key.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    override fun progress(key: String, name: String, written: Long, total: Long?) = post(key, builder(name)
-        .setContentText("Downloading…").setCategory(Notification.CATEGORY_PROGRESS).setOngoing(true).setOnlyAlertOnce(true)
+    override fun progress(key: String, name: String, written: Long, total: Long?) = post(key, builder(name, DownloadStage.Running)
+        .setCategory(Notification.CATEGORY_PROGRESS).setOnlyAlertOnce(true)
         .setProgress(100, if (total == null) 0 else downloadStep(written, total).toInt(), total == null).build())
 
-    override fun finished(key: String, name: String, uri: String) = post(key, builder(name)
-        .setContentText("Download complete").setContentIntent(openFile(key, name, uri)).setAutoCancel(true).build())
+    override fun finished(key: String, name: String, uri: String) {
+        // The tap and the explicit "Open" action share one PendingIntent.
+        val open = PendingIntent.getActivity(context, key.hashCode(), openIntent(name, uri), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val builder = builder(name, DownloadStage.Done).setContentIntent(open)
+        for (label in downloadNotice(DownloadStage.Done).actions) builder.addAction(Notification.Action.Builder(null as Icon?, label, open).build())
+        post(key, builder.build())
+    }
 
-    override fun failed(key: String, name: String, reason: String) = post(key, builder(name)
-        .setContentText("Download failed").setStyle(Notification.BigTextStyle().bigText("Download failed. $reason")).setAutoCancel(true).build())
+    override fun failed(key: String, name: String, reason: String) = post(key, builder(name, DownloadStage.Failed)
+        .setStyle(Notification.BigTextStyle().bigText("Download failed. $reason")).build())
 
     override fun dismiss(key: String) { manager?.cancel(key, ID) }
 
@@ -152,7 +190,6 @@ internal class AndroidDownloadHost(private val context: Context) : DownloadHost 
     }
 
     private companion object {
-        const val CHANNEL = "downloads"
         const val ID = 4 // FerryNotices uses 1–3.
     }
 }

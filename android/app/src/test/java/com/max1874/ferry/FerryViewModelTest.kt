@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -560,8 +561,47 @@ class FerryViewModelTest {
         runCurrent()
 
         assertTrue("dismiss download:${savedFile.id}" in downloads.events)
-        assertEquals("Saved file.txt to Downloads", model.state.value.statusMessage)
+        val saved = SavedDownload("file.txt", "content://media/downloads/1")
+        assertEquals(saved, model.state.value.savedDownload)
+        model.openDownload(saved)
+        assertEquals("open file.txt content://media/downloads/1", downloads.events.last())
+        assertNull(model.state.value.savedDownload)
+
+        // A viewer that cannot be started is reported, not swallowed; the next save clears the old offer.
+        downloads.openError = IllegalStateException("No viewer")
+        model.saveToDownloads(savedFile); runCurrent()
+        model.openDownload(saved)
+        assertEquals("Could not open file.txt: No viewer", model.state.value.sendError)
         model.disconnect()
+    }
+
+    @Test fun saveToDownloadsAsksForTheNotificationPermissionOnlyWhenItIsMissing() = runTest {
+        val downloads = FakeDownloads(canAsk = true)
+        val model = connectedForDownloads(FakeService(), downloads)
+        var prompts = 0
+        model.notificationPrompt = { prompts++ }
+
+        model.saveToDownloads(savedFile); runCurrent()
+        assertEquals(0, prompts) // A prompt launched without focus would never be seen.
+        model.setWindowFocused(true)
+        model.saveToDownloads(savedFile); runCurrent()
+        assertEquals(1, prompts)
+        assertEquals(2, downloads.events.count { it.startsWith("publish") }) // The save never waits for the answer.
+        downloads.canAsk = false // Granted, or the system no longer shows the prompt.
+        model.saveToDownloads(savedFile); runCurrent()
+        assertEquals(1, prompts)
+        model.disconnect()
+    }
+
+    @Test fun theDownloadResultAlertsWithAnOpenActionWhileProgressStaysQuiet() {
+        val running = downloadNotice(DownloadStage.Running)
+        assertEquals(DOWNLOAD_PROGRESS_CHANNEL, running.channel)
+        assertTrue(running.ongoing); assertFalse(running.opens); assertTrue(running.actions.isEmpty())
+        val done = downloadNotice(DownloadStage.Done)
+        assertEquals(DownloadNotice(DOWNLOAD_RESULT_CHANNEL, "Download complete", ongoing = false, opens = true, actions = listOf("Open")), done)
+        val failed = downloadNotice(DownloadStage.Failed)
+        assertEquals(DOWNLOAD_RESULT_CHANNEL, failed.channel)
+        assertEquals("Download failed", failed.text); assertFalse(failed.opens)
     }
 
     @Test fun aFailedSaveToDownloadsIsReportedAndNeverPublished() = runTest {
@@ -2145,13 +2185,16 @@ class FerryViewModelTest {
         override fun replace(record: String?) { this.record = record }
     }
 
-    private class FakeDownloads(var notifications: Boolean = true) : DownloadHost {
+    private class FakeDownloads(var notifications: Boolean = true, var canAsk: Boolean = false) : DownloadHost {
         val events = mutableListOf<String>()
         var publishError: Exception? = null
+        var openError: Exception? = null
         override val available = true
         override fun create(name: String): String { events += "create $name"; return "content://media/downloads/1" }
         override fun publish(uri: String) { publishError?.let { throw it }; events += "publish $uri" }
         override fun notifies() = notifications
+        override fun requestable() = canAsk
+        override fun open(name: String, uri: String) { openError?.let { throw it }; events += "open $name $uri" }
         override fun progress(key: String, name: String, written: Long, total: Long?) { events += "progress $key $written/$total" }
         override fun finished(key: String, name: String, uri: String) { events += "finished $key $name $uri" }
         override fun failed(key: String, name: String, reason: String) { events += "failed $key $reason" }

@@ -90,6 +90,7 @@ internal fun GroupFeedback(action: GroupAction, model: FerryViewModel) {
                 if (action.failures.isNotEmpty()) TextButton(model::retryGroupFailures) {
                     Text(if (action.mode == GroupMode.Delete) "Retry failed deletions" else "Retry failed favorites")
                 }
+                action.saved?.let { saved -> TextButton({ model.openDownload(saved) }) { Text("Open") } }
                 TextButton(model::dismissGroup) { Text("Dismiss") }
             }
         }
