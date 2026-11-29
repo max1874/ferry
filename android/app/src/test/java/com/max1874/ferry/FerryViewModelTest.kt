@@ -492,7 +492,8 @@ class FerryViewModelTest {
         pending.complete(Unit)
         runCurrent()
 
-        assertEquals("Saved file.txt", model.state.value.statusMessage)
+        assertEquals(SavedDownload("file.txt", "destination"), model.state.value.downloads.saved["0123456789abcdef0123456789abcdef"])
+        assertEquals("Download complete · 1 B", model.state.value.downloads.banner?.title)
         model.disconnect()
     }
 
@@ -562,10 +563,11 @@ class FerryViewModelTest {
 
         assertTrue("dismiss download:${savedFile.id}" in downloads.events)
         val saved = SavedDownload("file.txt", "content://media/downloads/1")
-        assertEquals(saved, model.state.value.savedDownload)
+        assertEquals(saved, (model.state.value.downloads.outcome as DownloadOutcome.Done).saved)
         model.openDownload(saved)
         assertEquals("open file.txt content://media/downloads/1", downloads.events.last())
-        assertNull(model.state.value.savedDownload)
+        assertNull(model.state.value.downloads.outcome) // Open hides the banner; the row keeps its mark.
+        assertEquals(saved, model.state.value.downloads.saved[savedFile.id])
 
         // A viewer that cannot be started is reported, not swallowed; the next save clears the old offer.
         downloads.openError = IllegalStateException("No viewer")
@@ -614,7 +616,10 @@ class FerryViewModelTest {
 
         assertTrue(downloads.events.none { it.startsWith("publish") || it.startsWith("finished") })
         assertTrue(downloads.events.last().startsWith("failed download:${savedFile.id}"))
-        assertEquals("Downloaded file size does not match the message.", model.state.value.sendError)
+        val banner = model.state.value.downloads.banner!!
+        assertEquals("Download failed", banner.title)
+        assertEquals("file.txt: Downloaded file size does not match the message.", banner.detail)
+        assertTrue(model.state.value.downloads.saved.isEmpty())
         model.disconnect()
     }
 
@@ -628,7 +633,55 @@ class FerryViewModelTest {
 
         assertEquals(listOf("content://media/downloads/1"), content.deleted)
         assertTrue(downloads.events.last().startsWith("failed"))
-        assertTrue(model.state.value.sendError != null)
+        assertTrue(model.state.value.downloads.outcome is DownloadOutcome.Failed)
+        assertTrue(model.state.value.downloads.saved.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun aSaveShowsItsProgressOnTheRowThenMarksItSaved() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val work = TimelineInfo("11".repeat(16), "Work")
+        val service = FakeService().apply { downloadProgress = listOf(100, 200); downloadResult = { pending.await() }
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work) } }
+        val model = connectedForDownloads(service, FakeDownloads(notifications = true))
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+        val running = model.state.value.downloads
+        assertEquals(DownloadTransfer("file.txt", 200, 400, running.active.getValue(savedFile.id).token), running.active[savedFile.id])
+        assertEquals(DownloadBanner("Downloading file.txt…", "50%", 50, running = true), running.banner)
+        assertEquals(savedFile.id, model.state.value.downloadingMessageId)
+        pending.complete(Unit); runCurrent()
+
+        val done = model.state.value.downloads
+        assertTrue(done.active.isEmpty())
+        assertEquals(SavedDownload("file.txt", "content://media/downloads/1"), done.saved[savedFile.id])
+        assertEquals("Download complete · 400 B", done.banner?.title)
+        model.dismissDownload(done.outcome!!.token - 1) // A stale timer.
+        assertTrue(model.state.value.downloads.outcome != null)
+        model.dismissDownload(done.outcome!!.token)
+        assertNull(model.state.value.downloads.banner)
+        assertTrue(savedFile.id in model.state.value.downloads.saved) // The mark stays for the session.
+        model.loadTimelines(); runCurrent(); model.requestTimeline(work); runCurrent()
+        assertEquals(work.id, model.state.value.timelineId)
+        assertEquals(Downloads(), model.state.value.downloads) // Marks belong to the timeline left.
+        model.disconnect()
+    }
+
+    @Test fun aCancelledSaveNeverMarksTheRowEvenIfItsTransferReturnsLate() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val fake = FakeService().apply { downloadResult = { gate.await() } }
+        val downloads = FakeDownloads()
+        val model = connectedForDownloads(fake, downloads)
+
+        model.saveToDownloads(savedFile); runCurrent()
+        model.cancelDownload(savedFile.id)
+        assertTrue(model.state.value.downloads.active.isEmpty())
+        runCurrent()
+        gate.complete(Unit); runCurrent()
+        assertTrue(model.state.value.downloads.saved.isEmpty())
+        assertNull(model.state.value.downloads.outcome)
+        assertEquals("dismiss download:${savedFile.id}", downloads.events.last())
         model.disconnect()
     }
 

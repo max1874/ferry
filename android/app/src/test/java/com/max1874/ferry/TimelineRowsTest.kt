@@ -39,7 +39,7 @@ class TimelineRowsTest {
         // A row's own preview, a group member's preview or any other field still changes it.
         assertNotEquals(before.forRow(listOf(mine)), before.copy(images = mapOf(mine.id to null)).forRow(listOf(mine)))
         assertNotEquals(before.forRow(group), before.copy(images = mapOf(group[1].id to null)).forRow(group))
-        assertNotEquals(before.forRow(listOf(mine)), otherLoaded.copy(downloadingMessageId = other.id).forRow(listOf(mine)))
+        assertNotEquals(before.forRow(listOf(mine)), otherLoaded.copy(downloads = Downloads().start(other.id, "o", 1, 1)).forRow(listOf(mine)))
         assertNotEquals(before.forRow(listOf(mine)), otherLoaded.copy(recalling = setOf(other.id)).forRow(listOf(mine)))
     }
 

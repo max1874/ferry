@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
@@ -14,6 +15,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
@@ -350,6 +353,7 @@ private fun TimelineScreen(
                 }
             }
         }
+        if (batch == null) DownloadBannerBar(state.downloads, model)
         if (filter != null) {
             FilteredTimeline(filter, state, model, onDownload, Modifier.weight(1f))
             return@Column
@@ -633,6 +637,38 @@ private fun EditDialog(edit: MessageEdit, latest: FerryMessage.Text, status: Str
     )
 }
 
+/** The browser-like banner at the top of the chat: "Downloading <name>… 42%", then "Download complete · <size>" with
+ * Open, which hides itself after a few seconds. A failure stays until dismissed. */
+@Composable
+private fun DownloadBannerBar(downloads: Downloads, model: FerryViewModel) {
+    val banner = downloads.banner ?: return
+    val outcome = downloads.outcome.takeIf { !banner.running }
+    if (outcome is DownloadOutcome.Done) LaunchedEffect(outcome.token) {
+        kotlinx.coroutines.delay(DOWNLOAD_BANNER_MILLIS)
+        model.dismissDownload(outcome.token)
+    }
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), shape = MaterialTheme.shapes.medium,
+        color = if (banner.failed) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(banner.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    banner.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+                if (outcome is DownloadOutcome.Done) TextButton({ model.openDownload(outcome.saved) }) { Text("Open") }
+                if (outcome != null) TextButton({ model.dismissDownload(outcome.token) }) { Text("Dismiss") }
+            }
+            if (banner.running) {
+                val percent = banner.percent
+                if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+private const val DOWNLOAD_BANNER_MILLIS = 6_000L
+
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
@@ -646,13 +682,6 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
         state.credentialWarning?.let { ErrorText(it) }
         state.statusMessage?.let {
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
-        }
-        state.savedDownload?.let { saved ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Saved ${saved.name} to Downloads", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-                TextButton(onClick = { model.openDownload(saved) }) { Text("Open") }
-                TextButton(onClick = model::dismissSavedDownload) { Text("Dismiss") }
-            }
         }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
         if (state.cameraTicket != null) {

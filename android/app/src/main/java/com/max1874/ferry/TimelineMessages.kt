@@ -81,6 +81,10 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     TagMenu(row.members, row.key, surface, state, model, back = { groupTags = null; groupMenu = point }) { groupTags = null }
                 } }
                 state.tags.errors[row.key]?.let { ErrorText(it) }
+                val zip = GROUP_DOWNLOAD + row.batch
+                val zipTransfer = state.downloads.active[zip]
+                if (zipTransfer != null) DownloadRowProgress(zipTransfer, cancel = null)
+                else if (zip in state.downloads.saved) SavedMark { model.openSaved(zip) }
                 if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val columns = if (maxWidth < 220.dp) 1 else 2
                     val prepend = history == null
@@ -171,7 +175,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         val kind = remember(message.file) { message.file.playbackKind }
                         val attachment: @Composable ((@Composable () -> Unit)?) -> Unit = { play ->
                             Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) },
-                                save = { save(id, message.file) }, play = play, inset = !grouped || tile)
+                                save = { save(id, message.file) }, open = { model.openSaved(id) }, cancel = { model.cancelDownload(id) },
+                                play = play, inset = !grouped || tile)
                         }
                         if (kind != null) InlinePlayback(message, kind, model, surface, state.playbackRowActive(id, surface), thumbnailViewport, attachment)
                         else attachment(null)
@@ -264,15 +269,17 @@ private fun OriginIcon(message: FerryMessage) {
 // when anything else in the state changes.
 @Composable
 private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
-                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inset: Boolean = true) =
+                       load: suspend () -> Unit, save: () -> Unit, open: () -> Unit, cancel: () -> Unit,
+                       play: (@Composable () -> Unit)? = null, inset: Boolean = true) =
     AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
-        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id,
-        textSize = state.display.size, load, save, play, inset)
+        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, transfer = state.downloads.active[message.id],
+        saved = message.id in state.downloads.saved, textSize = state.display.size, load, save, open, cancel, play, inset)
 
 @Composable
 private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
-                           automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean, textSize: MessageSize,
-                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inset: Boolean = true) {
+                           automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, transfer: DownloadTransfer?, saved: Boolean,
+                           textSize: MessageSize, load: suspend () -> Unit, save: () -> Unit, open: () -> Unit, cancel: () -> Unit,
+                           play: (@Composable () -> Unit)? = null, inset: Boolean = true) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     val gallery = LocalGallery.current
@@ -305,6 +312,7 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
         else -> {
             val tapToLoad = file.canPreviewInline && !preview
             val action = if (!interactive) Modifier else if (tapToLoad) Modifier.clickable(onClickLabel = "Load image preview") { tapped = true }
+                else if (saved) Modifier.clickable(onClickLabel = "Open saved file", onClick = open)
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
             // Transparent: the card takes the colour of what holds it (a lone file's bubble, a group member's card).
             Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(12.dp),
@@ -317,7 +325,7 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
                         Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = textSize.sp.sp, lineHeight = (textSize.sp + 4).sp)
                         Text(byteCount(file.size), style = MaterialTheme.typography.bodySmall)
-                        if (kind != null) Text("Save original", style = MaterialTheme.typography.labelSmall)
+                        if (kind != null && !saved) Text("Save original", style = MaterialTheme.typography.labelSmall)
                         if (tapToLoad) Text("Tap to load image", style = MaterialTheme.typography.labelSmall)
                         if (preview && resolved) Text("Preview unavailable", style = MaterialTheme.typography.labelSmall)
                     }
@@ -326,7 +334,34 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
             }
         }
     }
-    if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
+    if (transfer != null) DownloadRowProgress(transfer, cancel)
+    else if (saved) SavedMark(open)
+}
+
+/** The Save in flight on its own row: determinate from the bytes read, indeterminate until the size is known. */
+@Composable
+internal fun DownloadRowProgress(transfer: DownloadTransfer, cancel: (() -> Unit)?) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+        val percent = transfer.percent
+        if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (percent != null) "Saving… $percent%" else "Saving… ${byteCount(transfer.written)}",
+                Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            if (cancel != null) TextButton(cancel) { Text("Cancel") }
+        }
+    }
+}
+
+/** Saved during this session: stays on the row, and opens the saved file. */
+@Composable
+internal fun SavedMark(open: () -> Unit) {
+    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        StrokeIcon(listOf("M5 12.5l4.5 4.5L19 7.5"), MaterialTheme.colorScheme.primary, size = 16.dp)
+        Text("Saved", Modifier.padding(start = 4.dp).weight(1f, fill = false), color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelMedium)
+        TextButton(open) { Text("Open") }
+    }
 }
 
 /** A file row inside a group: the plain surface, a tonal step from both bubble colours (lighter in the light

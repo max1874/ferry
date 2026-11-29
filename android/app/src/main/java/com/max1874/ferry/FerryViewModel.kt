@@ -110,9 +110,9 @@ data class FerryUiState(
     val favorites: Favorites = Favorites(),
     val viewingFavorites: Boolean = false,
     val export: ExportPanel? = null,
-    val downloadingMessageId: String? = null,
+    /** Saves in flight, saved this session and the banner's last result; the single owner of download feedback. */
+    val downloads: Downloads = Downloads(),
     val statusMessage: String? = null,
-    val savedDownload: SavedDownload? = null,
     val sendError: String? = null,
     val credentialWarning: String? = null,
     // Decoded attachments by message id. A present-but-null value means the
@@ -149,6 +149,8 @@ data class FerryUiState(
     val senderPhotos: Map<String, Bitmap?> = emptyMap(),
 ) {
     val timelineId: String get() = timeline.id
+    /** The single-file Save in flight (one at a time); a group ZIP is tracked under its own key. */
+    val downloadingMessageId: String? get() = downloads.active.keys.firstOrNull { !it.startsWith(GROUP_DOWNLOAD) }
     val currentTimeline: TimelineInfo get() = timeline
     // The managed AI timeline accepts deliberate turns, never ordinary content, and its links stay
     // address-only: the server must not fetch previews there.
@@ -254,6 +256,8 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var exportJob: Job? = null
     private var downloadJob: Job? = null
+    /** Tells each Save apart from an older one with the same key (see [Downloads]). */
+    private var downloadToken = 0L
     private var playbackJob: Job? = null // owned by the tapped row, not viewModelScope
     private var bulkRecallJob: Job? = null
     private var timelineJob: Job? = null
@@ -1044,16 +1048,28 @@ class FerryViewModel(
         if (active && windowFocused && host.requestable()) prompt()
     }
 
-    /** The in-app "Open" for a file saved while notifications were not shown. */
+    /** The in-app "Open" for a saved file: the same intent as the "Download complete" notification. */
     fun openDownload(saved: SavedDownload) {
         val host = downloads ?: return
-        mutableState.update { if (it.savedDownload == saved) it.copy(savedDownload = null) else it }
+        mutableState.update { s -> (s.downloads.outcome as? DownloadOutcome.Done)?.takeIf { it.saved == saved }
+            ?.let { s.copy(downloads = s.downloads.dismiss(it.token)) } ?: s }
         try { host.open(saved.name, saved.uri) } catch (error: Exception) {
             mutableState.update { it.copy(sendError = "Could not open ${saved.name}: ${readable(error)}") }
         }
     }
 
-    fun dismissSavedDownload() = mutableState.update { it.copy(savedDownload = null) }
+    /** A row's "Saved" mark: opens what this session saved for [key] (a message ID, or [GROUP_DOWNLOAD] + batch). */
+    fun openSaved(key: String) { state.value.downloads.saved[key]?.let(::openDownload) }
+
+    /** Hides the banner's result; [token] keeps a late timer from hiding a newer result. */
+    fun dismissDownload(token: Long) = mutableState.update { it.copy(downloads = it.downloads.dismiss(token)) }
+
+    /** Stops the single-file Save in flight. A partial file is removed by the transfer; the row is not marked. */
+    fun cancelDownload(messageId: String) {
+        val transfer = state.value.downloads.active[messageId] ?: return
+        downloadJob?.cancel(); downloadJob = null
+        mutableState.update { it.copy(downloads = it.downloads.drop(messageId, transfer.token)) }
+    }
 
     fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null) {
         val parsed = content
@@ -1079,12 +1095,18 @@ class FerryViewModel(
             return
         }
         val current = generation
-        mutableState.update { it.copy(downloadingMessageId = messageId, sendError = null, savedDownload = null) }
+        val ticket = ++downloadToken
+        mutableState.update { it.copy(sendError = null, downloads = it.downloads.start(messageId, file.name, file.size, ticket)) }
         val key = "download:$messageId"
         var shown = -1L
-        val progress: (Long) -> Unit = if (system == null) { _ -> } else { written ->
+        // From the transfer thread; the token gate drops a callback from a run that was cancelled or replaced.
+        val progress: (Long) -> Unit = { written ->
             val step = downloadStep(written, file.size)
-            if (step != shown) { shown = step; system.progress(key, file.name, written, file.size) }
+            if (step != shown) {
+                shown = step
+                system?.progress(key, file.name, written, file.size)
+                mutableState.update { it.copy(downloads = it.downloads.progress(messageId, ticket, written)) }
+            }
         }
         downloadJob = scope.launch {
             try {
@@ -1093,11 +1115,10 @@ class FerryViewModel(
                 // A failed or canceled transfer already removed the pending entry; a finished one becomes visible.
                 // No suspension point between the end of the transfer and this: a cancellation cannot strand it.
                 if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
-                val notified = system?.notifies() == true
-                if (notified) system?.finished(key, file.name, destinationUri) else system?.dismiss(key)
-                if (current == generation && !notified) {
-                    if (system != null) mutableState.update { it.copy(savedDownload = SavedDownload(file.name, destinationUri)) }
-                    else mutableState.update { it.copy(statusMessage = "Saved ${file.name}") }
+                if (system?.notifies() == true) system.finished(key, file.name, destinationUri) else system?.dismiss(key)
+                // The banner reports it in the app either way; the row keeps its "Saved" mark for the session.
+                if (current == generation) mutableState.update {
+                    it.copy(downloads = it.downloads.finish(messageId, ticket, SavedDownload(file.name, destinationUri), file.size))
                 }
             } catch (_: CancellationException) {
                 system?.dismiss(key)
@@ -1106,10 +1127,10 @@ class FerryViewModel(
                 system?.failed(key, file.name, readable(error))
                 if (current == generation) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                    else mutableState.update { it.copy(sendError = readable(error)) }
+                    else mutableState.update { it.copy(downloads = it.downloads.fail(messageId, ticket, readable(error))) }
                 }
             } finally {
-                if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) }
+                if (current == generation) mutableState.update { it.copy(downloads = it.downloads.drop(messageId, ticket)) }
             }
         }
     }
@@ -1554,8 +1575,8 @@ class FerryViewModel(
             it.copy(timeline = target, pendingTimeline = null, timelineError = null, messages = emptyList(), timelinePage = PagePosition(),
                 favorites = Favorites(), viewingFavorites = false, favoriteRows = emptyList(), favoritePage = PagePosition(),
                 incompatible = false, search = null, images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null,
-                export = null, downloadingMessageId = null, draft = "", files = emptyList(), pasteOffer = null, sendError = null,
-                statusMessage = null, savedDownload = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
+                export = null, downloads = Downloads(), draft = "", files = emptyList(), pasteOffer = null, sendError = null,
+                statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
         }
         dropSenders()
         stopTagWork() // The server-wide catalog stays; per-message state belongs to the timeline left.
@@ -2390,11 +2411,18 @@ class FerryViewModel(
         val current = generation
         mutableState.update { it.copy(group = action) }
         val key = "download:group:${request.batch}"
+        val row = GROUP_DOWNLOAD + request.batch
         val name = request.zipName
+        val ticket = ++downloadToken
+        mutableState.update { it.copy(downloads = it.downloads.start(row, name, null, ticket)) }
         var shown = 0L
-        val progress: (Long) -> Unit = if (system == null) { _ -> } else { written ->
+        val progress: (Long) -> Unit = { written ->
             val step = downloadStep(written, null)
-            if (step != shown) { shown = step; system.progress(key, name, written, null) }
+            if (step != shown) {
+                shown = step
+                system?.progress(key, name, written, null)
+                mutableState.update { it.copy(downloads = it.downloads.progress(row, ticket, written)) }
+            }
         }
         groupJob = scope.launch {
             var note = "Could not save group."
@@ -2406,13 +2434,18 @@ class FerryViewModel(
                 if (system?.notifies() == true) system.finished(key, name, destinationUri)
                 else if (system != null) { system.dismiss(key); saved = SavedDownload(name, destinationUri) }
                 note = if (system != null) "Saved ${action.scope} to Downloads as $name." else "Saved ${action.scope} as one ZIP."
+                if (current == generation) mutableState.update {
+                    it.copy(downloads = it.downloads.finish(row, ticket, SavedDownload(name, destinationUri)))
+                }
             } catch (error: CancellationException) { system?.dismiss(key); throw error }
             catch (error: Exception) {
                 system?.failed(key, name, readable(error))
                 if (current == generation && isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 note = "Could not save group: ${readable(error)}"
+                if (current == generation) mutableState.update { it.copy(downloads = it.downloads.fail(row, ticket, readable(error))) }
             } finally {
-                if (current == generation) mutableState.update { it.copy(group = action.copy(phase = GroupPhase.Done, message = note, saved = saved)) }
+                if (current == generation) mutableState.update { it.copy(downloads = it.downloads.drop(row, ticket),
+                    group = action.copy(phase = GroupPhase.Done, message = note, saved = saved)) }
             }
         }
     }
@@ -2957,7 +2990,7 @@ class FerryViewModel(
                 feedback = if (s.agent.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else s.agent.feedback,
                 receipts = s.agent.receipts.map { it.copy(checking = false) }),
             favorites = s.favorites.copy(pending = emptySet()), access = s.access?.copy(busy = false, required = null),
-            settingsMessage = null, isSending = false, stoppingUploads = false, downloadingMessageId = null,
+            settingsMessage = null, isSending = false, stoppingUploads = false, downloads = Downloads(),
             phase = if (s.currentDevice == null && token == null) ConnectionPhase.SETUP else s.phase,
             sendError = if (s.isSending) "Send interrupted. Check the timeline before retrying." else s.sendError) }
     }
@@ -3377,7 +3410,7 @@ class FerryViewModel(
                 files = emptyList(),
                 draft = "",
                 isSending = false,
-                downloadingMessageId = null,
+                downloads = Downloads(),
                 sendError = null,
                 credentialWarning = null,
             )
@@ -3434,7 +3467,8 @@ class FerryViewModel(
         editCursor = 0
         editJob?.cancel(); editJob = null
         retracted.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false,
+            downloads = Downloads()) }
         shareJob?.cancel(); shareJob = null; dropSenders()
     }
 
