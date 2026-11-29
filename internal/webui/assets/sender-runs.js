@@ -3,7 +3,7 @@
 // Favorites and filter results never call this. Runs are recomputed from the
 // list's children, so appends, history pages, recalls and regrouping all agree.
 // The local profile photo is this device's shared photo; the server holds a copy.
-function createSenderRuns(list, {request, message, deviceIcon, ownDevice, localPhoto, notice}) {
+function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPhoto, notice}) {
   const photos = new Map(); // `${device}:${revision}` -> {url, failed, waiting: Set<img>}
   const latest = new Map(); // device id -> newest revision seen on a read ('' = none)
   let controller = new AbortController(), generation = 0, sharing = Promise.resolve(), refreshQueued = false;
@@ -62,7 +62,7 @@ function createSenderRuns(list, {request, message, deviceIcon, ownDevice, localP
     mark.setAttribute('aria-hidden', 'true'); // The metadata line already names the sender for assistive technology.
     const avatar = document.createElement('span');
     avatar.className = 'sender-avatar';
-    if (sender.agent) avatar.append(deviceIcon(sender.kind));
+    if (sender.agent) { avatar.classList.add('is-agent'); avatar.append(agentIcon()); }
     else {
       const initial = document.createElement('span');
       initial.className = 'sender-initial';

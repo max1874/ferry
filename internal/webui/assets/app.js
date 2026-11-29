@@ -178,7 +178,7 @@ const batches = fileBatchLayout(messagesElement, () => preferences['group-files'
 });
 const contextActions = batches.context;
 const senderRuns = createSenderRuns(messagesElement, {request: authenticatedFetch, message: id => rendered.get(id)?.message,
-  deviceIcon: createDeviceIcon, ownDevice: () => currentDevice, localPhoto: () => preferences['profile-photo'],
+  agentIcon: () => createIcon(AGENT_ICON_PATHS, 'device-icon agent-icon'), ownDevice: () => currentDevice, localPhoto: () => preferences['profile-photo'],
   notice: text => { document.querySelector('#preferences-status').textContent = text; }});
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
@@ -460,6 +460,9 @@ const DEVICE_ICON_PATHS = Object.freeze({
   windows: ["M17.8 20l-12-1.5A2 2 0 0 1 4 16.6V7.4a2 2 0 0 1 1.8-1.9l12-1.5A2 2 0 0 1 20 5.9V18a2 2 0 0 1-2.2 1.9V20", "M12 5v14", "M4 12h16"],
   browser: ["M4 8h16", "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6", "M8 4v4"],
 });
+// The AI connector's default photo: Tabler's robot, drawn like the device icons.
+const AGENT_ICON_PATHS = Object.freeze(["M6 6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6", "M12 2v2", "M9 12v9", "M15 12v9",
+  "M5 16l4-2", "M15 14l4 2", "M9 18h6", "M10 8v.01", "M14 8v.01"]);
 
 // Tabler icons, like the device icons above.
 const ACTION_ICON_PATHS = Object.freeze({

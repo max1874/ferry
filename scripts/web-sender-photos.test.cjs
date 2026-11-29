@@ -184,3 +184,36 @@ test('sender photos and names mark the start of each run', async t => {
   await screenshot(b, 'sender-photos-revoked-fallback.png');
   assert.deepEqual(errors, []);
 });
+
+test('an Agent result run shows the robot and the name Agent; a device run does not', async t => {
+  const {page, errors} = await startFixture(t, null, null, options);
+  const origin = new URL(page.url()).origin;
+  const hex = () => require('node:crypto').randomBytes(16).toString('hex');
+  async function call(route, token, method = 'GET', body) {
+    const r = await fetch(origin + '/api/v1' + route, {method, redirect: 'error', headers: {Authorization: `Bearer ${token}`,
+      ...(body && {'Content-Type': 'application/json'})}, body: JSON.stringify(body)});
+    assert.ok(r.ok, `${method} ${route}: ${r.status}`); return r.json();
+  }
+  const owner = await page.evaluate(() => localStorage.getItem('ferry_device_token'));
+  const before = await call('/settings/local-ai', owner);
+  const {timeline_id, revision} = await call('/settings/local-ai', owner, 'PUT', {enabled: true, revision: before.revision});
+  const {token} = await call('/settings/integrations', owner, 'POST', {name: 'Robot fixture', scope: 'ai_bridge', timeline_id});
+  const client_id = hex();
+  assert.equal((await call('/ai/claim', token, 'POST', {client_id, busy: false})).job, null);
+  const receipt = await call(`/timelines/${timeline_id}/interactions`, owner, 'POST', {id: hex(), revision, kind: 'prompt', text: 'Hello robot'});
+  const {job, generation} = await call('/ai/claim', token, 'POST', {client_id, busy: false});
+  assert.equal(job.id, receipt.id);
+  await call('/ai/result', token, 'POST', {client_id, generation, id: job.id, lease: job.lease, text: 'Robot answer'});
+  await page.goto(`${origin}/?timeline=${timeline_id}`);
+  const rows = await waitRuns(page, rows => rows.length === 2);
+  assert.deepEqual(rows.map(r => [r.text, r.start, r.mine]), [['Hello robot', true, true], ['Robot answer', true, false]]);
+  assert.equal(rows[1].label, 'Agent');
+  const robots = await page.evaluate(() => [...document.querySelectorAll('#messages > .run-start')].map(node =>
+    !!node.querySelector('.sender-avatar.is-agent > svg.agent-icon')));
+  assert.deepEqual(robots, [false, true]);
+  await screenshot(page, 'sender-photos-agent-light.png');
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.locator('html[data-theme="dark"]').waitFor({state: 'attached'});
+  await screenshot(page, 'sender-photos-agent-dark.png');
+  assert.deepEqual(errors, []);
+});

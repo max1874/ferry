@@ -306,6 +306,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 #messages > .file-batch.is-current-device .sender-mark { left: auto; right: calc(-1 * var(--sender-gutter) - 1px); }
 .sender-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; overflow: hidden; color: var(--muted); background: var(--soft); border: 1px solid var(--border); border-radius: 50%; font-size: 13px; font-weight: 600; }
 .sender-avatar .device-icon { width: 16px; height: 16px; }
+.sender-avatar .agent-icon { width: 20px; height: 20px; stroke-width: 1.6; color: var(--contrast); }
 .sender-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .sender-avatar.has-photo img { opacity: 1; }
 .sender-label { position: absolute; top: 50%; transform: translateY(-50%); left: calc(var(--sender-gutter) + 9px); max-width: min(24rem, 60vw); overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
