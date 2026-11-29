@@ -574,6 +574,7 @@ final class AppModel {
         resetAutoCleanup()
         replyDraft = nil
         senderPhotos.reset(); photoShare?.cancel(); photoShare = nil
+        agent.activity = [:]; agent.activityOrder = [] // Live progress is display only; it never survives the lock.
         if phase == .connecting { phase = .setup }
     }
 
@@ -1717,6 +1718,10 @@ final class AppModel {
     private var nextAgentRead: ContinuousClock.Instant?
     private var receiptTask: Task<Void, Never>?
     private var receiptTicket: UUID?
+    private var progressTask: Task<Void, Never>?
+    private var progressTicket: UUID?
+    /// 403 or 404 stops watching until the managed timeline is left.
+    private var progressHalted = false
 
     private static func newRequestID() -> String {
         (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
@@ -1730,6 +1735,7 @@ final class AppModel {
 
     /// Read the binding while the managed timeline is open: at most every 5 s from the poll, or on request.
     private func refreshAgentIfDue(force: Bool = false) {
+        syncAgentProgress()
         guard isActive, !localLock.locked, timeline.protected, currentDevice != nil, agentStatusTicket == nil else { return }
         let now = ContinuousClock.now
         if !force, let nextAgentRead, now < nextAgentRead { return }
@@ -2029,6 +2035,7 @@ final class AppModel {
     /// Leaving the foreground stops every agent request. A submission whose reply was not read becomes
     /// unknown: it may already have run, so it is reconciled by receipt and never shown as not sent.
     private func interruptAgent() {
+        stopAgentProgress()
         agentTicket = nil; agentTask?.cancel(); agentTask = nil
         agentStatusTicket = nil; agentStatusTask?.cancel(); agentStatusTask = nil; nextAgentRead = nil
         receiptTicket = nil; receiptTask?.cancel(); receiptTask = nil
@@ -2047,6 +2054,69 @@ final class AppModel {
         }
     }
 
+    // ---- Live progress -------------------------------------------------------------------------------
+    // The same long-poll as the Web: an immediate first read, then epoch+revision cursors; at most about four
+    // reads a second; on a failure the Working bubbles go (never a stale "Working…") and reads back off from
+    // 2 s to 30 s. 401 ends the session; 403/404 stop until the timeline is left.
+
+    private func syncAgentProgress() {
+        guard isActive, !localLock.locked, timeline.protected, currentDevice != nil, TimelineJSON.hex(timeline.id),
+              progressTicket == nil, !progressHalted else { return }
+        let ticket = UUID(), current = generation, id = timeline.id
+        progressTicket = ticket
+        progressTask = Task { await watchAgentProgress(ticket: ticket, generation: current, timeline: id) }
+    }
+
+    private func stopAgentProgress() {
+        progressTicket = nil; progressTask?.cancel(); progressTask = nil
+        if !agent.progress.isEmpty { agent.progress = [] }
+    }
+
+    private func watchAgentProgress(ticket: UUID, generation current: UUID, timeline id: String) async {
+        func live() -> Bool { progressTicket == ticket && current == generation && timeline.id == id && !Task.isCancelled }
+        var epoch: String?, after: Int64?, delay: Duration = .zero
+        while live() {
+            let started = ContinuousClock.now
+            do {
+                let cursorEpoch = epoch, cursorAfter = after
+                let view = try await foreground {
+                    try await $0.agentProgress(endpoint: $1, token: $2, timeline: id, epoch: cursorEpoch, after: cursorAfter)
+                }
+                guard live() else { return }
+                epoch = view.epoch; after = view.revision
+                applyAgentProgress(view)
+                delay = .zero
+                try await Task.sleep(until: started.advanced(by: .milliseconds(250)), clock: .continuous)
+            } catch {
+                guard live() else { return }
+                if error as? FerryClient.ClientError == .unauthorized { stopAgentProgress(); handle(error, generation: current); return }
+                if let api = error as? FerryAPIError, api.status == 403 || api.status == 404 { progressHalted = true; stopAgentProgress(); return }
+                if !agent.progress.isEmpty { agent.progress = [] }
+                epoch = nil; after = nil
+                delay = delay == .zero ? .seconds(2) : min(delay * 2, .seconds(30))
+                try? await Task.sleep(for: delay)
+            }
+        }
+    }
+
+    /// Working turns replace the live bubbles; a completed turn leaves its activity under its reply.
+    func applyAgentProgress(_ view: AgentProgressView) {
+        let working = view.turns.filter(\.working)
+        if agent.progress != working { agent.progress = working }
+        var arrived = false
+        for turn in view.turns where !turn.working {
+            guard let reply = turn.messageID, agent.activity[reply] == nil, let summary = AgentActivity.summary(turn.blocks) else { continue }
+            agent.activity[reply] = summary
+            agent.activityOrder.append(reply)
+            if records[reply] == nil { arrived = true }
+        }
+        while agent.activityOrder.count > AgentActivity.keep {
+            agent.activity[agent.activityOrder.removeFirst()] = nil
+        }
+        // Read the reply now rather than on the next poll tick.
+        if arrived { let current = generation; Task { await refreshMessages(generation: current) } }
+    }
+
     private func resumeAgent() {
         guard isActive, !localLock.locked, timeline.protected else { return }
         refreshAgentIfDue()
@@ -2055,6 +2125,7 @@ final class AppModel {
 
     /// A new session or timeline: nothing from the previous managed timeline carries over.
     private func resetAgent() {
+        stopAgentProgress(); progressHalted = false
         agentTicket = nil; agentTask?.cancel(); agentTask = nil
         agentStatusTicket = nil; agentStatusTask?.cancel(); agentStatusTask = nil; nextAgentRead = nil
         receiptTicket = nil; receiptTask?.cancel(); receiptTask = nil

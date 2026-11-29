@@ -206,6 +206,13 @@ struct TimelineView: View {
                         ForEach(blocks) { block in
                             senderRow(block, start: starts.contains(block.id), proxy: proxy).id(block.id)
                         }
+                        // The connector's live activity under the running turns, in server order.
+                        if model.timeline.protected && !model.agent.progress.isEmpty {
+                            ForEach(model.agent.progress, id: \.source) { turn in
+                                AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter)
+                            }
+                            Color.clear.frame(height: 1).id(Self.progressEnd)
+                        }
                     }
                     .scrollTargetLayout()
                     .id(model.sessionID)
@@ -264,6 +271,11 @@ struct TimelineView: View {
                             if let last = blocks.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                         }.buttonStyle(.glass)
                     }
+                }
+                // Keep a reader at the end pinned there as a Working bubble grows; never move anyone else.
+                .onChange(of: model.agent.progress) { _, turns in
+                    guard !turns.isEmpty, !awayFromNewest, !userScrolling, readingID == nil, filter == nil, tool == nil, path.isEmpty else { return }
+                    proxy.scrollTo(Self.progressEnd, anchor: .bottom)
                 }
                 .onChange(of: model.playback.reveal) { _, request in
                     guard let request else { return }
@@ -620,8 +632,15 @@ struct TimelineView: View {
             if start { SenderMark(model: model, message: first, active: timelineUncovered && model.isActive) }
             blockView(block, proxy: proxy)
                 .padding(first.isCurrentDevice ? .trailing : .leading, SenderMark.gutter)
+            // A completed turn keeps the work that led to its reply, collapsed under it.
+            if first.agent, let summary = model.agent.activity[first.id] {
+                AgentActivityDisclosure(summary: summary)
+                    .padding(.leading, SenderMark.gutter).padding(.trailing, MessageBubble.inset)
+            }
         }
     }
+
+    private static let progressEnd = "agent-progress-end"
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
         TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,

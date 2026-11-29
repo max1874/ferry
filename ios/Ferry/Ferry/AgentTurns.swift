@@ -80,6 +80,11 @@ struct AgentPanel {
     /// Reply messages whose menu one choice already fenced.
     var used: Set<String> = []
     var menus: [String: ShownMenu] = [:]
+    /// Turns the connector is still working on, in server order: a display, never a message or receipt.
+    var progress: [AgentProgressTurn] = []
+    /// Reply message ID -> the work that led to it, oldest first, at most `AgentActivity.keep`.
+    var activity: [String: AgentActivitySummary] = [:]
+    var activityOrder: [String] = []
 }
 
 nonisolated enum AgentCommands {

@@ -736,6 +736,10 @@ extension ScriptedServiceAPI {
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionInfo {
         SessionInfo(device: try await currentDevice(endpoint: endpoint, token: token), features: ServerFeatures())
     }
+    // No live progress: the managed timeline stops watching, as on a server without the route.
+    func agentProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Int64?) async throws -> AgentProgressView {
+        throw FerryAPIError(status: 404, code: "timeline_not_found", message: "Not found")
+    }
     // Sender photos are off unless a double advertises them.
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> DevicePhoto {
         throw FerryAPIError(status: 404, code: "not_found", message: "Not found")

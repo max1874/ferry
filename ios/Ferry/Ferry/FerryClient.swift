@@ -46,6 +46,9 @@ protocol FerryServicing: Sendable {
     // The managed timeline's interaction routes: one POST per explicit turn, and receipt reads that never dispatch.
     func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt
     func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt
+    /// Live connector progress (long-poll). Without a cursor it answers at once; with the previous epoch and
+    /// revision it waits up to 25 s for a change.
+    func agentProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Int64?) async throws -> AgentProgressView
     // Server-wide timeline management and joined devices; the open timeline never scopes them.
     func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo
     func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo
