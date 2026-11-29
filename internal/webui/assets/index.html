@@ -363,6 +363,12 @@
           <span class="sr-only" id="interaction-menu-hint" hidden>Press Down to browse commands. Choosing one fills the draft without sending.</span>
           <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
         </div>
+        <div class="send-progress" id="send-progress" hidden>
+          <p id="send-progress-label" role="status"></p>
+          <progress id="send-progress-bar" max="1" value="0" aria-label="Upload progress"></progress>
+          <span id="send-progress-percent" aria-hidden="true"></span>
+          <button class="secondary" id="send-cancel" type="button">Cancel</button>
+        </div>
         <p class="footnote" id="status" role="status"></p>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="attachment-template">

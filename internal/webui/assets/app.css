@@ -502,6 +502,11 @@ textarea:disabled { color: var(--faint); }
 .file-chip button:disabled { opacity: .5; cursor: default; }
 .footnote { width: min(752px, 100%); margin: 0 auto 6px; color: var(--muted); text-align: center; overflow-wrap: anywhere; font-size: 12px; }
 .footnote:empty { position: absolute; width: 0; margin: 0; }
+.send-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: min(704px, 100%); margin: 0 auto 8px; color: var(--muted); font-size: 13px; }
+.send-progress p { flex: 1 1 100%; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-progress progress { flex: 1 1 8rem; min-width: 0; height: 6px; accent-color: var(--contrast); }
+#send-progress-percent { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
+#send-cancel { min-height: 32px; padding: 4px 12px; }
 .footnote.error { color: #c52c20; }
 
 .attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: min(248px, 100%); padding: 7px; color: inherit; background: var(--raised); background: color-mix(in srgb, var(--raised) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }

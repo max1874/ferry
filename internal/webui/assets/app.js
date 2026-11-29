@@ -145,6 +145,11 @@ const voicePreview = document.querySelector('#voice-preview');
 let previewChip = null;
 let previewURL = "";
 let sendProgress = "";
+// The file upload of the explicit Send in flight: what the bar shows, and its Cancel.
+let uploadState = null, sendCancel = null;
+const sendProgressBox = document.querySelector('#send-progress'), sendProgressLabel = document.querySelector('#send-progress-label');
+const sendProgressBar = document.querySelector('#send-progress-bar'), sendProgressPercent = document.querySelector('#send-progress-percent');
+const sendCancelButton = document.querySelector('#send-cancel');
 let sendResult = "";
 let activeView = "timeline", confirmationVisit = Symbol();
 let selectingMessages = false;
@@ -881,7 +886,8 @@ async function authenticatedFetch(resource, options = {}) {
   const write = options.method && !['GET', 'HEAD'].includes(options.method) && !url.pathname.endsWith('/link-preview') ? Symbol() : null;
   if (write) activeWrites.add(write);
   try {
-    const response = await fetch(url.href, { ...options, headers, mode: "same-origin", redirect: "error" });
+    const {transport = fetch, ...request} = options;
+    const response = await transport(url.href, { ...request, headers, mode: "same-origin", redirect: "error" });
     if (scoped && response.status === 404 && !identity.aborted && !options.signal?.aborted) {
       const error = await responseError(response.clone());
       if (error.code === 'timeline_not_found' && !identity.aborted && !options.signal?.aborted) timelines.contentMissing();
@@ -1061,8 +1067,25 @@ function setStatus(message, error = false) {
 
 function renderStatus() {
   const error = attachmentError || sendError || storageError || connectionError;
-  setStatus(sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
+  setStatus(uploadState ? '' : sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
+  renderUpload();
 }
+
+// Progress is the bytes of the whole queue this Send locked, not of one file.
+function renderUpload() {
+  const upload = uploadState;
+  sendProgressBox.hidden = !upload;
+  if (!upload) return;
+  const label = `Sending ${upload.index + 1} of ${upload.total}: ${upload.name}`;
+  if (sendProgressLabel.textContent !== label) sendProgressLabel.textContent = label;
+  const part = upload.bytes ? Math.min(1, (upload.sent + upload.loaded) / upload.bytes) : 0;
+  sendProgressBar.value = part; sendProgressPercent.textContent = `${Math.floor(part * 100)}%`;
+  sendCancelButton.disabled = Boolean(sendCancel?.signal.aborted);
+}
+sendCancelButton.addEventListener('click', () => {
+  if (!sendCancel || sendCancel.signal.aborted) return;
+  sendCancel.abort(); renderUpload();
+});
 
 function releasePreview() {
   if (!previewURL) return;
@@ -2142,12 +2165,41 @@ async function sentMessage(response) {
   try { return await response.json() || {}; } catch { return {}; }
 }
 
-function uploadFile(file, batchID, signal, expiresIn = 0) {
+// fetch cannot report upload progress on a plain HTTP LAN address; XMLHttpRequest can.
+// It answers like fetch: a Response, a TypeError when the network fails, the signal's reason when aborted.
+function progressTransport(onProgress) {
+  return (href, {method, headers, body, signal}) => new Promise((resolve, reject) => {
+    const aborted = () => signal?.reason || new DOMException('The upload was cancelled.', 'AbortError');
+    if (signal?.aborted) { reject(aborted()); return; }
+    const xhr = new XMLHttpRequest(), abort = () => xhr.abort();
+    const settle = () => signal?.removeEventListener('abort', abort);
+    xhr.open(method, href); xhr.responseType = 'text';
+    headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+    xhr.upload.addEventListener('progress', event => { if (event.lengthComputable && event.total) onProgress(event.loaded / event.total); });
+    xhr.addEventListener('load', () => {
+      settle();
+      // As with redirect: "error", an answer from another address is not Ferry's.
+      if (xhr.responseURL !== href || xhr.status < 200 || xhr.status > 599) { reject(new TypeError('Failed to fetch')); return; }
+      const reply = new Headers();
+      for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
+        const at = line.indexOf(':');
+        if (at > 0) try { reply.append(line.slice(0, at).trim(), line.slice(at + 1).trim()); } catch { /* Not a header fetch would expose. */ }
+      }
+      resolve(new Response([204, 205, 304].includes(xhr.status) ? null : xhr.responseText, {status: xhr.status, headers: reply}));
+    });
+    xhr.addEventListener('error', () => { settle(); reject(new TypeError('Failed to fetch')); });
+    xhr.addEventListener('abort', () => { settle(); reject(aborted()); });
+    signal?.addEventListener('abort', abort, {once: true});
+    xhr.send(body);
+  });
+}
+
+function uploadFile(file, batchID, signal, expiresIn = 0, onProgress = null) {
   const form = new FormData();
   form.append("file", file, file.name);
   const headers = batchID ? {'X-Ferry-Batch-ID':batchID} : {};
   if (expiresIn) headers['X-Ferry-Expires-In'] = String(expiresIn);
-  return authenticatedFetch('/api/v1/messages/file', {method:'POST', body:form, headers, signal});
+  return authenticatedFetch('/api/v1/messages/file', {method:'POST', body:form, headers, signal, ...(onProgress ? {transport: progressTransport(onProgress)} : {})});
 }
 
 async function uploadMediaFile(file, batch, identity) {
@@ -2176,11 +2228,11 @@ async function uploadMediaFile(file, batch, identity) {
   } finally { clearTimeout(timer); identity.removeEventListener('abort', abort); }
 }
 
-async function sendFile(file, batchID, expiresIn = 0) {
+async function sendFile(file, batchID, expiresIn = 0, signal = authController.signal, onProgress = null) {
   const sizeError = fileSizeError(file);
   if (sizeError) throw new Error(sizeError);
   const generation = authGeneration;
-  const response = await uploadFile(file, batchID, authController.signal, expiresIn);
+  const response = await uploadFile(file, batchID, signal, expiresIn, onProgress);
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
@@ -2629,6 +2681,10 @@ composer.addEventListener("submit", async (event) => {
   }
   const generation = authGeneration, expiry = expiryComposer.seconds;
   let expiryIgnored = false;
+  // Cancel aborts only this Send's upload; losing the session aborts it too.
+  const cancel = new AbortController(), identity = authController.signal, relay = () => cancel.abort();
+  identity.addEventListener('abort', relay, {once: true});
+  if (total) sendCancel = cancel;
   attachmentError = sendError = sendResult = "";
   sendProgress = "Sending…";
   setAttachmentMenuOpen(false);
@@ -2641,13 +2697,20 @@ composer.addEventListener("submit", async (event) => {
       const fresh = Array.from(attachmentQueue.children).filter(chip => !queuedBatchIDs.has(chip));
       const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') : '';
       for (const chip of fresh) { queuedBatchIDs.set(chip, batchID); queuedExpiry.set(chip, expiry); }
+      const bytes = Array.from(attachmentQueue.children).reduce((sum, chip) => sum + (queuedFiles.get(chip)?.size || 0), 0);
+      let sent = 0;
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
         const file = queuedFiles.get(chip), expiresIn = queuedExpiry.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
+        const upload = uploadState = {index: i, total, name: file.name, sent, loaded: 0, bytes};
         renderStatus();
-        const ack = await sendFile(file, queuedBatchIDs.get(chip), expiresIn);
+        const ack = await sendFile(file, queuedBatchIDs.get(chip), expiresIn, cancel.signal, part => {
+          if (uploadState !== upload) return; // A later file, or a Send that already ended.
+          upload.loaded = part * file.size; renderUpload();
+        });
         if (!ack || generation !== authGeneration) return;
+        sent += file.size;
         chip.remove();
         // Never send the rest of the queue without the expiry the user chose.
         if (expiresIn && typeof ack.expires_at !== 'string') { expiryIgnored = true; break; }
@@ -2669,7 +2732,13 @@ composer.addEventListener("submit", async (event) => {
     else expiryComposer.sent();
   } catch (error) {
     if (generation !== authGeneration) return;
-    if (total) {
+    if (total && cancel.signal.aborted) {
+      // The user's Cancel: confirmed files stay sent, the rest stay queued for another Send.
+      const remaining = attachmentQueue.childElementCount, file = queuedFiles.get(attachmentQueue.firstElementChild);
+      sendResult = `Sending cancelled. Sent ${total - remaining} of ${total}; ${remaining} still queued.`;
+      // Once the whole file has left, only the server knows whether it was stored.
+      if (file && uploadState && uploadState.loaded >= file.size) sendResult += ` “${file.name}” may have arrived: check your timeline before sending it again.`;
+    } else if (total) {
       const remaining = attachmentQueue.childElementCount;
       const file = queuedFiles.get(attachmentQueue.firstElementChild);
       attachmentError = `Sent ${total - remaining} of ${total}; ${remaining} still queued. Stopped on “${file.name}”: ${error.message}`;
@@ -2679,11 +2748,15 @@ composer.addEventListener("submit", async (event) => {
     }
     return;
   } finally {
+    identity.removeEventListener('abort', relay);
+    const cancelFocused = document.activeElement === sendCancelButton;
+    if (sendCancel === cancel) { sendCancel = null; uploadState = null; }
     if (generation === authGeneration) {
       sendProgress = "";
       updateComposer();
       renderStatus();
-    }
+      if (cancelFocused) composer.focus({preventScroll: true}); // The bar and its Cancel are gone.
+    } else renderUpload();
   }
   await loadMessages();
   if (generation === authGeneration && activeView === "timeline" && chatVisible() && !sendProgress) {

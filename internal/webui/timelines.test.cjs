@@ -418,7 +418,7 @@ test('chat bar: Favorites, Search, then More options with Select messages, Auto-
   // A category hides both items, so More options is not offered; Favorites and Search don't apply to its results.
   f.intercept = c => c.p.endsWith('/search') ? {json:{messages:[],favorite_changes:[],has_more:false,next_before:0}} : null;
   { await p.locator('#timeline-filter').click(); await p.locator('#timeline-filter-menu [data-value="media"]').click(); await p.keyboard.press('Escape'); } await waitText(p,'#timeline-filter-status','No matching');
-  assert.deepEqual(await ids(), ['timeline-filter']);
+  assert.deepEqual(await ids(), ['timeline-filter', 'timeline-filter-reset']);
   { await p.locator('#timeline-filter').click(); await p.locator('#timeline-filter-menu [data-value=""]').click(); await p.keyboard.press('Escape'); } await more.waitFor();
   assert.deepEqual(await ids(), ['timeline-filter','chat-favorites','chat-search','chat-more']);
   assert.deepEqual(mutations(f),[]);
@@ -528,7 +528,7 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   await p.locator('#text').fill('recover this');
   await p.locator('#file').setInputFiles(['one','two'].map(name=>({name,mimeType:'text/plain',buffer:Buffer.from(name)})));
   const held = deferred(); f.intercept = c => c.p === scope(A)+'messages/file' ? held.promise : null;
-  await p.locator('#send').click(); await waitText(p,'#status','Sending 1 of 2');
+  await p.locator('#send').click(); await waitText(p,'#send-progress-label','Sending 1 of 2');
   await choose(p,B); await waitText(p,'#timeline-switch-status','finish');
   assert.deepEqual(await selected(p),[A,'Work']); assert.equal(new URL(p.url()).search,'?timeline='+A);
   assert.ok(await menu(p).isHidden()); assert.ok(!f.calls.some(c=>c.p === scope(B)+'messages'));

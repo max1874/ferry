@@ -398,7 +398,7 @@ test('320px compact rail has no horizontal overflow and short-height sidebar con
     if (height !== 250) continue;
     const header = expanded ? ['profile-button', 'sidebar-toggle', 'timeline-select', 'timeline-manage']
       : ['sidebar-toggle', 'timeline-switcher'];
-    const ids = [...header, 'timeline-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
+    const ids = [...header, 'timeline-button', 'tags-button', 'export-button', 'device-button', 'settings-button', 'server-info'];
     const reachable = async id => {
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id} in visual order`);
       await page.waitForFunction(id => {

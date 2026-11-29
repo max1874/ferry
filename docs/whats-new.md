@@ -6,7 +6,7 @@ These eleven sections show what’s in the current Ferry source beyond the publi
 
 ## 1. Send files
 
-Ordinary file sends allow **512 MiB per file**, up from 64 MiB in v1.0.5. Pick or drop multiple files, remove any you do not want, then press **Send**. If there’s already a text draft and no files queued, use **+** instead of dropping the first file. In the example below the first file reached the other browser before a simulated interruption. Retrying sent only the files still in the queue.
+Ordinary file sends allow **512 MiB per file**, up from 64 MiB in v1.0.5. Pick or drop multiple files, remove any you do not want, then press **Send**. If there’s already a text draft and no files queued, use **+** instead of dropping the first file. In the example below the first file reached the other browser before a simulated interruption. Retrying sent only the files still in the queue. While files upload on Web, a bar shows the progress of the whole queue and **Cancel** stops the send: confirmed files stay sent and the rest stay queued.
 
 [![Interrupted send with the remaining files still queued](images/features/retry-queue.png)](images/features/retry-queue.png)
 

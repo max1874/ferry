@@ -126,7 +126,7 @@ test('mixed selections append in order; serial retry starts at the first unackno
   const started = page.waitForRequest('**/api/v1/messages/file');
   await page.locator('#send').click();
   await started;
-  await page.locator('#status').filter({hasText: 'Sending 1 of 5'}).waitFor();
+  await page.locator('#send-progress-label').filter({hasText: 'Sending 1 of 5'}).waitFor();
   assert.equal(await page.locator('.remove-file').first().isDisabled(), true);
   await dropFiles(page, ['not-in-this-send']);
   await page.locator('#composer').evaluate(form => form.requestSubmit());
