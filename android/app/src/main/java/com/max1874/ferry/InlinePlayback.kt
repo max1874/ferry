@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.onVisibilityChanged
@@ -191,18 +193,48 @@ private fun PlaybackControls(active: ActivePlayback, onBlue: Boolean = false, to
     if (!player.ready) { if (toggle) TextButton({}, enabled = false, colors = buttons) { Text("Opening ${if (active.kind == PlaybackKind.Audio) "audio" else "video"}…") } }
     else {
         var seeking by remember(active) { mutableStateOf<Float?>(null) }
-        if (toggle || player.duration > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+        // Under a row: inset from the card or bubble edge, so the thumb never touches it.
+        if (toggle || player.duration > 0) Row(Modifier.padding(horizontal = if (onBlue) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (toggle) TextButton({ player.command(PlaybackCommand.Toggle) }, colors = buttons) { Text(if (player.playing) "Pause" else "Play") }
             if (player.duration > 0) {
-                Slider(value = seeking ?: player.position.toFloat(), onValueChange = { seeking = it },
-                    onValueChangeFinished = { seeking?.let { player.command(PlaybackCommand.Seek(it.toLong())) }; seeking = null },
-                    valueRange = 0f..player.duration.toFloat(), modifier = Modifier.weight(1f).semantics { contentDescription = "Seek in $name" },
-                    colors = if (onBlue) SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = .35f)) else SliderDefaults.colors())
-                Text("${mediaTime(seeking?.toInt() ?: player.position)} / ${mediaTime(player.duration)}", style = MaterialTheme.typography.labelSmall)
+                val value = seeking ?: player.position.toFloat()
+                val change = { it: Float -> seeking = it }
+                val finish = { seeking?.let { player.command(PlaybackCommand.Seek(it.toLong())) }; seeking = null }
+                val range = 0f..player.duration.toFloat()
+                val seek = Modifier.weight(1f).semantics { contentDescription = "Seek in $name" }
+                if (onBlue) Slider(value = value, onValueChange = change, onValueChangeFinished = finish, valueRange = range, modifier = seek,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .35f)))
+                else RowSeekSlider(value, change, finish, range, seek)
+                Text("${mediaTime(seeking?.toInt() ?: player.position)} / ${mediaTime(player.duration)}",
+                    Modifier.padding(start = if (onBlue) 0.dp else 8.dp), style = MaterialTheme.typography.labelSmall)
             }
         }
     }
+}
+
+/** The seek bar under a playing row. Material 3's default Slider draws a 4dp-wide, 44dp-tall vertical bar as its
+ * thumb, a stop dot at the track's end, and its inactive track in secondaryContainer, which is the own-bubble
+ * colour and next to the others'-bubble colour: on a bubble the track vanished and only the thumb bar (at the far
+ * left early in a file) and the dot showed. Here the track is 4dp, onSurface at 30% for the rest and primary for
+ * the played part, with a round 16dp primary thumb and no stop dot. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RowSeekSlider(value: Float, onChange: (Float) -> Unit, onFinished: () -> Unit, range: ClosedFloatingPointRange<Float>, modifier: Modifier) {
+    val played = MaterialTheme.colorScheme.primary
+    val rest = MaterialTheme.colorScheme.onSurface.copy(alpha = .3f)
+    Slider(value = value, onValueChange = onChange, modifier = modifier, onValueChangeFinished = onFinished,
+        colors = SliderDefaults.colors(thumbColor = played, activeTrackColor = played, inactiveTrackColor = rest),
+        thumb = { Box(Modifier.size(16.dp).background(played, CircleShape)) },
+        track = { state ->
+            val span = state.valueRange.endInclusive - state.valueRange.start
+            val fraction = if (span > 0f) ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f) else 0f
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                val y = size.height / 2
+                drawLine(rest, Offset(0f, y), Offset(size.width, y), size.height, StrokeCap.Round)
+                if (fraction > 0f) drawLine(played, Offset(0f, y), Offset(size.width * fraction, y), size.height, StrokeCap.Round)
+            }
+        },
+        valueRange = range)
 }
 
 /** What the Play control at the end of a media file bar shows. It never moves: Play, then the opening
