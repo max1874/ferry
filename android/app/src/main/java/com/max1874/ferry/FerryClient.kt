@@ -72,6 +72,8 @@ interface FerryService {
     /** This device's own shared display name (X-Ferry-Sender-Names). */
     suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String = unsupported()
     suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    /** Live connector progress in the managed timeline: at once without a cursor, else a long-poll of up to 25 seconds. */
+    suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView = unsupported()
     /** The session with the optional capabilities its response headers advertise. A test double without headers advertises none. */
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
     /** A text reply naming the original's ID; only on a server advertising X-Ferry-Replies. */
@@ -430,6 +432,14 @@ class FerryClient(
         return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions"), "POST", token, body, limit = 4096), id)
     }
 
+    override suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView {
+        FerryJson.requireId(timeline)
+        require((epoch == null) == (after == null))
+        val query = if (epoch == null) "" else "epoch=${epoch.also(FerryJson::requireId)}&after=$after"
+        return AgentProgressJson.view(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/ai/progress", query), "GET", token,
+            expectedStatus = 200, readTimeout = PROGRESS_TIMEOUT_MS))
+    }
+
     override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
         FerryJson.requireId(timeline); FerryJson.requireId(id)
         return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions/$id"), "GET", token,
@@ -568,9 +578,11 @@ class FerryClient(
         headers: Map<String, String> = emptyMap(),
         limit: Int = FerryJson.MAX_JSON_BYTES,
         expectedStatus: Int? = null,
+        readTimeout: Int? = null,
         responseHeaders: ((HttpURLConnection) -> Unit)? = null,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
+        if (readTimeout != null) connection.readTimeout = readTimeout
         val cancellation = disconnectOnCancellation(connection)
         headers.forEach(connection::setRequestProperty)
         try {
@@ -653,5 +665,7 @@ class FerryClient(
         private const val BUFFER_BYTES = 256 shl 10
         private const val TIMEOUT_MS = 15_000
         private const val MAX_PHOTO_BYTES = 256 shl 10
+        // The server holds a progress read for up to 25 seconds.
+        private const val PROGRESS_TIMEOUT_MS = 40_000
     }
 }

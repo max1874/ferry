@@ -180,6 +180,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (history == null && state.timelineProtected && message.agent) state.agent.progress.activity[id]?.let { ActivityDisclosure(it) }
             if (history == null && state.timelineProtected) ReplyKeyboard(message, state, model)
             if (history != null) HistoryControls(message, history, state, model)
             if (recalling) Text("Deleting…", style = MaterialTheme.typography.labelSmall)

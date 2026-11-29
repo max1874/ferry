@@ -2021,6 +2021,11 @@ class FerryViewModelTest {
             replies += replyTo; return if (replyTo == null) sendText(endpoint, token, text, expiresIn) else { sentTo += endpoint.timeline; sendTextResult(text) }
         }
         var features: ServerFeatures? = null
+        val progressCalls = mutableListOf<Pair<String?, Long?>>()
+        var progressResult: suspend (String?, Long?) -> ProgressView = { _, _ -> throw FerryApiException(404, "timeline_not_found", "not managed") }
+        override suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView {
+            progressCalls += epoch to after; return progressResult(epoch, after)
+        }
         var remotePhoto: DevicePhoto? = null
         var remoteName: String? = null
         val profileWrites = mutableListOf<String>()
@@ -2480,6 +2485,46 @@ class FerryViewModelTest {
         assertEquals(SenderSeen("00000000000000bb", "Ana"), model.state.value.senders[own])
         model.disconnect()
         assertTrue(model.state.value.senders.isEmpty())
+    }
+
+    @Test fun agentProgressFollowsTheCursorClearsOnFailureAndHaltsOn403() = runTest {
+        val peer = FakeService()
+        val answers = kotlinx.coroutines.channels.Channel<suspend () -> ProgressView>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        peer.progressResult = { _, _ -> answers.receive()() }
+        val model = agentTimeline(peer)
+        val epoch = "e".repeat(32); val source = "a".repeat(32); val reply = "b".repeat(32)
+        val tool = ProgressBlock.Tool("bash", "ls\n -la", null, "running")
+        answers.send { ProgressView(epoch, 3, listOf(ProgressTurn(source, true, null, 1, listOf(ProgressBlock.Thinking("hm"), tool)))) }
+        runCurrent()
+        assertEquals(listOf<Pair<String?, Long?>>(null to null), peer.progressCalls) // the first read has no cursor
+        assertEquals(listOf(source), model.state.value.agent.progress.working.map { it.source })
+        advanceTimeBy(300)
+        assertEquals(epoch to 3L, peer.progressCalls.last()) // then the previous epoch and revision
+        // Completed: the bubble leaves and the Activity waits under the reply.
+        answers.send { ProgressView(epoch, 4, listOf(ProgressTurn(source, false, reply, 2, listOf(tool.copy(status = "done"), ProgressBlock.Prose("ok"))))) }
+        runCurrent()
+        assertTrue(model.state.value.agent.progress.working.isEmpty())
+        assertEquals("Activity · 1 tool", model.state.value.agent.progress.activity[reply]?.label)
+        advanceTimeBy(300)
+        // A failure drops any Working… bubble and the cursor, then backs off 2 s.
+        answers.send { ProgressView(epoch, 5, listOf(ProgressTurn(source, true, null, 3, emptyList()))) }
+        runCurrent(); advanceTimeBy(300)
+        assertEquals(1, model.state.value.agent.progress.working.size)
+        val before = peer.progressCalls.size
+        answers.send { throw FerryProtocolException("Invalid progress response.") }
+        runCurrent()
+        assertTrue(model.state.value.agent.progress.working.isEmpty())
+        advanceTimeBy(1_900); assertEquals(before, peer.progressCalls.size)
+        answers.send { throw FerryApiException(403, "ai_forbidden", "no") }
+        advanceTimeBy(200)
+        assertEquals(null to null, peer.progressCalls.last())
+        val halted = peer.progressCalls.size
+        advanceTimeBy(20_000)
+        assertEquals(halted, peer.progressCalls.size) // 403 stops watching while this timeline stays open
+        assertEquals("Activity · 1 tool", model.state.value.agent.progress.activity[reply]?.label)
+        model.requestTimeline(work); runCurrent()
+        assertEquals(AgentProgress(), model.state.value.agent.progress)
+        model.disconnect()
     }
 
     @Test fun choosingACommandOnlyFillsTheDraft() = runTest {

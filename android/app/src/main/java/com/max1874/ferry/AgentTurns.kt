@@ -48,6 +48,8 @@ data class AgentPanel(
     val selected: String? = null,
     val used: Set<String> = emptySet(),
     val menus: Map<String, ShownMenu> = emptyMap(),
+    /** Live connector progress as last read; a display only. */
+    val progress: AgentProgress = AgentProgress(),
 )
 
 internal object AgentCommands {

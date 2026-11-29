@@ -264,6 +264,10 @@ class FerryViewModel(
     private var accessJob: Job? = null
     private var photoJob: Job? = null
     private var shareJob: Job? = null
+    private var progressJob: Job? = null
+    private var progressTimeline: String? = null
+    /** A 403 or 404 stops watching progress until this timeline is left. */
+    private var progressHalted: String? = null
     private val senderPhotoJobs = mutableMapOf<String, Job>()
     private val auxiliary = mutableSetOf<Job>() // individual recalls
     private var pick: PickRequest? = null
@@ -1515,6 +1519,7 @@ class FerryViewModel(
         resetTagsPanel()
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; nextAgentRead = 0L
+        stopProgress(); progressHalted = null
         resetTimelineSettings()
         startPolling()
         refreshAgentIfDue()
@@ -1542,17 +1547,71 @@ class FerryViewModel(
                 val error = if (status.timelineId != timeline) "This timeline is no longer connected to an AI connector." else null
                 updateAgent { it.copy(status = status, statusError = error) }
                 noteMenus(state.value.messages)
+                syncProgress()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation || state.value.timelineId != timeline) return@launch
                 if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 updateAgent { it.copy(status = null, statusError = if (error is FerryApiException && error.status == 404)
                     "AI compatibility is not available on this server." else "Status not confirmed. Refresh to check.") }
+                syncProgress()
             }
         }
     }
 
     fun refreshAgent() = refreshAgentIfDue(force = true)
+
+    // ---- Live connector progress (the Web's agent-progress.js) -------------------------------------
+
+    private fun stopProgress() {
+        progressJob?.cancel(); progressJob = null; progressTimeline = null
+        if (state.value.agent.progress.working.isNotEmpty()) updateAgent { it.copy(progress = it.progress.unknown()) }
+    }
+
+    /** Watch while an operator has the managed timeline open; leaving it, locking or disconnecting stops. */
+    private fun syncProgress() {
+        val s = state.value
+        val status = s.agentStatus
+        val wanted = active && !s.locked && s.currentDevice != null && status != null && status.enabled && status.canOperate &&
+            endpoint != null && token != null
+        if (progressJob != null && (!wanted || progressTimeline != s.timelineId)) stopProgress()
+        if (!wanted || progressJob != null || progressHalted == s.timelineId) return
+        val server = checkNotNull(endpoint)
+        val credential = checkNotNull(token)
+        val timeline = s.timelineId
+        val current = generation
+        progressTimeline = timeline
+        progressJob = scope.launch {
+            fun live() = current == generation && state.value.timelineId == timeline
+            var cursor: ProgressView? = null
+            var backoff = 0L
+            while (live()) {
+                val started = elapsedMillis()
+                try {
+                    val view = service.aiProgress(server, credential, timeline, cursor?.epoch, cursor?.revision)
+                    if (!live()) return@launch
+                    cursor = view; backoff = 0L
+                    updateAgent { it.copy(progress = it.progress.apply(view)) }
+                    // At most about four reads per second, even when every answer is immediate.
+                    delay(maxOf(0L, 250L - (elapsedMillis() - started)))
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (!live()) return@launch
+                    if (isUnauthorized(error)) { progressJob = null; progressTimeline = null; handle(error, current, authenticated = true); return@launch }
+                    if (error is FerryApiException && (error.status == 403 || error.status == 404)) {
+                        progressHalted = timeline; progressJob = null; progressTimeline = null
+                        updateAgent { it.copy(progress = it.progress.unknown()) }
+                        return@launch
+                    }
+                    // Never leave a stale "Working…" on screen while the state is unknown.
+                    updateAgent { it.copy(progress = it.progress.unknown()) }
+                    cursor = null
+                    backoff = progressBackoff(backoff)
+                    delay(backoff)
+                }
+            }
+        }
+    }
 
     /** Remember the binding revision each reply menu was first shown under; a new version resets it. */
     private fun noteMenus(rows: Collection<FerryMessage>) {
@@ -2813,6 +2872,7 @@ class FerryViewModel(
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
         clearJob?.cancel(); groupJob?.cancel(); timelineJob?.cancel(); editorJob?.cancel(); dropAutoCleanup()
         agentStatusJob?.cancel(); agentStatusJob = null; receiptJob?.cancel(); receiptJob = null
+        stopProgress(); progressHalted = null
         // A submitted turn may still run on the server. Never let its outcome look settled.
         agentJob?.cancel(); agentJob = null
         auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
@@ -2822,7 +2882,7 @@ class FerryViewModel(
         mutableState.update { s -> s.copy(locked = s.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, edit = null, bulkRecall = null, recalling = emptySet(), search = null, reply = null,
             clear = null, pendingTimeline = null, group = s.group?.takeUnless { it.busy || it.phase == GroupPhase.Confirming },
-            timelineEditor = null, agent = s.agent.copy(status = null, pending = s.agent.pending?.let { p -> if (p.busy) p.copy(busy = false, unknown = true) else p },
+            timelineEditor = null, agent = s.agent.copy(status = null, progress = AgentProgress(), pending = s.agent.pending?.let { p -> if (p.busy) p.copy(busy = false, unknown = true) else p },
                 feedback = if (s.agent.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else s.agent.feedback,
                 receipts = s.agent.receipts.map { it.copy(checking = false) }),
             favorites = s.favorites.copy(pending = emptySet()), access = s.access?.copy(busy = false, required = null),
@@ -3283,6 +3343,7 @@ class FerryViewModel(
             pendingTimeline = null, clear = null, group = null, agent = AgentPanel(), timelineEditor = null) }
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; editorJob?.cancel(); editorJob = null; nextAgentRead = 0L
+        stopProgress(); progressHalted = null
         resetTimelineSettings()
         closeSearch()
         pickerTicket = null

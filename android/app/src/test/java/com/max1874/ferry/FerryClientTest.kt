@@ -137,6 +137,40 @@ class FerryClientTest {
         assertEquals(SenderSeen("00000000000000dd", null), latest.note(listOf(t(10, a).copy(profile = SenderProfile(a, "00000000000000dd"))))[a])
     }
 
+    @Test fun progressParsesStrictlyAndSettlesIntoActivity() {
+        val e = "e".repeat(32); val a = "a".repeat(32); val m = "b".repeat(32)
+        val view = AgentProgressJson.view(("{\"epoch\":\"$e\",\"revision\":7,\"turns\":[{\"source\":\"$a\",\"state\":\"working\",\"sequence\":2,\"blocks\":[" +
+            "{\"type\":\"thinking\",\"text\":\"t\"},{\"type\":\"tool\",\"name\":\"bash\",\"input\":\"ls\\n  -la\",\"status\":\"running\"}," +
+            "{\"type\":\"tool\",\"name\":\"read\",\"input\":\"\",\"output\":\"\",\"status\":\"done\"}]}]}").toByteArray())
+        assertEquals(7L, view.revision)
+        val blocks = view.turns.single().blocks
+        assertEquals("ls -la", (blocks[1] as ProgressBlock.Tool).line)
+        assertNull((blocks[1] as ProgressBlock.Tool).output); assertEquals("", (blocks[2] as ProgressBlock.Tool).output)
+        assertEquals(240, ProgressBlock.Tool("x", "y".repeat(500), null, "done").line.length)
+        for (bad in listOf("{\"epoch\":\"x\",\"revision\":1,\"turns\":[]}",
+            "{\"epoch\":\"$e\",\"revision\":-1,\"turns\":[]}",
+            "{\"epoch\":\"$e\",\"revision\":1,\"turns\":[{\"source\":\"$a\",\"state\":\"working\",\"message_id\":\"$m\",\"sequence\":1,\"blocks\":[]}]}",
+            "{\"epoch\":\"$e\",\"revision\":1,\"turns\":[{\"source\":\"$a\",\"state\":\"completed\",\"sequence\":1,\"blocks\":[]}]}",
+            "{\"epoch\":\"$e\",\"revision\":1,\"turns\":[{\"source\":\"$a\",\"state\":\"working\",\"sequence\":1,\"blocks\":[{\"type\":\"tool\",\"name\":\"\",\"input\":\"\",\"status\":\"done\"}]}]}",
+            "{\"epoch\":\"$e\",\"revision\":1,\"turns\":[{\"source\":\"$a\",\"state\":\"working\",\"sequence\":1,\"blocks\":[{\"type\":\"tool\",\"name\":\"n\",\"input\":\"\",\"status\":\"lost\"}]}]}",
+            "not json")) {
+            assertTrue(bad, runCatching { AgentProgressJson.view(bad.toByteArray()) }.exceptionOrNull() is FerryProtocolException)
+        }
+        // The reply shows the final prose; the Activity keeps the work before it.
+        val tool = ProgressBlock.Tool("bash", "", null, "done")
+        assertNull(agentActivity(listOf(ProgressBlock.Prose("answer"))))
+        assertEquals(AgentActivity(listOf(tool, tool), "Activity · 2 tools"), agentActivity(listOf(tool, tool, ProgressBlock.Prose("answer"))))
+        assertEquals("Activity · Thinking", agentActivity(listOf(ProgressBlock.Thinking("t"), ProgressBlock.Prose("a")))?.label)
+        assertEquals("Activity · Notes", agentActivity(listOf(ProgressBlock.Prose("a"), ProgressBlock.Prose("b")))?.label)
+        var progress = AgentProgress()
+        for (i in 1..40) progress = progress.apply(ProgressView(e, i.toLong(), listOf(ProgressTurn(a, false, "%032x".format(i), 1, listOf(tool)))))
+        assertEquals(AgentProgress.KEEP, progress.activity.size)
+        assertEquals("%032x".format(40), progress.activity.keys.last()); assertTrue("%032x".format(8) !in progress.activity)
+        progress = progress.apply(ProgressView(e, 41, listOf(ProgressTurn(a, true, null, 1, listOf(tool)))))
+        assertEquals(1, progress.working.size); assertTrue(progress.unknown().working.isEmpty())
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), generateSequence(progressBackoff(0)) { progressBackoff(it) }.take(6).toList())
+    }
+
     @Test fun profileSyncWritesOnlyWhatDiffers() {
         assertEquals(ProfileSync.Keep, photoSync(null, null))
         assertEquals(ProfileSync.Remove, photoSync(null, byteArrayOf(1)))

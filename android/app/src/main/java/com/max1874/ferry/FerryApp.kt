@@ -380,6 +380,9 @@ private fun TimelineScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
+                // Live connector turns sit below the newest row (the list is reversed), in server order.
+                if (state.timelineProtected) items(state.agent.progress.working.asReversed(), key = { "agent:working:" + it.source },
+                    contentType = { "agent:working" }) { turn -> WorkingBubble(turn) }
                 items(rows.asReversed(), key = { it.key }, contentType = ::timelineContentType) { row ->
                     val lead = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
                     SenderRunRow(runStarts[row.key], lead.isCurrentDevice, state, model) { when (row) {
