@@ -54,12 +54,17 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let tags: [String]
     /// The original this text replies to, resolved by the server on every read; nil when it is not a reply.
     let replyTo: ReplyRef?
+    /// The joined device that sent it; absent for connector results and older rows. A malformed value is absent.
+    let senderID: String?
+    /// The sender's current shared photo revision, read with the message; nil without a photo.
+    let senderPhoto: String?
 
     // Read only; kept out of `CodingKeys` so encoding stays unchanged.
     private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
     private enum ExpiryKeys: String, CodingKey { case expiresAt = "expires_at" }
     private enum TagKeys: String, CodingKey { case tags }
     private enum ReplyKeys: String, CodingKey { case replyTo = "reply_to" }
+    private enum SenderKeys: String, CodingKey { case senderID = "sender_id", senderPhoto = "sender_photo" }
     private nonisolated struct WireMarkup: Decodable {
         nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
         let inline_keyboard: [[Choice]]
@@ -129,6 +134,11 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         if reply.contains(.replyTo), (try? reply.decodeNil(forKey: .replyTo)) != true {
             replyTo = (try? reply.decode(ReplyRef.self, forKey: .replyTo)) ?? ReplyRef.unavailable
         } else { replyTo = nil }
+        // Display only: a missing or malformed identity falls back to the name and the initial.
+        let sender = try decoder.container(keyedBy: SenderKeys.self)
+        senderID = (try? sender.decodeIfPresent(String.self, forKey: .senderID)).flatMap { TimelineJSON.hex($0) ? $0 : nil }
+        senderPhoto = (try? sender.decodeIfPresent(String.self, forKey: .senderPhoto))
+            .flatMap { $0.wholeMatch(of: /[0-9a-f]{16}/) != nil ? $0 : nil }
     }
 }
 

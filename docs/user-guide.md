@@ -161,7 +161,7 @@ To erase its Ferry history instead, use **Clear history** and [confirm the timel
 
 | Shortcut | Section | What it changes |
 | --- | --- | --- |
-| **Profile** | **Profile & appearance** | **Local profile** and **Appearance**: this browser’s alias, photo, theme, message size, spacing and server storage indicator. The alias does not rename the joined device or its messages. The photo is shared: other devices on this server see it beside this device’s messages. |
+| **Profile** | **Profile & appearance** | **Local profile** and **Appearance**: this browser’s alias, photo, theme, message size, spacing and server storage indicator. The alias does not rename the joined device or its messages. The photo is shared: other devices on this server see it beside this device’s messages. The current iOS source shares its Settings photo the same way and shows each sender run’s photo (or initial) and name in the chat. |
 | **Timeline** | **Timeline & sending** | **Timeline content**, **Writing and sending** and **Notifications**: grouping, image and link previews, long paste, keyboard preferences and [notifications](#get-notified) for this browser across timelines. The sample messages are fictional, not your history. |
 | **Access** | **Access & integrations** | **Authentication** separates this browser’s lock from the server’s join password. **Integrations** contains **API tokens** and **Agent timeline**: these affect shared content or server access, not just the appearance of this tab. |
 

@@ -736,6 +736,13 @@ extension ScriptedServiceAPI {
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionInfo {
         SessionInfo(device: try await currentDevice(endpoint: endpoint, token: token), features: ServerFeatures())
     }
+    // Sender photos are off unless a double advertises them.
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> DevicePhoto {
+        throw FerryAPIError(status: 404, code: "not_found", message: "Not found")
+    }
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws -> String {
+        throw FerryClient.ClientError.invalidResponse
+    }
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview {
         throw FerryClient.ClientError.invalidResponse
     }

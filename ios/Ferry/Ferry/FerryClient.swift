@@ -7,6 +7,10 @@ protocol FerryServicing: Sendable {
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     /// The session read with the features its headers advertise.
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionInfo
+    /// A joined device's shared photo with its revision (ETag). A device without one is FerryAPIError 404.
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> DevicePhoto
+    /// Set (`jpeg`) or remove (nil) this device's own shared photo. Returns the new revision, or "" once removed.
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws -> String
     func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?, limit: Int) async throws -> MessagesPage
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
@@ -106,6 +110,45 @@ struct FerryClient: FerryServicing {
         let (data, response) = try await session.data(for: request)
         let payload: SessionPayload = try decode(data, response, authenticated: true)
         return SessionInfo(device: payload.device, features: ServerFeatures(headers: response as? HTTPURLResponse))
+    }
+
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> DevicePhoto {
+        guard TimelineJSON.hex(device) else { throw ClientError.invalidResponse }
+        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices/\(device)/photo"), token: token)
+        let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
+        let http = try Self.photoStatus(data, response, expecting: 200)
+        let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first?
+            .trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        guard ["image/jpeg", "image/png", "image/webp"].contains(type), data.count <= DevicePhoto.limit else { throw ClientError.invalidResponse }
+        return DevicePhoto(data: data, revision: (http.value(forHTTPHeaderField: "ETag") ?? "").replacingOccurrences(of: "\"", with: ""))
+    }
+
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws -> String {
+        guard TimelineJSON.hex(device), (jpeg?.count ?? 0) <= DevicePhoto.limit else { throw ClientError.invalidResponse }
+        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices/\(device)/photo"), token: token)
+        if let jpeg {
+            request.httpMethod = "PUT"; request.httpBody = jpeg
+            request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        } else { request.httpMethod = "DELETE" }
+        let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
+        _ = try Self.photoStatus(data, response, expecting: jpeg == nil ? 204 : 200)
+        guard jpeg != nil else { return "" }
+        struct Stored: Decodable { let photo: String }
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data), stored.photo.wholeMatch(of: /[0-9a-f]{16}/) != nil
+        else { throw ClientError.invalidResponse }
+        return stored.photo
+    }
+
+    /// A refusal keeps its status and code, so a missing photo (404) is told apart from a failure.
+    private static func photoStatus(_ data: Data, _ response: URLResponse, expecting status: Int) throws -> HTTPURLResponse {
+        guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
+        guard http.statusCode == status else {
+            if http.statusCode == 401 { throw ClientError.unauthorized }
+            let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data)
+            throw FerryAPIError(status: http.statusCode, code: envelope?.error.code ?? "",
+                                message: envelope?.error.message ?? "Ferry Server returned HTTP \(http.statusCode).")
+        }
+        return http
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0,

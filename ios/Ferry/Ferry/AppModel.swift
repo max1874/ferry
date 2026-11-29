@@ -84,6 +84,11 @@ final class AppModel {
     let integrations = IntegrationsPanel()
     /// The open timeline's tags: catalog, message tag sets, the tag stream and the Tags screen.
     let tags = TagStore()
+    /// Sender photos of the open chat, by revision; reset with the session, the timeline and the lock.
+    let senderPhotos = SenderPhotos()
+    /// Why this installation's photo is not the server's copy; nil once they match.
+    private(set) var photoShareIssue: String?
+    private var photoShare: Task<Void, Never>?
 
     private let client: any FerryServicing
     private let credentials: CredentialStoring
@@ -180,6 +185,7 @@ final class AppModel {
             // Join does not advertise features; the session read does. A failed probe leaves them off, as on an older server.
             if let info = try? await client.sessionInfo(endpoint: endpoint, token: claim.token), current == generation, info.device.id == claim.device.id {
                 serverFeatures = info.features
+                shareProfilePhoto()
             }
             guard current == generation else { return }
             await beginHistory(generation: current)
@@ -263,6 +269,55 @@ final class AppModel {
                     sendError = "Could not confirm \(remaining.name): \(error.localizedDescription)" + (uncertain ? " Check the timeline before retrying." : "")
                 } else { sendError = error.localizedDescription }
                 if uncertain { phase = .offline }
+            }
+        }
+    }
+
+    // MARK: Sender photos
+
+    /// Fetch one sender photo version once. A failure leaves the fallback; a reset or release cancels it.
+    func requestSenderPhoto(device: String, revision: String, key: String) {
+        guard serverFeatures.senderPhotos, isActive, !localLock.locked, senderPhotos.needsLoad(key) else { return }
+        let current = generation, ticket = UUID()
+        let task = Task {
+            var image: UIImage?
+            do {
+                let photo = try await foreground { try await $0.devicePhoto(endpoint: $1, token: $2, device: device) }
+                image = await ImageSample.decodeInBackground(photo.data, maxPixel: 96).map { UIImage(cgImage: $0) }
+            } catch {
+                guard current == generation else { return }
+                // Interrupted, not refused: a later run start may ask again.
+                if Self.cancelled(error) || Task.isCancelled { senderPhotos.finish(key, ticket: ticket, image: nil, failed: false); return }
+            }
+            guard current == generation else { return }
+            senderPhotos.finish(key, ticket: ticket, image: image, failed: !Task.isCancelled)
+        }
+        senderPhotos.begin(key, ticket: ticket, task: task)
+    }
+
+    /// Make the server's copy match this installation's local photo, as the Web does: one at a time, each reading
+    /// the photo when it starts, so the last save wins. Runs at session start and after the photo changes.
+    func shareProfilePhoto() {
+        guard serverFeatures.senderPhotos, let device = currentDevice else { return }
+        let current = generation, previous = photoShare
+        photoShare = Task {
+            await previous?.value
+            guard current == generation, isActive, !localLock.locked else { return }
+            let local = defaults.data(forKey: LocalPreferences.photoKey).flatMap { $0.isEmpty ? nil : $0 }
+            do {
+                var remote: DevicePhoto?
+                do { remote = try await foreground { try await $0.devicePhoto(endpoint: $1, token: $2, device: device.id) } }
+                catch let error as FerryAPIError where error.status == 404 { remote = nil }
+                guard current == generation else { return }
+                if remote?.data == local {
+                    senderPhotos.setOwn(device: device.id, revision: remote?.revision ?? ""); photoShareIssue = nil; return
+                }
+                let revision = try await foreground { try await $0.setDevicePhoto(endpoint: $1, token: $2, device: device.id, jpeg: local) }
+                guard current == generation else { return }
+                senderPhotos.setOwn(device: device.id, revision: revision); photoShareIssue = nil
+            } catch {
+                guard current == generation, !Self.cancelled(error) else { return }
+                photoShareIssue = "Saved on this device, but the photo was not updated on the server: \(Self.readable(error))"
             }
         }
     }
@@ -518,6 +573,7 @@ final class AppModel {
         groups.reset(); integrations.reset(); resetManagement()
         resetAutoCleanup()
         replyDraft = nil
+        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil
         if phase == .connecting { phase = .setup }
     }
 
@@ -614,6 +670,7 @@ final class AppModel {
         self.token = token
         currentDevice = nil
         serverFeatures = ServerFeatures(); replyDraft = nil
+        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil; photoShareIssue = nil
         timelineIDs = []; records = [:]; editVersions = [:]; pageReads = []; overlappingEdits = [:]
         images = [:]
         loadingImages = [:]
@@ -644,6 +701,7 @@ final class AppModel {
             guard current == generation else { return }
             currentDevice = info.device
             serverFeatures = info.features
+            shareProfilePhoto()
             phase = .connected
             statusMessage = nil
             await beginHistory(generation: current)
@@ -767,6 +825,7 @@ final class AppModel {
         guard current.editSequence >= (editVersions[message.id] ?? 0),
               current.editSequence > (records[message.id]?.editSequence ?? -1) else { return }
         records[message.id] = current
+        senderPhotos.note(current)
         noteMenu(current)
     }
 
@@ -1107,6 +1166,7 @@ final class AppModel {
         favorites = [:]; retracted = []; retracting = []
         draft = ""; files = []; isSending = false; sendError = nil; statusMessage = nil
         replyDraft = nil
+        senderPhotos.reset()
         resetAgent()
         resetExpiry(); resetAutoCleanup()
         startPolling()

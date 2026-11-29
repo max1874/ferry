@@ -161,7 +161,7 @@ env -i PATH="$PATH" node ferry/connect.mjs --ferry-origin http://127.0.0.1:42817
 
 | 快捷入口 | 页面分区 | 设置范围 |
 | --- | --- | --- |
-| **Profile** | **Profile & appearance**（资料与外观） | **Local profile** 和 **Appearance**：本浏览器的昵称、头像、主题、字号、间距和服务器存储指示器。昵称不会更改已加入设备或其消息的署名。头像会被分享：这台服务器上的其他设备会在本设备的消息旁看到它。 |
+| **Profile** | **Profile & appearance**（资料与外观） | **Local profile** 和 **Appearance**：本浏览器的昵称、头像、主题、字号、间距和服务器存储指示器。昵称不会更改已加入设备或其消息的署名。头像会被分享：这台服务器上的其他设备会在本设备的消息旁看到它。当前 iOS 源码以同样方式分享“设置”中的头像，并在聊天中为每段连续消息显示发送者的头像（或首字母）和名字。 |
 | **Timeline** | **Timeline & sending**（时间线与发送） | **Timeline content**、**Writing and sending** 和 **Notifications**：分组、图片与链接预览、长文本粘贴、键盘操作和[通知](#接收通知)。这些偏好适用于本浏览器中的所有时间线；演示消息不是你的聊天记录。 |
 | **Access** | **Access & integrations**（访问与集成） | **Authentication** 区分本浏览器的启动锁和服务器的加入密码。**Integrations** 下有 **API tokens** 和 **Agent timeline**，涉及共享内容或服务器访问权限，不是当前标签页的显示偏好。 |
 

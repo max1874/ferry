@@ -202,8 +202,9 @@ struct TimelineView: View {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
+                        let starts = SenderRuns.starts(blocks)
                         ForEach(blocks) { block in
-                            blockView(block, proxy: proxy).id(block.id)
+                            senderRow(block, start: starts.contains(block.id), proxy: proxy).id(block.id)
                         }
                     }
                     .scrollTargetLayout()
@@ -360,6 +361,7 @@ struct TimelineView: View {
             Text(verbatim: "Leave “\(model.timeline.name)” for “\(next.name)” and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.")
         }
         .onChange(of: media) { consumePicks() }
+        .onChange(of: shownPhotoKeys) { _, keys in model.senderPhotos.retain(keys) }
         .onChange(of: model.tags.available(in: model.timeline.id).map(\.id)) { _, ids in pruneTagFilter(ids) }
         .onChange(of: model.isActive) { _, active in if active { consumePicks() } else { prep.stop(); selection.stopping = true } }
         .onChange(of: composerUncovered) { if !composerUncovered { model.camera.cancel(); leaveVoiceComposer() } }
@@ -598,6 +600,27 @@ struct TimelineView: View {
         guard model.isActive, !model.localLock.locked, pickerSession == model.sessionID else { return }
         if !pendingFiles.isEmpty { model.selectFiles(pendingFiles); pendingFiles = [] }
         if !media.isEmpty { prep.photos(media, model: model); media = [] }
+    }
+
+    /// The photo versions the chat's run starts show; any other is released.
+    private var shownPhotoKeys: Set<String> {
+        let list = blocks, starts = SenderRuns.starts(list)
+        return Set(list.compactMap { block -> String? in
+            guard starts.contains(block.id), let first = block.members.first, let device = first.senderID,
+                  let revision = model.senderPhotos.revision(for: first) else { return nil }
+            return SenderRuns.photoKey(device: device, revision: revision)
+        })
+    }
+
+    /// A chat block in its sender row: the run's first block shows the photo and name outside the bubble, and
+    /// every block leaves the photo's column free on the sender's side.
+    private func senderRow(_ block: TimelineBlock, start: Bool, proxy: ScrollViewProxy) -> some View {
+        let first = block.members[0]
+        return VStack(alignment: .leading, spacing: 4) {
+            if start { SenderMark(model: model, message: first, active: timelineUncovered && model.isActive) }
+            blockView(block, proxy: proxy)
+                .padding(first.isCurrentDevice ? .trailing : .leading, SenderMark.gutter)
+        }
     }
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {

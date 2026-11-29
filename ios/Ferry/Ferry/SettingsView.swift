@@ -24,10 +24,11 @@ struct SettingsView: View {
                 Button("Choose profile photo from Files") { pickingPhoto = true }
                 if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data() } }
                 if let photoError { Text(photoError).foregroundStyle(.red) }
+                if let issue = model.photoShareIssue { Text(issue).foregroundStyle(.red) }
             } header: {
                 SettingsGroupHeader(group: "Profile & appearance", scope: "This device", section: "Local profile")
             } footer: {
-                Text("Your name and photo stay on this device. This does not change your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
+                Text("Your display name stays on this device. The photo is shared: other devices on this server see it beside this device’s messages. Neither changes your device name or message sender. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
             Section("Appearance") {
                 Picker("Theme", selection: prefs.$theme) {
@@ -102,6 +103,7 @@ struct SettingsView: View {
             }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
+        .onChange(of: prefs.photo) { model.shareProfilePhoto() }
         .navigationTitle("Settings")
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             do { prefs.photo = try ImageSample.profilePhoto(result.get()); photoError = nil }

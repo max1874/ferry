@@ -18,7 +18,14 @@ nonisolated struct ServerFeatures: Equatable, Sendable {
     }
 }
 
-nonisolated struct SessionInfo: Sendable {
+/// A shared photo's bytes and revision. The server stores at most 256 KiB.
+nonisolated struct DevicePhoto: Equatable, Sendable {
+    static let limit = 256 << 10
+    let data: Data
+    let revision: String
+}
+
+struct SessionInfo: Sendable {
     let device: Device
     let features: ServerFeatures
 }
