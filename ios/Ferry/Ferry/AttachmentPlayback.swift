@@ -166,6 +166,9 @@ struct AttachmentPlayer: View {
     var localPreview = false
     /// The sent message this row plays, so the bar can return to it.
     var message: MessagePayload? = nil
+    /// The row's media bar, given the Play/Opening/Pause control to place at its trailing end. The control never
+    /// moves; the player's progress UI shows below the bar. Without a bar (the composer preview) Play stands alone.
+    var bar: ((AnyView) -> AnyView)? = nil
     var prefs = LocalPreferences()
     @State private var visible = false
     @State private var row = UUID()
@@ -176,14 +179,16 @@ struct AttachmentPlayer: View {
     private var eligible: Bool { active && visible }
 
     var body: some View {
+        let phase = playback.owner == source ? playback.phase : .idle
         VStack(alignment: .leading, spacing: 4) {
-            switch playback.owner == source ? playback.phase : .idle {
-            case .idle: playButton(retry: false)
+            if let bar { bar(AnyView(barControl(phase))) }
+            switch phase {
+            case .idle: if bar == nil { playButton(retry: false) }
             case .failed:
                 Text(localPreview ? "Can’t preview this recording. Retry or remove it." : "Can’t play this file. Retry or save the original.").font(.caption).foregroundStyle(.secondary)
-                playButton(retry: true)
+                if bar == nil { playButton(retry: true) }
             case .opening:
-                HStack { ProgressView("Opening…"); closeButton }
+                if bar == nil { HStack { ProgressView("Opening…"); closeButton } } else { closeButton }
             case .playing(let player):
                 NativePlaybackControls(player: player)
                     .frame(maxWidth: .infinity).frame(height: kind == .video ? 200 : 120)
@@ -196,12 +201,43 @@ struct AttachmentPlayer: View {
         .onDisappear { visible = false; if rowBound { playback.stop(ifOwnedBy: source) } }
     }
 
+    private func playTitle(retry: Bool) -> String {
+        retry ? "Retry playback" : localPreview ? "Preview recording" : kind == .audio ? "Play audio" : "Play video"
+    }
+
+    private func start() {
+        guard eligible else { return }
+        playback.open(source, title: name, message: message, ticket: ticket)
+    }
+
     private func playButton(retry: Bool) -> some View {
-        Button(retry ? "Retry playback" : localPreview ? "Preview recording" : kind == .audio ? "Play audio" : "Play video", systemImage: "play.fill") {
-            guard eligible else { return }
-            playback.open(source, title: name, message: message, ticket: ticket)
+        Button(playTitle(retry: retry), systemImage: "play.fill") { start() }
+            .buttonStyle(.bordered).disabled(!eligible).accessibilityLabel("Play \(name)")
+    }
+
+    private func barPlay(retry: Bool) -> some View {
+        Button(playTitle(retry: retry), systemImage: retry ? "arrow.clockwise" : "play.fill") { start() }
+            .disabled(!eligible).accessibilityLabel("Play \(name)")
+    }
+
+    /// The trailing block of the media bar: Play (or Retry), then Opening…, then Pause/Play, always in one spot.
+    /// Its own tinted fill sets it apart from the rest of the bar in light and dark mode.
+    private func barControl(_ phase: AttachmentPlayback.Phase) -> some View {
+        Group {
+            switch phase {
+            case .idle: barPlay(retry: false)
+            case .failed: barPlay(retry: true)
+            case .opening:
+                ProgressView().accessibilityLabel("Opening \(name)")
+            case .playing:
+                Button(playback.playing ? "Pause" : "Play", systemImage: playback.playing ? "pause.fill" : "play.fill") { playback.toggle() }
+                    .accessibilityLabel("\(playback.playing ? "Pause" : "Play") \(name)")
+            }
         }
-        .buttonStyle(.bordered).disabled(!eligible).accessibilityLabel("Play \(name)")
+        .labelStyle(.iconOnly).buttonStyle(.plain).font(.title3).foregroundStyle(.tint)
+        .frame(width: 44, height: 44)
+        .background(Color.accentColor.opacity(0.16), in: .rect(cornerRadius: 12))
+        .accessibilityIdentifier("media-play")
     }
 
     private var closeButton: some View {

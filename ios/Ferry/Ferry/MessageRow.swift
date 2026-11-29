@@ -192,22 +192,25 @@ struct MessageRow: View {
                     .task(id: active && imageVisible) { if active && imageVisible { await loadImage() } }
             }
         } else if let kind = file.playbackKind {
-            VStack(alignment: .leading, spacing: 6) {
-                fileButton(file, symbol: kind == .audio ? "music.note" : "film")
-                AttachmentPlayer(playback: playback, messageID: message.id, name: file.name, kind: kind,
-                                 active: (playerActive ?? active) && !selection.active && !recalling, ticket: playbackTicket,
-                                 message: message)
-            }
+            // Play sits at the trailing end of the media bar, over a slot the card keeps free for it.
+            AttachmentPlayer(playback: playback, messageID: message.id, name: file.name, kind: kind,
+                             active: (playerActive ?? active) && !selection.active && !recalling, ticket: playbackTicket,
+                             message: message, bar: { control in
+                AnyView(fileButton(file, symbol: kind == .audio ? "music.note" : "film", reserving: true)
+                    .overlay(alignment: .trailing) { control.padding(.trailing, 14) })
+            })
         } else { fileButton(file) }
     }
 
-    private func fileButton(_ file: FileInfo, symbol: String = "doc.fill") -> some View {
+    /// `reserving`: keep the trailing slot free for the media bar's Play control.
+    private func fileButton(_ file: FileInfo, symbol: String = "doc.fill", reserving: Bool = false) -> some View {
         let preview = isImage && !showingImage && !saving.busy
         return Button {
             if preview { revealImage = true } else { saving.toggle(load: loadFile) }
         } label: {
             FileCard(file: file, symbol: preview ? "photo" : symbol) {
                 if inBatch { batchChoice.opacity(selection.active ? 1 : 0) }
+                if reserving { Color.clear.frame(width: 44, height: 44).accessibilityHidden(true) }
             }
         }.buttonStyle(.plain)
             .accessibilityHint(preview ? "Preview image" : saving.busy ? "Cancel download" : "Save original file")
