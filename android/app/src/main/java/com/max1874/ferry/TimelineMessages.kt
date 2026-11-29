@@ -2,6 +2,7 @@ package com.max1874.ferry
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -18,7 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -46,7 +49,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     val canGroup = state.bulkRecall == null && state.activePreviewSurface == surface
     val groupGesture = if (canGroup) Modifier.messageContext("Group actions") { groupMenu = it } else Modifier
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(Modifier.fillMaxWidth(.94f), shape = MaterialTheme.shapes.large, tonalElevation = 2.dp) {
+        MessageBubble(mine, padding = PaddingValues(0.dp), widthFraction = .94f, fill = true) {
           Box {
             Box(Modifier.matchParentSize().then(groupGesture))
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -131,6 +134,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (!grouped) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (mine) TagPills(state.tags.of(message, state.timelineId))
                 if (mine) ExpiryBadge(message.expiresAt)
+                if (message.agent) Text("Agent", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OriginIcon(message)
                 (message as? FerryMessage.Text)?.editLabel?.let { editor ->
                     Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor }, style = MaterialTheme.typography.labelSmall)
@@ -143,22 +148,20 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             when (message) {
                 is FerryMessage.Text -> {
                     val viewport = thumbnailViewport.takeIf { !recalling && !confirm && state.activePreviewSurface == surface }
-                    if (mine) Box(Modifier.fillMaxWidth(.85f), contentAlignment = Alignment.TopEnd) {
-                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
-                            MessageText(message, state.contentDisplay, viewport, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, surface, model)
-                        }
-                    } else MessageText(message, state.contentDisplay, viewport, Modifier.fillMaxWidth(), interactive, surface, model)
+                    MessageBubble(mine) { MessageText(message, state.contentDisplay, viewport, Modifier, interactive, surface, model) }
                 }
                 is FerryMessage.File -> Box {
-                    Column {
+                    // A group member sits in its group's bubble; a lone file gets its own, the file card blending into it.
+                    val body: @Composable () -> Unit = { Column {
                         val kind = remember(message.file) { message.file.playbackKind }
                         val attachment: @Composable ((@Composable () -> Unit)?) -> Unit = { play ->
                             Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) },
-                                save = { save(id, message.file) }, play = play)
+                                save = { save(id, message.file) }, play = play, inBubble = !grouped)
                         }
                         if (kind != null) InlinePlayback(message, kind, model, surface, state.playbackRowActive(id, surface), thumbnailViewport, attachment)
                         else attachment(null)
-                    }
+                    } }
+                    if (grouped) body() else MessageBubble(mine, padding = PaddingValues(4.dp), content = body)
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
                         Box(Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd)) {
@@ -239,14 +242,14 @@ private fun OriginIcon(message: FerryMessage) {
 // when anything else in the state changes.
 @Composable
 private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
-                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null) =
+                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) =
     AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
-        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save, play)
+        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save, play, inBubble)
 
 @Composable
 private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
                            automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean,
-                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null) {
+                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     val gallery = LocalGallery.current
@@ -280,7 +283,8 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
             val tapToLoad = file.canPreviewInline && !preview
             val action = if (!interactive) Modifier else if (tapToLoad) Modifier.clickable(onClickLabel = "Load image preview") { tapped = true }
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
-            Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp),
+                color = if (inBubble) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant, contentColor = LocalContentColor.current) {
               // A media file's Play control is the block at the end of this bar, full height (the shape clips its corners).
               Row(Modifier.height(IntrinsicSize.Min)) {
                 Row(Modifier.weight(1f).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -301,3 +305,30 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
     }
     if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
 }
+
+/**
+ * The one message bubble, as on the Web (`.message-body`): a rounded background with a smaller corner on the
+ * sender's side, consistent padding and a bounded width, at the start for other senders and the end for this
+ * device (the caller's column aligns it). Metadata stays outside. [fill] takes the whole bounded width (files,
+ * groups); otherwise the bubble wraps its content.
+ */
+@Composable
+internal fun MessageBubble(mine: Boolean, modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                           widthFraction: Float = .9f, fill: Boolean = false, content: @Composable () -> Unit) {
+    val bounded = Modifier.layout { measurable, constraints ->
+        val max = if (constraints.hasBoundedWidth) (constraints.maxWidth * widthFraction).toInt() else constraints.maxWidth
+        val placeable = measurable.measure(constraints.copy(minWidth = if (fill) max else 0, maxWidth = max))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    Surface(modifier.then(bounded), shape = bubbleShape(mine), color = bubbleColor(mine),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))) {
+        Box(Modifier.padding(padding)) { content() }
+    }
+}
+
+internal fun bubbleShape(mine: Boolean) = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp,
+    bottomEnd = if (mine) 6.dp else 20.dp, bottomStart = if (mine) 20.dp else 6.dp)
+
+@Composable
+internal fun bubbleColor(mine: Boolean): Color =
+    if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
