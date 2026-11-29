@@ -1,8 +1,8 @@
-#settings-page { padding-block-start: clamp(24px, 5vw, 56px); overflow-wrap: anywhere; }
+#settings-page { overflow-wrap: anywhere; }
 #settings-page > .devices-content { container: settings / inline-size; }
 #settings-page :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
 .settings-head, .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
-.settings-head h1 { margin: 0; font-size: 2rem; letter-spacing: -.035em; }
+.settings-head h1 { margin: 0; font-size: 34px; letter-spacing: -.045em; }
 .settings-index { display: flex; max-width: 100%; padding: 3px; background: var(--soft); border: 1px solid var(--border); border-radius: 10px; }
 .settings-index a { display: grid; place-items: center; min-width: 0; padding: .45rem .75rem; color: inherit; border-radius: 7px; font-size: .875rem; text-decoration: none; }
 .settings-index a:hover, .settings-index a:focus-visible { background: var(--hover); text-decoration: underline; text-underline-offset: .2em; }

@@ -150,6 +150,11 @@ test('Tags page: add, edit, keep only here, delete and copy, with the exact copy
     const c = getComputedStyle(document.querySelector(s));
     return [c.fontSize, c.fontWeight, c.color, c.textTransform, c.letterSpacing, c.marginTop, c.marginBottom];
   })));
+  // Settings starts at the same height and uses the same line and title style as the other pages.
+  assert.deepEqual(...await page.evaluate(() => [['#settings-page', '.settings-eyebrow', '#settings-title'], ['#tags-page', '#tags-subtitle', '#tags-title']].map(([main, line, title]) => {
+    const css = s => getComputedStyle(document.querySelector(s)), l = css(line), t = css(title);
+    return [css(main).paddingTop, l.fontSize, l.fontWeight, l.color, l.textTransform, l.letterSpacing, l.marginBottom, t.fontSize, t.letterSpacing, t.fontWeight, t.marginTop];
+  })));
   assert.equal(await page.locator('#tags-empty').innerText(), 'No tags yet. Add one to label messages and file groups.');
   assert.deepEqual(await page.locator('#tags-page .tags-toolbar button').evaluateAll(es => es.map(e => `${e.textContent}|${e.disabled}`)), ['Add tag|false', 'Copy tags…|true']);
   assert.equal(await page.locator('#tag-copy-note').innerText(), 'This timeline has no tags of its own.');
