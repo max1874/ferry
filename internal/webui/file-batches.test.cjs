@@ -154,7 +154,7 @@ for (const outgoing of [false, true]) test(`group checkbox ${outgoing ? 'follows
   assert.equal(await group.getByRole('checkbox').count(), 0);
   await page.setViewportSize({width: 320, height: 844});
   // Document coordinates distinguish layout movement from normal viewport scrolling.
-  const geometry = () => group.evaluate(el => [el,...el.querySelectorAll('summary, summary time, article, figure, .file-title')].map(item => {
+  const geometry = () => group.evaluate(el => [el,...el.querySelectorAll('summary, article, figure, .file-title')].map(item => {
     const r = item.getBoundingClientRect(); return [r.x + scrollX, r.y + scrollY, r.width, r.height];
   }));
   const before = await geometry();

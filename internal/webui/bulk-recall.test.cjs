@@ -91,11 +91,19 @@ test('peer recall and session reset dismiss a popup instead of retargeting its a
   assert.deepEqual(requests, []);
 });
 
-for (const width of [1280, 320]) test(`bulk mode reserves the checkbox on the sender's side without moving the timeline at ${width}px`, async t => {
+for (const width of [1280, 320]) test(`bulk mode adds the checkbox on the sender's side without moving the bubbles at ${width}px`, async t => {
   const {page, requests} = await fixture(t, undefined, {width});
-  const geometry = () => page.locator('#recall-toolbar, article.message, .message-head, .message-source-icon, .time, .message-body').evaluateAll(nodes =>
+  // Rows and bubbles stay put; only the metadata line gives way to the checkbox while selecting.
+  const geometry = () => page.locator('#recall-toolbar, article.message, .message-body').evaluateAll(nodes =>
     nodes.map(el => el.getBoundingClientRect().toJSON()));
   const before = await geometry();
+  // Outside selection no slot is kept for the checkbox: the metadata line ends where its row's content ends.
+  const flush = () => page.locator('.message-head').evaluateAll(heads => heads.every(head => {
+    const style = getComputedStyle(head), box = head.getBoundingClientRect();
+    const first = head.querySelector(':scope > :not(.recall-choice)').getBoundingClientRect(), last = Array.from(head.children).filter(el => !el.matches('.recall-choice') && el.getClientRects().length).at(-1).getBoundingClientRect();
+    return head.closest('.is-current-device') ? Math.abs(last.right - (box.right - parseFloat(style.paddingRight))) < 1 : Math.abs(first.left - (box.left + parseFloat(style.paddingLeft))) < 1;
+  }));
+  assert.ok(await flush(), 'metadata uses the checkbox space');
   const cancel = page.locator('#cancel-selection'), select = () => clickChatAction(page, '#select-messages'), del = page.locator('#recall-selected');
   assert.equal(await page.getByRole('checkbox').count(), 0);
   await select();

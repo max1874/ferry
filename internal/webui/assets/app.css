@@ -284,10 +284,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 }
 #recall-result { min-width: 0; max-height: 100%; overflow: auto; flex: 1; }
 .recall-failure { display: none; }
-/* Reserve the checkbox slot in both modes so metadata and bubbles do not jump. */
-.recall-choice, .batch-choice { visibility: hidden; flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
+/* The checkbox takes its place only while selecting; otherwise the metadata line uses that space. */
+/* The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts. */
+.message-head { min-height: 20px; }
+.recall-choice, .batch-choice { display: none; flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
 .is-selecting article.message, .is-selecting .recall-choice { cursor: pointer; }
-.is-selecting :is(.recall-choice, .batch-choice) { visibility: visible; cursor: pointer; }
+.is-selecting :is(.recall-choice, .batch-choice) { display: inline-block; cursor: pointer; }
 .is-selecting .recall-failure:not(:empty) { display: block; margin: 4px 9px; font-size: 12px; }
 #recall-result.error, .recall-failure { color: #b32a20; }
 .message { display: flex; flex-direction: column; align-items: flex-start; }
@@ -721,7 +723,7 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
   padding: 4px; background: var(--soft); border: 1px solid var(--border); border-radius: 20px 20px 20px 8px;
 }
 .file-batch.is-current-device { align-self: flex-end; border-radius: 20px 20px 8px; }
-.file-batch > summary { min-height: 40px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 16px; list-style: none; cursor: pointer; font-size: var(--message-size, 15px); }
+.file-batch > summary { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 16px; list-style: none; cursor: pointer; font-size: var(--message-size, 15px); }
 .file-batch > summary::-webkit-details-marker { display: none; }
 .file-batch > summary:hover { background: var(--hover); }
 .file-batch > summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
