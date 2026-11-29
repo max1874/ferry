@@ -11,7 +11,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
     // queue in this view's creation order, not the order rows entered the Set.
     const rows = [...group.rows].sort((a, b) => order(a.article) - order(b.article));
     const popup = actions.menu(line, rows), extra = popup && groupAction?.(rows);
-    if (extra) popup.append(extra);
+    if (extra) popup.prepend(extra);
     return popup;
   }, articleAction);
   const order = node => (newestFirst ? -1 : 1) * Number(node.dataset.sequence);

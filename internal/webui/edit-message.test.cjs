@@ -98,6 +98,11 @@ test('Cancel and Save are separate from the ordinary draft; text, Copy, card, ed
   assert.equal(await r.locator('.edited-by + time').count(), 1);
   assert.equal(await r.locator('a').getAttribute('href'), 'https://github.com/max1874/ferry');
   assert.equal(await r.locator('.recall-choice').getAttribute('aria-label'), `Select message from Original: ${draft}`);
+  const order = await (await openMessageActions(r)).getByRole('button').evaluateAll(bs => bs.map(b => b.getAttribute('aria-label') || b.textContent.trim()));
+  const rank = ['Reply', 'Edit', 'Copy', 'Add to favorites', 'Tags', 'Delete'];
+  const seen = order.map(l => rank.findIndex(n => l.startsWith(n))).filter(i => i >= 0);
+  assert.ok(seen.length >= 3 && seen.every((v, i) => !i || seen[i - 1] < v), `menu order: ${order}`);
+  await page.keyboard.press('Escape');
   await clickMessageAction(r, 'Copy');
   assert.equal(await page.locator('body').getAttribute('data-copied'), draft);
   assert.deepEqual(await page.locator('.message-text').allTextContents(), [draft, 'Later']);

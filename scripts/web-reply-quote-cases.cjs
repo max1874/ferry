@@ -15,7 +15,7 @@ module.exports = ({enable, call, ok}) => {
     async function quote() {
       await row.focus(); await row.press('Shift+F10');
       const action = row.locator('.message-actions').getByRole('button',{name:'Reply',exact:true});
-      await page.keyboard.press('End'); assert.ok(await action.evaluate(el => document.activeElement === el));
+      await page.keyboard.press('Home'); assert.ok(await action.evaluate(el => document.activeElement === el));
       await page.keyboard.press('Enter'); await panel.waitFor();
       assert.equal(await draft.evaluate(el => document.activeElement === el),true);
     }

@@ -1327,7 +1327,7 @@ function renderMessage(message) {
     const edit = actionButton("Edit", ACTION_ICON_PATHS.edit);
     edit.classList.add("edit-action");
     edit.addEventListener("click", () => openEditor(row));
-    actions.append(copyControl(row), edit);
+    actions.append(edit, copyControl(row));
   } else if (message.kind === "file") {
     const save = actionButton("Save file", ACTION_ICON_PATHS.save);
     save.addEventListener("click", () => downloadMessageFile(message, article));

@@ -43,7 +43,7 @@ function messageContext(timeline, canOpen, groupMenu, articleAction) {
     if (!popup) return false;
     owner = target;
     extraAction = !group && articleAction ? articleAction(target) : null;
-    if (extraAction) popup.append(extraAction);
+    if (extraAction) popup.prepend(extraAction);
     if (group) {
       // Outside details so a collapsed header can still offer its actions.
       timeline.after(popup);
