@@ -191,3 +191,41 @@ for (const outgoing of [false, true]) test(`group checkbox ${outgoing ? 'follows
   assert.deepEqual(await geometry(), before);
   assert.deepEqual(media, optedIn.map(n => `GET /api/v1/files/${id(n)}`));
 });
+
+test('audio players reach the right edge of their row, in a group and alone, at every width', async t => {
+  const names = {4: 'Harbor recording at the north pier, take two.mp3', 5: 'Memo.mp3'};
+  const audio = (n, group = batch) => {
+    const m = file(n, names[n] ?? `Track ${n}.mp3`, 2048, group);
+    return {...m, file: {...m.file, media_type: 'audio/mpeg'}};
+  };
+  const {page, media} = await fixture(t, [audio(1), audio(2), audio(3), audio(4, ''), audio(5, '')]);
+  const group = page.locator('#messages details.file-batch');
+  await group.locator('.audio-player').nth(2).waitFor();
+  // A group member's content box is its article; a single message's is its bubble.
+  const rows = () => page.locator('#messages article.message:has(.audio-player)').evaluateAll(articles => articles.map(article => {
+    const inGroup = !!article.closest('.file-batch'), item = inGroup ? article : article.querySelector('.message-body');
+    const style = getComputedStyle(item), box = item.getBoundingClientRect();
+    const right = box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    const player = article.querySelector('.audio-player').getBoundingClientRect(), bar = article.querySelector('audio').getBoundingClientRect();
+    const card = article.querySelector('.file-card').getBoundingClientRect(), toggle = article.querySelector('.audio-toggle').getBoundingClientRect();
+    return {inGroup, player: right - player.right, bar: right - bar.right, card: right - card.right, width: player.width,
+      toggle: toggle.left - bar.left, overflow: player.left < box.left - 1 || document.documentElement.scrollWidth > innerWidth};
+  }));
+  for (const width of [320, 390, 490, 1280]) {
+    await page.setViewportSize({width, height: 844});
+    const measured = await rows();
+    assert.deepEqual(measured.map(r => r.inGroup), [true, true, true, false, false]);
+    for (const r of measured) {
+      assert.ok(Math.abs(r.player) <= 1 && Math.abs(r.bar) <= 1, `${width}px: player stops ${r.player}px short of its row`);
+      if (r.inGroup) assert.ok(Math.abs(r.card) <= 1, `${width}px: the file card and the player end together`);
+      // Alone, a short name must not shrink the bubble below the native bar's 300px where there is room.
+      else if (width >= 490) assert.ok(r.width >= 299, `${width}px: a single player is ${r.width}px wide`);
+      assert.ok(Math.abs(r.toggle) <= 0.5 && !r.overflow, `${width}px: Play sits on the bar's left and nothing overflows`);
+    }
+    if (process.env.FERRY_SCREENSHOTS && width !== 320) {
+      await page.emulateMedia({colorScheme: 'dark'});
+      await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, `audio-group-${width}.png`), fullPage: true});
+    }
+  }
+  assert.deepEqual(media, [], 'Laying out players reads no audio bytes');
+});
