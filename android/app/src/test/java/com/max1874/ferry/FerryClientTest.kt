@@ -104,6 +104,22 @@ class FerryClientTest {
         assertEquals(id, body.getString("reply_to"))
     }
 
+    @Test fun groupReplyParsesItsCountAndTheSendBodiesFlagTheWholeSend() {
+        val id = "0123456789abcdef0123456789abcdef"
+        val base = """{"id":"$id","sequence":5,"sender_name":"Phone","sender_kind":"android","created_at":"2026-08-30T10:00:00Z","kind":"text","text":"re""""
+        fun ref(count: String) = (FerryJson.message(("$base,\"reply_to\":{\"id\":\"$id\",\"available\":true,\"sequence\":2,\"kind\":\"file\"," +
+            "\"sender_name\":\"Mac\",\"file\":{\"name\":\"a.png\",\"media_type\":\"image/png\"},\"group_count\":$count}}").toByteArray()) as FerryMessage.Text).replyTo!!
+        val three = ref("3")
+        assertTrue(three.live); assertTrue(three.group); assertEquals("3 files · a.png", three.excerpt)
+        assertTrue(!ref("1").live) // The group no longer exists: "Original message unavailable", as a recalled original.
+        assertTrue(!ref("\"x\"").live)
+        val sent = org.json.JSONObject(String(FerryJson.textBody("hi", replyTo = id, replyGroup = true)))
+        assertEquals(id, sent.getString("reply_to")); assertTrue(sent.getBoolean("reply_to_group"))
+        assertTrue(!org.json.JSONObject(String(FerryJson.textBody("hi", replyTo = id))).has("reply_to_group"))
+        val prompt = org.json.JSONObject(String(IntegrationJson.interactionBody(id, "r", "prompt", "hi", null, emptyList(), id, replyGroup = true)))
+        assertTrue(prompt.getBoolean("reply_to_group"))
+    }
+
     @Test fun senderFieldsParseLenientlyAndRunsGroupConsecutiveSenders() {
         val a = "0123456789abcdef0123456789abcdef"; val b = "fedcba9876543210fedcba9876543210"
         fun msg(id: String, seq: Int, extra: String) = FerryJson.message(

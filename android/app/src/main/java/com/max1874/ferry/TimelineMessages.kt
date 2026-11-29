@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: FerryViewModel,
                          save: (String, FerryFile) -> Unit, focus: String?, reveal: String?, revealed: () -> Unit,
+                         highlighted: Boolean = false,
                          expanded: Boolean, toggle: () -> Unit, thumbnailViewport: LayoutBoundsHolder? = null, history: HistoryActions? = null) {
     val mine = row.members.first().isCurrentDevice
     val surface = history?.surface ?: PreviewSurface.Timeline
@@ -55,6 +56,9 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
           Box {
             Box(Modifier.matchParentSize().then(groupGesture))
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // A quote of this whole send was opened (the single-message "Original message" mark, for the group).
+                if (highlighted) Text("Original group", Modifier.padding(horizontal = 6.dp), color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.fillMaxWidth().then(groupGesture).clickable(onClickLabel = if (expanded) "Collapse files" else "Expand files", onClick = toggle)
                     .padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val first = row.members.first()
@@ -353,7 +357,8 @@ internal fun ReplyQuote(ref: ReplyRef, model: FerryViewModel, enabled: Boolean) 
     var opening by remember(ref) { mutableStateOf(false) }
     var issue by remember(ref) { mutableStateOf<String?>(null) }
     val accent = MaterialTheme.colorScheme.primary
-    val open = Modifier.clickable(enabled = enabled && !opening, onClickLabel = "Go to original message") {
+    val what = if (ref.group) "group" else "message"
+    val open = Modifier.clickable(enabled = enabled && !opening, onClickLabel = "Go to original $what") {
         opening = true; issue = null
         scope.launch {
             try { model.openQuoted(ref) }
@@ -364,7 +369,7 @@ internal fun ReplyQuote(ref: ReplyRef, model: FerryViewModel, enabled: Boolean) 
     }
     Row(Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = .55f))
         .then(if (ref.live) open.semantics(mergeDescendants = true) {
-            contentDescription = "Go to original message from ${ref.sender}: ${ref.excerpt.take(80)}"
+            contentDescription = "Go to original $what from ${ref.sender}: ${ref.excerpt.take(80)}"
         } else Modifier).height(IntrinsicSize.Min)) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(accent))
         Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {

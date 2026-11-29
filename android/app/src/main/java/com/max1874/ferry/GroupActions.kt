@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +49,10 @@ internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSu
     DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) }, {
         close(); model.startGroupAction(GroupMode.Delete, members, surface)
     }, enabled = idle && members.none { it.id in state.recalling })
+    // The Web's group Reply: quotes the whole send through its first file. A tile's own menu still replies to that file.
+    if (surface == PreviewSurface.Timeline && model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, {
+        close(); model.beginGroupReply(members)
+    }, leadingIcon = { StrokeIcon(replyIconPaths, LocalContentColor.current, size = 18.dp) })
 }
 
 @Composable

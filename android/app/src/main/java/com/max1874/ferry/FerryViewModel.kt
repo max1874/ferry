@@ -670,6 +670,7 @@ class FerryViewModel(
             try {
                 if (snapshot.files.isEmpty()) {
                     val message = if (reply == null) service.sendText(parsed, credential, snapshot.draft, expiry)
+                        else if (reply.group > 0) service.sendText(parsed, credential, snapshot.draft, expiry, reply.id, true)
                         else service.sendText(parsed, credential, snapshot.draft, expiry, reply.id)
                     if (current != generation) return@launch
                     mergeMessage(message)
@@ -728,12 +729,24 @@ class FerryViewModel(
         mutableState.update { it.copy(reply = PendingReply(message.id, message, agent = it.timelineProtected, timeline = it.timelineId)) }
     }
 
+    /** A group's Reply: its first file stands for the whole send, on a server that accepts reply_to_group. */
+    fun canReplyGroup(members: List<FerryMessage.File>): Boolean {
+        val target = groupReplyTarget(members) ?: return false
+        return state.value.features.replyGroups && canReply(target)
+    }
+
+    fun beginGroupReply(members: List<FerryMessage.File>) {
+        if (!canReplyGroup(members)) return
+        val target = groupReplyTarget(members) ?: return
+        mutableState.update { it.copy(reply = PendingReply(target.id, target, agent = it.timelineProtected, timeline = it.timelineId, group = members.size)) }
+    }
+
     fun cancelReply() = mutableState.update { if (it.reply == null || it.agent.pending?.busy == true) it else it.copy(reply = null) }
 
     /** A quote's tap: jump to the original, even when older than the loaded chat (the play bar's Go to message). */
     suspend fun openQuoted(ref: ReplyRef): Boolean {
         if (!ref.live) return false
-        return revealOriginal(ref.id, checkNotNull(ref.sequence))
+        return revealOriginal(ref.id, checkNotNull(ref.sequence), group = ref.group)
     }
 
     fun beginEdit(id: String) = mutableState.update { state ->
@@ -1327,7 +1340,8 @@ class FerryViewModel(
      * Favorites) is first read at its exact position. False when the session, lock or a selection refuses it. */
     suspend fun revealMessage(message: FerryMessage): Boolean = revealOriginal(message.id, message.sequence)
 
-    private suspend fun revealOriginal(id: String, sequence: Long): Boolean {
+    /** [group]: a quoted send, so the chat highlights the original's group rather than the file. */
+    private suspend fun revealOriginal(id: String, sequence: Long, group: Boolean = false): Boolean {
         val server = content ?: return false
         val credential = token ?: return false
         fun allowed() = active && !state.value.locked && state.value.currentDevice != null && state.value.bulkRecall == null &&
@@ -1350,7 +1364,7 @@ class FerryViewModel(
         if (state.value.viewingFavorites) closeFavorites()
         if (state.value.search != null) closeSearch()
         if (state.value.export != null) closeExport() // A running export keeps its panel.
-        mutableState.update { it.copy(reveal = SearchJump(id, ++revealRequest)) }
+        mutableState.update { it.copy(reveal = SearchJump(id, ++revealRequest, group)) }
         return true
     }
 
@@ -1663,7 +1677,8 @@ class FerryViewModel(
         val id = newRequestId()
         val pending = AgentSubmission(id, draft = draft, draftRevision = draftRevision, menu = menu, media = media, reply = reply)
         updateAgent { it.copy(pending = pending, feedback = "Submitting…") }
-        agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files, reply?.id))
+        agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files, reply?.id,
+            replyGroup = (reply?.group ?: 0) > 0))
     }
 
     /** POST a new turn, or (with no body) reconcile an uncertain one by its receipt. Never resend. */
@@ -3454,7 +3469,7 @@ class FerryViewModel(
                         val device = session.device
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = device, statusMessage = null,
-                            features = session.features, reply = it.reply?.takeIf { session.features.replies }) }
+                            features = session.features, reply = it.reply?.takeIf { r -> session.features.replies && (r.group == 0 || session.features.replyGroups) }) }
                         shareProfile()
                         startPolling()
                         loadTimelines()

@@ -76,7 +76,8 @@ data class HistoryPage(val rows: SearchPage, val nextCursor: Long, val nextRetra
 // null: not loaded, positive: exclusive continuation, zero: a confirmed end.
 data class PagePosition(val before: Long? = null, val loading: Boolean = false, val error: String? = null)
 
-data class SearchJump(val id: String, val request: Long)
+/** [group]: highlight the group holding [id] (a quoted send), not the file. */
+data class SearchJump(val id: String, val request: Long, val group: Boolean = false)
 
 data class ChatSearch(
     val query: SearchQuery = SearchQuery(),

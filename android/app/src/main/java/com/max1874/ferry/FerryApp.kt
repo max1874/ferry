@@ -219,6 +219,8 @@ private fun TimelineScreen(
     val scope = rememberCoroutineScope()
     var focusedResult by rememberSaveable(state.currentDevice?.id, state.timelineId) { mutableStateOf<String?>(null) }
     var pendingReveal by remember(state.currentDevice?.id, state.timelineId) { mutableStateOf<String?>(null) }
+    // The focused original stands for its group (an opened group quote): mark the group, not the file.
+    var focusedGroup by rememberSaveable(state.currentDevice?.id, state.timelineId) { mutableStateOf(false) }
     var previousNewest by rememberSaveable(state.currentDevice?.id, state.timelineId) { mutableLongStateOf(0L) }
     val atNewest by remember(listState) { derivedStateOf { !listState.isScrollInProgress && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 } }
     // Compact arrow: appears once the newest bubble is out of view, not after a few pixels.
@@ -229,14 +231,16 @@ private fun TimelineScreen(
     val group = state.display.groupFiles
     val rows = remember(state.messages, group) { timelineEntries(state.messages, group) }
     val runStarts = remember(rows, state.senders) { senderRunStarts(rows, state.senders) }
-    fun focusOriginal(id: String) {
+    fun focusOriginal(id: String, group: Boolean = false) {
         val messages = model.state.value.messages
         (messages.find { it.id == id } as? FerryMessage.File)?.batchId?.let { collapsed -= it }
         val entries = timelineEntries(messages, group)
         val index = entries.indexOfFirst { it.containsMessage(id) }
         if (index >= 0) {
+            val batch = entries[index] is TimelineEntry.Batch
             focusedResult = id
-            pendingReveal = id.takeIf { entries[index] is TimelineEntry.Batch }
+            focusedGroup = group && batch
+            pendingReveal = id.takeIf { batch && !focusedGroup }
             listState.requestScrollToItem(entries.lastIndex - index)
         }
     }
@@ -268,7 +272,7 @@ private fun TimelineScreen(
     val reveal = state.reveal
     LaunchedEffect(reveal) {
         if (reveal != null) {
-            focusOriginal(reveal.id)
+            focusOriginal(reveal.id, reveal.group)
             model.finishReveal(reveal)
         }
     }
@@ -387,7 +391,8 @@ private fun TimelineScreen(
                     val lead = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
                     SenderRunRow(runStarts[row.key], lead.isCurrentDevice, state, model) { when (row) {
                         is TimelineEntry.Item -> MessageRow(row.message, rememberRowState(state, listOf(row.message)), model, onDownload, focusedResult == row.message.id, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
-                        is TimelineEntry.Batch -> BatchBubble(row, rememberRowState(state, row.members), model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
+                        is TimelineEntry.Batch -> BatchBubble(row, rememberRowState(state, row.members), model, onDownload, focusedResult.takeIf { !focusedGroup }, pendingReveal, revealed = { pendingReveal = null },
+                            highlighted = focusedGroup && focusedResult != null && row.containsMessage(focusedResult!!),
                             expanded = row.batch !in collapsed, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect },
                             toggle = { collapsed = if (row.batch in collapsed) collapsed - row.batch else collapsed + row.batch })
                     } }

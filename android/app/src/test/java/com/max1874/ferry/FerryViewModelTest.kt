@@ -2037,6 +2037,11 @@ class FerryViewModelTest {
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage {
             replies += replyTo; return if (replyTo == null) sendText(endpoint, token, text, expiresIn) else { sentTo += endpoint.timeline; sendTextResult(text) }
         }
+        val groupReplies = mutableListOf<String>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?, replyGroup: Boolean): FerryMessage {
+            if (replyGroup) groupReplies += replyTo!!
+            return sendText(endpoint, token, text, expiresIn, replyTo)
+        }
         var features: ServerFeatures? = null
         val progressCalls = mutableListOf<Pair<String?, Long?>>()
         var progressResult: suspend (String?, Long?) -> ProgressView = { _, _ -> throw FerryApiException(404, "timeline_not_found", "not managed") }
@@ -2454,6 +2459,46 @@ class FerryViewModelTest {
         val agentReply = reply.copy(agent = true)
         assertEquals("The original changed or was removed. Choose “Reply” again or cancel the reply.",
             pendingReplyProblem(agentReply, listOf(textMessage(1).copy(text = "edited", editSequence = 1))))
+    }
+
+    @Test fun groupReplyQuotesTheFirstFileAsTheWholeSend() = runTest {
+        assertNull(groupReplyTarget(listOf(fileMessage(1))))
+        assertEquals("f2", groupReplyTarget(listOf(fileMessage(3), fileMessage(2)))?.id)
+        val peer = FakeService().apply { features = ServerFeatures(replies = true, replyGroups = true); sendTextResult = { textMessage(9) } }
+        val model = connectedTimeline(peer, fileMessage(1), fileMessage(2), fileMessage(3))
+        val members = model.state.value.messages.filterIsInstance<FerryMessage.File>().reversed()
+        assertTrue(model.canReplyGroup(members))
+        model.beginGroupReply(members)
+        assertEquals("f1", model.state.value.reply?.id)
+        assertEquals(3, model.state.value.reply?.group)
+        assertEquals("Replying to Browser" to "3 files · photo1.jpg", model.state.value.replyPreview())
+        model.updateDraft("All of these?")
+        model.send(); runCurrent()
+        assertEquals(listOf("f1"), peer.groupReplies)
+        assertNull(model.state.value.reply)
+        // A file's own Reply still quotes that file alone.
+        model.beginReply(members.first { it.id == "f2" })
+        assertEquals("Replying to Browser" to "photo2.jpg · image/jpeg", model.state.value.replyPreview())
+        model.disconnect()
+
+        // A server without reply_to_group offers Reply on single messages only.
+        val single = FakeService().apply { features = ServerFeatures(replies = true) }
+        val plain = connectedTimeline(single, fileMessage(1), fileMessage(2))
+        val pair = plain.state.value.messages.filterIsInstance<FerryMessage.File>()
+        assertTrue(!plain.canReplyGroup(pair)); plain.beginGroupReply(pair); assertNull(plain.state.value.reply)
+        assertTrue(plain.canReply(pair.first()))
+        plain.disconnect()
+    }
+
+    @Test fun agentGroupReplyIsAPromptFlaggingTheWholeSend() = runTest {
+        val peer = FakeService().apply { features = ServerFeatures(replies = true, replyGroups = true) }
+        val model = agentTimeline(peer, fileMessage(4).copy(id = "4".repeat(32)), fileMessage(5).copy(id = "5".repeat(32)))
+        model.beginGroupReply(model.state.value.messages.filterIsInstance<FerryMessage.File>())
+        model.updateDraft("Compare them")
+        model.send(); runCurrent()
+        val body = peer.interactions.single()
+        assertEquals("prompt", body.getString("kind")); assertEquals("4".repeat(32), body.getString("reply_to")); assertTrue(body.getBoolean("reply_to_group"))
+        model.disconnect()
     }
 
     @Test fun agentReplyIsAPromptWithReplyTo() = runTest {

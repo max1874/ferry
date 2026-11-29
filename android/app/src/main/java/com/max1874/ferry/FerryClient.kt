@@ -76,6 +76,9 @@ interface FerryService {
     suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView = unsupported()
     /** The session with the optional capabilities its response headers advertise. A test double without headers advertises none. */
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
+    /** [replyGroup]: the reply quotes the whole send of the [replyTo] file; only on a server advertising X-Ferry-Reply-Groups. */
+    suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?, replyGroup: Boolean): FerryMessage =
+        if (!replyGroup) sendText(endpoint, token, text, expiresIn, replyTo) else unsupported()
     /** A text reply naming the original's ID; only on a server advertising X-Ferry-Replies. */
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage =
         if (replyTo == null) sendText(endpoint, token, text, expiresIn) else unsupported()
@@ -137,7 +140,8 @@ class FerryClient(
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token) { connection ->
             fun on(name: String) = connection.getHeaderField(name) == "1"
-            features = ServerFeatures(replies = on("X-Ferry-Replies"), senderPhotos = on("X-Ferry-Sender-Photos"), senderNames = on("X-Ferry-Sender-Names"))
+            features = ServerFeatures(replies = on("X-Ferry-Replies"), senderPhotos = on("X-Ferry-Sender-Photos"), senderNames = on("X-Ferry-Sender-Names"),
+                replyGroups = on("X-Ferry-Reply-Groups"))
         }
         return SessionInfo(FerryJson.session(body), features)
     }
@@ -227,8 +231,11 @@ class FerryClient(
         sendText(endpoint, token, text, expiresIn, null)
 
     override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?): FerryMessage =
+        sendText(endpoint, token, text, expiresIn, replyTo, false)
+
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String?, replyGroup: Boolean): FerryMessage =
         FerryJson.message(
-            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn, replyTo)),
+            jsonRequest(endpoint.content("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn, replyTo, replyGroup)),
         )
 
     override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage =
