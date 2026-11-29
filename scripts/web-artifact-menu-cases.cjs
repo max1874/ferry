@@ -73,7 +73,7 @@ module.exports = ({enable,sendTurn,call,ok}) => test('artifact-only result: repl
     el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));});
   await page.locator('#composer').evaluate(form=>form.requestSubmit());
   await filtered.getByRole('button',{name:'Go to message'}).press('Enter');
-  await page.locator('#composer').waitFor(); assert.equal(await selector.inputValue(),'all');
+  await page.locator('#composer').waitFor(); assert.equal(await selector.getAttribute('aria-label'),'Filter by type: all');
   assert.equal(await page.locator('#text').inputValue(),'/stop');
   assert.deepEqual(await page.locator('#attachment-queue .file-name').allTextContents(),['local-only.txt']);
   assert.deepEqual(writes,[]); assert.equal((await claim()).job,null);

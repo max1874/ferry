@@ -101,6 +101,9 @@ async function enable(t, media = false) {
   assert.equal((await claim()).job, null); assert.equal((await state()).online, true);
   const root = `/api/v1/timelines/${id}`;
   await page.locator('#ai-open').click(); await page.waitForURL(u => u.searchParams.get('timeline') === id);
+  // The new page ignores picked or dropped files until its timeline is ready, as
+  // its disabled draft controls show; a person cannot pick files before then.
+  await page.locator('#composer-controls:enabled').waitFor({state:'attached'});
   return {...f, origin,id,revision,root,state,claim,result,post,readAttachment,artifactResult,device,other};
 }
 
@@ -221,7 +224,11 @@ test('Agent composer: completion, busy rejection and explicit /queue via Send an
     const layout = await menu.evaluate(el=>({height:el.offsetHeight, columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,
       offscreen:el.getBoundingClientRect().left<0 || el.getBoundingClientRect().right>innerWidth}));
     assert.ok(layout.height<=height/4 && layout.columns>=2 && !layout.offscreen, JSON.stringify(layout));
-    assert.equal(await choices.evaluateAll(items=>items[0].offsetTop===items[1].offsetTop),true);
+    // Single choices pack: the second shares the first row whenever both fit the bubble
+    // (on the 320px phone the sender gutter leaves too little room for both).
+    const pack = await choices.evaluateAll(items=>{const box=el=>el.getBoundingClientRect(), keyboard=items[0].closest('.reply-keyboard');
+      return {fits:box(items[0]).width+parseFloat(getComputedStyle(keyboard).columnGap)+box(items[1]).width<=box(keyboard).width, together:items[0].offsetTop===items[1].offsetTop};});
+    assert.equal(pack.together,pack.fits,JSON.stringify(pack)); if (mode!=='phone-small') assert.ok(pack.together,mode);
     assert.equal(await menu.evaluate(el=>el.scrollTop),0);
     await snapshot(mode); await input.press('ArrowDown'); await page.keyboard.press('ArrowDown');
     assert.equal(await menu.locator('button').nth(layout.columns).evaluate(b=>b===document.activeElement),true);
