@@ -258,6 +258,27 @@ func TestReplyToGroupQuotesTheWholeSend(t *testing.T) {
 	if raw, _ := json.Marshal(count()); string(raw) != `{"id":"`+files[0].ID+`","available":false}` {
 		t.Fatalf("recalled first file = %s", raw)
 	}
+	// Every read counts each group reply's send: by index, never by walking the timeline.
+	rows, err := f.store.db.Query(`EXPLAIN QUERY PLAN SELECT ` + replyGroupCount + ` FROM messages q WHERE q.id = ?`, files[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(plan, "; "); !strings.Contains(joined, "messages_live_batch (timeline_id=? AND batch_id=?)") {
+		t.Fatalf("group count plan = %s", joined)
+	}
 }
 
 func TestReplyToGroupInAgentKeepsConnectorText(t *testing.T) {
