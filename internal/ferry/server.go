@@ -97,6 +97,8 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.route("GET /api/v1/devices/{device_id}/photo", readContent, s.getDevicePhoto)
 	api.HandleFunc("PUT /api/v1/devices/{device_id}/photo", s.putDevicePhoto)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}/photo", s.deleteDevicePhoto)
+	api.HandleFunc("PUT /api/v1/devices/{device_id}/name", s.putDeviceName)
+	api.HandleFunc("DELETE /api/v1/devices/{device_id}/name", s.deleteDeviceName)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
 	api.HandleFunc("GET /api/v1/settings/integrations", s.listIntegrations)
@@ -328,6 +330,7 @@ func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
+	w.Header().Set("X-Ferry-Sender-Names", "1")
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
@@ -716,7 +719,7 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
-	if err := s.withSenderPhoto(r.Context(), &message); err != nil {
+	if err := s.withSenderProfile(r.Context(), &message); err != nil {
 		s.internalError(w, err)
 		return
 	}
@@ -753,7 +756,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
-	if err := s.withSenderPhoto(r.Context(), &message); err != nil {
+	if err := s.withSenderProfile(r.Context(), &message); err != nil {
 		s.internalError(w, err)
 		return
 	}

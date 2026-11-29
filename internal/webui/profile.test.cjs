@@ -179,7 +179,7 @@ test('actual local raster is cropped once, shared only between same-origin tabs,
   const choose = page.getByRole('button', {name:'Choose photo', exact:true});
   await page.locator('#profile-name').focus(); await page.keyboard.press('Tab');
   assert.ok(await choose.evaluate(e => e.matches(':focus-visible')));
-  assert.equal(await page.locator(`#${await choose.getAttribute('aria-describedby')}`).innerText(), 'PNG or JPEG, up to 2 MiB. The photo is shown to the other devices on this server.');
+  assert.equal(await page.locator(`#${await choose.getAttribute('aria-describedby')}`).innerText(), 'PNG or JPEG, up to 2 MiB.');
   assert.equal(await upload.isVisible(), false); // Do not expose a clipped native filename beside the trigger.
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
   assert.equal(await chooser.element().getAttribute('id'), 'profile-photo');

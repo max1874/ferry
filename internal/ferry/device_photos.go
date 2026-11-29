@@ -56,12 +56,12 @@ func (s senderPhotoScanner) Scan(src any) error {
 // themselves, not for the device that asked, so they carry neither field.
 func publishSender(m *Message) {
 	if m.Agent {
-		m.SenderID, m.SenderPhoto = "", ""
+		m.SenderID, m.SenderPhoto, m.SenderDisplayName = "", "", ""
 		return
 	}
 	m.SenderID = m.SenderDeviceID
 	if m.SenderID == "" {
-		m.SenderPhoto = ""
+		m.SenderPhoto, m.SenderDisplayName = "", ""
 	}
 }
 
@@ -226,13 +226,18 @@ func (s *server) getDevicePhoto(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// withSenderPhoto completes a message built in memory rather than read back.
-func (s *server) withSenderPhoto(ctx context.Context, m *Message) error {
+// withSenderProfile completes a message built in memory rather than read back
+// with the sender's current photo revision and display name.
+func (s *server) withSenderProfile(ctx context.Context, m *Message) error {
 	publishSender(m)
 	if m.SenderID == "" {
 		return nil
 	}
 	revision, err := s.store.devicePhotoRevision(ctx, m.SenderID)
+	if err != nil {
+		return err
+	}
 	m.SenderPhoto = revision
+	m.SenderDisplayName, err = s.store.deviceName(ctx, m.SenderID)
 	return err
 }

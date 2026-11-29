@@ -26,6 +26,8 @@ type ListedDevice struct {
 	Device
 	LastSeenAt string `json:"last_seen_at,omitempty"`
 	Photo      string `json:"photo,omitempty"`
+	// DisplayName is the device's shared profile name; Name stays the connection's name.
+	DisplayName string `json:"display_name,omitempty"`
 }
 
 // markSeen records a device token's successful authentication at now. A failed write is returned and
@@ -93,6 +95,9 @@ type presenceRow struct {
 	rows     rowScanner
 	lastSeen *sql.NullString
 	photo    *string
+	name     *string
 }
 
-func (r presenceRow) Scan(dest ...any) error { return r.rows.Scan(append(dest, r.lastSeen, r.photo)...) }
+func (r presenceRow) Scan(dest ...any) error {
+	return r.rows.Scan(append(dest, r.lastSeen, r.photo, r.name)...)
+}

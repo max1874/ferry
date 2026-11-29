@@ -2,11 +2,13 @@
 // first row shows the sender's name and photo outside the bubble. Search,
 // Favorites and filter results never call this. Runs are recomputed from the
 // list's children, so appends, history pages, recalls and regrouping all agree.
-// The local profile photo is this device's shared photo; the server holds a copy.
-function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPhoto, notice}) {
+// The local profile photo and name are this device's shared photo and display
+// name; the server holds a copy. A run shows the sender's shared name when it
+// has one, else the device name; a message's stored sender never changes.
+function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPhoto, localName, capabilities, notice}) {
   const photos = new Map(); // `${device}:${revision}` -> {url, failed, waiting: Set<img>}
-  const latest = new Map(); // device id -> newest revision seen on a read ('' = none)
-  let controller = new AbortController(), generation = 0, sharing = Promise.resolve(), refreshQueued = false;
+  const latest = new Map(); // device id -> {photo, name} newest seen on a read ('' = none)
+  let controller = new AbortController(), generation = 0, sharing = Promise.resolve(), queued = null, refreshQueued = false;
   new MutationObserver(() => refresh()).observe(list, {childList: true});
 
   function senderOf(node) {
@@ -15,9 +17,9 @@ function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPh
     if (!m) return null;
     const device = m.agent === true ? '' : typeof m.sender_id === 'string' && /^[0-9a-f]{32}$/.test(m.sender_id) ? m.sender_id : '';
     const key = m.agent === true ? `agent\n${m.sender_name}` : device ? `device\n${device}` : `name\n${m.sender_name}\n${m.sender_kind}`;
-    const photo = device ? (latest.has(device) ? latest.get(device) : m.sender_photo || '') : '';
-    return {key, device, photo: /^[0-9a-f]{16}$/.test(photo) ? photo : '', name: m.sender_name || 'Unknown device', kind: m.sender_kind,
-      agent: m.agent === true};
+    const seen = device ? latest.get(device) || profileOf(m) : {photo: '', name: ''};
+    return {key, device, photo: /^[0-9a-f]{16}$/.test(seen.photo) ? seen.photo : '', name: seen.name || m.sender_name || 'Unknown device',
+      kind: m.sender_kind, agent: m.agent === true};
   }
 
   function refresh() {
@@ -112,18 +114,19 @@ function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPh
     } finally { entry.waiting.clear(); }
   }
 
-  // Every read returns the sender's current revision, so the newest one read wins.
+  function profileOf(m) {
+    return {photo: typeof m.sender_photo === 'string' ? m.sender_photo : '',
+      name: typeof m.sender_display_name === 'string' ? m.sender_display_name.trim() : ''};
+  }
+  // Every read returns the sender's current photo revision and name, so the newest one read wins.
   function note(m) {
     if (!m || m.agent === true || typeof m.sender_id !== 'string') return;
-    const revision = typeof m.sender_photo === 'string' ? m.sender_photo : '';
-    if (latest.get(m.sender_id) === revision) return;
-    latest.set(m.sender_id, revision);
-    queueRefresh();
+    remember(m.sender_id, profileOf(m));
   }
-
-  function setOwn(device, revision) {
-    if (latest.get(device.id) === revision) return;
-    latest.set(device.id, revision);
+  function remember(device, change) {
+    const old = latest.get(device) || {photo: '', name: ''}, next = {...old, ...change};
+    if (latest.has(device) && old.photo === next.photo && old.name === next.name) return;
+    latest.set(device, next);
     queueRefresh();
   }
   function localBytes() {
@@ -131,46 +134,74 @@ function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPh
     if (!value?.startsWith(prefix)) return null;
     return Uint8Array.from(atob(value.slice(prefix.length)), c => c.charCodeAt(0));
   }
-  // Make the server copy match this browser's local photo. Calls run one at a
-  // time and each reads the local photo when it starts, so the last save wins.
-  function share() {
-    const started = generation, signal = controller.signal;
-    const run = async () => {
-      const device = ownDevice();
-      if (started !== generation || !device) return;
-      const local = localBytes();
-      const path = `/api/v1/devices/${device.id}/photo`;
-      const current = await request(path, {cache: 'no-store', signal});
-      let same = false;
-      if (current.ok) {
-        const remote = new Uint8Array(await current.arrayBuffer());
-        same = !!local && remote.length === local.length && remote.every((byte, i) => byte === local[i]);
-      } else {
-        await current.body?.cancel();
-        if (current.status !== 404) throw new Error(`Request failed (${current.status}).`);
-        same = !local;
-      }
-      if (started !== generation) return;
-      if (same) {
-        setOwn(device, (current.ok && current.headers.get('ETag')?.replaceAll('"', '')) || '');
-        return;
-      }
+  async function failed(response) {
+    const body = await response.json().catch(() => null);
+    return new Error(body?.error?.message || `Request failed (${response.status}).`);
+  }
+  async function sharePhoto(device, started, signal) {
+    const local = localBytes();
+    const path = `/api/v1/devices/${device.id}/photo`;
+    const current = await request(path, {cache: 'no-store', signal});
+    let same = false;
+    if (current.ok) {
+      const remote = new Uint8Array(await current.arrayBuffer());
+      same = !!local && remote.length === local.length && remote.every((byte, i) => byte === local[i]);
+    } else {
+      await current.body?.cancel();
+      if (current.status !== 404) throw new Error(`Request failed (${current.status}).`);
+      same = !local;
+    }
+    if (started !== generation) return;
+    if (same) {
+      remember(device.id, {photo: (current.ok && current.headers.get('ETag')?.replaceAll('"', '')) || ''});
+      return;
+    }
+    const response = local ?
+      await request(path, {method: 'PUT', body: local, headers: {'Content-Type': 'image/png'}, signal}) :
+      await request(path, {method: 'DELETE', signal});
+    if (!response.ok) throw await failed(response);
+    const revision = local ? (await response.json()).photo : '';
+    if (started === generation) remember(device.id, {photo: revision});
+  }
+  async function shareName(device, started, signal) {
+    const local = localName().trim();
+    const listed = await request('/api/v1/devices', {cache: 'no-store', signal});
+    if (!listed.ok) throw await failed(listed);
+    const remote = (await listed.json()).devices?.find(d => d.id === device.id)?.display_name || '';
+    if (started !== generation) return;
+    if (remote !== local) {
+      const path = `/api/v1/devices/${device.id}/name`;
       const response = local ?
-        await request(path, {method: 'PUT', body: local, headers: {'Content-Type': 'image/png'}, signal}) :
+        await request(path, {method: 'PUT', body: JSON.stringify({name: local}), headers: {'Content-Type': 'application/json'}, signal}) :
         await request(path, {method: 'DELETE', signal});
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error?.message || `Request failed (${response.status}).`);
-      }
-      const revision = local ? (await response.json()).photo : '';
-      if (started === generation) setOwn(device, revision);
+      if (!response.ok) throw await failed(response);
+    }
+    if (started === generation) remember(device.id, {name: local});
+  }
+  // Make the server copies of `parts` ('photo', 'name') match this browser's
+  // local values. Runs go one at a time and each reads the local values when it
+  // starts, so the last save wins; while one run waits to start, further saves join it.
+  function share(parts = ['photo', 'name']) {
+    if (queued) { parts.forEach(part => queued.parts.add(part)); return queued.promise; }
+    const started = generation, signal = controller.signal, wanted = new Set(parts);
+    const run = async () => {
+      if (queued?.promise === promise) queued = null;
+      const device = ownDevice(), supported = capabilities();
+      if (started !== generation || !device) return;
+      // One failing part does not keep the other from matching.
+      const results = await Promise.allSettled([supported.photos && wanted.has('photo') && sharePhoto(device, started, signal),
+        supported.names && wanted.has('name') && shareName(device, started, signal)]);
+      const rejected = results.find(result => result.status === 'rejected');
+      if (rejected) throw rejected.reason;
     };
-    sharing = sharing.then(run).catch(error => {
+    const promise = sharing.then(run).catch(error => {
       if (started === generation && !signal.aborted && error.name !== 'AbortError') {
-        notice(`Saved in this browser, but the photo was not updated on the server: ${error.message}`);
+        notice(`Saved in this browser, but the profile was not updated on the server: ${error.message}`);
       }
     });
-    return sharing;
+    sharing = promise;
+    queued = {promise, parts: wanted};
+    return promise;
   }
 
   // Lock, disconnect, a new session or another timeline: drop every request and object URL.
@@ -182,6 +213,7 @@ function createSenderRuns(list, {request, message, agentIcon, ownDevice, localPh
     photos.clear();
     latest.clear();
     sharing = Promise.resolve();
+    queued = null;
     for (const mark of list.querySelectorAll('.sender-mark')) mark.remove();
   }
 

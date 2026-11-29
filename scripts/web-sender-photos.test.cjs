@@ -217,3 +217,69 @@ test('an Agent result run shows the robot and the name Agent; a device run does 
   await screenshot(page, 'sender-photos-agent-dark.png');
   assert.deepEqual(errors, []);
 });
+
+test('the profile name is shared: runs and Devices show it, clearing and revoking fall back to the device name', async t => {
+  const {page: a, peer: b, errors} = await startFixture(t, null, null, options);
+  const devA = await session(a), devB = await session(b);
+  const displayName = async (p, id) => (await api(p, '/api/v1/devices')).json.devices.find(d => d.id === id)?.display_name ?? null;
+  const waitName = async (p, id, expected) => {
+    for (const deadline = Date.now() + 10000; Date.now() < deadline; await p.waitForTimeout(50)) {
+      if (await displayName(p, id) === expected) return;
+    }
+    assert.fail(`display name never became ${expected}`);
+  };
+
+  // Session start uploads the local name; the stored sender stays the device name.
+  await a.evaluate(() => localStorage.setItem('ferry.web.v1.profile-name', JSON.stringify('  Ana  ')));
+  await a.reload(); await a.locator('#composer').waitFor();
+  await waitName(b, devA.id, 'Ana');
+  await sendText(a, 'A one'); await sendText(b, 'B one');
+  let seen = await waitRuns(b, rows => rows.length === 2 && rows[0].label === 'Ana');
+  assert.equal(seen[1].label, devB.name);
+  assert.equal(seen[0].initial, 'A');
+  seen = await waitRuns(a, rows => rows.length === 2 && rows[0].label === 'Ana');
+  assert.equal(seen[0].mine, true);
+  const stored = (await api(b, '/api/v1/timelines/default/messages?live_only=1')).json.messages[0];
+  assert.equal(stored.sender_name, devA.name);
+  assert.equal(stored.sender_display_name, 'Ana');
+  await screenshot(b, 'sender-names-peer.png');
+
+  // Devices shows the shared name and the device name together.
+  await b.locator('#device-button').click();
+  const row = b.locator('#device-list .device-row', {hasText: 'Ana'});
+  await row.waitFor();
+  assert.equal(await row.locator('.device-display-name').innerText(), 'Ana');
+  assert.equal(await row.locator('.device-connection-name').innerText(), devA.name);
+  assert.equal(await b.locator('#device-list .device-display-name').count(), 1); // B has no shared name.
+  assert.equal(await b.locator('#device-list .device-row').count(), 2);
+  await screenshot(b, 'sender-names-devices.png');
+  await b.locator('#timeline-button').click(); await b.locator('#composer').waitFor();
+
+  // Renaming in Settings updates the server and this device's own run at once.
+  await a.locator('#profile-button').click();
+  await a.locator('#profile-name').fill('Ana Maria'); await a.locator('#profile-name').press('Tab');
+  await waitName(b, devA.id, 'Ana Maria');
+  await a.locator('#timeline-button').click();
+  await waitRuns(a, rows => rows[0].label === 'Ana Maria');
+
+  // Clearing it removes it from the server; runs fall back to the device name.
+  await a.locator('#profile-button').click();
+  await a.locator('#profile-name').fill(''); await a.locator('#profile-name').press('Tab');
+  await waitName(b, devA.id, null);
+  await a.locator('#timeline-button').click();
+  await waitRuns(a, rows => rows[0].label === devA.name);
+  await b.reload(); await b.locator('#composer').waitFor();
+  await waitRuns(b, rows => rows.length === 2 && rows[0].label === devA.name);
+
+  // A name again, then revoking A: B falls back to the device name and shows no error.
+  await a.locator('#profile-button').click();
+  await a.locator('#profile-name').fill('Ana'); await a.locator('#profile-name').press('Tab');
+  await waitName(b, devA.id, 'Ana');
+  await b.reload(); await b.locator('#composer').waitFor();
+  await waitRuns(b, rows => rows.length === 2 && rows[0].label === 'Ana');
+  assert.equal((await api(b, `/api/v1/devices/${devA.id}`, 'DELETE')).status, 204);
+  await b.reload(); await b.locator('#composer').waitFor();
+  seen = await waitRuns(b, rows => rows.length === 2 && rows[0].label === devA.name);
+  assert.equal(await b.locator('#status, .error:visible').filter({hasText: /name|profile/i}).count(), 0);
+  assert.deepEqual(errors, []);
+});

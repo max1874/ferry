@@ -171,6 +171,7 @@ paths:
             X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
             X-Ferry-Replies: { $ref: '#/components/headers/RepliesCapability' }
             X-Ferry-Sender-Photos: { $ref: '#/components/headers/SenderPhotosCapability' }
+            X-Ferry-Sender-Names: { $ref: '#/components/headers/SenderNamesCapability' }
           content:
             application/json:
               schema:
@@ -431,6 +432,56 @@ paths:
         "204": { description: Removed, or there was none. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error", description: forbidden — another device's photo; insufficient_scope — not a device token. }
+  /api/v1/devices/{device_id}/name:
+    put:
+      summary: Set or replace this device's own shared display name
+      description: >-
+        Device token only, and only for the caller's own device_id. The name is trimmed and must be non-empty, at most 64
+        UTF-8 bytes and free of control characters. It is shown to the other joined devices instead of the device name,
+        which stays the connection's name; it never changes a stored message's sender_name. Revoking the device, or the
+        monthly removal of devices not seen for six months, deletes it.
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [display_name]
+                properties:
+                  display_name: { $ref: '#/components/schemas/DisplayName' }
+                additionalProperties: false
+        "400": { $ref: "#/components/responses/Error", description: invalid_request — empty, control characters or a malformed body. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: forbidden — another device's name; insufficient_scope — not a device token. }
+        "413": { $ref: "#/components/responses/Error", description: payload_too_large — over 64 UTF-8 bytes. }
+        "415": { $ref: "#/components/responses/Error", description: unsupported_media_type — not application/json. }
+    delete:
+      summary: Remove this device's own shared display name
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      responses:
+        "204": { description: Removed, or there was none. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: forbidden — another device's name; insufficient_scope — not a device token. }
   /api/v1/timelines:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
@@ -1032,7 +1083,7 @@ paths:
         live_only, after_edit, after_favorite or after_tag get the Ferry v1.0.5 Default feed.
         Each legacy row contains only id, sequence, kind, sender_name, sender_kind,
         is_current_device, created_at and either text or file (name, media_type, size,
-        download_url); it never carries expires_at, tags, sender_id or sender_photo. Files over 64 MiB are omitted before LIMIT. An empty page echoes
+        download_url); it never carries expires_at, tags, sender_id, sender_photo or sender_display_name. Files over 64 MiB are omitted before LIMIT. An empty page echoes
         the supplied creation cursor; it can still carry recalls, even for omitted files.
         Use /api/v1/timelines/default/messages for full Default rows.
         Scoped routes, content tokens and the history, live_only, after_edit,
@@ -1911,6 +1962,10 @@ components:
       required: false
       description: Value 1 means devices can set a shared photo and messages may carry sender_id and sender_photo.
       schema: { type: string, const: '1' }
+    SenderNamesCapability:
+      required: false
+      description: Value 1 means devices can set a shared display name and messages may carry sender_display_name.
+      schema: { type: string, const: '1' }
     RepliesCapability:
       required: false
       description: Value 1 means text sends and AI prompts accept reply_to, and messages may carry a reply_to object. Without it, hide any Reply action.
@@ -2428,6 +2483,13 @@ components:
       description: >-
         Revision of the sender device's current shared photo, read when the message is read, so a changed or removed
         photo reaches earlier messages. Absent when the device has no photo or was revoked. Cache photo bytes by it.
+    DisplayName:
+      type: string
+      minLength: 1
+      description: >-
+        The device's current shared display name (the user's profile name), read when the message or list is read, so a
+        changed or removed name reaches earlier messages. Absent when not set or the device was revoked. Distinct from
+        sender_name, which is stored with the message and never changes.
     ListedDevice:
       type: object
       required: [id, name, kind, created_at]
@@ -2444,6 +2506,7 @@ components:
             integration or AI connector token it owns do not count. The server writes it at most once a minute, so after
             a restart it can be up to a minute early. Absent for a device not seen since the server started recording it.
         photo: { $ref: '#/components/schemas/PhotoRevision' }
+        display_name: { $ref: '#/components/schemas/DisplayName' }
       additionalProperties: false
     DeviceKind:
       type: string
@@ -2606,6 +2669,7 @@ components:
         tags: { $ref: '#/components/schemas/MessageTags' }
         sender_id: { $ref: '#/components/schemas/SenderID' }
         sender_photo: { $ref: '#/components/schemas/PhotoRevision' }
+        sender_display_name: { $ref: '#/components/schemas/DisplayName' }
         reply_to: { $ref: '#/components/schemas/ReplyRef' }
         agent: { const: true, description: 'Ferry recorded a result from a connector; this does not identify its backend or the author of later edits. Text results have legacy sender_name Agent and sender_kind browser, not a joined device. A name or text alone cannot establish attribution.' }
         reply_markup:
@@ -2686,6 +2750,7 @@ components:
         tags: { $ref: '#/components/schemas/MessageTags' }
         sender_id: { $ref: '#/components/schemas/SenderID' }
         sender_photo: { $ref: '#/components/schemas/PhotoRevision' }
+        sender_display_name: { $ref: '#/components/schemas/DisplayName' }
       additionalProperties: false
     Message:
       oneOf:

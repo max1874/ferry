@@ -75,6 +75,8 @@ type Message struct {
 	ReplyTo         *ReplyRef  `json:"reply_to,omitempty"`
 	SenderID        string     `json:"sender_id,omitempty"`
 	SenderPhoto     string     `json:"sender_photo,omitempty"`
+	// The sending device's current shared display name, read at query time; Sender stays as stored.
+	SenderDisplayName string `json:"sender_display_name,omitempty"`
 }
 
 type Device struct {
@@ -131,15 +133,20 @@ func newID() (string, error) {
 }
 
 func normalizeSenderName(value string) (string, error) {
+	return normalizeNameField("sender_name", value)
+}
+
+// normalizeNameField trims a name and rejects empty, oversized or control-character values.
+func normalizeNameField(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", fmt.Errorf("%w: sender_name is required", ErrInvalid)
+		return "", fmt.Errorf("%w: %s is required", ErrInvalid, field)
 	}
 	if len(value) > MaxSenderBytes {
-		return "", fmt.Errorf("%w: sender_name exceeds %d UTF-8 bytes", ErrTooLarge, MaxSenderBytes)
+		return "", fmt.Errorf("%w: %s exceeds %d UTF-8 bytes", ErrTooLarge, field, MaxSenderBytes)
 	}
 	if !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
-		return "", fmt.Errorf("%w: sender_name contains invalid characters", ErrInvalid)
+		return "", fmt.Errorf("%w: %s contains invalid characters", ErrInvalid, field)
 	}
 	return value, nil
 }

@@ -123,6 +123,7 @@ const timelineEdits = createTimelineEdits(editVersion, id => {
 }, retracted);
 let supportsEdit = false;
 let supportsSenderPhotos = false; // X-Ferry-Sender-Photos: this device's photo is shared.
+let supportsSenderNames = false; // X-Ferry-Sender-Names: this device's profile name is shared.
 let supportsReplies = false; // X-Ferry-Replies from this session; older servers hide Reply.
 let editor = null;
 let sessionLoading = null;
@@ -179,6 +180,7 @@ const batches = fileBatchLayout(messagesElement, () => preferences['group-files'
 const contextActions = batches.context;
 const senderRuns = createSenderRuns(messagesElement, {request: authenticatedFetch, message: id => rendered.get(id)?.message,
   agentIcon: () => createIcon(AGENT_ICON_PATHS, 'device-icon agent-icon'), ownDevice: () => currentDevice, localPhoto: () => preferences['profile-photo'],
+  localName: () => preferences['profile-name'], capabilities: () => ({photos: supportsSenderPhotos, names: supportsSenderNames}),
   notice: text => { document.querySelector('#preferences-status').textContent = text; }});
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
@@ -671,7 +673,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
-  currentDevice = null; supportsReplies = supportsSenderPhotos = false; interactions.reset(); localAI.reset(false); notifications.reset();
+  currentDevice = null; supportsReplies = supportsSenderPhotos = supportsSenderNames = false; interactions.reset(); localAI.reset(false); notifications.reset();
   sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
@@ -863,7 +865,9 @@ async function showApp(device, headers) {
   currentDevice = device;
   resetTimeline(headers.get('X-Ferry-History') === '1'); // Reset the rows and all four cursors together.
   supportsSenderPhotos = headers.get('X-Ferry-Sender-Photos') === '1';
-  if (supportsSenderPhotos) void senderRuns.share(); // This browser's local photo is the device's shared photo.
+  supportsSenderNames = headers.get('X-Ferry-Sender-Names') === '1';
+  // This browser's local photo and name are the device's shared photo and name.
+  if (supportsSenderPhotos || supportsSenderNames) void senderRuns.share();
   sendProgress = sendResult = "";
   activityStatus = "";
   connectionError = "";
@@ -2389,7 +2393,7 @@ async function loadDevices() {
   const payload = await response.json();
   if (generation !== authGeneration) return;
   const received = performance.now(), serverTime = Date.parse(payload.server_time);
-  const ids = payload.devices.map(device => device.id).join();
+  const ids = payload.devices.map(device => `${device.id}:${device.display_name || ''}`).join(); // A renamed person redraws.
   const ages = payload.devices.map(device => FerryPresence.ageAt(device, serverTime));
   // The same devices: update their times in place, so a focused Revoke button keeps focus.
   if (deviceListing?.ids === ids && deviceListing.rows.every(row => row.meta.isConnected)) {
@@ -2406,7 +2410,16 @@ async function loadDevices() {
     const copy = document.createElement("div");
     const name = document.createElement("div");
     name.className = "device-name";
-    name.textContent = device.name;
+    // The shared profile name, when set, leads; the device name still identifies the connection.
+    if (device.display_name) {
+      const person = document.createElement("span");
+      person.className = "device-display-name";
+      person.textContent = device.display_name;
+      const connection = document.createElement("span");
+      connection.className = "device-connection-name";
+      connection.textContent = device.name;
+      name.append(person, " ", connection);
+    } else name.textContent = device.name;
     const meta = document.createElement("div");
     meta.className = "device-meta";
     deviceListing.rows.push({meta, device, age: ages[index]});
@@ -2909,7 +2922,12 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
-  if (id === 'profile-photo') { if (currentDevice && localGate.open && supportsSenderPhotos) void senderRuns.share(); return; }
+  if (id === 'profile-photo' || id === 'profile-name') {
+    if (currentDevice && localGate.open && (id === 'profile-photo' ? supportsSenderPhotos : supportsSenderNames)) {
+      void senderRuns.share([id === 'profile-photo' ? 'photo' : 'name']);
+    }
+    return;
+  }
   if (id === 'storage-enabled' || id === 'storage-style') { sidebarUI.appearance(); return; }
   if (id === 'play-bar') { FerryMedia.check(); return; }
   if (id === 'images' || id === 'group-files') imageGallery?.close();

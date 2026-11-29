@@ -1,4 +1,5 @@
-// Each preference has its own same-origin key. None is part of a Ferry API payload.
+// Each preference has its own same-origin key. Only the profile name and photo leave the browser:
+// app.js shares them as this device's display name and photo (sender-runs.js).
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
   const defaults = {'profile-name': '', 'profile-photo': '', theme: 'system', 'text-size': 'standard', density: 'comfortable',

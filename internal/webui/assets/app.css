@@ -569,6 +569,7 @@ textarea:disabled { color: var(--faint); }
 .device-identity { min-width: 0; display: flex; align-items: center; gap: 10px; }
 .device-list-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 11px; color: inherit; background: var(--soft); }
 .device-name { font-weight: 600; overflow-wrap: anywhere; }
+.device-connection-name { color: var(--muted); font-weight: 400; }
 .device-meta { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .revoke { padding: 7px 10px; color: #c52c20; background: transparent; border: 1px solid #dcaaa6; border-color: color-mix(in srgb, #c52c20 35%, var(--border)); border-radius: 999px; cursor: pointer; }
 .access-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 36px; padding: 22px; background: var(--soft); border: 1px solid var(--border); border-radius: 22px; }
