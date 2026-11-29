@@ -239,8 +239,8 @@ struct MessageRow: View {
             Button("Reply", systemImage: "arrowshape.turn.up.left", action: startReply).accessibilityIdentifier("reply-message")
         }
         if let text = message.text {
-            Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
             Button("Edit", systemImage: "pencil") { editing = message }.accessibilityIdentifier("edit-message")
+            Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
         }
         if message.file != nil {
             if isImage && !showingImage {
