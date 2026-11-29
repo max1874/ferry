@@ -2357,8 +2357,13 @@ async function loadDevices() {
       revoke.type = "button";
       revoke.textContent = "Revoke";
       revoke.addEventListener("click", async () => {
-        revoke.disabled = true;
         const generation = authGeneration;
+        // The row may be redrawn, or the session lost, while the question is open.
+        const eligible = () => generation === authGeneration && revoke.isConnected && !revoke.disabled && !devicesPage.hidden;
+        if (!eligible() || await requestConfirmation({title: `Revoke “${device.name}”?`,
+          message: 'It will be disconnected from this server and must join again to use Ferry. API and AI tokens it issued will stop working.',
+          action: 'Revoke device', destructive: true, returnFocus: revoke}) !== true || !eligible()) return;
+        revoke.disabled = true;
         try {
           const result = await authenticatedFetch(`/api/v1/devices/${device.id}`, { method: "DELETE", signal: authController.signal });
           if (generation !== authGeneration) return;

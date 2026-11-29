@@ -37,6 +37,17 @@ test('Devices shows when each other device was last seen, ticks and refreshes in
   assert.ok(await shownAge(open) <= 11, 'A polling device never looks idle');
   assert.ok(await revoke.evaluate(button => button.isConnected && document.activeElement === button), 'A refresh keeps focus on Revoke');
   if (process.env.FERRY_SCREENSHOTS) await page.screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'devices-last-seen.png')});
+  // Revoke asks first: Cancel keeps the device, confirming removes it.
+  const dialog = page.locator('#app-confirm-dialog');
+  const before = await rows.count();
+  await revoke.click(); await dialog.waitFor();
+  assert.match(await page.locator('#app-confirm-title').innerText(), /^Revoke “.+”\?$/);
+  assert.equal(await page.locator('#app-confirm-accept').innerText(), 'Revoke device');
+  await page.locator('#app-confirm-cancel').click(); await dialog.waitFor({state: 'hidden'});
+  await delay(300); assert.equal(await rows.count(), before, 'Cancel revokes nothing');
+  await idle.getByRole('button', {name: 'Revoke'}).click(); await dialog.waitFor();
+  await page.locator('#app-confirm-accept').click(); await idle.waitFor({state: 'detached'});
+  assert.equal(await rows.count(), before - 1);
   // Leaving Devices stops reading it.
   await page.locator('#timeline-button').click(); await page.locator('#composer').waitFor();
   const left = reads.length; await delay(11000);
