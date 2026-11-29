@@ -76,7 +76,7 @@ In **Individual downloads**, page through 25 attachments at a time; `conversatio
 
 ## 8. Personalize the chat
 
-In **Settings**, the shortcuts **Profile**, **Timeline** and **Access** jump within one page. Under **Profile & appearance**, give this browser a nickname and picture without changing its device or sender name. The dimmed area is outside the crop. Only **Save** replaces the old picture.
+In **Settings**, the shortcuts **Profile**, **Timeline** and **Access** jump within one page. Under **Profile & appearance**, give this browser a nickname and picture without changing its device or sender name. The dimmed area is outside the crop. Only **Save** replaces the old picture. The nickname stays in this browser; the picture is shared with the other devices on this server. In the chat, each run of messages from one sender starts with its device name and picture, outside the bubbles.
 
 [![Local profile photo editor with crop, zoom and rotation controls](images/features/profile-crop.png)](images/features/profile-crop.png)
 
