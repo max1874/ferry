@@ -17,8 +17,10 @@ struct RootView: View {
                                     Button("Cancel") { Task { await model.cancelServerChange() } }
                                         .accessibilityIdentifier("cancel-change-server")
                                 }
+                            } else {
+                                // Over a session, Settings stays in the chat's menu; only first setup links it here.
+                                ToolbarItem(placement: .topBarTrailing) { SettingsLink() }
                             }
-                            ToolbarItem(placement: .topBarTrailing) { SettingsLink() }
                         }
                 }
             } else { TimelineView(model: model) }
