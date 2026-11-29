@@ -4,19 +4,24 @@ import SwiftUI
 nonisolated struct ServerFeatures: Equatable, Sendable {
     /// `X-Ferry-Replies`: text sends and prompts accept `reply_to`; without it Reply is hidden.
     var replies = false
+    /// `X-Ferry-Reply-Groups`: sends also accept `reply_to_group` and a quote may carry `group_count`; without it a
+    /// file group's menu has no Reply.
+    var replyGroups = false
     /// `X-Ferry-Sender-Photos`: devices can share a photo and messages may carry `sender_id`/`sender_photo`.
     var senderPhotos = false
     /// `X-Ferry-Sender-Names`: devices can share a display name and messages may carry `sender_display_name`.
     var senderNames = false
 
-    init(replies: Bool = false, senderPhotos: Bool = false, senderNames: Bool = false) {
+    init(replies: Bool = false, replyGroups: Bool = false, senderPhotos: Bool = false, senderNames: Bool = false) {
         self.replies = replies
+        self.replyGroups = replyGroups
         self.senderPhotos = senderPhotos
         self.senderNames = senderNames
     }
 
     init(headers: HTTPURLResponse?) {
         replies = headers?.value(forHTTPHeaderField: "X-Ferry-Replies") == "1"
+        replyGroups = headers?.value(forHTTPHeaderField: "X-Ferry-Reply-Groups") == "1"
         senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
         senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
     }
@@ -46,13 +51,16 @@ nonisolated struct ReplyRef: Decodable, Equatable, Sendable {
     let text: String?
     let fileName: String?
     let fileType: String?
+    /// Set on a reply to a whole send (a file group): its live files now. Below two the group is gone and the
+    /// quote is unavailable, as for a recalled original.
+    let groupCount: Int64?
 
-    private enum Keys: String, CodingKey { case id, available, sequence, kind, text, file, senderName = "sender_name" }
+    private enum Keys: String, CodingKey { case id, available, sequence, kind, text, file, senderName = "sender_name", groupCount = "group_count" }
 
     /// A reference that could not be read at all.
     static let unavailable = ReplyRef()
     private init() {
-        id = ""; live = false; sequence = 0; kind = nil; senderName = ""; text = nil; fileName = nil; fileType = nil
+        id = ""; live = false; sequence = 0; kind = nil; senderName = ""; text = nil; fileName = nil; fileType = nil; groupCount = nil
     }
     private nonisolated struct File: Decodable { let name: String; let media_type: String }
 
@@ -67,11 +75,18 @@ nonisolated struct ReplyRef: Decodable, Equatable, Sendable {
         let file = try? values.decode(File.self, forKey: .file)
         fileName = file?.name
         fileType = file?.media_type
+        groupCount = values.contains(.groupCount) ? ((try? values.decode(Int64.self, forKey: .groupCount)) ?? 0) : nil
         live = available && sequence > 0 && kind != nil && TimelineJSON.hex(id)
+            && (groupCount == nil || (kind == .file && (groupCount ?? 0) >= 2))
     }
 
+    /// The quote names a whole file group: its jump highlights the group, not the first file alone.
+    var group: Bool { groupCount != nil }
+
     var sender: String { ReplyText.sender(name: senderName, agent: false) }
-    var excerpt: String { ReplyText.excerpt(text: text, fileName: kind == .file ? fileName : nil, fileType: fileType) }
+    var excerpt: String {
+        ReplyText.excerpt(text: text, fileName: kind == .file ? fileName : nil, fileType: fileType, groupCount: groupCount)
+    }
 }
 
 /// Display text for a quoted original, shared by the composer preview and a sent reply's quote, as on Web.
@@ -80,14 +95,33 @@ nonisolated enum ReplyText {
 
     static func sender(name: String, agent: Bool) -> String { agent ? "Agent" : name.isEmpty ? "Unknown device" : name }
 
-    static func excerpt(text: String?, fileName: String?, fileType: String?) -> String {
+    /// `groupCount`: a whole send, quoted through its first file, reads "3 files · first.mp3".
+    static func excerpt(text: String?, fileName: String?, fileType: String?, groupCount: Int64? = nil) -> String {
+        if let fileName, let groupCount { return "\(groupCount) files · \(fileName)" }
         if let fileName { return "\(fileName) · \(fileType ?? "")" }
         return text ?? ""
     }
 
     static func sender(_ message: MessagePayload) -> String { sender(name: message.senderName, agent: message.agent) }
-    static func excerpt(_ message: MessagePayload) -> String {
-        excerpt(text: message.text, fileName: message.file?.name, fileType: message.file?.mediaType)
+    /// `group`: the number of files when the reply quotes the message's whole send; 0 for the message alone.
+    static func excerpt(_ message: MessagePayload, group: Int = 0) -> String {
+        excerpt(text: message.text, fileName: message.file?.name, fileType: message.file?.mediaType,
+                groupCount: group > 0 ? Int64(group) : nil)
+    }
+}
+
+/// What a file group's Reply quotes, as on Web: the group's first file (lowest sequence) stands for the whole send
+/// of `count` files. Nil unless the members are at least two files of one canonical send.
+nonisolated struct GroupReply: Equatable, Sendable {
+    let first: MessagePayload
+    let count: Int
+
+    init?(_ members: [MessagePayload]) {
+        let files = members.filter { $0.file != nil }
+        guard files.count >= 2, let first = files.min(by: { $0.sequence < $1.sequence }), let batch = first.batchID,
+              files.allSatisfy({ $0.batchID == batch }) else { return nil }
+        self.first = first
+        count = files.count
     }
 }
 
@@ -100,6 +134,8 @@ struct ReplyDraft: Equatable {
     let timeline: String
     /// The Agent timeline quotes the exact version the operator reviewed; an edit invalidates it.
     let ordinary: Bool
+    /// The number of files when the reply quotes the original's whole send (`reply_to_group`); 0 for the message alone.
+    var group = 0
 }
 
 /// Opens a quote's original in the surface that lists the reply. Absent outside a message list.
@@ -127,7 +163,7 @@ struct ReplyQuoteBlock: View {
         if ref.live, let openQuote {
             Button { openQuote.open(ref) } label: { content }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "Go to original message from \(ref.sender): \(String(ref.excerpt.prefix(80)))"))
+                .accessibilityLabel(Text(verbatim: "Go to original \(ref.group ? "group" : "message") from \(ref.sender): \(String(ref.excerpt.prefix(80)))"))
                 .accessibilityIdentifier("reply-quote")
         } else { content }
     }
@@ -164,7 +200,7 @@ struct ReplyComposerPreview: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let original, model.replyProblem == nil {
                     Text(verbatim: "Replying to \(ReplyText.sender(original))").font(.caption.weight(.semibold)).lineLimit(1)
-                    Text(verbatim: ReplyText.excerpt(original)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(verbatim: ReplyText.excerpt(original, group: draft.group)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 } else {
                     Text(ReplyText.unavailable).font(.caption.weight(.semibold))
                 }

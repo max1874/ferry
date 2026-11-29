@@ -43,7 +43,8 @@ struct FilteredTimeline: View {
     /// Never empty: an empty query shows the chat instead.
     let query: TimelineFilterQuery
     let close: () -> Void
-    let jump: (MessagePayload) -> Void
+    /// The original to reveal in the chat; `true` highlights its whole file group (a group reply's quote).
+    let jump: (MessagePayload, Bool) -> Void
     var prefs = LocalPreferences()
     @State private var hits: [MessagePayload] = []
     @State private var before: Int64 = 0
@@ -142,7 +143,7 @@ struct FilteredTimeline: View {
             do {
                 let original = try await model.locate(id: ref.id, sequence: ref.sequence)
                 guard !Task.isCancelled, session == model.sessionID else { return }
-                jump(original)
+                jump(original, ref.group)
             } catch {
                 guard !Task.isCancelled, session == model.sessionID else { return }
                 issue = AppModel.readable(error)
@@ -160,7 +161,7 @@ struct FilteredTimeline: View {
             do {
                 let original = try await model.locate(row)
                 guard !Task.isCancelled, session == model.sessionID else { return }
-                jump(original)
+                jump(original, false)
             } catch {
                 guard !Task.isCancelled, session == model.sessionID else { return }
                 issue = AppModel.readable(error)

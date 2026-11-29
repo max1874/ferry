@@ -97,7 +97,8 @@ struct HistoryBrowser: View {
     let model: AppModel
     let favoritesOnly: Bool
     let selection: MessageSelection
-    let jump: (MessagePayload) -> Void
+    /// The original to reveal in the chat; `true` highlights its whole file group (a group reply's quote).
+    let jump: (MessagePayload, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     var prefs = LocalPreferences()
     @State private var collapsed = Set<String>()
@@ -157,7 +158,7 @@ struct HistoryBrowser: View {
                     run {
                         let original = try await model.locate(id: ref.id, sequence: ref.sequence)
                         try Task.checkCancellation()
-                        jump(original); dismiss()
+                        jump(original, ref.group); dismiss()
                     }
                 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
@@ -295,7 +296,7 @@ struct HistoryBrowser: View {
             let original = try await model.locate(row)
             try Task.checkCancellation()
             if favoritesOnly && model.favorites[row.id]?.favorite != true { throw TransferIssue("That favorite was removed.") }
-            jump(original); dismiss()
+            jump(original, false); dismiss()
         }
     }
 }

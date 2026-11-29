@@ -28,6 +28,8 @@ struct TimelineBlockView<Member: View>: View {
     let selection: MessageSelection
     /// The group's own menu (header and background), distinct from each member's menu.
     var group: GroupMenuContext? = nil
+    /// The jump from a group reply's quote marks the whole group, like a row's reading highlight.
+    var highlighted = false
     @ViewBuilder var row: (MessagePayload, Bool) -> Member
 
     var body: some View {
@@ -71,6 +73,7 @@ struct TimelineBlockView<Member: View>: View {
                 }
             }
             .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? MessageBubble.inset : 0)
+            .background(highlighted ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
         }
     }
 }
@@ -112,8 +115,10 @@ struct TimelineView: View {
     @State private var earlierIssue: String?
     @State private var selection = MessageSelection()
     @State private var confirmingDelete = false
-    @State private var pendingJump: MessagePayload?
+    @State private var pendingJump: (message: MessagePayload, group: Bool)?
     @State private var readingID: String?
+    /// The reveal came from a group reply's quote: highlight `readingID`'s whole file group, as on Web.
+    @State private var readingGroup = false
     @State private var prep = QueuePreparation()
     @State private var hovering = false
     @State private var pickingMedia = false
@@ -259,8 +264,8 @@ struct TimelineView: View {
                 .accessibilityHidden(filter != nil)
                 .overlay {
                     if let filter {
-                        FilteredTimeline(model: model, query: filter, close: closeFilter) { target in
-                            closeFilter(); reveal(target, proxy: proxy)
+                        FilteredTimeline(model: model, query: filter, close: closeFilter) { target, group in
+                            closeFilter(); reveal(target, group: group, proxy: proxy)
                         }
                     }
                 }
@@ -286,14 +291,14 @@ struct TimelineView: View {
                     model.releaseHistoryRows()
                     guard let target = pendingJump else { return }
                     pendingJump = nil
-                    reveal(target, proxy: proxy)
+                    reveal(target.message, group: target.group, proxy: proxy)
                 }) { tool in
                     // A sheet covers the app's play bar; show it again above the sheet's own top bar.
                     Group {
                         switch tool {
                         case .search, .favorites:
-                            HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target in
-                                pendingJump = target
+                            HistoryBrowser(model: model, favoritesOnly: tool == .favorites, selection: selection) { target, group in
+                                pendingJump = (target, group)
                             }.id(model.sessionID)
                         case .export: ArchiveExportView(model: model)
                         }
@@ -496,12 +501,14 @@ struct TimelineView: View {
     }
 
     /// Shared by Search, Favorites and the filter: reveal the confirmed original in the chat.
-    private func reveal(_ target: MessagePayload, proxy: ScrollViewProxy) {
-        if let group = target.batchID { collapsed.remove("batch:" + group) }
+    /// `group`: a group reply's quote highlights the original's whole file group when the chat shows one.
+    private func reveal(_ target: MessagePayload, group: Bool = false, proxy: ScrollViewProxy) {
+        if let batch = target.batchID { collapsed.remove("batch:" + batch) }
         guard let block = blocks.first(where: { $0.members.contains { $0.id == target.id } }) else {
             model.fileImportFailed(TransferIssue("That message was recalled.")); return
         }
         readingID = target.id
+        readingGroup = group
         // An off-screen LazyVStack block must exist before its nested
         // member ID is scrollable. Finish in the member's onChange.
         memberJump = block.id == target.id ? nil : target.id
@@ -511,13 +518,13 @@ struct TimelineView: View {
     /// A reply's quote: reveal its original in the chat, located first when the chat hasn't loaded it.
     private func openQuote(_ ref: ReplyRef, proxy: ScrollViewProxy) {
         guard ref.live, !selection.active, model.isActive, !model.localLock.locked else { return }
-        if let loaded = model.messages.first(where: { $0.id == ref.id }) { reveal(loaded, proxy: proxy); return }
+        if let loaded = model.messages.first(where: { $0.id == ref.id }) { reveal(loaded, group: ref.group, proxy: proxy); return }
         let session = model.sessionID
         Task {
             do {
                 let original = try await model.locate(id: ref.id, sequence: ref.sequence)
                 guard session == model.sessionID, model.isActive else { return }
-                reveal(original, proxy: proxy)
+                reveal(original, group: ref.group, proxy: proxy)
             } catch is CancellationError {
             } catch {
                 if session == model.sessionID { model.fileImportFailed(error) }
@@ -537,7 +544,7 @@ struct TimelineView: View {
             do {
                 let original = model.messages.contains(where: { $0.id == message.id }) ? message : try await model.locate(message)
                 guard session == model.sessionID, model.isActive else { return }
-                if tool != nil { pendingJump = original; tool = nil } // The sheet's dismissal reveals it.
+                if tool != nil { pendingJump = (original, false); tool = nil } // The sheet's dismissal reveals it.
                 else { reveal(original, proxy: proxy) }
             } catch is CancellationError {
             } catch {
@@ -643,10 +650,13 @@ struct TimelineView: View {
     private static let progressEnd = "agent-progress-end"
 
     private func blockView(_ block: TimelineBlock, proxy: ScrollViewProxy) -> some View {
-        TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
-                          group: GroupMenuContext(model: model, surface: .timeline, shown: { model.messages })) { member, grouped in
+        // A group reply's quote highlights the group it opened; a single row or ungrouped file highlights itself.
+        let wholeGroup = readingGroup && block.members.count > 1 && block.members.contains { $0.id == readingID }
+        return TimelineBlockView(block: block, collapsed: $collapsed, selection: selection,
+                          group: GroupMenuContext(model: model, surface: .timeline, shown: { model.messages }),
+                          highlighted: wholeGroup) { member, grouped in
             MessageRow(model: model, message: member, visible: timelineUncovered && !captureBusy, playable: playbackUncovered && !captureBusy,
-                       selection: selection, inBatch: grouped, highlighted: readingID == member.id)
+                       selection: selection, inBatch: grouped, highlighted: !wholeGroup && readingID == member.id)
                 .onScrollVisibilityChange(threshold: 0.01) { visible in
                     guard grouped else { return }
                     if visible { visibleBatchMembers.insert(member.id) } else { visibleBatchMembers.remove(member.id) }

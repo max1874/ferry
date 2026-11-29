@@ -22,8 +22,9 @@ protocol FerryServicing: Sendable {
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     /// `expiresIn` (seconds) is sent only when set; a file's expiry travels on `SelectedFile.expiresIn`.
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
-    /// A reply names its original's ID in `reply_to`; only with the server's replies feature.
-    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String) async throws -> MessagePayload
+    /// A reply names its original's ID in `reply_to`; only with the server's replies feature. `replyGroup` quotes
+    /// that file's whole send (`reply_to_group`); only with the server's reply-groups feature.
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
@@ -215,10 +216,10 @@ struct FerryClient: FerryServicing {
                        body: try MessageExpiry.textBody(text, expiresIn: expiresIn), content: true)
     }
 
-    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String) async throws -> MessagePayload {
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload {
         guard TimelineJSON.hex(replyTo) else { throw ClientError.invalidResponse }
         return try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
-                              body: try MessageExpiry.textBody(text, expiresIn: expiresIn, replyTo: replyTo), content: true)
+                              body: try MessageExpiry.textBody(text, expiresIn: expiresIn, replyTo: replyTo, replyGroup: replyGroup), content: true)
     }
 
     func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {

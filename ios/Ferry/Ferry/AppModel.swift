@@ -231,10 +231,14 @@ final class AppModel {
         }
         // A reply names its original's ID; the server resolves the quote.
         let replyTo = sending.isEmpty ? replyDraft?.id : nil
+        let replyGroup = replyTo != nil && (replyDraft?.group ?? 0) > 0
         do {
             if sending.isEmpty {
                 let task = Task {
-                    if let replyTo { return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry, replyTo: replyTo) }
+                    if let replyTo {
+                        return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry,
+                                                         replyTo: replyTo, replyGroup: replyGroup)
+                    }
                     return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry)
                 }
                 sendTask = task
@@ -387,12 +391,25 @@ final class AppModel {
         return timeline.protected ? agentReady && agent.pending == nil && agent.media == nil : true
     }
 
+    /// A file group's Reply quotes its whole send through its first file, as on Web; nil when the group offers none.
+    func groupReplyTarget(_ members: [MessagePayload]) -> GroupReply? {
+        guard serverFeatures.replyGroups, let target = GroupReply(members), canReply(to: target.first) else { return nil }
+        return target
+    }
+
     /// Only the composer changes; the draft stays as it is and nothing is sent.
-    func startReply(to message: MessagePayload) {
-        guard canReply(to: message) else { return }
+    /// `group`: the number of files when the reply quotes `message`'s whole send; 0 for the message alone.
+    func startReply(to message: MessagePayload, group: Int = 0) {
+        guard canReply(to: message), group == 0 || (group >= 2 && message.file != nil && serverFeatures.replyGroups) else { return }
         replyDraft = ReplyDraft(id: message.id, sequence: message.sequence, editSequence: message.editSequence,
-                                timeline: timeline.id, ordinary: !timeline.protected)
+                                timeline: timeline.id, ordinary: !timeline.protected, group: group)
         sendError = nil
+    }
+
+    /// Reply from a file group's menu: the composer quotes the whole group.
+    func startGroupReply(_ members: [MessagePayload]) {
+        guard let target = groupReplyTarget(members) else { return }
+        startReply(to: target.first, group: target.count)
     }
 
     func cancelReply() {
@@ -1834,20 +1851,22 @@ final class AppModel {
         // A reply is always a prompt: the quoted original goes to the connector as reference text.
         if let reply = replyDraft {
             guard replyProblem == nil else { return nil }
-            return submitAgent(.prompt, text: text, callback: nil, draft: text, revision: draftRevision, menu: nil, reply: reply.id)
+            return submitAgent(.prompt, text: text, callback: nil, draft: text, revision: draftRevision, menu: nil, reply: reply.id,
+                               replyGroup: reply.group > 0)
         }
         return submitAgent(AgentCommands.isCommand(status, text) ? .command : .prompt, text: text, callback: nil,
                            draft: text, revision: draftRevision, menu: nil)
     }
 
     private func submitAgent(_ kind: AIKind, text: String?, callback: String?, files ids: [String] = [],
-                             draft: String?, revision: UInt64, menu: String?, media: Bool = false, reply: String? = nil) -> Task<Void, Never>? {
+                             draft: String?, revision: UInt64, menu: String?, media: Bool = false, reply: String? = nil,
+                             replyGroup: Bool = false) -> Task<Void, Never>? {
         let id = Self.newRequestID()
         let body: Data
         do {
             guard let status = agentStatus else { throw TransferIssue("The connector binding is not confirmed.") }
             body = try IntegrationJSON.interactionBody(id: id, revision: status.revision, kind: kind, text: text, callback: callback,
-                                                       files: ids, replyTo: reply)
+                                                       files: ids, replyTo: reply, replyGroup: replyGroup)
         } catch {
             // Nothing left the device.
             if let menu { agent.used.remove(menu) }

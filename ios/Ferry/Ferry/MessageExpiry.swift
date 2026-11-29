@@ -84,11 +84,13 @@ nonisolated enum MessageExpiry {
         return (String(seconds / 60), .minutes)
     }
 
-    /// The text send body: `text`, plus `expires_in` only when set.
-    static func textBody(_ text: String, expiresIn: Int?, replyTo: String? = nil) throws -> Data {
+    /// The text send body: `text`, plus `expires_in` only when set. `replyGroup` quotes the `replyTo` file's whole send.
+    static func textBody(_ text: String, expiresIn: Int?, replyTo: String? = nil, replyGroup: Bool = false) throws -> Data {
+        guard !replyGroup || replyTo != nil else { throw TransferIssue("A group reply needs its original.") }
         var body: [String: Any] = ["text": text]
         if let expiresIn { body["expires_in"] = try checked(expiresIn) }
         if let replyTo { body["reply_to"] = replyTo }
+        if replyGroup { body["reply_to_group"] = true }
         return try JSONSerialization.data(withJSONObject: body)
     }
 
