@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -137,6 +138,9 @@ data class FerryUiState(
     val features: ServerFeatures = ServerFeatures(),
     /** Reply with a quote: the original chosen with Reply, until sent, cancelled or the chat changes. */
     val reply: PendingReply? = null,
+    /** Sender runs: each device's newest read photo revision and display name, and decoded photos by "device:revision" (null = failed). */
+    val senders: Map<String, SenderSeen> = emptyMap(),
+    val senderPhotos: Map<String, Bitmap?> = emptyMap(),
 ) {
     val timelineId: String get() = timeline.id
     val currentTimeline: TimelineInfo get() = timeline
@@ -259,6 +263,8 @@ class FerryViewModel(
     private var lockJob: Job? = null
     private var accessJob: Job? = null
     private var photoJob: Job? = null
+    private var shareJob: Job? = null
+    private val senderPhotoJobs = mutableMapOf<String, Job>()
     private val auxiliary = mutableSetOf<Job>() // individual recalls
     private var pick: PickRequest? = null
     private var pickUris: List<String?>? = null
@@ -1503,6 +1509,7 @@ class FerryViewModel(
                 export = null, downloadingMessageId = null, draft = "", files = emptyList(), pasteOffer = null, sendError = null,
                 statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
         }
+        dropSenders()
         stopTagWork() // The server-wide catalog stays; per-message state belongs to the timeline left.
         updateTags { it.forTimeline().copy(loading = false) }
         resetTagsPanel()
@@ -2809,6 +2816,7 @@ class FerryViewModel(
         // A submitted turn may still run on the server. Never let its outcome look settled.
         agentJob?.cancel(); agentJob = null
         auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
+        shareJob?.cancel(); shareJob = null; dropSenders()
         if (state.value.preparingFile) cancelPreparation()
         stopTagWork(); updateTags { it.copy(pending = emptySet(), loading = false) }
         mutableState.update { s -> s.copy(locked = s.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
@@ -2855,10 +2863,95 @@ class FerryViewModel(
     fun updateDisplay(value: DisplayOptions) {
         if (state.value.locked || !active || state.value.access == null) return
         try {
+            val old = state.value.display
             settings.display = value
             if (!value.showStorageIndicator) stopStorageRead(clear = true)
             mutableState.update { it.copy(display = value, settingsMessage = null) }
+            if (old.alias != value.alias || old.photo != value.photo) shareProfile()
         } catch (error: Exception) { settingsNotice(readable(error)) }
+    }
+
+    // ---- Sender photos and the shared profile ------------------------------------------------------
+
+    /** Fetch one sender photo with the device bearer, once per device and revision. Lock, disconnect and another
+     * timeline cancel it; a failure leaves the initial, never a spinner. */
+    internal fun requestSenderPhoto(device: String, revision: String) {
+        val key = "$device:$revision"
+        if (!active || state.value.locked || state.value.senderPhotos.containsKey(key) || senderPhotoJobs[key]?.isActive == true) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val current = generation
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val decoded = try {
+                    val photo = service.devicePhoto(server, credential, device)
+                    withContext(ioDispatcher) { decodeInlinePreview(photo.bytes) }
+                } catch (error: CancellationException) { throw error } catch (error: Exception) { null }
+                currentCoroutineContext().ensureActive()
+                if (active && current == generation) mutableState.update { it.copy(senderPhotos = it.senderPhotos + (key to decoded)) }
+            } finally { if (senderPhotoJobs[key] === job) senderPhotoJobs.remove(key) }
+        }
+        senderPhotoJobs[key] = job
+        job.start()
+    }
+
+    private fun dropSenders() {
+        senderPhotoJobs.values.toList().forEach { it.cancel() }; senderPhotoJobs.clear()
+        mutableState.update { it.copy(senders = emptyMap(), senderPhotos = emptyMap()) }
+    }
+
+    private fun rememberSender(device: String, change: (SenderSeen) -> SenderSeen) =
+        mutableState.update { it.copy(senders = it.senders + (device to change(it.senders[device] ?: SenderSeen()))) }
+
+    /** Make the server's copy of this installation's profile photo and name match the local ones (the Web's share()):
+     * at session start and after a change, only where the server announces the capability, writing only what differs.
+     * Runs go one at a time; each reads the local values when it starts, so the last change wins. */
+    private fun shareProfile() {
+        val s = state.value
+        if (!active || s.locked || (!s.features.senderPhotos && !s.features.senderNames)) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val device = s.currentDevice?.id ?: return
+        val features = s.features
+        val current = generation
+        val prior = shareJob
+        shareJob = scope.launch {
+            prior?.cancelAndJoin()
+            if (current != generation) return@launch
+            val display = state.value.display
+            var failure: Exception? = null
+            if (features.senderPhotos) try {
+                val local = display.photo?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+                val remote = try { service.devicePhoto(server, credential, device) }
+                    catch (error: FerryApiException) { if (error.status == 404) null else throw error }
+                if (current != generation) return@launch
+                when (photoSync(local, remote?.bytes)) {
+                    ProfileSync.Keep -> rememberSender(device) { it.copy(photo = remote?.revision) }
+                    ProfileSync.Set -> service.setDevicePhoto(server, credential, device, checkNotNull(local)).let { revision ->
+                        if (current == generation) rememberSender(device) { it.copy(photo = revision) }
+                    }
+                    ProfileSync.Remove -> { service.removeDevicePhoto(server, credential, device)
+                        if (current == generation) rememberSender(device) { it.copy(photo = null) } }
+                }
+            } catch (error: CancellationException) { throw error } catch (error: Exception) { failure = error }
+            if (features.senderNames && current == generation) try {
+                val local = display.alias.trim()
+                val remote = service.devices(server, credential).firstOrNull { it.id == device }?.displayName
+                if (current != generation) return@launch
+                when (nameSync(local, remote)) {
+                    ProfileSync.Keep -> Unit
+                    ProfileSync.Set -> service.setDisplayName(server, credential, device, local)
+                    ProfileSync.Remove -> service.removeDisplayName(server, credential, device)
+                }
+                if (current == generation) rememberSender(device) { it.copy(name = local.ifEmpty { null }) }
+            } catch (error: CancellationException) { throw error } catch (error: Exception) { failure = failure ?: error }
+            val error = failure ?: return@launch
+            if (current != generation) return@launch
+            if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+            val notice = "Saved on this device, but the profile was not updated on the server: ${readable(error)}"
+            if (state.value.access != null) settingsNotice(notice) else mutableState.update { it.copy(statusMessage = notice) }
+        }
     }
 
     fun removeHeaderPhoto() {
@@ -3210,6 +3303,7 @@ class FerryViewModel(
         editJob?.cancel(); editJob = null
         retracted.clear()
         mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false) }
+        shareJob?.cancel(); shareJob = null; dropSenders()
     }
 
     private fun cancelFavoriteWrites() {
@@ -3280,7 +3374,7 @@ class FerryViewModel(
         auxiliaryLaunch {
             try {
                 val session = service.sessionInfo(server, credential)
-                if (current == generation) mutableState.update { it.copy(features = session.features) }
+                if (current == generation) { mutableState.update { it.copy(features = session.features) }; shareProfile() }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true) }
         }
@@ -3300,6 +3394,7 @@ class FerryViewModel(
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = device, statusMessage = null,
                             features = session.features, reply = it.reply?.takeIf { session.features.replies }) }
+                        shareProfile()
                         startPolling()
                         loadTimelines()
                         loadTagCatalog()
@@ -3419,7 +3514,8 @@ class FerryViewModel(
             else if (edited.isEmpty()) s.messages else s.messages.map { updates[it.id] ?: it }
         val favorites = if (edited.isEmpty()) s.favoriteRows else s.favoriteRows.map { updates[it.id] ?: it }
         val search = edited.fold(s.search) { panel, row -> panel?.invalidate(row.id, row.version) }
-        mutableState.update { it.copy(messages = messages, search = search, favoriteRows = favorites, tags = it.tags.seed(read, tagVersion)) }
+        mutableState.update { it.copy(messages = messages, search = search, favoriteRows = favorites, tags = it.tags.seed(read, tagVersion),
+            senders = it.senders.note(read)) }
         noteMenus(updates.values)
         noteUnknownTags()
         return updates.values.toList()

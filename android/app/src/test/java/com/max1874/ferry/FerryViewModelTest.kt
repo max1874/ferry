@@ -2021,6 +2021,21 @@ class FerryViewModelTest {
             replies += replyTo; return if (replyTo == null) sendText(endpoint, token, text, expiresIn) else { sentTo += endpoint.timeline; sendTextResult(text) }
         }
         var features: ServerFeatures? = null
+        var remotePhoto: DevicePhoto? = null
+        var remoteName: String? = null
+        val profileWrites = mutableListOf<String>()
+        override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto =
+            remotePhoto ?: throw FerryApiException(404, "not_found", "no photo")
+        override suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String {
+            profileWrites += "photo:${png.joinToString(",")}"; remotePhoto = DevicePhoto(png, "00000000000000aa"); return "00000000000000aa"
+        }
+        override suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String) { profileWrites += "photo:-"; remotePhoto = null }
+        override suspend fun devices(endpoint: ServerEndpoint, token: String) =
+            listOf(FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z", displayName = remoteName))
+        override suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String {
+            profileWrites += "name:$name"; remoteName = name; return name
+        }
+        override suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String) { profileWrites += "name:-"; remoteName = null }
         override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo =
             features?.let { SessionInfo(FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z"), it) } ?: SessionInfo(session(endpoint, token))
         var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
@@ -2430,6 +2445,41 @@ class FerryViewModelTest {
         assertEquals(source.id, peer.interactions.single().getString("reply_to"))
         assertNull(model.state.value.reply)
         model.disconnect()
+    }
+
+    @Test fun profileIsSharedOnlyWhereItDiffersAndOnlyOnACapableServer() = runTest {
+        val own = "0123456789abcdef0123456789abcdef"
+        val legacy = FakeService().apply { remoteName = "Old" }
+        val plain = connectedTimeline(legacy)
+        plain.openSettings(); plain.updateDisplay(plain.state.value.display.copy(alias = "Ana")); runCurrent()
+        assertEquals(emptyList<String>(), legacy.profileWrites) // no capability: nothing is uploaded
+        plain.disconnect()
+
+        val peer = FakeService().apply { features = ServerFeatures(senderPhotos = true, senderNames = true) }
+        val model = connectedTimeline(peer); runCurrent()
+        assertEquals(emptyList<String>(), peer.profileWrites) // empty locally and on the server: nothing to write
+        assertEquals(SenderSeen(), model.state.value.senders[own])
+        model.openSettings()
+        model.updateDisplay(model.state.value.display.copy(alias = " Ana ")); runCurrent()
+        assertEquals(listOf("name:Ana"), peer.profileWrites)
+        assertEquals("Ana", model.state.value.senders[own]?.name)
+        model.updateDisplay(model.state.value.display.copy(photo = java.util.Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)))); runCurrent()
+        assertEquals(listOf("name:Ana", "photo:1,2,3"), peer.profileWrites) // the unchanged name is not written again
+        assertEquals("00000000000000aa", model.state.value.senders[own]?.photo)
+        model.removeHeaderPhoto(); model.updateDisplay(model.state.value.display.copy(alias = "")); runCurrent()
+        assertEquals(listOf("name:Ana", "photo:1,2,3", "photo:-", "name:-"), peer.profileWrites)
+        model.disconnect()
+        assertTrue(model.state.value.senders.isEmpty())
+    }
+
+    @Test fun senderProfilesFollowTheNewestReadAndClearWithTheTimeline() = runTest {
+        val own = "0123456789abcdef0123456789abcdef"
+        val peer = FakeService()
+        val row = textMessage(1).copy(profile = SenderProfile(own, "00000000000000bb", "Ana"))
+        val model = connectedTimeline(peer, row)
+        assertEquals(SenderSeen("00000000000000bb", "Ana"), model.state.value.senders[own])
+        model.disconnect()
+        assertTrue(model.state.value.senders.isEmpty())
     }
 
     @Test fun choosingACommandOnlyFillsTheDraft() = runTest {

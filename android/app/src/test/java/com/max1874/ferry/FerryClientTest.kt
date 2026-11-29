@@ -104,6 +104,55 @@ class FerryClientTest {
         assertEquals(id, body.getString("reply_to"))
     }
 
+    @Test fun senderFieldsParseLenientlyAndRunsGroupConsecutiveSenders() {
+        val a = "0123456789abcdef0123456789abcdef"; val b = "fedcba9876543210fedcba9876543210"
+        fun msg(id: String, seq: Int, extra: String) = FerryJson.message(
+            ("{\"id\":\"$id\",\"sequence\":$seq,\"sender_name\":\"Phone\",\"sender_kind\":\"android\",\"created_at\":\"2026-08-30T10:00:00Z\",\"kind\":\"text\",\"text\":\"t\"$extra}").toByteArray())
+        val withProfile = msg(a, 1, ",\"sender_id\":\"$b\",\"sender_photo\":\"0123456789abcdef\",\"sender_display_name\":\" Ana \"")
+        assertEquals(SenderProfile(b, "0123456789abcdef", "Ana"), withProfile.profile)
+        assertNull(msg(a, 1, ",\"sender_id\":\"nope\"").profile) // malformed: ignored, not fatal
+        assertEquals(SenderProfile(b), msg(a, 1, ",\"sender_id\":\"$b\",\"sender_photo\":\"bad\",\"sender_display_name\":\"  \"").profile)
+        assertNull(msg(a, 1, ",\"sender_id\":\"$b\",\"agent\":true").profile) // connector results have no device
+        val devices = FerryJson.devices(("{\"devices\":[{\"id\":\"$b\",\"name\":\"Mac\",\"kind\":\"browser\",\"created_at\":\"2026-08-30T10:00:00Z\"," +
+            "\"photo\":\"0123456789abcdef\",\"display_name\":\"Ana\"}]}").toByteArray())
+        assertEquals("Ana", devices.single().displayName); assertEquals("0123456789abcdef", devices.single().photo)
+
+        fun t(n: Int, device: String?, name: String = "Phone", agent: Boolean = false, mine: Boolean = false) = FerryMessage.Text("m$n", n.toLong(), name,
+            DeviceKind.ANDROID, "2026-08-30T10:00:00Z", "x", isCurrentDevice = mine, agent = agent, profile = device?.let { SenderProfile(it, null, null) })
+        val rows = listOf(t(1, a), t(2, a), t(3, b, mine = true), t(4, null, "Agent", agent = true), t(5, null, "Agent", agent = true), t(6, null), t(7, null), t(8, a))
+            .map { TimelineEntry.Item(it) }
+        val latest = mapOf(a to SenderSeen("00000000000000cc", "Ana"))
+        val starts = senderRunStarts(rows, latest)
+        assertEquals(setOf("m1", "m3", "m4", "m6", "m8"), starts.keys)
+        assertEquals(SenderMark(a, "00000000000000cc", "Ana", agent = false, mine = false), starts["m1"])
+        assertEquals("Phone", starts["m3"]?.name); assertTrue(starts["m3"]!!.mine); assertEquals("P", starts["m3"]?.initial)
+        assertTrue(starts["m4"]!!.agent)
+        // Paged in at the top, appended at the bottom or recalled from the middle: recomputed from the list.
+        assertEquals(setOf("m0", "m3", "m4", "m6", "m8"), senderRunStarts(listOf(TimelineEntry.Item(t(0, a))) + rows, latest).keys)
+        assertEquals(setOf("m1", "m3", "m4", "m6", "m8"), senderRunStarts(rows + TimelineEntry.Item(t(9, a)), latest).keys)
+        assertEquals(setOf("m1", "m4", "m6", "m8"), senderRunStarts(rows.filterNot { it.key == "m3" }, latest).keys)
+        assertEquals(setOf("m1", "m3", "m4", "m8"), senderRunStarts(rows.filterNot { it.key == "m6" || it.key == "m7" }, latest).keys)
+        assertEquals(setOf("m1", "m3", "m4", "m6"), senderRunStarts(rows.dropLast(1) + TimelineEntry.Item(t(8, null)), latest).keys)
+        // The newest read wins.
+        assertEquals(SenderSeen("00000000000000dd", null), latest.note(listOf(t(10, a).copy(profile = SenderProfile(a, "00000000000000dd"))))[a])
+    }
+
+    @Test fun profileSyncWritesOnlyWhatDiffers() {
+        assertEquals(ProfileSync.Keep, photoSync(null, null))
+        assertEquals(ProfileSync.Remove, photoSync(null, byteArrayOf(1)))
+        assertEquals(ProfileSync.Set, photoSync(byteArrayOf(1), null))
+        assertEquals(ProfileSync.Set, photoSync(byteArrayOf(1), byteArrayOf(2)))
+        assertEquals(ProfileSync.Keep, photoSync(byteArrayOf(1, 2), byteArrayOf(1, 2)))
+        assertEquals(ProfileSync.Keep, nameSync("", null))
+        assertEquals(ProfileSync.Keep, nameSync(" Ana ", "Ana"))
+        assertEquals(ProfileSync.Set, nameSync("Ana", "Bo"))
+        assertEquals(ProfileSync.Set, nameSync("Ana", null))
+        assertEquals(ProfileSync.Remove, nameSync("  ", "Ana"))
+        val body = org.json.JSONObject(String(FerryJson.nameBody("Ana"))); assertEquals("Ana", body.getString("name")); assertEquals(1, body.length())
+        assertEquals("0123456789abcdef", FerryJson.photoRevisionBody("{\"photo\":\"0123456789abcdef\"}".toByteArray()))
+        assertEquals("0123456789abcdef", FerryJson.photoRevision("\"0123456789abcdef\""))
+    }
+
     @Test fun chatFiltersRepeatKindAndTagAndKeepCompactLabels() {
         val a = "0123456789abcdef0123456789abcdef"; val b = "fedcba9876543210fedcba9876543210"
         // One value reads exactly as before, so an older server keeps answering.

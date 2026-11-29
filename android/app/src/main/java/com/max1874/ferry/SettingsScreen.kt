@@ -207,7 +207,7 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             SettingsGroup("Profile & appearance", "This device") {
                 SectionTitle("Local profile")
-                Text("Doesn’t change device or sender names.", style = MaterialTheme.typography.bodySmall)
+                Text("The name and photo are shown to the other devices on this server. Device names stay as they are.", style = MaterialTheme.typography.bodySmall)
                 LocalProfileAvatar(display.photo, 96.dp)
                 var alias by remember(display.alias) { mutableStateOf(display.alias) }
                 OutlinedTextField(alias, { if (it.length <= 64) alias = it }, label = { Text("Display name") }, singleLine = true,
@@ -217,7 +217,7 @@ internal fun SettingsScreen(state: FerryUiState, model: FerryViewModel, pickPhot
                     OutlinedButton(pickPhoto) { Text("Choose photo") }
                     if (display.photo != null) OutlinedButton(model::removeHeaderPhoto) { Text("Remove photo") }
                 }
-                Text("A raster photo under 8 MiB. Only a small copy is kept on this device.", style = MaterialTheme.typography.bodySmall)
+                Text("A raster photo under 8 MiB. A small copy is kept on this device and shared with this server.", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 SectionTitle("Appearance")
                 Choice("Theme", display.theme.name, ThemeChoice.entries.map { it.name }) { model.updateDisplay(display.copy(theme = ThemeChoice.entries[it])) }

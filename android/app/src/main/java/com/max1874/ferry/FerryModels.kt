@@ -15,7 +15,15 @@ enum class DeviceKind(val wire: String) {
 }
 
 /** [lastSeen] is only in the Devices list, and null when the server doesn't report it. */
-data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String, val lastSeen: LastSeen? = null)
+data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String, val lastSeen: LastSeen? = null,
+                       /** The device's shared photo revision and display name, from the devices list on a capable server. */
+                       val photo: String? = null, val displayName: String? = null)
+
+/** The joined device that sent a message, with its current shared photo revision and display name as read. */
+data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
+
+/** A device's shared photo bytes and their revision (the ETag). */
+class DevicePhoto(val bytes: ByteArray, val revision: String?)
 
 /** A device's last contact, as the server measured it when it built the list. */
 sealed interface LastSeen {
@@ -79,6 +87,8 @@ sealed interface FerryMessage {
     val expiresAt: String?
     /** Tag IDs as this row was read. The current set lives in [Tags]; see [Tags.ids]. */
     val tags: List<String>
+    /** The sending device, absent for connector results and older messages. */
+    val profile: SenderProfile?
 
     data class Text(
         override val id: String,
@@ -96,6 +106,7 @@ sealed interface FerryMessage {
         override val tags: List<String> = emptyList(),
         /** The original this text replies to, resolved by the server on every read. */
         val replyTo: ReplyRef? = null,
+        override val profile: SenderProfile? = null,
     ) : FerryMessage {
         override val version: Long get() = editSequence
         val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
@@ -117,6 +128,7 @@ sealed interface FerryMessage {
         val menuSequence: Long = 0,
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
+        override val profile: SenderProfile? = null,
     ) : FerryMessage {
         override val version: Long get() = menuSequence
     }
@@ -323,8 +335,27 @@ object FerryJson {
         val name = requiredString(value, "name")
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
-        return FerryDevice(id, name, DeviceKind.decode(requiredString(value, "kind")), createdAt)
+        return FerryDevice(id, name, DeviceKind.decode(requiredString(value, "kind")), createdAt,
+            photo = (value.opt("photo") as? String)?.takeIf(photoPattern::matches),
+            displayName = (value.opt("display_name") as? String)?.trim()?.takeIf { it.isNotEmpty() })
     }
+
+    private val photoPattern = Regex("^[0-9a-f]{16}$")
+    internal fun photoRevision(value: String?): String? = value?.trim('"')?.takeIf(photoPattern::matches)
+
+    /** Like the Web, a malformed optional sender field is ignored rather than rejecting the message. */
+    internal fun senderProfile(value: JSONObject, agent: Boolean): SenderProfile? {
+        if (agent) return null
+        val id = (value.opt("sender_id") as? String)?.takeIf(idPattern::matches) ?: return null
+        return SenderProfile(id, (value.opt("sender_photo") as? String)?.takeIf(photoPattern::matches),
+            (value.opt("sender_display_name") as? String)?.trim()?.takeIf { it.isNotEmpty() })
+    }
+
+    fun nameBody(name: String): ByteArray = JSONObject().put("name", name).toString().toByteArray(Charsets.UTF_8)
+    fun photoRevisionBody(bytes: ByteArray): String = decode(bytes) { root ->
+        photoRevision(requiredString(root, "photo")) ?: throw FerryProtocolException("Invalid photo revision")
+    }
+    fun displayNameBody(bytes: ByteArray): String = decode(bytes) { root -> requiredString(root, "display_name") }
 
     private fun message(value: JSONObject): FerryMessage {
         val id = requiredString(value, "id")
@@ -352,7 +383,8 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 val editor = if (value.isNull("edited_by")) null else value.getString("edited_by").takeIf { it.isNotBlank() }
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, version, editor, agent, markup,
-                    expiresAt = expiresAt, tags = tags, replyTo = if (value.isNull("reply_to")) null else replyRef(value.get("reply_to")))
+                    expiresAt = expiresAt, tags = tags, replyTo = if (value.isNull("reply_to")) null else replyRef(value.get("reply_to")),
+                    profile = senderProfile(value, agent))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -369,7 +401,7 @@ object FerryJson {
                     agent, markup, if (agent && value.has("edit_sequence")) value.getLong("edit_sequence").also {
                         if (it < 0) throw FerryProtocolException("Invalid edit version")
                     } else 0L,
-                    expiresAt = expiresAt, tags = tags,
+                    expiresAt = expiresAt, tags = tags, profile = senderProfile(value, agent),
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

@@ -64,6 +64,14 @@ interface FerryService {
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> = unsupported()
     /** Revokes another device and every integration token it owns. The server refuses the current device with 409. */
     suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    /** A joined device's shared photo (X-Ferry-Sender-Photos). 404 when it has none. */
+    suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = unsupported()
+    /** This device's own shared photo: set returns the new revision. */
+    suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String = unsupported()
+    suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
+    /** This device's own shared display name (X-Ferry-Sender-Names). */
+    suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String = unsupported()
+    suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String): Unit = unsupported()
     /** The session with the optional capabilities its response headers advertise. A test double without headers advertises none. */
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
     /** A text reply naming the original's ID; only on a server advertising X-Ferry-Replies. */
@@ -447,9 +455,42 @@ class FerryClient(
     override suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> =
         FerryJson.devices(jsonRequest(endpoint.url("/api/v1/devices"), "GET", token, expectedStatus = 200))
 
-    override suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String) = withContext(dispatcher) {
+    override suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}")
+
+    override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = withContext(dispatcher) {
         FerryJson.requireId(id)
-        val connection = configured(endpoint.url("/api/v1/devices/$id"), "DELETE", token)
+        val connection = configured(endpoint.url("/api/v1/devices/$id/photo"), "GET", token)
+        connection.setRequestProperty("Accept", "image/jpeg, image/png, image/webp")
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+            val type = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
+            if (type !in setOf("image/jpeg", "image/png", "image/webp")) throw FerryProtocolException("Ferry Server returned an invalid photo.")
+            DevicePhoto(readBounded(connection.inputStream, MAX_PHOTO_BYTES), FerryJson.photoRevision(connection.getHeaderField("ETag")))
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String =
+        FerryJson.photoRevisionBody(jsonRequest(endpoint.url("/api/v1/devices/${id.also(FerryJson::requireId)}/photo"), "PUT", token, png,
+            headers = mapOf("Content-Type" to "image/png"), expectedStatus = 200))
+
+    override suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}/photo")
+
+    override suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String =
+        FerryJson.displayNameBody(jsonRequest(endpoint.url("/api/v1/devices/${id.also(FerryJson::requireId)}/name"), "PUT", token,
+            FerryJson.nameBody(name), expectedStatus = 200))
+
+    override suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}/name")
+
+    private suspend fun deleteNoContent(endpoint: ServerEndpoint, token: String, path: String) = withContext(dispatcher) {
+        val connection = configured(endpoint.url(path), "DELETE", token)
         val cancellation = disconnectOnCancellation(connection)
         try {
             val status = connection.responseCode
@@ -535,7 +576,7 @@ class FerryClient(
         try {
             if (body != null) {
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
+                if ("Content-Type" !in headers) connection.setRequestProperty("Content-Type", "application/json")
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
@@ -611,5 +652,6 @@ class FerryClient(
     companion object {
         private const val BUFFER_BYTES = 256 shl 10
         private const val TIMEOUT_MS = 15_000
+        private const val MAX_PHOTO_BYTES = 256 shl 10
     }
 }

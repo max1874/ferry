@@ -228,6 +228,7 @@ private fun TimelineScreen(
     var gallery by remember(state.currentDevice?.id, state.timelineId) { mutableStateOf<String?>(null) }
     val group = state.display.groupFiles
     val rows = remember(state.messages, group) { timelineEntries(state.messages, group) }
+    val runStarts = remember(rows, state.senders) { senderRunStarts(rows, state.senders) }
     fun focusOriginal(id: String) {
         val messages = model.state.value.messages
         (messages.find { it.id == id } as? FerryMessage.File)?.batchId?.let { collapsed -= it }
@@ -380,12 +381,13 @@ private fun TimelineScreen(
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
                 items(rows.asReversed(), key = { it.key }, contentType = ::timelineContentType) { row ->
-                    when (row) {
+                    val lead = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
+                    SenderRunRow(runStarts[row.key], lead.isCurrentDevice, state, model) { when (row) {
                         is TimelineEntry.Item -> MessageRow(row.message, rememberRowState(state, listOf(row.message)), model, onDownload, focusedResult == row.message.id, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect })
                         is TimelineEntry.Batch -> BatchBubble(row, rememberRowState(state, row.members), model, onDownload, focusedResult, pendingReveal, revealed = { pendingReveal = null },
                             expanded = row.batch !in collapsed, thumbnailViewport = viewport.takeIf { state.activePreviewSurface == PreviewSurface.Timeline && !confirmDisconnect },
                             toggle = { collapsed = if (row.batch in collapsed) collapsed - row.batch else collapsed + row.batch })
-                    }
+                    } }
                 }
                 if (earlier) item(key = "timeline:earlier", contentType = "timeline:earlier") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
