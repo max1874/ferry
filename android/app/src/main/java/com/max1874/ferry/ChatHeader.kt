@@ -108,7 +108,8 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     TagFilterItems(state, model) { filters = false }
                 }
             }
-            // Favorites and Search don't apply to a filter's results; they return with All.
+            // Favorites, Search and ⋮ (Select messages, Auto-cleanup, Clear history) don't apply to a
+            // filter's results (type or tag); they return with All, as on Web.
             if (filter == null) {
                 IconButton(model::openFavorites, Modifier.semantics { contentDescription = "Favorites" }, enabled = canBrowse && state.bulkRecall == null) {
                     StrokeIcon(starIconPaths, LocalContentColor.current, size = 20.dp)
@@ -117,18 +118,18 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     StrokeIcon(searchIconPaths, LocalContentColor.current, size = 20.dp)
                 }
             }
-            Box {
+            if (filter == null) Box {
                 IconButton({ menu = true }, Modifier.semantics { contentDescription = "More options" }) {
                     Text("⋮", style = MaterialTheme.typography.titleLarge)
                 }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Select messages") }, { menu = false; model.startRecallSelection() },
                         leadingIcon = { StrokeIcon(selectIconPaths, LocalContentColor.current, size = 18.dp) },
-                        enabled = filter == null && state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                        enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
                     AutoCleanupMenuItem(state) { menu = false; model.openAutoCleanup() }
                     DropdownMenuItem({ Text("Clear history", color = MaterialTheme.colorScheme.error) }, { menu = false; model.openClearHistory() },
                         leadingIcon = { StrokeIcon(trashIconPaths, MaterialTheme.colorScheme.error, size = 18.dp) },
-                        enabled = filter == null && state.phase == ConnectionPhase.CONNECTED && !state.incompatible && !state.timelineBusy)
+                        enabled = state.phase == ConnectionPhase.CONNECTED && !state.incompatible && !state.timelineBusy)
                 }
             }
         }
