@@ -197,8 +197,9 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
             }
             Text("Connect")
         }
+        // Over a session, Settings stays in the chat's menu; first setup has no menu, so it keeps the link.
         if (state.changingServer) TextButton(model::cancelServerChange) { Text("Cancel") }
-        TextButton(model::openSettings, enabled = state.phase != ConnectionPhase.CONNECTING) { Text("Settings") }
+        else TextButton(model::openSettings, enabled = state.phase != ConnectionPhase.CONNECTING) { Text("Settings") }
     }
 }
 
