@@ -121,7 +121,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema+devicePhotosSchema); err != nil {
+	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema+devicePhotosSchema+maintenanceSchema); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	columns := []struct {

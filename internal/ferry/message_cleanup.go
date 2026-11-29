@@ -145,8 +145,15 @@ func (s *Store) runSweeper(ctx context.Context, logger *log.Logger, now func() t
 			return
 		case <-timer.C:
 		}
-		if _, err := s.sweep(ctx, now()); err != nil && ctx.Err() == nil {
+		at := now()
+		if _, err := s.sweep(ctx, at); err != nil && ctx.Err() == nil {
 			logger.Printf("message cleanup failed: %v", err)
+		}
+		// Its own record keeps this to once a month; asking each round costs one indexed read.
+		if removed, err := s.removeStaleDevices(ctx, at); err != nil && ctx.Err() == nil {
+			logger.Printf("device cleanup failed: %v", err)
+		} else if removed > 0 {
+			logger.Printf("device cleanup: removed %d device(s) not seen for six months", removed)
 		}
 		// Wait a full interval after each round, however long it took.
 		timer.Reset(interval)
