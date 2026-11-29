@@ -569,10 +569,7 @@ private fun FilteredTimeline(panel: ChatSearch, state: FerryUiState, model: Ferr
         else ImageGallery(images, id, state, model, PreviewSurface.Search, save, select = { gallery = it }) { gallery = null }
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(filterTitle(panel.query, state), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(model::closeSearch) { Text("All") }
-        }
+        Text(filterTitle(panel.query, state), Modifier.fillMaxWidth().padding(vertical = 8.dp), style = MaterialTheme.typography.titleMedium)
         val status = panel.error ?: when {
             panel.locating != null -> "Finding the original message…"
             panel.loading && panel.hits.isEmpty() -> "Loading messages…"

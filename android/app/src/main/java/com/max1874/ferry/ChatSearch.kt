@@ -8,32 +8,60 @@ enum class SearchKind(val wire: String, val label: String) {
     MEDIA("media", "Media"), GIF("gif", "GIFs"), VOICE("voice", "Voice"), MUSIC("music", "Music"), DOCUMENT("document", "Files");
 
     companion object {
-        /** The chat filter, in menu order; All restores the chat. */
-        val filters = listOf(MEDIA, GIF, LINK, VOICE, MUSIC, DOCUMENT, ALL)
+        /** The chat's type filter entries after All, in the Web's order (`TYPE_FILTERS`). */
+        val filters = listOf(MEDIA, DOCUMENT, LINK, MUSIC, VOICE, GIF)
         /** The search dialog offers the filter's types, All first as the default. The server
          * still accepts the legacy text, image and file wire values; no client view offers them. */
-        val search = listOf(ALL) + filters.filterNot { it == ALL }
+        val search = listOf(ALL) + filters
     }
 }
 
 internal val SearchKind.filterLabel: String get() = if (this == SearchKind.ALL) "All" else label
 
-data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL, val tag: String? = null) {
+/**
+ * [kinds] and [tags] are alternatives within each list (any may match) and combine with each other and the
+ * term (all must match). No kinds means all. The Search dialog picks at most one of each; the chat filters several.
+ */
+data class SearchQuery(val text: String, val kinds: List<SearchKind>, val tags: List<String>) {
+    constructor(text: String = "", kind: SearchKind = SearchKind.ALL, tag: String? = null) :
+        this(text, if (kind == SearchKind.ALL) emptyList() else listOf(kind), listOfNotNull(tag))
+
+    /** The Search dialog's single choices. */
+    val kind: SearchKind get() = kinds.singleOrNull() ?: SearchKind.ALL
+    val tag: String? get() = tags.singleOrNull()
+    fun withKind(kind: SearchKind) = copy(kinds = if (kind == SearchKind.ALL) emptyList() else listOf(kind))
+    fun withTag(tag: String?) = copy(tags = listOfNotNull(tag))
+
     val term = text.trim()
     val validation = when {
-        term.isEmpty() && kind == SearchKind.ALL && tag == null -> "Enter a search term or choose a type."
+        term.isEmpty() && kinds.isEmpty() && tags.isEmpty() -> "Enter a search term or choose a type."
         term.length > 256 || term.toByteArray().size > 256 -> "Search terms can be at most 256 UTF-8 bytes."
         !Charsets.UTF_8.newEncoder().canEncode(term) -> "Enter valid Unicode text."
         else -> null
     }
 
     internal fun parameters(before: Long): String {
-        require(validation == null && before >= 0)
+        require(validation == null && before >= 0 && SearchKind.ALL !in kinds && kinds.distinct() == kinds && tags.distinct() == tags && tags.size <= 64)
         val q = URLEncoder.encode(term, "UTF-8").replace("+", "%20")
-        // With a tag the term is optional, even for all kinds; the tag ID is sent once.
-        val tagged = tag?.let { FerryJson.requireId(it); "&tag=$it" }.orEmpty()
-        return (if (term.isEmpty() && tag != null) "" else "q=$q&") + "kind=${kind.wire}&before=$before&limit=${FerryJson.HISTORY_LIMIT}$tagged"
+        // Repeated kind and tag (explode form). One value reads exactly as before, so an older server still answers.
+        // With a tag the term is optional, even for all kinds.
+        val tagged = tags.joinToString("") { FerryJson.requireId(it); "&tag=$it" }
+        val kind = (kinds.ifEmpty { listOf(SearchKind.ALL) }).joinToString("&") { "kind=${it.wire}" }
+        return (if (term.isEmpty() && tags.isNotEmpty()) "" else "q=$q&") + "$kind&before=$before&limit=${FerryJson.HISTORY_LIMIT}$tagged"
     }
+}
+
+/** Chat filter button labels, as on the Web: `All`, one name, `Media +2`; `Tags`, one name, `2 tags`. */
+internal fun typeFilterLabel(kinds: List<SearchKind>): String = when (kinds.size) {
+    0 -> "All"; 1 -> kinds[0].label; else -> "${kinds[0].label} +${kinds.size - 1}"
+}
+internal fun tagFilterLabel(names: List<String>): String = when (names.size) {
+    0 -> "Tags"; 1 -> names[0]; else -> "${names.size} tags"
+}
+/** Checking an entry adds it to that filter's alternatives; the list keeps the menu's order. */
+internal fun <T> toggledFilter(chosen: List<T>, value: T, order: List<T>): List<T> {
+    val next = if (value in chosen) chosen - value else chosen + value
+    return order.filter { it in next }
 }
 
 data class SearchPage(val messages: List<FerryMessage>, val nextBefore: Long, val favoriteChanges: List<FavoriteChange> = emptyList())

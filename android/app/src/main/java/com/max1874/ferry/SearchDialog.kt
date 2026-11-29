@@ -64,11 +64,11 @@ private fun SearchContent(panel: ChatSearch, state: FerryUiState, model: FerryVi
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                             SearchKind.search.forEach { kind -> DropdownMenuItem(text = { Text(kind.filterLabel) }, onClick = {
                                 expanded = false
-                                model.updateSearch(panel.query.copy(kind = kind))
+                                model.updateSearch(panel.query.withKind(kind))
                             }) }
                         }
                     }
-                    TagPicker(panel.query, state) { model.updateSearch(panel.query.copy(tag = it)) }
+                    TagPicker(panel.query, state) { model.updateSearch(panel.query.withTag(it)) }
                     Button(onClick = submit, enabled = !panel.busy && panel.query.validation == null) { Text("Search") }
                 }
             }

@@ -163,26 +163,12 @@ internal fun TagMenu(members: List<FerryMessage>, key: String, surface: PreviewS
     }
 }
 
-/** The chat filter's `Tags` section: the tags available in this timeline. */
-@Composable
-internal fun TagFilterItems(state: FerryUiState, model: FerryViewModel, close: () -> Unit) {
-    val allowed = state.tags.catalog?.availableIn(state.timelineId).orEmpty()
-    if (allowed.isEmpty()) return
-    val chosen = state.search?.takeIf { it.filter }?.query?.tag
-    HorizontalDivider()
-    Text("Tags", Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() },
-        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    for (tag in allowed) {
-        val selected = tag.id == chosen
-        DropdownMenuItem({ Text(tag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { close(); model.openFilter(SearchKind.ALL, tag.id) },
-            leadingIcon = { TagDot(tag.color) }, trailingIcon = { if (selected) Text("✓") },
-            modifier = Modifier.semantics { this.selected = selected })
-    }
-}
-
 /** The filtered view's title and the filter button's label. */
-internal fun filterTitle(query: SearchQuery, state: FerryUiState): String =
-    query.tag?.let { id -> state.tags.catalog?.get(id)?.name ?: "Deleted tag" } ?: query.kind.filterLabel
+internal fun filterTitle(query: SearchQuery, state: FerryUiState): String {
+    val names = query.tags.map { id -> state.tags.catalog?.get(id)?.name ?: "Deleted tag" }
+    return listOfNotNull(if (query.kinds.isEmpty()) "All" else query.kinds.joinToString(" or ") { it.label },
+        names.takeIf { it.isNotEmpty() }?.let { (if (it.size > 1) "Tags: " else "Tag: ") + it.joinToString(" or ") }).joinToString(" · ")
+}
 
 /** The Search dialog's `Tag` picker: Any tag, or one tag available in this timeline. Combines with text and type. */
 @Composable

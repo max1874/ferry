@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,27 +43,26 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
     val sample = state.serverStorage.takeIf { state.phase == ConnectionPhase.CONNECTED }
     var detail by remember(style, state.currentDevice, state.serverAddress) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var filters by remember { mutableStateOf(false) }
     if (!covered && state.canReadStorage && LocalWindowInfo.current.isWindowFocused) {
         LifecycleResumeEffect(model) {
             model.setStorageHeaderVisible(true)
             onPauseOrDispose { model.setStorageHeaderVisible(false) }
         }
     }
-    LifecycleResumeEffect(Unit) { onPauseOrDispose { detail = false; menu = false; filters = false } }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { detail = false; menu = false } }
     val showDetail = { detail = true }
     // Also allow taps directly on the line/segments. The profile button provides the
     // same action as a single named accessibility target, independent of meter size.
     val tapMeter = Modifier.clearAndSetSemantics {}.clickable(onClick = showDetail)
     val name = state.display.alias.ifBlank { state.currentDevice?.name ?: "FerryDrop" }
     val canBrowse = state.timelinePage.before != null && !state.incompatible
-    val filter = state.search?.takeIf { it.filter }?.query?.kind
-    val tagFilter = state.search?.takeIf { it.filter }?.query?.tag
+    val filtering = state.search?.filter == true
     Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(openMenu, Modifier.semantics { contentDescription = "Open menu" }) {
                 StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
             }
+            TimelineFilters(state, model, enabled = canBrowse && state.bulkRecall == null && (state.search == null || filtering))
             Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 // With an indicator the photo is its control: tap for capacity, or the profile from there.
                 val action = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = { if (style == null) model.openSettings() else showDetail() })
@@ -93,24 +93,9 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
             if (style == StorageStyle.Segments) Box(Modifier.size(width = 48.dp, height = 48.dp).then(tapMeter), contentAlignment = Alignment.Center) {
                 StorageMeter(style, sample, Modifier.size(width = 46.dp, height = 9.dp))
             }
-            Box {
-                IconButton({ filters = true }, Modifier.semantics { contentDescription = "Filter timeline" + (state.search?.takeIf { it.filter }?.let { ": ${filterTitle(it.query, state)}" } ?: "") },
-                    enabled = canBrowse && state.bulkRecall == null && (state.search == null || filter != null)) {
-                    StrokeIcon(filterIconPaths, if (filter != null) MaterialTheme.colorScheme.primary else LocalContentColor.current, size = 20.dp)
-                }
-                DropdownMenu(filters, { filters = false }) {
-                    SearchKind.filters.forEach { kind ->
-                        val selected = tagFilter == null && (filter ?: SearchKind.ALL) == kind
-                        DropdownMenuItem({ Text(kind.filterLabel) }, { filters = false; model.openFilter(kind) },
-                            trailingIcon = { if (selected) Text("✓") },
-                            modifier = Modifier.semantics { this.selected = selected })
-                    }
-                    TagFilterItems(state, model) { filters = false }
-                }
-            }
             // Favorites, Search and ⋮ (Select messages, Auto-cleanup, Clear history) don't apply to a
             // filter's results (type or tag); they return with All, as on Web.
-            if (filter == null) {
+            if (!filtering) {
                 IconButton(model::openFavorites, Modifier.semantics { contentDescription = "Favorites" }, enabled = canBrowse && state.bulkRecall == null) {
                     StrokeIcon(starIconPaths, LocalContentColor.current, size = 20.dp)
                 }
@@ -118,7 +103,7 @@ internal fun ChatHeader(state: FerryUiState, model: FerryViewModel, covered: Boo
                     StrokeIcon(searchIconPaths, LocalContentColor.current, size = 20.dp)
                 }
             }
-            if (filter == null) Box {
+            if (!filtering) Box {
                 IconButton({ menu = true }, Modifier.semantics { contentDescription = "More options" }) {
                     Text("⋮", style = MaterialTheme.typography.titleLarge)
                 }
@@ -186,4 +171,62 @@ private fun StorageMeter(style: StorageStyle, sample: ServerStorage?, modifier: 
             }
         }
     }
+}
+
+/** The type and tag filters, side by side as on the Web, then Reset filters while either is applied. Each menu
+ * stays open while entries are toggled; the view model owns what is applied and the buttons only paint it. */
+@Composable
+private fun TimelineFilters(state: FerryUiState, model: FerryViewModel, enabled: Boolean) {
+    val query = state.search?.takeIf { it.filter }?.query
+    val kinds = query?.kinds.orEmpty()
+    val chosenTags = query?.tags.orEmpty()
+    val available = state.tags.catalog?.availableIn(state.timelineId).orEmpty()
+    var typeOpen by remember { mutableStateOf(false) }
+    var tagOpen by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { onPauseOrDispose { typeOpen = false; tagOpen = false } }
+    if (!enabled) { typeOpen = false; tagOpen = false }
+    Box {
+        val types = kinds.map { it.label }
+        FilterButton(typeFilterLabel(kinds), "Filter by type: " + (if (types.isEmpty()) "all" else types.joinToString(", ")),
+            kinds.isNotEmpty(), enabled) { typeOpen = true }
+        DropdownMenu(typeOpen, { typeOpen = false }) {
+            FilterEntry("All", kinds.isEmpty(), toggle = model::clearTypeFilter)
+            SearchKind.filters.forEach { kind -> FilterEntry(kind.label, kind in kinds) { model.toggleTypeFilter(kind) } }
+        }
+    }
+    if (available.isNotEmpty()) Box {
+        val names = chosenTags.map { id -> available.firstOrNull { it.id == id }?.name ?: "Tag" }
+        FilterButton(tagFilterLabel(names), "Filter by tag: " + (if (names.isEmpty()) "all tags" else names.joinToString(", ")),
+            chosenTags.isNotEmpty(), enabled) { tagOpen = true }
+        DropdownMenu(tagOpen, { tagOpen = false }) {
+            FilterEntry("All tags", chosenTags.isEmpty(), toggle = model::clearTagFilter)
+            available.forEach { tag -> FilterEntry(tag.name, tag.id in chosenTags, dot = tag.color) { model.toggleTagFilter(tag.id) } }
+        }
+    }
+    if (query != null) IconButton(model::resetFilters, Modifier.size(36.dp).semantics { contentDescription = "Reset filters" }, enabled = enabled) {
+        StrokeIcon(listOf("M6 6l12 12", "M18 6 6 18"), LocalContentColor.current, size = 18.dp)
+    }
+}
+
+@Composable
+private fun FilterButton(text: String, name: String, applied: Boolean, enabled: Boolean, open: () -> Unit) {
+    val color = if (applied) MaterialTheme.colorScheme.primary else LocalContentColor.current
+    TextButton(open, Modifier.heightIn(min = 40.dp).widthIn(max = 116.dp).semantics { contentDescription = name }, enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 6.dp), colors = ButtonDefaults.textButtonColors(contentColor = color)) {
+        StrokeIcon(filterIconPaths, if (enabled) color else LocalContentColor.current, size = 16.dp)
+        Spacer(Modifier.width(3.dp))
+        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun FilterEntry(text: String, checked: Boolean, dot: TagColor? = null, toggle: () -> Unit) {
+    DropdownMenuItem({ Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }, toggle,
+        leadingIcon = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Checkbox(checked, onCheckedChange = null)
+                if (dot != null) TagDot(dot)
+            }
+        },
+        modifier = Modifier.semantics { role = Role.Checkbox; selected = checked })
 }

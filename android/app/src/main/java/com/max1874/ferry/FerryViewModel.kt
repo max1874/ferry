@@ -2237,19 +2237,51 @@ class FerryViewModel(
 
     // ---- Timeline filter -------------------------------------------------------------------------
 
-    /** Read-only server filter of the whole timeline. Never touches the draft or the queue. */
-    fun openFilter(kind: SearchKind, tag: String? = null) {
+    /** Read-only server filter of the whole timeline. Never touches the draft or the queue. Both filters propose a
+     * query: any chosen type AND any chosen tag. Empty lists restore the chat. A new query cancels the previous
+     * read, so a stale response never renders. */
+    fun changeFilter(kinds: List<SearchKind>, tags: List<String>) {
         val s = state.value
-        if (kind == SearchKind.ALL && tag == null) { if (s.search?.filter == true) closeSearch(); return }
+        val current = s.search?.takeIf { it.filter }?.query
+        if (kinds.isEmpty() && tags.isEmpty()) { if (current != null) closeSearch(); return }
         if (!active || s.timelinePage.before == null || s.incompatible || s.currentDevice == null || s.viewingFavorites ||
             (s.search != null && s.search.filter != true) || s.edit != null || s.bulkRecall != null || s.export != null) return
-        // A tag filter offers only the tags available in this timeline; the server returns nothing for any other.
-        if (tag != null && s.tags.catalog?.get(tag)?.availableIn(s.timelineId) != true) return
-        val query = SearchQuery(kind = kind, tag = tag)
-        if (s.search?.query == query) return
+        if (kinds.any { it !in SearchKind.filters } || kinds.distinct() != kinds || tags.distinct() != tags) return
+        // The tag filter offers only the tags available in this timeline; the server returns nothing for any other.
+        if (tags.any { s.tags.catalog?.get(it)?.availableIn(s.timelineId) != true }) return
+        val query = SearchQuery("", kinds, tags)
+        if (current != null && current.kinds.toSet() == kinds.toSet() && current.tags.toSet() == tags.toSet()) return
         discardCamera(); discardVoice()
         cancelSearchRequest()
         mutableState.update { it.withSearch(ChatSearch(query, filter = true)) }
+        search()
+    }
+
+    private val filterQuery: SearchQuery get() = state.value.search?.takeIf { it.filter }?.query ?: SearchQuery()
+
+    fun toggleTypeFilter(kind: SearchKind) =
+        changeFilter(toggledFilter(filterQuery.kinds, kind, SearchKind.filters), filterQuery.tags)
+
+    fun toggleTagFilter(id: String) = state.value.let { s ->
+        changeFilter(filterQuery.kinds, toggledFilter(filterQuery.tags, id, s.tags.catalog?.availableIn(s.timelineId).orEmpty().map(TagInfo::id)))
+    }
+
+    fun clearTypeFilter() = changeFilter(emptyList(), filterQuery.tags)
+    fun clearTagFilter() = changeFilter(filterQuery.kinds, emptyList())
+    /** Reset filters: clears both at once and restores the chat. */
+    fun resetFilters() = changeFilter(emptyList(), emptyList())
+
+    /** The catalog changed. A chosen tag that was deleted or left this timeline cannot be read again: it drops out of
+     * the filter, and the rest stays applied. */
+    private fun pruneTagFilter() {
+        val s = state.value
+        val query = s.search?.takeIf { it.filter }?.query ?: return
+        val catalog = s.tags.catalog ?: return
+        val kept = query.tags.filter { catalog[it]?.availableIn(s.timelineId) == true }
+        if (kept.size == query.tags.size) return
+        if (query.kinds.isEmpty() && kept.isEmpty()) { closeSearch(); return }
+        cancelSearchRequest()
+        mutableState.update { it.withSearch(ChatSearch(query.copy(tags = kept), filter = true)) }
         search()
     }
 
@@ -2298,7 +2330,7 @@ class FerryViewModel(
             fun live() = current == generation && tagCatalogJob === owner
             try {
                 val catalog = service.tags(server, credential)
-                if (live()) updateTags { it.copy(supported = true, catalog = catalog, error = null) }
+                if (live()) { updateTags { it.copy(supported = true, catalog = catalog, error = null) }; pruneTagFilter() }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (!live()) return@launch
@@ -2342,12 +2374,12 @@ class FerryViewModel(
         if (live.isEmpty()) return
         mutableState.update { s ->
             val tags = s.tags.apply(live)
-            val filtered = s.search?.query?.tag
+            val filtered = s.search?.query?.tags.orEmpty()
             val applied = live.filter { tags.states[it.id] == it && s.tags.states[it.id] != it }
-            val search = if (filtered == null) s.search else applied.fold(s.search) { panel: ChatSearch?, change ->
+            val search = if (filtered.isEmpty()) s.search else applied.fold(s.search) { panel: ChatSearch?, change ->
                 when {
                     panel == null -> null
-                    filtered !in change.tags -> panel.invalidate(change.id)
+                    filtered.none { it in change.tags } -> panel.invalidate(change.id)
                     panel.searched && panel.hits.none { it.id == change.id } -> panel.copy(changed = true)
                     else -> panel
                 }

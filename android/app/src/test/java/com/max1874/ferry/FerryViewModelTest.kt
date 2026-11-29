@@ -2281,15 +2281,37 @@ class FerryViewModelTest {
         val peer = FakeService().apply { searchResult = { query, _ -> kinds += query.kind; SearchPage(listOf(fileMessage(1, null)), 0) } }
         val model = connectedTimeline(peer, textMessage(2))
         model.updateDraft("keep me")
-        model.openFilter(SearchKind.MEDIA); runCurrent()
+        model.toggleTypeFilter(SearchKind.MEDIA); runCurrent()
         assertEquals(listOf(SearchKind.MEDIA), kinds)
         assertTrue(model.state.value.search!!.filter)
         assertEquals(listOf("f1"), model.state.value.search!!.hits.map { it.id })
-        model.openFilter(SearchKind.ALL); runCurrent()
+        model.clearTypeFilter(); runCurrent()
         assertNull(model.state.value.search)
         assertEquals("keep me", model.state.value.draft)
         assertTrue(peer.sentTo.isEmpty())
         model.disconnect()
+    }
+
+    @Test fun typeFilterSelectsSeveralKindsAndNeverRendersAStaleResponse() = runTest {
+        val queries = mutableListOf<SearchQuery>()
+        val replies = mutableListOf<CompletableDeferred<SearchPage>>()
+        val peer = FakeService().apply { searchResult = { query, _ -> queries += query; CompletableDeferred<SearchPage>().also { replies += it }.await() } }
+        val model = connectedTimeline(peer, textMessage(2))
+        model.toggleTypeFilter(SearchKind.GIF); runCurrent()
+        model.toggleTypeFilter(SearchKind.MEDIA); runCurrent() // menu order, not tap order
+        assertEquals(listOf(SearchKind.MEDIA, SearchKind.GIF), queries.last().kinds)
+        replies[0].complete(SearchPage(listOf(fileMessage(9, null)), 0)); runCurrent() // superseded: never shown
+        assertTrue(model.state.value.search!!.hits.isEmpty())
+        replies[1].complete(SearchPage(listOf(fileMessage(1, null)), 0)); runCurrent()
+        assertEquals(listOf("f1"), model.state.value.search!!.hits.map { it.id })
+        model.toggleTypeFilter(SearchKind.GIF); runCurrent()
+        assertEquals(listOf(SearchKind.MEDIA), queries.last().kinds)
+        model.resetFilters(); runCurrent()
+        assertNull(model.state.value.search)
+        model.toggleTypeFilter(SearchKind.LINK); runCurrent()
+        assertEquals(listOf(SearchKind.LINK), model.state.value.search?.query?.kinds)
+        model.disconnect(); runCurrent()
+        assertNull(model.state.value.search)
     }
 
     @Test fun issuedTokenNeedsAFreshLocalPasswordAndIsShownOnlyOnce() = runTest {

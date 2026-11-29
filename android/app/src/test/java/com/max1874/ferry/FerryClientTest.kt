@@ -86,11 +86,28 @@ class FerryClientTest {
         assertTrue(runCatching { FerryJson.searchPage("""{"messages":[],"has_more":false,"next_before":0}""".toByteArray(), 0) }.exceptionOrNull() is PagingUnavailable)
     }
 
+    @Test fun chatFiltersRepeatKindAndTagAndKeepCompactLabels() {
+        val a = "0123456789abcdef0123456789abcdef"; val b = "fedcba9876543210fedcba9876543210"
+        // One value reads exactly as before, so an older server keeps answering.
+        assertEquals("q=&kind=media&before=0&limit=50", SearchQuery("", listOf(SearchKind.MEDIA), emptyList()).parameters(0))
+        assertEquals("kind=all&before=0&limit=50&tag=$a", SearchQuery("", emptyList(), listOf(a)).parameters(0))
+        assertEquals("kind=media&kind=link&before=5&limit=50&tag=$a&tag=$b",
+            SearchQuery("", listOf(SearchKind.MEDIA, SearchKind.LINK), listOf(a, b)).parameters(5))
+        assertEquals(SearchQuery(kind = SearchKind.GIF, tag = a), SearchQuery("", listOf(SearchKind.GIF), listOf(a)))
+        assertEquals(SearchQuery(), SearchQuery("", emptyList(), emptyList()))
+        assertEquals("All", typeFilterLabel(emptyList())); assertEquals("Music", typeFilterLabel(listOf(SearchKind.MUSIC)))
+        assertEquals("Media +2", typeFilterLabel(listOf(SearchKind.MEDIA, SearchKind.LINK, SearchKind.GIF)))
+        assertEquals("Tags", tagFilterLabel(emptyList())); assertEquals("Red", tagFilterLabel(listOf("Red"))); assertEquals("2 tags", tagFilterLabel(listOf("Red", "Blue")))
+        val order = SearchKind.filters
+        assertEquals(listOf(SearchKind.MEDIA, SearchKind.GIF), toggledFilter(listOf(SearchKind.GIF), SearchKind.MEDIA, order))
+        assertEquals(listOf(SearchKind.GIF), toggledFilter(listOf(SearchKind.MEDIA, SearchKind.GIF), SearchKind.MEDIA, order))
+    }
+
     @Test fun searchDialogOffersTheFilterTypesAndSendsEachWithOrWithoutATerm() = runBlocking {
-        assertEquals(listOf(SearchKind.ALL, SearchKind.MEDIA, SearchKind.GIF, SearchKind.LINK, SearchKind.VOICE, SearchKind.MUSIC, SearchKind.DOCUMENT),
+        assertEquals(listOf(SearchKind.ALL, SearchKind.MEDIA, SearchKind.DOCUMENT, SearchKind.LINK, SearchKind.MUSIC, SearchKind.VOICE, SearchKind.GIF),
             SearchKind.search)
-        assertEquals(listOf("All", "Media", "GIFs", "Links", "Voice", "Music", "Files"), SearchKind.search.map { it.filterLabel })
-        assertEquals(SearchKind.filters.toSet(), SearchKind.search.toSet()); assertEquals(SearchKind.ALL, SearchQuery().kind)
+        assertEquals(listOf("All", "Media", "Files", "Links", "Music", "Voice", "GIFs"), SearchKind.search.map { it.filterLabel })
+        assertEquals(SearchKind.filters + SearchKind.ALL, SearchKind.search.drop(1) + SearchKind.ALL); assertEquals(SearchKind.ALL, SearchQuery().kind)
         val prompt = "Enter a search term or choose a type."
         assertEquals(prompt, SearchQuery().validation); assertEquals(prompt, SearchQuery(" \t ", SearchKind.ALL).validation)
         assertEquals(null, SearchQuery(" cat ", SearchKind.ALL).validation)
@@ -102,7 +119,7 @@ class FerryClientTest {
             assertEquals("q=cat%20%26%20dog&kind=${kind.wire}&before=7&limit=50", SearchQuery(" cat & dog ", kind).parameters(7))
             assertTrue(SearchQuery("😀".repeat(65), kind).validation != null)
         }
-        assertEquals(listOf("media", "gif", "link", "voice", "music", "document"), (SearchKind.search - SearchKind.ALL).map { it.wire })
+        assertEquals(listOf("media", "document", "link", "music", "voice", "gif"), (SearchKind.search - SearchKind.ALL).map { it.wire })
         val endpoint = ServerEndpoint.parse("http://ferry.local")
         val urls = mutableListOf<String>()
         val client = FerryClient(MemoryContentStore(), openConnection = {

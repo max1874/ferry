@@ -481,13 +481,13 @@ class TagsTest {
         val peer = Peer().apply { rows = listOf(text(1)) }
         val model = connected(peer)
         peer.searchResult = { SearchPage(listOf(text(4, red), text(3, red)), 0) }
-        model.openFilter(SearchKind.ALL, blue.id); runCurrent() // not shared with Default
+        model.toggleTagFilter(blue.id); runCurrent() // not shared with Default
         assertNull(model.state.value.search)
-        model.openFilter(SearchKind.ALL, red.id); runCurrent()
+        model.toggleTagFilter(red.id); runCurrent()
         assertEquals(listOf(SearchQuery(tag = red.id)), peer.searches)
         assertEquals(true, model.state.value.search?.filter)
         assertEquals(listOf(hex(4), hex(3)), model.state.value.search?.hits?.map { it.id })
-        assertEquals("Red tag", filterTitle(model.state.value.search!!.query, model.state.value))
+        assertEquals("All · Tag: Red tag", filterTitle(model.state.value.search!!.query, model.state.value))
         peer.queue(tags = listOf(TagChange(hex(3), listOf(green.id), 6), TagChange(hex(4), listOf(green.id, red.id), 7)))
         poll()
         assertEquals(listOf(hex(4)), model.state.value.search?.hits?.map { it.id })
@@ -498,7 +498,7 @@ class TagsTest {
         poll()
         assertEquals(true, model.state.value.search?.changed)
         assertEquals(listOf(hex(4), hex(3)), model.state.value.search?.hits?.map { it.id }) // as the server listed them
-        model.openFilter(SearchKind.ALL); runCurrent()
+        model.resetFilters(); runCurrent()
         assertNull(model.state.value.search)
         model.openSearch(); model.updateSearch(SearchQuery("cat", SearchKind.LINK, green.id)); model.search(); runCurrent()
         assertEquals(SearchQuery("cat", SearchKind.LINK, green.id), peer.searches.last())
