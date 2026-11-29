@@ -34,6 +34,10 @@ internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSu
                             tags: (() -> Unit)? = null, close: () -> Unit) {
     val saveGroup = LocalGroupSave.current
     val idle = state.group?.busy != true && state.bulkRecall == null
+    // The Web's group Reply: quotes the whole send through its first file. A tile's own menu still replies to that file.
+    if (surface == PreviewSurface.Timeline && model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, {
+        close(); model.beginGroupReply(members)
+    }, leadingIcon = { StrokeIcon(replyIconPaths, LocalContentColor.current, size = 18.dp) })
     DropdownMenuItem({ Text("Save group") }, {
         close()
         model.groupSaveRequest(members, surface)?.let(saveGroup)
@@ -49,10 +53,6 @@ internal fun GroupMenuItems(members: List<FerryMessage.File>, surface: PreviewSu
     DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) }, {
         close(); model.startGroupAction(GroupMode.Delete, members, surface)
     }, enabled = idle && members.none { it.id in state.recalling })
-    // The Web's group Reply: quotes the whole send through its first file. A tile's own menu still replies to that file.
-    if (surface == PreviewSurface.Timeline && model.canReplyGroup(members)) DropdownMenuItem({ Text("Reply") }, {
-        close(); model.beginGroupReply(members)
-    }, leadingIcon = { StrokeIcon(replyIconPaths, LocalContentColor.current, size = 18.dp) })
 }
 
 @Composable

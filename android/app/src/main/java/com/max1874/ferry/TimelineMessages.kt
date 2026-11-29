@@ -200,8 +200,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 if (history == null && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) },
                     leadingIcon = { StrokeIcon(replyIconPaths, LocalContentColor.current, size = 18.dp) })
                 if (message is FerryMessage.Text) {
-                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
                     DropdownMenuItem({ Text("Edit") }, { menu = null; model.beginEdit(id) }, enabled = !recalling)
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; save(id, message.file) }, enabled = state.downloadingMessageId == null)
                 }
