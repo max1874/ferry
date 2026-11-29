@@ -16,7 +16,7 @@ Ordinary file sends allow **512 MiB per file**, up from 64 MiB in v1.0.5. Pick o
 
 This is the real Web recorder with a synthetic microphone input, not a recording of a person.
 
-In the native apps, the camera beside the microphone lets you take a photo or video for the queue in **Default**. Confirming in the camera is not sending. Android can cancel preparation or stop the queue after the current upload; the iOS source also supports multi-select from Photos and cancellation of an individual download. These are not native device captures.
+In the native apps, the camera beside the microphone lets you take a photo or video for the queue of the open timeline. Confirming in the camera is not sending. Android can cancel preparation or stop the queue after the current upload; the iOS source also supports multi-select from Photos and cancellation of an individual download. These are not native device captures.
 
 ## 2. Write and edit messages
 
