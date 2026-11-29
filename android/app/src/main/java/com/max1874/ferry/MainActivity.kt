@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                     settings = AndroidSettingsStore(applicationContext),
                     contentStore = content,
                     defaultDeviceName = deviceName,
+                    downloads = AndroidDownloadHost(applicationContext),
                 ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }

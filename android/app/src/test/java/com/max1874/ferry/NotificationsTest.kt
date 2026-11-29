@@ -530,7 +530,7 @@ class NotificationsTest {
         override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) = error("unexpected")
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage { sends += text; error("never sends") }
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?): FerryMessage { sends += file.name; error("never sends") }
-        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) = error("unexpected")
+        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) = error("unexpected")
         override suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String = error("unexpected")
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray = error("unexpected")
     }

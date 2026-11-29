@@ -3,6 +3,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -127,7 +128,10 @@ class AndroidContentStore(private val resolver: ContentResolver) : ContentStore 
         ?: throw IllegalArgumentException("The destination file cannot be opened.")
 
     override fun delete(uri: String): Boolean = runCatching {
-        DocumentsContract.deleteDocument(resolver, Uri.parse(uri))
+        val value = Uri.parse(uri)
+        // A Save into public Downloads is a MediaStore row, not a picked document.
+        if (value.authority == MediaStore.AUTHORITY) resolver.delete(value, null, null) > 0
+        else DocumentsContract.deleteDocument(resolver, value)
     }.getOrDefault(false)
 
     private fun safeMediaType(value: String): Boolean = value.length <= 127 &&

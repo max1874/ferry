@@ -495,6 +495,102 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    private fun TestScope.connectedForDownloads(service: FakeService, downloads: FakeDownloads, content: ContentStore = MemoryContentStore()): FerryViewModel {
+        service.joinResult = { AccessClaim(device(), "token") }
+        val model = model(service, this, content, downloads)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.updateDeviceName("Pixel")
+        model.connect()
+        runCurrent()
+        return model
+    }
+
+    private val savedFile = FerryMessage.File("0123456789abcdef0123456789abcdef", 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+        FerryFile("file.txt", "text/plain", 400, "/api/v1/files/0123456789abcdef0123456789abcdef"))
+
+    @Test fun downloadProgressStepsOnlyWhenTheVisibleValueChanges() {
+        assertEquals(0, downloadStep(0, 400))
+        assertEquals(50, downloadStep(200, 400))
+        assertEquals(100, downloadStep(400, 400))
+        assertEquals(100, downloadStep(0, 0))
+        assertEquals(0, downloadStep(1_048_575, null))
+        assertEquals(1, downloadStep(1_048_576, null))
+    }
+
+    @Test fun saveToDownloadsPublishesTheEntryAndLeavesFeedbackToTheSystemNotification() = runTest {
+        val downloads = FakeDownloads()
+        val service = FakeService().apply { downloadProgress = listOf(1, 2, 200, 201, 400) }
+        val model = connectedForDownloads(service, downloads)
+        assertTrue(model.systemDownloads)
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+
+        val key = "download:${savedFile.id}"
+        assertEquals(listOf("create file.txt", "progress $key 0/400", "progress $key 200/400",
+            "progress $key 400/400", "publish content://media/downloads/1", "finished $key file.txt"), downloads.events)
+        assertTrue(model.state.value.statusMessage?.startsWith("Saved") != true)
+        assertNull(model.state.value.sendError)
+        assertNull(model.state.value.downloadingMessageId)
+        model.disconnect()
+    }
+
+    @Test fun saveToDownloadsReportsInTheAppWhenNotificationsAreOff() = runTest {
+        val downloads = FakeDownloads(notifications = false)
+        val model = connectedForDownloads(FakeService(), downloads)
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+
+        assertTrue("dismiss download:${savedFile.id}" in downloads.events)
+        assertEquals("Saved file.txt to Downloads", model.state.value.statusMessage)
+        model.disconnect()
+    }
+
+    @Test fun aFailedSaveToDownloadsIsReportedAndNeverPublished() = runTest {
+        val downloads = FakeDownloads()
+        val service = FakeService().apply { downloadResult = { throw FerryProtocolException("Downloaded file size does not match the message.") } }
+        val model = connectedForDownloads(service, downloads)
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+
+        assertTrue(downloads.events.none { it.startsWith("publish") || it.startsWith("finished") })
+        assertTrue(downloads.events.last().startsWith("failed download:${savedFile.id}"))
+        assertEquals("Downloaded file size does not match the message.", model.state.value.sendError)
+        model.disconnect()
+    }
+
+    @Test fun aSaveThatCannotBePublishedRemovesThePendingEntry() = runTest {
+        val content = MemoryContentStore()
+        val downloads = FakeDownloads().apply { publishError = IllegalStateException("The file could not be published to Downloads.") }
+        val model = connectedForDownloads(FakeService(), downloads, content)
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+
+        assertEquals(listOf("content://media/downloads/1"), content.deleted)
+        assertTrue(downloads.events.last().startsWith("failed"))
+        assertTrue(model.state.value.sendError != null)
+        model.disconnect()
+    }
+
+    @Test fun aSecondSaveWhileOneRunsCreatesNoEntry() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val downloads = FakeDownloads()
+        val model = connectedForDownloads(FakeService().apply { downloadResult = { pending.await() } }, downloads)
+
+        model.saveToDownloads(savedFile)
+        runCurrent()
+        model.saveToDownloads(savedFile)
+
+        assertEquals(1, downloads.events.count { it.startsWith("create") })
+        assertEquals("Wait for the current download to finish.", model.state.value.sendError)
+        model.disconnect()
+        runCurrent()
+        assertEquals("dismiss download:${savedFile.id}", downloads.events.last())
+    }
+
     // BitmapFactory returns the default null under unitTests.isReturnDefaultValues,
     // so a real decode cannot be proven here. These cover what does not depend on
     // it: the fetch is attempted once, the result is recorded either way, and a
@@ -1831,11 +1927,12 @@ class FerryViewModelTest {
         service: FerryService,
         scope: TestScope,
         contentStore: ContentStore = MemoryContentStore(),
+        downloads: DownloadHost? = null,
     ): FerryViewModel {
         val dispatcher = StandardTestDispatcher(scope.testScheduler)
         return FerryViewModel(
             service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher,
-            elapsedMillis = { scope.testScheduler.currentTime },
+            elapsedMillis = { scope.testScheduler.currentTime }, downloads = downloads,
         )
     }
 
@@ -1967,8 +2064,11 @@ class FerryViewModelTest {
         override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) = previewResult(id, url)
         var accessResult: suspend (String?) -> Boolean = { false }
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?) = accessResult(newPassword)
-        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
+        var downloadProgress: List<Long> = emptyList()
+        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) {
+            downloadProgress.forEach(onProgress)
             downloadResult()
+        }
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {
             attachmentCalls++
             return attachmentResult()
@@ -1994,6 +2094,19 @@ class FerryViewModelTest {
     ) : SettingsStore {
         override fun read() = record
         override fun replace(record: String?) { this.record = record }
+    }
+
+    private class FakeDownloads(var notifications: Boolean = true) : DownloadHost {
+        val events = mutableListOf<String>()
+        var publishError: Exception? = null
+        override val available = true
+        override fun create(name: String): String { events += "create $name"; return "content://media/downloads/1" }
+        override fun publish(uri: String) { publishError?.let { throw it }; events += "publish $uri" }
+        override fun notifies() = notifications
+        override fun progress(key: String, name: String, written: Long, total: Long?) { events += "progress $key $written/$total" }
+        override fun finished(key: String, name: String) { events += "finished $key $name" }
+        override fun failed(key: String, name: String, reason: String) { events += "failed $key $reason" }
+        override fun dismiss(key: String) { events += "dismiss $key" }
     }
 
     private class MemoryContentStore : ContentStore {

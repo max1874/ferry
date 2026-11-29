@@ -473,7 +473,7 @@ class ExpiryTest {
         override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange = error("unexpected")
         override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text = error("unexpected")
         override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) = error("unexpected")
-        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) = error("unexpected")
+        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) = error("unexpected")
         override suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String = error("unexpected")
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray = error("unexpected")
     }

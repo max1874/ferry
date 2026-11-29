@@ -36,6 +36,9 @@ internal class Pickers(activity: ComponentActivity, private val model: FerryView
     }
 
     fun launch(kind: PickKind, message: FerryMessage.File? = null, group: GroupSave? = null) {
+        // Android 10+: Save goes into public Downloads with the system's download notifications, without a picker.
+        if (model.systemDownloads && kind == PickKind.Save) { model.saveToDownloads(requireNotNull(message)); return }
+        if (model.systemDownloads && kind == PickKind.GroupZip) { model.saveGroupToDownloads(requireNotNull(group)); return }
         if (!model.startPicker(kind, message, group)) return
         try {
             when (kind) {
@@ -46,7 +49,7 @@ internal class Pickers(activity: ComponentActivity, private val model: FerryView
                 PickKind.GroupZip -> groupZip.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(android.content.Intent.CATEGORY_OPENABLE)
                     type = "application/zip"
-                    putExtra(android.content.Intent.EXTRA_TITLE, "Ferry-group-${requireNotNull(group).batch.take(8)}.zip")
+                    putExtra(android.content.Intent.EXTRA_TITLE, requireNotNull(group).zipName)
                 })
                 PickKind.Save -> save.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(android.content.Intent.CATEGORY_OPENABLE)

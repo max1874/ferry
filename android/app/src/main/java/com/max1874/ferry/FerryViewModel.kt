@@ -61,7 +61,9 @@ data class GroupAction(
     val scope: String get() = if (targets.size == 1) "1 file" else "${targets.size} files"
 }
 
-data class GroupSave(val ids: List<String>, val batch: String, val surface: PreviewSurface)
+data class GroupSave(val ids: List<String>, val batch: String, val surface: PreviewSurface) {
+    val zipName: String get() = "Ferry-group-${batch.take(8)}.zip"
+}
 
 const val MAX_QUEUED_FILES = 16
 
@@ -179,6 +181,7 @@ class FerryViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val exportDestination: ExportDestination? = null,
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val downloads: DownloadHost? = null,
 ) : ViewModel() {
     private fun hasOpeningLock() = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -944,7 +947,27 @@ class FerryViewModel(
         if (live()) mutableState.update { it.copy(images = it.images + (message.id to decoded)) }
     }
 
-    fun download(file: FerryFile, messageId: String, destinationUri: String) {
+    /** Save goes into public Downloads with the system's download notifications instead of a location picker. */
+    internal val systemDownloads: Boolean get() = downloads?.available == true
+
+    fun saveToDownloads(message: FerryMessage.File) {
+        val host = downloads?.takeIf { it.available } ?: return
+        if (!active || state.value.locked || content == null || token == null) {
+            mutableState.update { it.copy(sendError = "Reconnect to Ferry, then try saving the file again.") }
+            return
+        }
+        if (downloadJob?.isActive == true) {
+            mutableState.update { it.copy(sendError = "Wait for the current download to finish.") }
+            return
+        }
+        val uri = try { host.create(message.file.name) } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not save ${message.file.name} to Downloads: ${readable(error)}") }
+            return
+        }
+        download(message.file, message.id, uri, host)
+    }
+
+    fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null) {
         val parsed = content
         val credential = token
         if (!active || state.value.locked || parsed == null || credential == null) {
@@ -969,13 +992,29 @@ class FerryViewModel(
         }
         val current = generation
         mutableState.update { it.copy(downloadingMessageId = messageId, sendError = null) }
+        val key = "download:$messageId"
+        var shown = -1L
+        val progress: (Long) -> Unit = if (system == null) { _ -> } else { written ->
+            val step = downloadStep(written, file.size)
+            if (step != shown) { shown = step; system.progress(key, file.name, written, file.size) }
+        }
         downloadJob = scope.launch {
             try {
-                service.download(parsed, credential, file, destinationUri)
-                if (current == generation) mutableState.update { it.copy(statusMessage = "Saved ${file.name}") }
+                if (system != null) { shown = downloadStep(0, file.size); system.progress(key, file.name, 0, file.size) }
+                service.download(parsed, credential, file, destinationUri, progress)
+                // A failed or canceled transfer already removed the pending entry; a finished one becomes visible.
+                // No suspension point between the end of the transfer and this: a cancellation cannot strand it.
+                if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
+                val notified = system?.notifies() == true
+                if (notified) system?.finished(key, file.name) else system?.dismiss(key)
+                if (current == generation && !notified) {
+                    mutableState.update { it.copy(statusMessage = if (system != null) "Saved ${file.name} to Downloads" else "Saved ${file.name}") }
+                }
             } catch (_: CancellationException) {
+                system?.dismiss(key)
                 return@launch
             } catch (error: Exception) {
+                system?.failed(key, file.name, readable(error))
                 if (current == generation) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
                     else mutableState.update { it.copy(sendError = readable(error)) }
@@ -2141,7 +2180,18 @@ class FerryViewModel(
         return GroupSave(ids, batch, surface)
     }
 
-    private fun saveGroup(request: GroupSave, destinationUri: String) {
+    fun saveGroupToDownloads(request: GroupSave) {
+        val host = downloads?.takeIf { it.available } ?: return
+        if (!active || state.value.locked || state.value.group?.busy == true) return
+        val uri = try { host.create(request.zipName) } catch (error: Exception) {
+            mutableState.update { it.copy(group = GroupAction(GroupMode.Save, request.surface, emptyList(), GroupPhase.Done,
+                message = "Could not save group: ${readable(error)}")) }
+            return
+        }
+        saveGroup(request, uri, host)
+    }
+
+    private fun saveGroup(request: GroupSave, destinationUri: String, system: DownloadHost? = null) {
         val parsed = content
         val credential = token
         val s = state.value
@@ -2159,13 +2209,24 @@ class FerryViewModel(
         val limit = members.sumOf { it.file.size + 512L + 3L * it.file.name.toByteArray().size + 3L * 33 } + 4096L
         val current = generation
         mutableState.update { it.copy(group = action) }
+        val key = "download:group:${request.batch}"
+        val name = request.zipName
+        var shown = 0L
+        val progress: (Long) -> Unit = if (system == null) { _ -> } else { written ->
+            val step = downloadStep(written, null)
+            if (step != shown) { shown = step; system.progress(key, name, written, null) }
+        }
         groupJob = scope.launch {
             var note = "Could not save group."
             try {
-                service.saveGroup(parsed, credential, request.ids, request.batch, destinationUri, limit)
-                note = "Saved ${action.scope} as one ZIP."
-            } catch (error: CancellationException) { throw error }
+                system?.progress(key, name, 0, null)
+                service.saveGroup(parsed, credential, request.ids, request.batch, destinationUri, limit, progress)
+                if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
+                if (system?.notifies() == true) system.finished(key, name) else system?.dismiss(key)
+                note = if (system != null) "Saved ${action.scope} to Downloads as $name." else "Saved ${action.scope} as one ZIP."
+            } catch (error: CancellationException) { system?.dismiss(key); throw error }
             catch (error: Exception) {
+                system?.failed(key, name, readable(error))
                 if (current == generation && isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 note = "Could not save group: ${readable(error)}"
             } finally {
