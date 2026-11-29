@@ -322,11 +322,11 @@ private fun TimelineScreen(
         else ImageGallery(galleryEntries, id, state, model, PreviewSurface.Timeline, onDownload, select = { gallery = it }) { gallery = null }
     }
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
-        NavigationMenu(state, model, close = { scope.launch { drawer.close() } }, changeServer = changeServer)
+        NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } }, changeServer = changeServer)
     }) {
     Column(Modifier.fillMaxSize().imePadding()) {
         if (batch == null) {
-            ChatHeader(state, model, confirmDisconnect || drawer.isOpen) {
+            ChatHeader(state, model) {
                 model.loadTimelines()
                 scope.launch { drawer.open() }
             }
@@ -430,12 +430,14 @@ private fun TimelineScreen(
     }
 }
 
-/** Timeline selector first, then the destinations that used to live in the overflow and attachment menus. */
+/** Profile and server storage, the timeline selector, then the destinations that used to live in the overflow and attachment menus. */
 @Composable
-private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, close: () -> Unit, changeServer: () -> Unit) {
+private fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit, changeServer: () -> Unit) {
     var manage by remember { mutableStateOf(false) }
     ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+            ProfileStorageHeader(state, model, visible = open) { close(); model.openSettings() }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Row(Modifier.padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Timeline", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                 if (state.timelines.isNotEmpty()) Box {
