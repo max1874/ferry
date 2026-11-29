@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
@@ -69,12 +70,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -236,6 +241,8 @@ private fun TimelineScreen(
     val batch = state.bulkRecall
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     var previousCount by remember { mutableStateOf(0) }
+    // The selection footer keeps the composer's height, so the list does not move when selection starts.
+    var composerHeight by remember { mutableStateOf(0) }
     LaunchedEffect(state.messages.size, batch != null) {
         val grew = state.messages.size > previousCount
         previousCount = state.messages.size
@@ -252,8 +259,9 @@ private fun TimelineScreen(
         )
     }
     Column(Modifier.fillMaxSize().imePadding()) {
+        // One minimum height for both bars, so the list does not move when selection starts.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batch == null) {
@@ -295,19 +303,16 @@ private fun TimelineScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 items(state.messages, key = { it.id }) { message ->
-                    if (batch != null) {
-                        RecallSelectionRow(message, batch, state.images[message.id]) { model.toggleRecallSelection(message.id) }
-                    } else {
-                        MessageRow(message, state.downloadingMessageId == message.id,
-                            state.downloadingMessageId != null, onDownload,
-                            images = state.images, onLoadImage = model::loadImage,
-                            recalling = message.id in state.recalling, onRecall = { model.recall(message) })
-                    }
+                    MessageRow(message, state.downloadingMessageId == message.id,
+                        state.downloadingMessageId != null, onDownload,
+                        images = state.images, onLoadImage = model::loadImage,
+                        recalling = message.id in state.recalling, onRecall = { model.recall(message) },
+                        selection = batch, onToggleSelection = { model.toggleRecallSelection(message.id) })
                 }
             }
         }
-        if (batch == null) Composer(state, model, onPickPhoto, onPickFile)
-        else Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        if (batch == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile) }
+        else Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
             if (batch.attemptSize == 0) {
                 Text("Select messages to recall.")
@@ -326,36 +331,13 @@ private fun TimelineScreen(
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
-private fun RecallSelectionRow(message: FerryMessage, batch: BulkRecall, bitmap: Bitmap?, onToggle: () -> Unit) {
-    val selected = message.id in batch.selectedIds
-    val enabled = batch.phase == BulkRecallPhase.SELECTING
-    Row(
-        Modifier.fillMaxWidth().toggleable(value = selected, enabled = enabled, role = Role.Checkbox,
-            onValueChange = { onToggle() }).sizeIn(minHeight = 48.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
-        Column(Modifier.weight(1f)) {
-            Text("${message.senderName} · ${formatTime(message.createdAt)}", style = MaterialTheme.typography.labelMedium)
-            when (message) {
-                is FerryMessage.Text -> Text(message.text)
-                is FerryMessage.File -> {
-                    if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null, modifier = Modifier.size(64.dp))
-                    Text("${message.file.name} · ${byteCount(message.file.size)}")
-                }
-            }
-            batch.failures[message.id]?.let { ErrorText(it) }
-        }
-    }
-}
-
-@Composable
 private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy: Boolean,
                        onDownload: (String, FerryFile) -> Unit,
                        images: Map<String, Bitmap?>, onLoadImage: (FerryMessage.File) -> Unit,
-                       recalling: Boolean, onRecall: () -> Unit) {
+                       recalling: Boolean, onRecall: () -> Unit,
+                       selection: BulkRecall?, onToggleSelection: () -> Unit) {
     var confirmingRecall by remember { mutableStateOf(false) }
-    if (confirmingRecall) {
+    if (confirmingRecall && selection == null) {
         AlertDialog(
             onDismissRequest = { confirmingRecall = false },
             title = { Text("Recall this message?") },
@@ -368,38 +350,75 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
     // in a bubble on the right, as in a chat. Attachments keep their own shape.
     val mine = message.isCurrentDevice
     val side = if (mine) Alignment.End else Alignment.Start
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = side) {
-        Text("${message.senderName} · ${formatTime(message.createdAt)}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(6.dp))
-        Box(Modifier.fillMaxWidth(if (mine) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
-            when (message) {
-                is FerryMessage.Text ->
-                    if (mine) {
-                        Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            CopyableText(message.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+    val interactive = selection == null
+    val selected = selection != null && message.id in selection.selectedIds
+    val failure = selection?.failures?.get(message.id)
+    Box(Modifier.fillMaxWidth()) {
+        // While selecting, the overlay below speaks for the row, so its own content and controls leave the
+        // accessibility tree and stay out of reach.
+        Column(Modifier.fillMaxWidth().then(if (interactive) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = side) {
+            // The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts;
+            // the checkbox itself takes room only while selecting, after the time.
+            Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
+                Text("${message.senderName} · ${formatTime(message.createdAt)}", Modifier.weight(1f, fill = false),
+                     maxLines = 1, overflow = TextOverflow.Ellipsis,
+                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (selection != null) SelectionSlot(selected, enabled = selection.phase == BulkRecallPhase.SELECTING)
+            }
+            Box(Modifier.fillMaxWidth(if (mine) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
+                when (message) {
+                    is FerryMessage.Text ->
+                        if (mine) {
+                            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                CopyableText(message.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                            }
+                        } else {
+                            CopyableText(message.text, Modifier.fillMaxWidth())
                         }
-                    } else {
-                        CopyableText(message.text, Modifier.fillMaxWidth())
-                    }
-                is FerryMessage.File ->
-                    if (message.file.mediaType.startsWith("image/")) {
-                        ImageAttachment(message, images[message.id], images.containsKey(message.id),
-                                        { onLoadImage(message) }, downloading, downloadBusy, onDownload)
-                    } else {
-                        FileCard(message, downloading, downloadBusy, onDownload)
-                    }
+                    is FerryMessage.File ->
+                        if (message.file.mediaType.startsWith("image/")) {
+                            ImageAttachment(message, images[message.id], images.containsKey(message.id),
+                                            { onLoadImage(message) }, downloading, downloadBusy, onDownload, interactive)
+                        } else {
+                            FileCard(message, downloading, downloadBusy, onDownload, interactive)
+                        }
+                }
+            }
+            failure?.let { ErrorText(it) }
+            // The offset puts the outer glyph on the content's edge. While selecting, the row keeps its
+            // place, hidden and disabled, so bubbles do not move.
+            Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp).alpha(if (interactive) 1f else 0f)) {
+                if (message is FerryMessage.Text) CopyButton(message.text, enabled = interactive)
+                ActionButton(recallIconPaths, if (recalling) "Recalling…" else "Recall", enabled = interactive && !recalling) {
+                    confirmingRecall = true
+                }
             }
         }
-        // The offset puts the outer glyph on the content's edge.
-        Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp)) {
-            if (message is FerryMessage.Text) CopyButton(message.text)
-            ActionButton(recallIconPaths, if (recalling) "Recalling…" else "Recall", enabled = !recalling) {
-                confirmingRecall = true
+        // While selecting, a tap anywhere on the row toggles it, even on an image or a file card.
+        if (selection != null) {
+            val description = when (message) {
+                is FerryMessage.Text -> message.text.take(80)
+                is FerryMessage.File -> message.file.name
             }
+            Box(Modifier.matchParentSize()
+                .toggleable(value = selected, enabled = selection.phase == BulkRecallPhase.SELECTING, role = Role.Checkbox,
+                    onValueChange = { onToggleSelection() })
+                .semantics {
+                    contentDescription = "Select message from ${message.senderName}: $description" +
+                        (failure?.let { ". Recall failed: $it" } ?: "")
+                })
         }
     }
 }
+
+@Composable
+private fun SelectionSlot(selected: Boolean, enabled: Boolean) {
+    Box(Modifier.size(SelectionSlotSize), contentAlignment = Alignment.Center) {
+        Checkbox(checked = selected, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+private val SelectionSlotSize = 32.dp
 
 // Compact like ChatGPT's action row: 18dp glyphs on a 36dp pitch, below
 // Material's 48dp guidance in exchange for a row that stays out of the way.
@@ -416,11 +435,11 @@ private fun ActionButton(paths: List<String>, label: String, enabled: Boolean = 
 
 @Composable
 private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadBusy: Boolean,
-                     onDownload: (String, FerryFile) -> Unit) {
+                     onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().clickable(enabled = !downloadBusy) { onDownload(message.id, message.file) },
+        modifier = Modifier.fillMaxWidth().clickable(enabled = interactive && !downloadBusy) { onDownload(message.id, message.file) },
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             StrokeIcon(fileIconPaths, MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
@@ -439,7 +458,7 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
 @Composable
 private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolved: Boolean,
                             onLoad: () -> Unit, downloading: Boolean, downloadBusy: Boolean,
-                            onDownload: (String, FerryFile) -> Unit) {
+                            onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true) {
     var viewing by remember(message.id) { mutableStateOf(false) }
     when {
         bitmap != null -> {
@@ -448,7 +467,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
                 contentDescription = message.file.name,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp)
-                    .clip(RoundedCornerShape(18.dp)).clickable { viewing = true },
+                    .clip(RoundedCornerShape(18.dp)).clickable(enabled = interactive) { viewing = true },
             )
             if (viewing) {
                 Dialog(onDismissRequest = { viewing = false }) {
@@ -469,7 +488,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
                 }
             }
         }
-        resolved -> FileCard(message, downloading, downloadBusy, onDownload)
+        resolved -> FileCard(message, downloading, downloadBusy, onDownload, interactive)
         else -> {
             LaunchedEffect(message.id) { onLoad() }
             Surface(shape = RoundedCornerShape(18.dp), tonalElevation = 2.dp,
@@ -491,7 +510,7 @@ private fun CopyableText(value: String, modifier: Modifier) {
 // the user a toast whenever an app reads the clipboard, so Ferry never reads
 // it; putting a message on the clipboard needs no permission and no prompt.
 @Composable
-private fun CopyButton(value: String) {
+private fun CopyButton(value: String, enabled: Boolean = true) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(value) { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -500,7 +519,7 @@ private fun CopyButton(value: String) {
             copied = false
         }
     }
-    ActionButton(if (copied) copiedIconPaths else copyIconPaths, if (copied) "Copied" else "Copy") {
+    ActionButton(if (copied) copiedIconPaths else copyIconPaths, if (copied) "Copied" else "Copy", enabled = enabled) {
         clipboard.setText(AnnotatedString(value))
         copied = true
     }

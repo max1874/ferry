@@ -375,7 +375,10 @@ function renderMessage(message) {
   choice.disabled = recallingSelection;
   const description = message.kind === "text" ? message.text.slice(0, 80) : message.file.name;
   choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${description}`);
-  head.prepend(choice);
+  // The checkbox sits on the sender's side: before the source icon on
+  // left-aligned rows, after the time on this device's right-aligned rows.
+  if (article.classList.contains("is-current-device")) head.append(choice);
+  else head.prepend(choice);
   actions.append(retractControl(message));
   article.append(head, body, actions);
   messagesElement.append(article);
@@ -385,6 +388,7 @@ function renderMessage(message) {
 function removeMessage(id) {
   retracted.add(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
+  const restoreFocus = article?.contains(document.activeElement);
   for (const figure of article?.querySelectorAll("figure") || []) imageObserver.unobserve(figure);
   article?.remove();
   const objectURL = messageImages.get(id);
@@ -396,8 +400,12 @@ function removeMessage(id) {
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0;
-  if (!rendered.size && !recallingSelection) resetMessageSelection();
+  if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
+  // A focused row can vanish, for example when another device recalls it.
+  if (restoreFocus && activeView === "timeline") {
+    (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({ preventScroll: true });
+  }
 }
 
 async function recallMessage(id) {
@@ -456,7 +464,7 @@ function renderRecallToolbar() {
   selectionCount.textContent = `${count} selected`;
   cancelSelectionButton.disabled = recallingSelection;
   recallSelectedButton.disabled = recallingSelection || !count;
-  recallSelectedButton.textContent = recallingSelection ? "Recalling…" : "Recall selected";
+  recallSelectedButton.textContent = recallingSelection ? "Recalling…" : "Recall";
 }
 
 function resetMessageSelection() {
@@ -476,9 +484,20 @@ selectMessagesButton.addEventListener("click", () => {
   renderRecallToolbar();
   cancelSelectionButton.focus();
 });
-cancelSelectionButton.addEventListener("click", () => {
+function cancelMessageSelection() {
   resetMessageSelection();
-  selectMessagesButton.focus();
+  selectMessagesButton.focus({ preventScroll: true });
+}
+cancelSelectionButton.addEventListener("click", cancelMessageSelection);
+// Escape leaves selection like Cancel, but not from the composer and not
+// while a confirmed batch is running. Rows are not focusable, so a click on
+// one leaves focus on the page body.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || !selectingMessages || recallingSelection) return;
+  if (event.target !== document.body && !conversationElement.contains(event.target)) return;
+  if (composerShell.contains(event.target) || !attachmentMenu.hidden) return;
+  event.preventDefault();
+  cancelMessageSelection();
 });
 
 // In selection mode a click anywhere on the row chooses it, even on a file
@@ -520,7 +539,8 @@ recallSelectedButton.addEventListener("click", async () => {
         const failure = row.querySelector(".recall-failure") || document.createElement("span");
         failure.className = "recall-failure";
         failure.textContent = `Recall failed: ${error.message}`;
-        row.append(failure);
+        // Directly under the content; the hidden action row keeps its place below.
+        row.querySelector(".message-body").after(failure);
       }
     }
     if (generation !== authGeneration) return;

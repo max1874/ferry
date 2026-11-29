@@ -45,8 +45,10 @@ struct TimelineView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if let selection = model.recallSelection {
-                        Button(selection.isBusy ? "Stop" : "Cancel") { model.cancelRecallSelection() }
-                            .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
+                        Button(selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel") {
+                            model.cancelRecallSelection()
+                        }
+                        .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
                     } else {
                         Button("Select messages", systemImage: "checklist") {
                             composerFocused = false

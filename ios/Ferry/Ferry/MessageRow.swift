@@ -15,6 +15,8 @@ struct MessageRow: View {
     @State private var confirmingRecall = false
     @State private var copied = false
     @State private var viewing = false
+    /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
+    @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
     private var isImage: Bool { message.file?.mediaType.hasPrefix("image/") == true }
 
@@ -43,13 +45,17 @@ struct MessageRow: View {
     // in a bubble on the trailing side, as in a chat. Attachments keep their shape.
     var body: some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
+            // The checkbox takes room only while selecting, after the time; the line keeps
+            // its height, so bubbles do not move when selection starts.
             HStack(spacing: 6) {
-                if let selected {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.callout).foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                }
                 Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let selected {
+                    Image(systemName: selected ? "checkmark.square.fill" : "square")
+                        .font(.callout).foregroundStyle(Color.accentColor)
+                        .frame(width: 20, height: checkSide).accessibilityHidden(true)
+                }
             }
+            .frame(minHeight: checkSide)
             Group {
                 if let text = message.text {
                     if mine {
@@ -87,9 +93,9 @@ struct MessageRow: View {
             .padding(mine ? .leading : .trailing, mine ? 56 : 0)
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
-            } else if selection == nil {
-                actions
             }
+            // While selecting, the actions keep their place, hidden, so bubbles do not move.
+            actions.opacity(selection == nil ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         // While selecting, a tap anywhere on the row chooses it, even on an
