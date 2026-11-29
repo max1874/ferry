@@ -10,9 +10,11 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.view.Surface
 import androidx.compose.foundation.AndroidEmbeddedExternalSurface
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,8 +28,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.onVisibilityChanged
@@ -220,19 +226,42 @@ internal fun PlaySlot.description(kind: PlaybackKind, name: String): String {
     }
 }
 
-/** The end block of a media file bar, mirroring the type icon at its start, in the theme's primary colour.
- * [onClick] null: shown but not a button, so a row in bulk selection keeps its own toggle gesture. */
+/** The glyph the Play control draws for each state: no text label, its content description names the action. */
+internal enum class PlayGlyph { Play, Spinner, Pause }
+
+internal val PlaySlot.glyph: PlayGlyph get() = when (this) {
+    PlaySlot.Play, PlaySlot.Resume -> PlayGlyph.Play
+    PlaySlot.Opening -> PlayGlyph.Spinner
+    PlaySlot.Pause -> PlayGlyph.Pause
+}
+
+/** The compact Play control at the end of a media file bar: a 40dp circle in a tonal tint of the theme's primary
+ * colour (translucent, so it reads on the file row and on a bubble alike), with the glyph in primary. The tint and
+ * size never change across Play, opening and Pause. [onClick] null: shown but not a button, so a row in bulk
+ * selection keeps its own toggle gesture. */
 @Composable
 private fun MediaPlayButton(slot: PlaySlot, description: String, onClick: (() -> Unit)?) {
-    val fill = MaterialTheme.colorScheme.primary
-    // Light primary takes white text, the brighter dark-theme primary takes black: both keep AA contrast.
-    val ink = if (fill.luminance() > 0.18f) Color.Black else Color.White
-    Box(Modifier.fillMaxHeight().widthIn(min = 76.dp).background(fill)
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(40.dp).clip(CircleShape).background(accent.copy(alpha = .18f))
         .semantics(mergeDescendants = true) { contentDescription = description }
-        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-        .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        if (slot == PlaySlot.Opening) CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
-        else Text(if (slot == PlaySlot.Pause) "Pause" else "Play", color = ink, style = MaterialTheme.typography.labelLarge)
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center) {
+        when (slot.glyph) {
+            PlayGlyph.Spinner -> CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+            PlayGlyph.Play -> Canvas(Modifier.size(18.dp)) {
+                // Nudged right of centre, as a triangle's visual centre sits left of its box's.
+                drawPath(Path().apply {
+                    moveTo(size.width * .24f, size.height * .1f); lineTo(size.width * .92f, size.height * .5f)
+                    lineTo(size.width * .24f, size.height * .9f); close()
+                }, accent)
+            }
+            PlayGlyph.Pause -> Canvas(Modifier.size(18.dp)) {
+                val bar = Size(size.width * .24f, size.height * .8f)
+                val corner = CornerRadius(size.width * .06f)
+                drawRoundRect(accent, Offset(size.width * .18f, size.height * .1f), bar, corner)
+                drawRoundRect(accent, Offset(size.width * .58f, size.height * .1f), bar, corner)
+            }
+        }
     }
 }
 

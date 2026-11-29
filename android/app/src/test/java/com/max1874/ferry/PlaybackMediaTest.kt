@@ -27,6 +27,13 @@ class PlaybackMediaTest {
         assertEquals("Play clip.mp4", PlaySlot.Resume.description(PlaybackKind.Video, "clip.mp4"))
     }
 
+    @Test fun thePlayControlDrawsATriangleThenASpinnerThenPauseBarsWithNoLabel() {
+        assertEquals(PlayGlyph.Play, PlaySlot.Play.glyph)
+        assertEquals(PlayGlyph.Spinner, PlaySlot.Opening.glyph)
+        assertEquals(PlayGlyph.Pause, PlaySlot.Pause.glyph)
+        assertEquals(PlayGlyph.Play, PlaySlot.Resume.glyph) // paused: Play again, same slot
+    }
+
     @Test fun aReturningVideoPictureResumesWhereTheSoundIsNotAtThePreviousKeyframe() {
         // Model of Android's player: a new surface seeks to the previous sync frame (here the start of the clip).
         var clock = 12_345; val calls = mutableListOf<String>()

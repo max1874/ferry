@@ -32,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -258,11 +259,12 @@ private fun OriginIcon(message: FerryMessage) {
 private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
                        load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) =
     AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
-        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save, play, inBubble)
+        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id,
+        textSize = state.display.size, load, save, play, inBubble)
 
 @Composable
 private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
-                           automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean,
+                           automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean, textSize: MessageSize,
                            load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
@@ -299,21 +301,19 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
             Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp),
                 color = if (inBubble) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant, contentColor = LocalContentColor.current) {
-              // A media file's Play control is the block at the end of this bar, full height (the shape clips its corners).
-              Row(Modifier.height(IntrinsicSize.Min)) {
-                Row(Modifier.weight(1f).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // A media file's compact Play control sits at the end, centred; the name takes the rest of the width.
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     StrokeIcon(when (kind) { PlaybackKind.Audio -> musicIconPaths; PlaybackKind.Video -> videoIconPaths; null -> fileIconPaths },
                         MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = textSize.sp.sp, lineHeight = (textSize.sp + 4).sp)
                         Text(byteCount(file.size), style = MaterialTheme.typography.bodySmall)
                         if (kind != null) Text("Save original", style = MaterialTheme.typography.labelSmall)
                         if (tapToLoad) Text("Tap to load image", style = MaterialTheme.typography.labelSmall)
                         if (preview && resolved) Text("Preview unavailable", style = MaterialTheme.typography.labelSmall)
                     }
+                    if (play != null) { Spacer(Modifier.width(8.dp)); play() }
                 }
-                play?.invoke()
-              }
             }
         }
     }
