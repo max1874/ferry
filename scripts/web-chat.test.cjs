@@ -988,10 +988,12 @@ test('Search and Favorites show the original bytes in a filtered photo mosaic, n
       await client.waitForFunction(w => Number(document.body.dataset.resizedTo) === w, width);
       const bounds = await batch.evaluate(el => {
         const b = el.getBoundingClientRect(), chat = el.parentElement.getBoundingClientRect();
-        return {left: b.left - chat.left, right: chat.right - b.right, own: el.classList.contains('is-current-device')};
+        // In the chat a sender's rows leave a gutter on their own side for the sender's photo.
+        return {left: b.left - chat.left, right: chat.right - b.right, own: el.classList.contains('is-current-device'),
+          gutter: parseFloat(getComputedStyle(el).getPropertyValue('--sender-gutter')) || 0};
       });
       assert.equal(bounds.own, outgoing);
-      assert.ok(Math.abs(outgoing ? bounds.right : bounds.left) <= 1, `Wrong batch edge at ${width}px: ${JSON.stringify(bounds)}`);
+      assert.ok(Math.abs((outgoing ? bounds.right : bounds.left) - bounds.gutter) <= 1, `Wrong batch edge at ${width}px: ${JSON.stringify(bounds)}`);
       assert.ok((outgoing ? bounds.left : bounds.right) > 4, 'The two sides must remain distinguishable');
     }
   }
