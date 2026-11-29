@@ -190,7 +190,7 @@ The choice belongs to this tab, so another tab can stay in Default. Finish or ca
 
 ## Check free space on your server
 
-Look for the ring around the server icon in the Web sidebar, or around your profile photo in the Android and iOS chat headers. Tap the indicator (on Web, you can also hover or use keyboard focus) to see how much space is available, the volume’s capacity and the percentage used. The ring fills as the volume fills, including files from outside Ferry on that same volume. It does not measure your phone or computer.
+Look for the ring around the server icon in the Web sidebar, around your profile photo in the Android chat header, or around it at the top of the iOS navigation menu, where the details are shown below your name. Tap the indicator (on Web, you can also hover or use keyboard focus) to see how much space is available, the volume’s capacity and the percentage used. The ring fills as the volume fills, including files from outside Ferry on that same volume. It does not measure your phone or computer.
 
 All styles show **occupied** space: blue through 50%, amber around 70%, yellow around 80%, then gradually red by 95%. In **Settings → Appearance**, keep the default ring, choose **Continuous line** or **Segments**, or turn off **Show storage indicator** for this installation. Turning it back on restores your chosen style. Only a joined, unlocked, visible client with the indicator enabled checks capacity. An unavailable reading is neither 0% nor 100%.
 

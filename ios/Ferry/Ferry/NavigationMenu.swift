@@ -4,16 +4,27 @@ enum MenuChoice: Equatable {
     case timeline(TimelineInfo), manage(TimelineEdit), tags, devices, export, settings, changeServer
 }
 
-/// Timeline selector first, then the destinations that used to live in Conversation tools.
+/// The profile and server storage first, then the timeline selector and the destinations.
 /// Choosing records the destination; the chat acts on it after this sheet has gone.
 struct NavigationMenu: View {
     let model: AppModel
     let choose: (MenuChoice) -> Void
+    var prefs = LocalPreferences()
     @Environment(\.dismiss) private var dismiss
+
+    private var profileName: String {
+        let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        return alias.isEmpty ? model.currentDevice?.name ?? "FerryDrop" : alias
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    ServerStorageHeader(model: model, style: prefs.showStorageIndicator ? prefs.storageStyle : nil,
+                                        name: profileName, timelineName: model.timeline.name,
+                                        openProfile: { choose(.settings) }, autoCleanup: model.retentionSeconds)
+                }
                 Section {
                     let listed = model.timelines.isEmpty ? [model.timeline] : model.timelines
                     ForEach(listed) { timeline in

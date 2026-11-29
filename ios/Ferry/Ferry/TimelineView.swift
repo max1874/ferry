@@ -159,11 +159,6 @@ struct TimelineView: View {
     // In the managed timeline only a media v1 connector takes files, and only between turns.
     private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.queueRoom <= 0 || !model.agentFilesAllowed }
 
-    private var profileName: String {
-        let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
-        return alias.isEmpty ? model.currentDevice?.name ?? "FerryDrop" : alias
-    }
-
     private var cameraPresentation: Binding<CameraRequest?> {
         Binding(get: { model.camera.picker }, set: { [request = model.camera.picker] value in
             if value == nil, let request { model.camera.dismiss(request) }
@@ -304,12 +299,6 @@ struct TimelineView: View {
             .onChange(of: tool) { if tool != nil { earlierJob?.cancel() } }
             .navigationTitle(selection.active ? "FerryDrop" : "")
             .navigationBarTitleDisplayMode(.inline)
-            .modifier(ServerStorageHeader(model: model, selecting: selection.active,
-                                          uncovered: timelineUncovered && !model.camera.busy,
-                                          style: prefs.showStorageIndicator ? prefs.storageStyle : nil,
-                                          name: profileName, timelineName: model.timeline.name,
-                                          openProfile: { path.append(.settings) },
-                                          autoCleanup: model.retentionSeconds))
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .toolbar {
                 if selection.active {

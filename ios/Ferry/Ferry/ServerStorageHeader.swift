@@ -1,13 +1,11 @@
 import SwiftUI
 
-// Chat top bar, leading side: menu, then the local profile photo with the server storage ring,
-// then the profile name over the open timeline. With an indicator, the photo owns the capacity
-// disclosure (with a way on to Local profile); the name always opens profile settings. The line
-// and segments keep their placement and are tappable too.
-struct ServerStorageHeader: ViewModifier {
+// Top of the navigation menu, above the timeline selector: the local profile photo with the server
+// storage ring, the profile name over the open timeline, and the storage details. The photo and the
+// name open profile settings; the line and segments keep their placement. Storage is read only while
+// this shows and the session is live.
+struct ServerStorageHeader: View {
     let model: AppModel
-    let selecting: Bool
-    let uncovered: Bool
     let style: StorageIndicatorStyle?
     let name: String
     let timelineName: String
@@ -15,11 +13,10 @@ struct ServerStorageHeader: ViewModifier {
     /// The open timeline's auto-cleanup age in seconds; nil when off.
     var autoCleanup: Int? = nil
     var prefs = LocalPreferences()
-    @State private var showingDetails = false
 
     private var subtitle: String { AutoCleanupReview.subtitle(timelineName, autoCleanup) }
 
-    private var session: UUID? { uncovered && !selecting && style != nil ? model.storageSession : nil }
+    private var session: UUID? { style != nil ? model.storageSession : nil }
     private var sample: ServerStorage? { session != nil ? model.serverStorage : nil }
     private var signal: Color {
         guard let sample else { return .clear }
@@ -29,51 +26,41 @@ struct ServerStorageHeader: ViewModifier {
     private var track: Color { Color(.tertiarySystemFill) }
     private var unknownStroke: StrokeStyle { StrokeStyle(lineWidth: 1, dash: [2, 2]) }
 
-    func body(content: Content) -> some View {
-        content
-            .toolbar {
-                if !selecting {
-                    ToolbarItem(placement: .topBarLeading) {
-                        HStack(spacing: 6) {
-                            photo
-                            Button(action: openProfile) {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    timelineLine.font(.caption).foregroundStyle(.secondary)
-                                }
-                                .frame(minHeight: 44).frame(maxWidth: 112, alignment: .leading).contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
-                            .accessibilityHint(Text(verbatim: subtitle))
-                            .accessibilityIdentifier("current-device")
-                            if style == .segments {
-                                Button { showingDetails.toggle() } label: { segments }
-                                    .buttonStyle(.plain).accessibilityHidden(true) // Same action on the labeled photo.
-                            }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button(action: openProfile) {
+                    HStack(spacing: 10) {
+                        ringedPhoto
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            timelineLine.font(.caption).foregroundStyle(.secondary)
                         }
-                    }.sharedBackgroundVisibility(.hidden)
+                        Spacer(minLength: 0)
+                    }.frame(minHeight: 44).contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
+                .accessibilityHint(Text(verbatim: subtitle))
+                .accessibilityIdentifier("current-device")
+                if style == .segments { segments.accessibilityHidden(true) } // Read by the details line below.
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !selecting, style == .line {
-                    Button { showingDetails.toggle() } label: {
-                        lane(fraction: sample?.used).frame(height: 4).clipShape(Capsule())
-                            .padding(.horizontal, 16).padding(.bottom, 6).contentShape(.rect)
-                    }.buttonStyle(.plain).accessibilityHidden(true) // Same action on the large, labeled photo button.
+            if style == .line { lane(fraction: sample?.used).frame(height: 4).clipShape(Capsule()).accessibilityHidden(true) }
+            if style != nil {
+                Text(verbatim: detail).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel(Text(verbatim: "Server storage: " + detail))
+                    .accessibilityIdentifier("server-storage")
+            }
+        }
+        .task(id: session) { [session] in
+            guard let session else { return }
+            do {
+                while !Task.isCancelled {
+                    let next = try await model.refreshServerStorageIfDue(session: session)
+                    try await Task.sleep(until: next, clock: .continuous)
                 }
-            }
-            .task(id: session) { [session] in
-                guard let session else { return }
-                do {
-                    while !Task.isCancelled {
-                        let next = try await model.refreshServerStorageIfDue(session: session)
-                        try await Task.sleep(until: next, clock: .continuous)
-                    }
-                } catch { /* Header hidden or session ended. */ }
-            }
-            .onChange(of: session) { showingDetails = false }
-            .onDisappear { showingDetails = false }
+            } catch { /* Menu closed or session ended. */ }
+        }
     }
 
     /// "<timeline> · Auto-cleanup 1d" when it fits; otherwise the name gives way to a timer and the duration.
@@ -93,27 +80,6 @@ struct ServerStorageHeader: ViewModifier {
         }
     }
 
-    @ViewBuilder private var photo: some View {
-        if style != nil {
-            Button { showingDetails.toggle() } label: { ringedPhoto }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Server storage and profile")
-                .accessibilityValue(Text(verbatim: detail))
-                .accessibilityIdentifier("server-storage")
-                .popover(isPresented: $showingDetails) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Server storage").font(.headline)
-                        Text(verbatim: detail).font(.subheadline)
-                        Divider()
-                        Button("Local profile", systemImage: "person.crop.circle") { showingDetails = false; openProfile() }
-                    }.padding().presentationCompactAdaptation(.popover)
-                }
-        } else {
-            Button(action: openProfile) { ringedPhoto }
-                .buttonStyle(.plain).accessibilityLabel("Open profile settings")
-        }
-    }
-
     private var ringedPhoto: some View {
         LocalProfileAvatar(photo: prefs.photo, size: style == .ring ? 28 : 32)
             .frame(width: 36, height: 36)
@@ -128,7 +94,7 @@ struct ServerStorageHeader: ViewModifier {
                     } else { Circle().strokeBorder(.secondary, style: unknownStroke) }
                 }
             }
-            .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            .frame(minWidth: 44, minHeight: 44)
     }
 
     private var segments: some View {
