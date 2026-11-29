@@ -176,6 +176,8 @@ const agentProgress = createAgentProgress({
 });
 const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable: true,
   articleAction: article => interactions.quoteAction(rendered.get(article.dataset.messageId)),
+  // A group's Reply quotes its first file as the whole send.
+  groupAction: rows => interactions.quoteAction(rows[0], rows.length),
 });
 const contextActions = batches.context;
 const senderRuns = createSenderRuns(messagesElement, {request: authenticatedFetch, message: id => rendered.get(id)?.message,
@@ -997,8 +999,11 @@ function focusTimelineMessage(id) {
 
 // The quote block of a reply. The server resolves reply_to on every read; a
 // recalled or expired original arrives as {id, available:false}.
+// A reply to a whole send carries group_count; once fewer than two of its files
+// remain, the group it quoted no longer exists and the quote is unavailable too.
 function replyQuoteBlock(ref) {
-  const live = ref?.available === true && Number.isSafeInteger(ref.sequence) && ref.sequence > 0 && ['text','file'].includes(ref.kind);
+  const live = ref?.available === true && Number.isSafeInteger(ref.sequence) && ref.sequence > 0 && ['text','file'].includes(ref.kind) &&
+    (ref.group_count === undefined || ref.kind === 'file' && Number.isSafeInteger(ref.group_count) && ref.group_count >= 2);
   const block = document.createElement(live ? 'button' : 'div');
   block.className = 'reply-ref';
   if (typeof ref?.id === 'string') block.dataset.replyId = ref.id;
@@ -1012,9 +1017,25 @@ function replyQuoteBlock(ref) {
   sender.className = 'reply-ref-sender'; excerpt.className = 'reply-ref-excerpt';
   sender.textContent = replySender(ref); excerpt.textContent = replyExcerpt(ref);
   block.append(sender, excerpt);
-  block.setAttribute('aria-label', `Go to original message from ${sender.textContent}: ${excerpt.textContent.slice(0, 80)}`);
-  block.addEventListener('click', () => void openQuotedMessage(ref));
+  const group = ref.group_count !== undefined;
+  if (group) block.dataset.groupCount = ref.group_count;
+  block.setAttribute('aria-label', `Go to original ${group ? 'group' : 'message'} from ${sender.textContent}: ${excerpt.textContent.slice(0, 80)}`);
+  block.addEventListener('click', () => void openQuotedMessage({...ref, group_count: group ? Number(block.dataset.groupCount) : undefined}));
   return block;
+}
+
+// A recalled or expired file leaves its send: shrink the quotes of that group
+// whose first file is mounted here (the server's count is current on any reload).
+function shrinkGroupQuotes(batch) {
+  if (!batch) return;
+  for (const block of document.querySelectorAll('.reply-ref[data-group-count]')) {
+    const first = rendered.get(block.dataset.replyId)?.message;
+    if (first?.batch_id !== batch) continue;
+    const ref = {...first, available: true, group_count: Number(block.dataset.groupCount) - 1};
+    const focused = block === document.activeElement, next = replyQuoteBlock(ref);
+    block.replaceWith(next);
+    if (focused) (next.matches('button') ? next : next.closest('article'))?.focus({preventScroll: true});
+  }
 }
 
 // Every mounted quote of this original, in the chat and in result lists.
@@ -1055,10 +1076,12 @@ async function openQuotedMessage(ref) {
   }
   const article = rendered.get(ref.id)?.article;
   if (!article) return;
-  article.classList.remove('jump-highlight');
-  void article.offsetWidth; // Restart the animation on a repeated jump.
-  article.classList.add('jump-highlight');
-  article.addEventListener('animationend', () => article.classList.remove('jump-highlight'), {once: true});
+  // A quoted send highlights its group, when the timeline shows one.
+  const target = ref.group_count >= 2 && article.closest('details.file-batch') || article;
+  target.classList.remove('jump-highlight');
+  void target.offsetWidth; // Restart the animation on a repeated jump.
+  target.classList.add('jump-highlight');
+  target.addEventListener('animationend', () => target.classList.remove('jump-highlight'), {once: true});
 }
 
 async function putFavorite(id, favorite, signal) {
@@ -1340,6 +1363,7 @@ function renderMessage(message) {
 function removeMessage(id) {
   interactions.remove(id);
   markReplyUnavailable(id);
+  if (!retracted.has(id)) shrinkGroupQuotes(rendered.get(id)?.message.batch_id);
   FerryLinkPreview.forget(id); FerryMedia.forget(id);
   messageSearch.invalidate(id); timelineFilter.invalidate(id);
   retracted.add(id);
@@ -2165,12 +2189,12 @@ jumpToBottom.addEventListener('click', () => {
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
 
 // Resolves to the stored message (or {} if its body is unreadable), false for a stale session.
-async function sendText(text, expiresIn = 0, replyTo = '') {
+async function sendText(text, expiresIn = 0, replyTo = '', replyGroup = false) {
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {}), ...(replyTo ? {reply_to: replyTo} : {})}),
+    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {}), ...(replyTo ? {reply_to: replyTo} : {}), ...(replyTo && replyGroup ? {reply_to_group: true} : {})}),
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
@@ -2748,7 +2772,7 @@ composer.addEventListener("submit", async (event) => {
       if (new Blob([text]).size > 65536) throw new Error('Text exceeds 64 KiB. Shorten the message or send a .txt file.');
       const reply = interactions.replyTarget();
       if (reply === false) return; // The preview explains; never send it as a plain message.
-      const ack = await sendText(text, expiry, reply?.id);
+      const ack = await sendText(text, expiry, reply?.id, reply?.group);
       if (!ack || generation !== authGeneration) return;
       if (reply) interactions.replySent(reply.key);
       if (textInput.value === text) textInput.value = "";

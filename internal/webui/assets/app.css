@@ -319,7 +319,7 @@ button.reply-ref:hover { background: var(--border); }
 .reply-ref-excerpt { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
 .reply-ref.is-unavailable { color: var(--muted); font-style: italic; }
 @keyframes jump-highlight { from { outline-color: var(--contrast); } to { outline-color: transparent; } }
-article.message.jump-highlight > .message-body { outline: 3px solid transparent; outline-offset: 2px; animation: jump-highlight 1.6s ease-out; }
+article.message.jump-highlight > .message-body, .file-batch.jump-highlight { outline: 3px solid transparent; outline-offset: 2px; animation: jump-highlight 1.6s ease-out; }
 .device-icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-head { display: flex; align-items: center; gap: 5px; margin: 0 9px 6px; color: var(--faint); font-size: 11px; line-height: 1.2; }
 .message-source-icon { display: inline-flex; cursor: help; }

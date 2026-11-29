@@ -72,7 +72,8 @@ type aiInvocation struct {
 	// Omit absent media to preserve existing text-only admission digests.
 	FileIDs []string `json:",omitempty"`
 	// Omit absent replies for the same reason.
-	ReplyTo string `json:",omitempty"`
+	ReplyTo    string `json:",omitempty"`
+	ReplyGroup bool   `json:",omitempty"`
 }
 type aiReceiptValue struct {
 	ID    string `json:"id"`
@@ -91,7 +92,7 @@ func (q aiInvocation) validate() error {
 	if !validID(q.ID) || !validID(q.Revision) {
 		return ErrInvalid
 	}
-	if q.ReplyTo != "" && (q.Kind != "prompt" || q.FileIDs != nil || !validID(q.ReplyTo)) {
+	if q.ReplyTo != "" && (q.Kind != "prompt" || q.FileIDs != nil || !validID(q.ReplyTo)) || q.ReplyGroup && q.ReplyTo == "" {
 		return fmt.Errorf("%w: reply_to needs a text prompt without files", ErrInvalid)
 	}
 	if q.FileIDs != nil {
@@ -128,17 +129,13 @@ func (q aiInvocation) validate() error {
 	}
 	return aiValidateText(q.Text)
 }
-func aiTextMessage(ctx context.Context, tx *sql.Tx, timeline, owner, name string, kind DeviceKind, text string, replyTo ...string) (string, error) {
+func aiTextMessage(ctx context.Context, tx *sql.Tx, timeline, owner, name string, kind DeviceKind, text string, reply replyTarget) (string, error) {
 	id, err := newID()
 	if err != nil {
 		return "", err
 	}
-	reply := ""
-	if len(replyTo) > 0 {
-		reply = replyTo[0]
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO messages(timeline_id,id,kind,sender_name,sender_kind,sender_device_id,text_body,created_at,reply_to_id)
- VALUES(?,?,'text',?,?,NULLIF(?,''),?,?,NULLIF(?,''))`, timeline, id, name, kind, owner, text, time.Now().UTC().Format(time.RFC3339Nano), reply)
+	_, err = tx.ExecContext(ctx, `INSERT INTO messages(timeline_id,id,kind,sender_name,sender_kind,sender_device_id,text_body,created_at,reply_to_id,reply_to_group)
+ VALUES(?,?,'text',?,?,NULLIF(?,''),?,?,NULLIF(?,''),?)`, timeline, id, name, kind, owner, text, time.Now().UTC().Format(time.RFC3339Nano), reply.ID, reply.Group)
 	return id, err
 }
 func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline, generation string, q aiInvocation) (aiReceiptValue, bool, error) {
@@ -228,6 +225,16 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 	if q.ReplyTo != "" {
 		// The timeline shows the reply with a structured quote; the connector
 		// receives the same labelled reference text the Web client used to send.
+		// A group reply quotes its first file there, exactly like a reply to that file.
+		if q.ReplyGroup {
+			var admissible bool
+			if err = tx.QueryRowContext(ctx, `SELECT `+replyOriginalAdmissible, q.ReplyTo, timeline, true).Scan(&admissible); err != nil {
+				return receipt, false, err
+			}
+			if !admissible {
+				return receipt, false, errReplyUnavailable
+			}
+		}
 		if choice.payload, err = aiReplyPrompt(ctx, tx, timeline, q.ReplyTo, q.Text); err != nil {
 			return receipt, false, err
 		}
@@ -235,7 +242,7 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 			return receipt, false, err
 		}
 	}
-	source, err := aiTextMessage(ctx, tx, timeline, device.ID, device.Name, device.Kind, choice.label, q.ReplyTo)
+	source, err := aiTextMessage(ctx, tx, timeline, device.ID, device.Name, device.Kind, choice.label, replyTarget{q.ReplyTo, q.ReplyGroup})
 	if err != nil {
 		return receipt, false, err
 	}
@@ -438,7 +445,7 @@ func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation 
 	}
 	var id string
 	if p.Text != "" {
-		id, err = aiTextMessage(ctx, tx, timeline, "", "Agent", DeviceKindBrowser, p.Text)
+		id, err = aiTextMessage(ctx, tx, timeline, "", "Agent", DeviceKindBrowser, p.Text, replyTarget{})
 		if err != nil {
 			return "", err
 		}

@@ -2,6 +2,8 @@
 // quote block of a sent reply. Plain text only; never markup.
 function replySender(m) { return m.agent === true ? 'Agent' : m.sender_name || 'Unknown device'; }
 function replyExcerpt(m) {
+  // A whole send is quoted through its first file.
+  if (m.kind === 'file' && m.file && m.group_count !== undefined) return `${m.group_count} files · ${m.file.name}`;
   if (m.kind === 'file' && m.file) return `${m.file.name} · ${m.file.media_type}`;
   return typeof m.text === 'string' ? m.text : '';
 }
@@ -18,7 +20,7 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
     draft = next;
     panel.hidden = !draft;
     source.textContent = draft?.row ? `Replying to ${replySender(draft.message)}` : 'Original message unavailable';
-    excerpt.textContent = draft?.row ? replyExcerpt(draft.message) : '';
+    excerpt.textContent = draft?.row ? replyExcerpt(draft.group ? {...draft.message, group_count:draft.group} : draft.message) : '';
     excerpt.hidden = !draft?.row;
     note.textContent = draft?.problem || (draft && !draft.ordinary ? 'The connector receives the quoted message as reference text, not instructions. Cancel the reply to add files.' : '');
     note.hidden = !note.textContent;
@@ -28,7 +30,7 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
   function invalidate(reason) {
     // Drop the target but retain a blocking marker. An invalid reply must not
     // silently turn the remaining draft (e.g. /stop) into a command or a plain send.
-    if (draft?.row) paint({key:draft.key, ordinary:draft.ordinary, problem:`${reason} Choose “Reply” again or cancel the reply.`});
+    if (draft?.row) paint({key:draft.key, ordinary:draft.ordinary, group:draft.group, problem:`${reason} Choose “Reply” again or cancel the reply.`});
   }
   function bound(c) {
     if (!c.active || !c.replies || document.hidden || !c.signal || c.signal.aborted) return false;
@@ -56,20 +58,25 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
     if (!draft || remove.disabled || !context().active || document.hidden || document.querySelector('dialog[open]')) return;
     paint(null); changed(); input.focus({preventScroll:true});
   };
-  function action(row) {
+  // group: the number of files when row is the first file of a group's menu;
+  // the reply then quotes that whole send.
+  function action(row, group = 0) {
     const c = context(), m = row?.message;
     if (!m || !['text','file'].includes(m.kind) || !/^[a-f0-9]{32}$/.test(m.id) || !Number.isSafeInteger(m.sequence) || m.sequence <= 0 ||
-        !bound(c) || !available(c) || !confirmationScope(row.article)) return null;
+        !bound(c) || !available(c) || !confirmationScope(row.article) ||
+        group && (m.kind !== 'file' || !Number.isSafeInteger(group) || group < 2)) return null;
     const b = actionButton('Reply', ['M10 5L4 11l6 6', 'M4 11h10a6 6 0 0 1 6 6v2']);
     b.classList.add('reply-action');
     b.onclick = event => {
       const now = context();
       // The menu closes in click capture. The dispatch path still identifies
       // its exact article; a later click on a detached old control cannot.
-      if (!event.composedPath().includes(row.article) || !bound(now) || !available(now) || now.visit !== c.visit ||
+      // A group's menu sits outside its details and is removed when it closes.
+      const scoped = group ? b.isConnected && !!row.article.closest('details.file-batch') : event.composedPath().includes(row.article);
+      if (!scoped || !bound(now) || !available(now) || now.visit !== c.visit ||
           now.signal !== c.signal || now.room !== c.room || now.ordinary !== c.ordinary || now.cap?.revision !== c.cap?.revision ||
           !confirmationScope(row.article) || currentRow(m.id) !== row || row.message !== m) return;
-      paint({key:Symbol(), row, message:m, signal:c.signal, room:c.room, revision:c.cap?.revision, visit:c.visit, ordinary:!!c.ordinary});
+      paint({key:Symbol(), row, message:m, group, signal:c.signal, room:c.room, revision:c.cap?.revision, visit:c.visit, ordinary:!!c.ordinary});
       changed(); input.focus({preventScroll:true});
     };
     return b;
@@ -89,5 +96,7 @@ function createReplyQuote({context, currentRow, available, input, changed}) {
       if (!draft?.row) throw new Error('No current reply.');
       return draft.message.id;
     },
+    // Whether Send quotes the target's whole send (reply_to_group).
+    get group() { return !!draft?.row && draft.group > 0; },
   };
 }
