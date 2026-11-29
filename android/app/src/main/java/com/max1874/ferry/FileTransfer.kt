@@ -12,7 +12,7 @@ internal fun checkUploadSize(bytes: Long?) {
 }
 
 /** Same byte boundary when spooling a drop and when writing a multipart file part. */
-internal fun InputStream.copyUploadTo(output: OutputStream, declared: Long?, context: CoroutineContext): Long {
+internal fun InputStream.copyUploadTo(output: OutputStream, declared: Long?, context: CoroutineContext, onProgress: (Long) -> Unit = {}): Long {
     val buffer = ByteArray(64 * 1024)
     var total = 0L
     while (true) {
@@ -23,6 +23,7 @@ internal fun InputStream.copyUploadTo(output: OutputStream, declared: Long?, con
         checkUploadSize(total)
         require(declared == null || total <= declared) { "The file’s size changed. Select it again." }
         output.write(buffer, 0, count)
+        onProgress(total)
     }
     require(declared == null || total == declared) { "The file’s size changed. Select it again." }
     return total

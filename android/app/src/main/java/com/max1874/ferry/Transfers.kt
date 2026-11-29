@@ -72,3 +72,19 @@ data class Downloads(
 
 /** The compact banner at the top of the chat. [percent] null while running: indeterminate. */
 data class DownloadBanner(val title: String, val detail: String?, val percent: Int?, val running: Boolean, val failed: Boolean = false)
+
+/**
+ * The composer's upload bar, like the Web's: which file is going out and the bytes of the whole queue.
+ * [done] counts the files this send already confirmed; [written] the bytes of the file in flight. [total] null
+ * while any queued size is unknown: the bar is indeterminate. [ticket] gates callbacks from a cancelled send.
+ */
+data class UploadProgress(val ticket: Long, val position: Int, val count: Int, val name: String, val done: Long, val written: Long,
+                          val size: Long?, val total: Long?) {
+    val percent: Int? get() = total?.let { downloadStep(done + written, it).toInt() }
+    val label: String get() = "Sending $position of $count: $name"
+    /** Every byte of the file in flight is out: the server may already hold it even if no answer arrives. */
+    val bodySent: Boolean get() = size != null && written >= size
+
+    /** The next file of the queue; the previous one is confirmed. */
+    fun next(name: String, size: Long?) = copy(position = position + 1, name = name, done = done + (this.size ?: written), written = 0, size = size)
+}

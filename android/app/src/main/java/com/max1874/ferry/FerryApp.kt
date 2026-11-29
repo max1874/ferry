@@ -669,6 +669,21 @@ private fun DownloadBannerBar(downloads: Downloads, model: FerryViewModel) {
 
 private const val DOWNLOAD_BANNER_MILLIS = 6_000L
 
+/** The Web's upload bar: "Sending 2 of 3: <name>", the bytes of the whole queue, the percentage and Cancel. */
+@Composable
+private fun UploadBar(upload: UploadProgress, stopping: Boolean, cancel: () -> Unit) {
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (stopping) "Stopping after this file…" else upload.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            upload.percent?.let { Text("$it%", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.labelMedium) }
+            TextButton(onClick = cancel) { Text("Cancel") }
+        }
+        val percent = upload.percent
+        if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
@@ -697,12 +712,12 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             }
         }
         if (state.files.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (state.stoppingUploads) "Stopping after this file…" else if (state.isSending)
-                    "Sending ${state.files.first().file.name}…" else "${state.files.size} queued",
+            val upload = state.upload
+            if (upload != null) UploadBar(upload, state.stoppingUploads, model::cancelUploads)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (state.isSending) "Sending ${state.files.first().file.name}…" else "${state.files.size} queued",
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.isSending) TextButton(onClick = model::stopUploads, enabled = !state.stoppingUploads) { Text("Stop") }
-                else TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
+                if (!state.isSending) TextButton(onClick = model::clearFiles, enabled = !state.preparingFile && state.cameraTicket == null) { Text("Clear all") }
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                 items(state.files, key = { it.id }) { entry ->

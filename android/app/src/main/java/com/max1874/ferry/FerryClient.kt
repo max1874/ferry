@@ -87,6 +87,9 @@ interface FerryService {
         if (expiresIn == null) sendText(endpoint, token, text) else unsupported()
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?, expiresIn: Long?): FerryMessage =
         if (expiresIn == null) sendFile(endpoint, token, file, batchId) else unsupported()
+    /** [onProgress] receives the file bytes written into the request body so far, from the transfer thread. */
+    suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, batchId: String?, expiresIn: Long?,
+                         onProgress: (Long) -> Unit): FerryMessage = sendFile(endpoint, token, file, batchId, expiresIn)
     /** The timeline's auto-cleanup (0 = off); with [seconds], also how many live messages are already that old. */
     suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = unsupported()
     /** Sets auto-cleanup to [seconds] (0 = off) only while it is still [expected]; 409 `timeline_changed` otherwise. Returns the stored value. */
@@ -247,6 +250,15 @@ class FerryClient(
         file: SelectedContent,
         batchId: String?,
         expiresIn: Long?,
+    ): FerryMessage = sendFile(endpoint, token, file, batchId, expiresIn) {}
+
+    override suspend fun sendFile(
+        endpoint: ServerEndpoint,
+        token: String,
+        file: SelectedContent,
+        batchId: String?,
+        expiresIn: Long?,
+        onProgress: (Long) -> Unit,
     ): FerryMessage = withContext(dispatcher) {
         batchId?.let(FerryJson::requireId)
         expiresIn?.let { require(Durations.valid(it)) }
@@ -265,7 +277,7 @@ class FerryClient(
                 output.write("--$boundary\r\n".toByteArray())
                 output.write("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n".toByteArray())
                 output.write("Content-Type: ${safeMediaType(file.mediaType)}\r\n\r\n".toByteArray())
-                file.open(contentStore).use { it.copyUploadTo(output, file.size, currentCoroutineContext()) }
+                file.open(contentStore).use { it.copyUploadTo(output, file.size, currentCoroutineContext(), onProgress) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
             }
             FerryJson.message(readJsonResponse(connection))

@@ -53,4 +53,23 @@ class DownloadsTest {
         assertEquals(Downloads(), d.dismiss(2).copy())
         assertSame(d, d.dismiss(1))
     }
+
+    @Test fun uploadProgressMovesThroughTheQueue() {
+        var bar = UploadProgress(1, 1, 3, "a", 0, 0, 100, 500)
+        bar = bar.copy(written = 100)
+        assertTrue(bar.bodySent)
+        bar = bar.next("b", 300).copy(written = 150)
+        assertEquals("Sending 2 of 3: b", bar.label)
+        assertEquals(50, bar.percent)
+        assertTrue(!bar.bodySent)
+        assertNull(UploadProgress(1, 1, 2, "a", 0, 10, null, null).percent) // An unknown size: indeterminate.
+    }
+
+    @Test fun theUploadBodyReportsEveryChunkWritten() {
+        val seen = mutableListOf<Long>()
+        val out = java.io.ByteArrayOutputStream()
+        java.io.ByteArrayInputStream(ByteArray(150_000)).copyUploadTo(out, 150_000, kotlin.coroutines.EmptyCoroutineContext) { seen += it }
+        assertEquals(listOf(65_536L, 131_072L, 150_000L), seen)
+        assertEquals(150_000, out.size())
+    }
 }

@@ -101,6 +101,8 @@ data class FerryUiState(
     val voice: VoiceTake? = null,
     val cameraTicket: String? = null,
     val isSending: Boolean = false,
+    /** The upload bar while queued files are sent; null for text and between sends. */
+    val upload: UploadProgress? = null,
     val recalling: Set<String> = emptySet(),
     val edit: MessageEdit? = null,
     val bulkRecall: BulkRecall? = null,
@@ -258,6 +260,8 @@ class FerryViewModel(
     private var downloadJob: Job? = null
     /** Tells each Save apart from an older one with the same key (see [Downloads]). */
     private var downloadToken = 0L
+    /** The current file send; [cancelUploads] moves it on so the cancelled send cannot touch the state again. */
+    private var sendTicket = 0L
     private var playbackJob: Job? = null // owned by the tapped row, not viewModelScope
     private var bulkRecallJob: Job? = null
     private var timelineJob: Job? = null
@@ -651,8 +655,26 @@ class FerryViewModel(
         mutableState.update { it.copy(files = emptyList()) }
     }
 
+    /** Leaving the app: finish the file in flight, keep the rest queued. */
     fun stopUploads() {
         mutableState.update { if (it.isSending && it.files.isNotEmpty()) it.copy(stoppingUploads = true) else it }
+    }
+
+    /** The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the
+     * interrupted one included, stay queued for another Send. */
+    fun cancelUploads() {
+        val s = state.value
+        val upload = s.upload ?: return
+        if (!s.isSending || s.timelineProtected) return
+        sendTicket++
+        sendJob?.cancel(); sendJob = null
+        mutableState.update { state ->
+            // Its whole body was written: the server may have stored it without answering yet.
+            val files = if (!upload.bodySent) state.files else state.files.mapIndexed { i, entry ->
+                if (i == 0) entry.copy(error = "Cancelled after the upload finished. Check the timeline before sending it again.") else entry }
+            state.copy(files = files, isSending = false, stoppingUploads = false, upload = null,
+                sendError = "Upload cancelled. ${upload.position - 1} of ${upload.count} sent; ${files.size} still queued.")
+        }
     }
 
     override fun onCleared() {
@@ -678,7 +700,11 @@ class FerryViewModel(
         val queue = snapshot.files.map { if (it.assigned) it else it.copy(assigned = true, batchId = newBatch, expiresIn = expiry) }
         val current = generation
         val sentDraftRevision = draftRevision
-        mutableState.update { it.copy(files = queue, isSending = true, stoppingUploads = false, sendError = null) }
+        val ticket = ++sendTicket
+        val first = queue.firstOrNull()
+        val upload = first?.let { UploadProgress(ticket, 1, queue.size, it.file.name, 0, 0, it.file.size,
+            if (queue.any { entry -> entry.file.size == null }) null else queue.sumOf { entry -> entry.file.size!! }) }
+        mutableState.update { it.copy(files = queue, isSending = true, stoppingUploads = false, sendError = null, upload = upload) }
         sendJob?.cancel()
         sendJob = scope.launch {
             try {
@@ -692,13 +718,25 @@ class FerryViewModel(
                     if (sentDraftRevision == draftRevision) updateDraft("")
                     if (expiry != null && message.expiresAt == null) { expiryIgnored(); return@launch }
                 } else {
-                    for (entry in queue) {
+                    for ((index, entry) in queue.withIndex()) {
                         if (current != generation) return@launch
                         if (mutableState.value.stoppingUploads) {
                             mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
                             break
                         }
-                        val message = service.sendFile(parsed, credential, entry.file, entry.batchId, entry.expiresIn)
+                        if (index > 0) mutableState.update { s ->
+                            s.copy(upload = s.upload?.takeIf { it.ticket == ticket }?.next(entry.file.name, entry.file.size) ?: s.upload) }
+                        // From the transfer thread: redraw only when the visible value changes or the body is complete.
+                        var shown = -1L
+                        val progress: (Long) -> Unit = { written ->
+                            val bar = mutableState.value.upload
+                            val step = bar?.copy(written = written)?.let { it.percent?.toLong() ?: (written shr 20) } ?: -1L
+                            if (step != shown || written == entry.file.size) {
+                                shown = step
+                                mutableState.update { s -> s.copy(upload = s.upload?.takeIf { it.ticket == ticket }?.copy(written = written) ?: s.upload) }
+                            }
+                        }
+                        val message = service.sendFile(parsed, credential, entry.file, entry.batchId, entry.expiresIn, progress)
                         if (current != generation) return@launch
                         mergeMessage(message)
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
@@ -722,7 +760,8 @@ class FerryViewModel(
                     }
                 }
             } finally {
-                if (current == generation) mutableState.update { it.copy(isSending = false, stoppingUploads = false) }
+                // A cancelled send's late teardown must not end the send that replaced it.
+                if (current == generation && ticket == sendTicket) mutableState.update { it.copy(isSending = false, stoppingUploads = false, upload = null) }
             }
         }
     }
@@ -1576,7 +1615,7 @@ class FerryViewModel(
                 favorites = Favorites(), viewingFavorites = false, favoriteRows = emptyList(), favoritePage = PagePosition(),
                 incompatible = false, search = null, images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null,
                 export = null, downloads = Downloads(), draft = "", files = emptyList(), pasteOffer = null, sendError = null,
-                statusMessage = null, isSending = false, stoppingUploads = false, clear = null, group = null, agent = AgentPanel(), reply = null)
+                statusMessage = null, isSending = false, stoppingUploads = false, upload = null, clear = null, group = null, agent = AgentPanel(), reply = null)
         }
         dropSenders()
         stopTagWork() // The server-wide catalog stays; per-message state belongs to the timeline left.
@@ -2990,7 +3029,7 @@ class FerryViewModel(
                 feedback = if (s.agent.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else s.agent.feedback,
                 receipts = s.agent.receipts.map { it.copy(checking = false) }),
             favorites = s.favorites.copy(pending = emptySet()), access = s.access?.copy(busy = false, required = null),
-            settingsMessage = null, isSending = false, stoppingUploads = false, downloads = Downloads(),
+            settingsMessage = null, isSending = false, stoppingUploads = false, upload = null, downloads = Downloads(),
             phase = if (s.currentDevice == null && token == null) ConnectionPhase.SETUP else s.phase,
             sendError = if (s.isSending) "Send interrupted. Check the timeline before retrying." else s.sendError) }
     }
@@ -3467,7 +3506,7 @@ class FerryViewModel(
         editCursor = 0
         editJob?.cancel(); editJob = null
         retracted.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false,
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), edit = null, bulkRecall = null, isSending = false, stoppingUploads = false, upload = null,
             downloads = Downloads()) }
         shareJob?.cancel(); shareJob = null; dropSenders()
     }
