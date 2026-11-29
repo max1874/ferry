@@ -170,6 +170,7 @@ paths:
             X-Ferry-Timelines: { $ref: '#/components/headers/TimelinesCapability' }
             X-Ferry-History: { $ref: '#/components/headers/HistoryCapability' }
             X-Ferry-Replies: { $ref: '#/components/headers/RepliesCapability' }
+            X-Ferry-Sender-Photos: { $ref: '#/components/headers/SenderPhotosCapability' }
           content:
             application/json:
               schema:
@@ -1905,6 +1906,10 @@ components:
     LocalAICapability:
       required: false
       description: Value 1 advertises the AI compatibility settings endpoint, not enablement, operator authority or connector availability. Do not infer this capability from timeline names.
+      schema: { type: string, const: '1' }
+    SenderPhotosCapability:
+      required: false
+      description: Value 1 means devices can set a shared photo and messages may carry sender_id and sender_photo.
       schema: { type: string, const: '1' }
     RepliesCapability:
       required: false

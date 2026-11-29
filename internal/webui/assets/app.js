@@ -122,6 +122,7 @@ const timelineEdits = createTimelineEdits(editVersion, id => {
   return hit?.agent ? undefined : hit;
 }, retracted);
 let supportsEdit = false;
+let supportsSenderPhotos = false; // X-Ferry-Sender-Photos: this device's photo is shared.
 let supportsReplies = false; // X-Ferry-Replies from this session; older servers hide Reply.
 let editor = null;
 let sessionLoading = null;
@@ -176,6 +177,9 @@ const batches = fileBatchLayout(messagesElement, () => preferences['group-files'
   articleAction: article => interactions.quoteAction(rendered.get(article.dataset.messageId)),
 });
 const contextActions = batches.context;
+const senderRuns = createSenderRuns(messagesElement, {request: authenticatedFetch, message: id => rendered.get(id)?.message,
+  deviceIcon: createDeviceIcon, ownDevice: () => currentDevice, localPhoto: () => preferences['profile-photo'],
+  notice: text => { document.querySelector('#preferences-status').textContent = text; }});
 const favorites = createFavorites({rows: rendered, recalled: retracted, messagesElement,
   session: () => currentDevice && authController.signal, actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
   latest: id => rendered.get(id)?.message || timelineEdits.pending(id), searchRow: id => messageSearch.row(id),
@@ -544,6 +548,7 @@ function resetTimeline(supportsHistory = true) {
   rendered.clear();
   batches.reset();
   for (const figure of messagesElement.querySelectorAll('.message-image')) disposeFigure(figure);
+  senderRuns.reset();
   messagesElement.replaceChildren();
   resetMessageSelection();
   welcome.hidden = false;
@@ -645,6 +650,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   batches.clearActions();
   settingsPage.hidden = true;
   browserSettings.suspend();
+  senderRuns.reset();
   localGate.clearPasswords();
   sharedAccess.disconnect();
   accessPasswordInput.value = "";
@@ -662,7 +668,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
-  currentDevice = null; supportsReplies = false; interactions.reset(); localAI.reset(false); notifications.reset();
+  currentDevice = null; supportsReplies = supportsSenderPhotos = false; interactions.reset(); localAI.reset(false); notifications.reset();
   sendProgress = sendResult = "";
   resetMessageSelection();
   setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
@@ -853,6 +859,8 @@ async function showApp(device, headers) {
   authGeneration += 1;
   currentDevice = device;
   resetTimeline(headers.get('X-Ferry-History') === '1'); // Reset the rows and all four cursors together.
+  supportsSenderPhotos = headers.get('X-Ferry-Sender-Photos') === '1';
+  if (supportsSenderPhotos) void senderRuns.share(); // This browser's local photo is the device's shared photo.
   sendProgress = sendResult = "";
   activityStatus = "";
   connectionError = "";
@@ -958,6 +966,7 @@ async function openTimelineOriginal(id, sequence, signal, admitted, minVersion =
   // with that partial snapshot merely to make its edit version look current.
   if (editVersion(page.messages[0]) < minVersion) throw new Error('The message changed. Try opening it again.');
   renderMessage(page.messages[0]);
+  senderRuns.refresh(); // Settle run spacing before measuring or scrolling.
   focusTimelineMessage(id);
 }
 
@@ -1271,6 +1280,7 @@ function messageFrame(message) {
 
 function renderMessage(message) {
   if (retracted.has(message.id)) return;
+  senderRuns.note(message);
   if (rendered.has(message.id)) { receiveEdit(message); return; }
   welcome.hidden = true;
   const row = messageFrame(message);
@@ -2024,6 +2034,7 @@ function applyHistory(page, initial) {
   // fileBatchLayout inserts by creation sequence (including the earliest member
   // of a group). Reuse the original rows, selections, and pending edit/recall guards.
   for (let i = page.messages.length - 1; i >= 0; --i) renderMessage(page.messages[i]);
+  senderRuns.refresh(); // Settle run spacing before the pager restores the reading position.
   historyError = '';
   if (initial) {
     confirmFeed(page);
@@ -2050,6 +2061,7 @@ function applyFeed(page, limit, more) {
   for (const id of page.retracted_ids || []) removeMessage(id);
   for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
   for (const message of page.messages) renderMessage(message);
+  senderRuns.refresh(); // Settle run spacing before following the bottom.
   if (pager.liveOnly) notifications.openFeed(page.messages);
   timelineEdits.advanced(page.next_cursor);
   timelineFilter.feedChanged(page);
@@ -2894,6 +2906,7 @@ window.addEventListener("resize", resizeComposer);
 updateComposer();
 resizeComposer();
 browserSettings.bind(id => {
+  if (id === 'profile-photo') { if (currentDevice && localGate.open && supportsSenderPhotos) void senderRuns.share(); return; }
   if (id === 'storage-enabled' || id === 'storage-style') { sidebarUI.appearance(); return; }
   if (id === 'play-bar') { FerryMedia.check(); return; }
   if (id === 'images' || id === 'group-files') imageGallery?.close();

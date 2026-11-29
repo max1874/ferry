@@ -327,6 +327,7 @@ func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
+	w.Header().Set("X-Ferry-Sender-Photos", "1")
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {

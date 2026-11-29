@@ -108,7 +108,14 @@ test('a growing explicit send has one open mosaic, a working image viewer/save, 
   assert.equal(wide[0].y, wide[2].y); assert.ok(wide[3].y > wide[0].y);
   await page.setViewportSize({width: 320, height: 660});
   const narrow = await tiles(mixed); assert.equal(narrow[0].y, narrow[1].y); assert.ok(narrow[2].y > narrow[0].y);
-  assert.equal(await mixed.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), true);
+  // The sender photo sits in the gutter outside the group on purpose; it must still fit the screen.
+  assert.equal(await mixed.evaluate(el => {
+    const mark = el.querySelector('.sender-mark'), right = mark?.getBoundingClientRect().right ?? 0;
+    if (mark) mark.hidden = true;
+    const fits = el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth && right <= innerWidth;
+    if (mark) mark.hidden = false;
+    return fits;
+  }), true);
 });
 
 test('the open menu outlines only its original photo tile, without moving the mosaic', async t => {

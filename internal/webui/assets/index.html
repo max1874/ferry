@@ -41,6 +41,7 @@
     <script src="/timeline-interactions.js" defer></script>
     <script src="/group-actions.js" defer></script>
     <script src="/file-batches.js" defer></script>
+    <script src="/sender-runs.js" defer></script>
     <script src="/message-context.js" defer></script>
     <script src="/image-gallery.js" defer></script>
     <script src="/timelines.js" defer></script>
@@ -670,7 +671,7 @@
           <section class="access-settings settings-split" id="local-profile" aria-labelledby="profile-title">
             <div class="panel-copy">
               <h3 id="profile-title" tabindex="-1">Local profile</h3>
-              <p>Doesn’t change device or sender names.</p>
+              <p>The name stays in this browser and doesn’t change device or sender names.</p>
               <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
                 <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon">
               </button>
@@ -683,7 +684,7 @@
                   <input type="file" id="profile-photo" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
                   <button class="secondary" id="remove-photo" type="button">Remove photo</button>
                 </div>
-                <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
+                <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB. The photo is shown to the other devices on this server.</p>
               </div>
             </div>
           </section>
