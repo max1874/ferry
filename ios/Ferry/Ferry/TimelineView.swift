@@ -396,25 +396,26 @@ struct TimelineView: View {
             .disabled(model.timelineBefore == nil)
             .accessibilityValue(tagFilter.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" } ?? filter?.filterLabel ?? HistoryFilter.all.filterLabel)
             .accessibilityIdentifier("timeline-filter")
-            // Favorites and Search don't apply to a filter's results; they return with All.
+            // Favorites, Search and ⋮ (Select messages, Auto-cleanup, Clear history) don't apply to a type
+            // or tag filter's results; they return with All, as on Web.
             if filter == nil {
                 Button("Favorites", systemImage: "star") { tool = .favorites }
                     .disabled(model.timelineBefore == nil)
                     .accessibilityIdentifier("open-favorites")
                 Button("Search history", systemImage: "magnifyingglass") { tool = .search }
                     .disabled(model.timelineBefore == nil)
+                Menu {
+                    Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
+                        .disabled(model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
+                    Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") {
+                        composerFocused = false; model.openAutoCleanup()
+                    }
+                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+                    .accessibilityIdentifier("auto-cleanup")
+                    Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
+                        .disabled(model.phase != .connected || model.timelineBefore == nil || model.timelineBusy || prep.busy)
+                } label: { Label("More options", systemImage: "ellipsis") }
             }
-            Menu {
-                Button("Select messages", systemImage: "checklist") { composerFocused = false; selection.active = true }
-                    .disabled(filter != nil || model.messages.isEmpty || model.isSending || prep.busy || !model.retracting.isEmpty)
-                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") {
-                    composerFocused = false; model.openAutoCleanup()
-                }
-                .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
-                .accessibilityIdentifier("auto-cleanup")
-                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
-                    .disabled(filter != nil || model.phase != .connected || model.timelineBefore == nil || model.timelineBusy || prep.busy)
-            } label: { Label("More options", systemImage: "ellipsis") }
         }
     }
 
