@@ -153,9 +153,36 @@ struct SenderMark: View {
         return Circle().fill(.quaternary).frame(width: Self.avatar, height: Self.avatar)
             .overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
-                else if message.agent { Image(systemName: "sparkles").font(.system(size: 14)).foregroundStyle(.secondary) }
+                else if message.agent {
+                    RobotGlyph().stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 16, height: 16).foregroundStyle(.secondary)
+                }
                 else { Text(verbatim: SenderRuns.initial(name)).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary) }
             }
             .clipShape(Circle())
+    }
+}
+
+/// The Agent's photo, as on the Web: an outline robot head (rounded square, two eyes, antenna) for a stroke in the
+/// current foreground style. Drawn here rather than named, so it never depends on a symbol's availability.
+nonisolated struct RobotGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height)
+        let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * side, y: origin.y + y * side) }
+        func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> CGRect {
+            CGRect(x: origin.x + (x - radius) * side, y: origin.y + (y - radius) * side, width: 2 * radius * side, height: 2 * radius * side)
+        }
+        var path = Path()
+        // Head.
+        path.addRoundedRect(in: CGRect(x: origin.x + 0.12 * side, y: origin.y + 0.32 * side, width: 0.76 * side, height: 0.6 * side),
+                            cornerSize: CGSize(width: 0.16 * side, height: 0.16 * side))
+        // Antenna: a stalk and its tip.
+        path.move(to: point(0.5, 0.32)); path.addLine(to: point(0.5, 0.15))
+        path.addEllipse(in: circle(0.5, 0.09, 0.06))
+        // Eyes.
+        path.addEllipse(in: circle(0.36, 0.58, 0.05))
+        path.addEllipse(in: circle(0.64, 0.58, 0.05))
+        return path
     }
 }
