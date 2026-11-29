@@ -415,3 +415,29 @@ func TestWebUsesLicensedDeviceIconsInsteadOfInitials(t *testing.T) {
 		t.Fatalf("Tabler license status = %d, body = %q", license.Code, license.Body.String())
 	}
 }
+
+func TestAssetsRevalidateInsteadOfDownloadingAgain(t *testing.T) {
+	handler := Handler()
+	for _, path := range []string{"/", "/app.js", "/app.css"} {
+		first := httptest.NewRecorder()
+		handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, path, nil))
+		tag := first.Header().Get("ETag")
+		if first.Code != http.StatusOK || tag == "" || first.Header().Get("Cache-Control") != "no-cache" || first.Body.Len() == 0 {
+			t.Fatalf("%s: status %d, ETag %q, Cache-Control %q", path, first.Code, tag, first.Header().Get("Cache-Control"))
+		}
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("If-None-Match", tag)
+		again := httptest.NewRecorder()
+		handler.ServeHTTP(again, request)
+		if again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+			t.Fatalf("%s: unchanged file answered %d with %d bytes", path, again.Code, again.Body.Len())
+		}
+		request = httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("If-None-Match", `"another-build"`)
+		changed := httptest.NewRecorder()
+		handler.ServeHTTP(changed, request)
+		if changed.Code != http.StatusOK || changed.Body.Len() == 0 {
+			t.Fatalf("%s: a different build's tag answered %d", path, changed.Code)
+		}
+	}
+}
