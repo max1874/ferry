@@ -1052,7 +1052,7 @@ class FerryViewModel(
                 // No suspension point between the end of the transfer and this: a cancellation cannot strand it.
                 if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
                 val notified = system?.notifies() == true
-                if (notified) system?.finished(key, file.name) else system?.dismiss(key)
+                if (notified) system?.finished(key, file.name, destinationUri) else system?.dismiss(key)
                 if (current == generation && !notified) {
                     mutableState.update { it.copy(statusMessage = if (system != null) "Saved ${file.name} to Downloads" else "Saved ${file.name}") }
                 }
@@ -2333,7 +2333,7 @@ class FerryViewModel(
                 system?.progress(key, name, 0, null)
                 service.saveGroup(parsed, credential, request.ids, request.batch, destinationUri, limit, progress)
                 if (system != null) try { system.publish(destinationUri) } catch (error: Exception) { contentStore.delete(destinationUri); throw error }
-                if (system?.notifies() == true) system.finished(key, name) else system?.dismiss(key)
+                if (system?.notifies() == true) system.finished(key, name, destinationUri) else system?.dismiss(key)
                 note = if (system != null) "Saved ${action.scope} to Downloads as $name." else "Saved ${action.scope} as one ZIP."
             } catch (error: CancellationException) { system?.dismiss(key); throw error }
             catch (error: Exception) {

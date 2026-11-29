@@ -517,6 +517,23 @@ class FerryViewModelTest {
         assertEquals(1, downloadStep(1_048_576, null))
     }
 
+    @Test fun theDownloadNotificationOpensTheFileByTypeAndFallsBackToDownloads() {
+        val types = mapOf("pdf" to "application/pdf", "png" to "image/png")
+        val lookup: (String) -> String? = { types[it] }
+        assertEquals(APK_MIME, downloadMimeType("Ferry-1.2.APK", lookup))
+        assertEquals("application/pdf", downloadMimeType("report.final.pdf", lookup))
+        assertNull(downloadMimeType("notes.unknownext", lookup))
+        assertNull(downloadMimeType("README", lookup))
+        assertNull(downloadMimeType("trailing.", lookup))
+
+        val all: (String) -> Boolean = { true }
+        assertEquals(DownloadOpen.View(APK_MIME), downloadOpen("app.apk", lookup, all))
+        assertEquals(DownloadOpen.View("image/png"), downloadOpen("a.png", lookup, all))
+        assertEquals(DownloadOpen.Choose, downloadOpen("data.xyz", lookup, all))
+        assertEquals(DownloadOpen.Downloads, downloadOpen("a.png", lookup) { it != "image/png" })
+        assertEquals(DownloadOpen.Downloads, downloadOpen("data.xyz", lookup) { false })
+    }
+
     @Test fun saveToDownloadsPublishesTheEntryAndLeavesFeedbackToTheSystemNotification() = runTest {
         val downloads = FakeDownloads()
         val service = FakeService().apply { downloadProgress = listOf(1, 2, 200, 201, 400) }
@@ -528,7 +545,7 @@ class FerryViewModelTest {
 
         val key = "download:${savedFile.id}"
         assertEquals(listOf("create file.txt", "progress $key 0/400", "progress $key 200/400",
-            "progress $key 400/400", "publish content://media/downloads/1", "finished $key file.txt"), downloads.events)
+            "progress $key 400/400", "publish content://media/downloads/1", "finished $key file.txt content://media/downloads/1"), downloads.events)
         assertTrue(model.state.value.statusMessage?.startsWith("Saved") != true)
         assertNull(model.state.value.sendError)
         assertNull(model.state.value.downloadingMessageId)
@@ -2131,7 +2148,7 @@ class FerryViewModelTest {
         override fun publish(uri: String) { publishError?.let { throw it }; events += "publish $uri" }
         override fun notifies() = notifications
         override fun progress(key: String, name: String, written: Long, total: Long?) { events += "progress $key $written/$total" }
-        override fun finished(key: String, name: String) { events += "finished $key $name" }
+        override fun finished(key: String, name: String, uri: String) { events += "finished $key $name $uri" }
         override fun failed(key: String, name: String, reason: String) { events += "failed $key $reason" }
         override fun dismiss(key: String) { events += "dismiss $key" }
     }
