@@ -2589,6 +2589,48 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun aCompletedTurnReadsTheTimelineNowAndAnActivityWithoutItsReplyLeavesAfterSixtySeconds() = runTest {
+        val peer = FakeService()
+        val answers = kotlinx.coroutines.channels.Channel<suspend () -> ProgressView>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        peer.progressResult = { _, _ -> answers.receive()() }
+        val model = agentTimeline(peer)
+        val epoch = "e".repeat(32); val source = "a".repeat(32); val reply = "b".repeat(32)
+        val tool = ProgressBlock.Tool("bash", "ls", null, "done")
+        answers.send { ProgressView(epoch, 1, listOf(ProgressTurn(source, true, null, 1, listOf(tool)))) }
+        runCurrent(); advanceTimeBy(300)
+        val reads = peer.messageCursors.size
+        answers.send { ProgressView(epoch, 2, listOf(ProgressTurn(source, false, reply, 2, listOf(tool, ProgressBlock.Prose("ok"))))) }
+        runCurrent()
+        assertEquals(reads + 1, peer.messageCursors.size) // The forward read ran now, not after the 2 s wait.
+        assertEquals("Activity · 1 tool", model.state.value.agent.progress.activity[reply]?.label)
+        advanceTimeBy(59_000)
+        assertTrue(reply in model.state.value.agent.progress.activity)
+        advanceTimeBy(1_100)
+        assertTrue(reply !in model.state.value.agent.progress.activity) // The reply never arrived.
+        assertTrue(model.state.value.agent.progress.waiting.isEmpty())
+
+        // A reply that does arrive keeps its Activity past the deadline.
+        val second = "c".repeat(32)
+        answers.send { ProgressView(epoch, 3, listOf(ProgressTurn(source, false, second, 3, listOf(tool, ProgressBlock.Prose("ok"))))) }
+        runCurrent()
+        peer.messagesResult = { after, retraction, _ -> MessagesPage(listOf(FerryMessage.Text(second, 50, "Agent", DeviceKind.BROWSER,
+            "2026-08-30T10:00:00Z", "ok", agent = true)), after + 1, nextRetractionCursor = retraction) }
+        advanceTimeBy(2_100)
+        peer.messagesResult = { after, retraction, _ -> MessagesPage(emptyList(), after, nextRetractionCursor = retraction) }
+        assertTrue(model.state.value.messages.any { it.id == second })
+        advanceTimeBy(61_000)
+        assertTrue(second in model.state.value.agent.progress.activity)
+        // A timeline switch resets it all and leaves no timer behind.
+        answers.send { ProgressView(epoch, 4, listOf(ProgressTurn(source, false, "d".repeat(32), 4, listOf(tool)))) }
+        runCurrent()
+        assertEquals(1, model.state.value.agent.progress.waiting.size)
+        model.requestTimeline(work); runCurrent()
+        assertEquals(AgentProgress(), model.state.value.agent.progress)
+        advanceTimeBy(61_000)
+        assertEquals(AgentProgress(), model.state.value.agent.progress)
+        model.disconnect()
+    }
+
     @Test fun choosingACommandOnlyFillsTheDraft() = runTest {
         val peer = FakeService()
         val model = agentTimeline(peer)

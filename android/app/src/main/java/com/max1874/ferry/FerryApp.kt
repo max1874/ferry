@@ -386,7 +386,7 @@ private fun TimelineScreen(
             ) {
                 // Live connector turns sit below the newest row (the list is reversed), in server order.
                 if (state.timelineProtected) items(state.agent.progress.working.asReversed(), key = { "agent:working:" + it.source },
-                    contentType = { "agent:working" }) { turn -> WorkingBubble(turn) }
+                    contentType = { "agent:working" }) { turn -> WorkingBubble(turn) { AgentLiveText(it, state.contentDisplay) } }
                 items(rows.asReversed(), key = { it.key }, contentType = ::timelineContentType) { row ->
                     val lead = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
                     SenderRunRow(runStarts[row.key], lead.isCurrentDevice, state, model) { when (row) {

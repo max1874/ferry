@@ -265,6 +265,10 @@ class FerryViewModel(
     private var photoJob: Job? = null
     private var shareJob: Job? = null
     private var progressJob: Job? = null
+    /** Drops a kept Activity whose reply never arrived ([AgentProgress.PENDING_MS]). */
+    private var activityExpiry: Job? = null
+    /** Ends the forward feed's 2 s wait early: a completed Agent turn's reply is read now, through the same gates. */
+    private val pollWake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     private var progressTimeline: String? = null
     /** A 403 or 404 stops watching progress until this timeline is left. */
     private var progressHalted: String? = null
@@ -1533,7 +1537,7 @@ class FerryViewModel(
         resetTagsPanel()
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; nextAgentRead = 0L
-        stopProgress(); progressHalted = null
+        stopProgress(); progressHalted = null; stopActivityExpiry()
         resetTimelineSettings()
         startPolling()
         refreshAgentIfDue()
@@ -1582,6 +1586,24 @@ class FerryViewModel(
         if (state.value.agent.progress.working.isNotEmpty()) updateAgent { it.copy(progress = it.progress.unknown()) }
     }
 
+    private fun stopActivityExpiry() { activityExpiry?.cancel(); activityExpiry = null }
+
+    /** Settle kept Activities at the earliest deadline of one whose reply the chat has not shown. */
+    private fun scheduleActivityExpiry() {
+        stopActivityExpiry()
+        val deadline = state.value.agent.progress.waiting.values.minOrNull() ?: return
+        val current = generation
+        val timeline = state.value.timelineId
+        activityExpiry = scope.launch {
+            delay(maxOf(0L, deadline - elapsedMillis()) + 1)
+            if (current != generation || state.value.timelineId != timeline) return@launch
+            activityExpiry = null
+            val shown = state.value.messages.mapTo(HashSet()) { it.id }
+            updateAgent { it.copy(progress = it.progress.settle(elapsedMillis()) { id -> id in shown }) }
+            scheduleActivityExpiry()
+        }
+    }
+
     /** Watch while an operator has the managed timeline open; leaving it, locking or disconnecting stops. */
     private fun syncProgress() {
         val s = state.value
@@ -1605,7 +1627,12 @@ class FerryViewModel(
                     val view = service.aiProgress(server, credential, timeline, cursor?.epoch, cursor?.revision)
                     if (!live()) return@launch
                     cursor = view; backoff = 0L
-                    updateAgent { it.copy(progress = it.progress.apply(view)) }
+                    val shown = state.value.messages.mapTo(HashSet()) { it.id }
+                    val update = state.value.agent.progress.apply(view, elapsedMillis()) { it in shown }
+                    updateAgent { it.copy(progress = update.progress) }
+                    scheduleActivityExpiry()
+                    // Fetch the reply now rather than on the next poll tick (the Web's replyArrived).
+                    if (update.arrived) pollWake.trySend(Unit)
                     // At most about four reads per second, even when every answer is immediate.
                     delay(maxOf(0L, 250L - (elapsedMillis() - started)))
                 } catch (error: CancellationException) { throw error }
@@ -2887,7 +2914,7 @@ class FerryViewModel(
         bulkRecallJob?.cancel(); accessJob?.cancel(); photoJob?.cancel(); cancelFavoriteWrites(); cancelSearchRequest()
         clearJob?.cancel(); groupJob?.cancel(); timelineJob?.cancel(); editorJob?.cancel(); dropAutoCleanup()
         agentStatusJob?.cancel(); agentStatusJob = null; receiptJob?.cancel(); receiptJob = null
-        stopProgress(); progressHalted = null
+        stopProgress(); progressHalted = null; stopActivityExpiry()
         // A submitted turn may still run on the server. Never let its outcome look settled.
         agentJob?.cancel(); agentJob = null
         auxiliary.toList().forEach { it.cancel() }; auxiliary.clear()
@@ -3358,7 +3385,7 @@ class FerryViewModel(
             pendingTimeline = null, clear = null, group = null, agent = AgentPanel(), timelineEditor = null) }
         agentJob?.cancel(); agentJob = null; receiptJob?.cancel(); receiptJob = null
         agentStatusJob?.cancel(); agentStatusJob = null; editorJob?.cancel(); editorJob = null; nextAgentRead = 0L
-        stopProgress(); progressHalted = null
+        stopProgress(); progressHalted = null; stopActivityExpiry()
         resetTimelineSettings()
         closeSearch()
         pickerTicket = null
@@ -3434,11 +3461,12 @@ class FerryViewModel(
         val current = generation
         pollJob = scope.launch {
             while (current == generation) {
+                pollWake.tryReceive() // This read answers any wake asked for before it.
                 val more = refresh(current)
                 if (state.value.incompatible) return@launch
                 readStorageIfDue()
                 refreshAgentIfDue()
-                if (more) yield() else delay(2_000)
+                if (more) yield() else kotlinx.coroutines.withTimeoutOrNull(2_000) { pollWake.receive() }
             }
         }
     }

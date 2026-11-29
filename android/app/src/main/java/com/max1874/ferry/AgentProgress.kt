@@ -59,23 +59,46 @@ internal fun agentActivity(blocks: List<ProgressBlock>): AgentActivity? {
 /**
  * The Agent timeline's progress as last read: the working turns in server order, and the Activity of completed
  * turns by reply message ID (newest last, at most [KEEP]). Tab-local, as on the Web: reset with the timeline.
+ * [waiting] holds, for an Activity whose reply the chat has not shown yet, the time it is dropped
+ * ([PENDING_MS] after it was kept, the Web's AGENT_PROGRESS_PENDING_MS); once its reply is seen it stays.
  */
-data class AgentProgress(val working: List<ProgressTurn> = emptyList(), val activity: Map<String, AgentActivity> = emptyMap()) {
-    fun apply(view: ProgressView): AgentProgress {
+data class AgentProgress(val working: List<ProgressTurn> = emptyList(), val activity: Map<String, AgentActivity> = emptyMap(),
+                         val waiting: Map<String, Long> = emptyMap()) {
+    /** [shown]: whether the chat has this reply. [arrived]: a completed turn whose reply the chat lacks, so read it now. */
+    data class Update(val progress: AgentProgress, val arrived: Boolean)
+
+    fun apply(view: ProgressView, now: Long = 0L, shown: (String) -> Boolean = { true }): Update {
         var kept = activity
+        var pending = waiting
+        var arrived = false
         for (turn in view.turns) {
             val id = turn.messageId
             if (turn.working || id == null || kept.containsKey(id)) continue
-            agentActivity(turn.blocks)?.let { kept = kept + (id to it) }
+            agentActivity(turn.blocks)?.let { kept = kept + (id to it); pending = pending + (id to now + PENDING_MS) }
+            arrived = arrived || !shown(id)
         }
+        return Update(AgentProgress(view.turns.filter { it.working }, kept, pending).settle(now, shown), arrived)
+    }
+
+    /** The Web's settle(): a reply now shown keeps its Activity; one still missing after its deadline drops it; then the cap. */
+    fun settle(now: Long, shown: (String) -> Boolean): AgentProgress {
+        var kept = activity
+        val pending = waiting.filter { (id, deadline) ->
+            when {
+                shown(id) -> false
+                now > deadline -> { kept = kept - id; false }
+                else -> true
+            }
+        }.toMutableMap()
         if (kept.size > KEEP) kept = kept.entries.drop(kept.size - KEEP).associate { it.key to it.value }
-        return AgentProgress(view.turns.filter { it.working }, kept)
+        pending.keys.retainAll(kept.keys)
+        return AgentProgress(working, kept, pending)
     }
 
     /** A failed or unknown read: never leave a stale "Working…" on screen. */
     fun unknown(): AgentProgress = copy(working = emptyList())
 
-    companion object { const val KEEP = 32 }
+    companion object { const val KEEP = 32; const val PENDING_MS = 60_000L }
 }
 
 /** The Web's retry delay after a failed progress read: 2 s, doubling, at most 30 s. */
@@ -129,7 +152,7 @@ internal object AgentProgressJson {
 
 /** A running turn under the Agent timeline's newest row: "Working…" and its live blocks. */
 @Composable
-internal fun WorkingBubble(turn: ProgressTurn) {
+internal fun WorkingBubble(turn: ProgressTurn, prose: @Composable (String) -> Unit) {
     Box(Modifier.fillMaxWidth().semantics { contentDescription = "Agent working" }, contentAlignment = Alignment.CenterStart) {
         MessageBubble(false) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -138,7 +161,7 @@ internal fun WorkingBubble(turn: ProgressTurn) {
                     CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
                     Text("Working…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                ProgressBlocks(turn.blocks, working = true)
+                ProgressBlocks(turn.blocks, working = true, prose)
             }
         }
     }
@@ -157,12 +180,13 @@ internal fun ActivityDisclosure(activity: AgentActivity) {
 
 /** Keyed by position, as on the Web: blocks update in place and keep the user's open or closed choice. */
 @Composable
-private fun ProgressBlocks(blocks: List<ProgressBlock>, working: Boolean) {
+private fun ProgressBlocks(blocks: List<ProgressBlock>, working: Boolean,
+                           prose: @Composable (String) -> Unit = { Text(it, style = MaterialTheme.typography.bodyMedium) }) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         blocks.forEachIndexed { index, block ->
             androidx.compose.runtime.key(index, block::class) {
                 when (block) {
-                    is ProgressBlock.Prose -> Text(block.text, style = MaterialTheme.typography.bodyMedium)
+                    is ProgressBlock.Prose -> prose(block.text)
                     is ProgressBlock.Thinking -> ThinkingBlock(block, live = working && index == blocks.lastIndex)
                     is ProgressBlock.Tool -> ToolBlock(block)
                 }

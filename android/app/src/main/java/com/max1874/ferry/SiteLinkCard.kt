@@ -33,29 +33,49 @@ import kotlinx.coroutines.launch
 
 internal val LocalThumbnailLoader = staticCompositionLocalOf<suspend (YouTubeVideo) -> Bitmap> { YouTubeThumbnail()::load }
 
+/** [text] with its links styled and, when [interactive], tappable; [failed] reports whether the last open found no app. */
 @Composable
-internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, viewport: LayoutBoundsHolder?, modifier: Modifier,
-                         interactive: Boolean, surface: PreviewSurface, model: FerryViewModel) {
-    val links = remember(message.text) { messageLinks(message.text) }
+private fun linkedBody(text: String, links: List<MessageLink>, interactive: Boolean, failed: (Boolean) -> Unit): androidx.compose.ui.text.AnnotatedString {
     val handler = LocalUriHandler.current
-    var openFailed by remember(message.text) { mutableStateOf(false) }
-    val open: (String) -> Unit = remember(message.text, handler) { { url ->
-        openFailed = false
+    val report by rememberUpdatedState(failed)
+    val open: (String) -> Unit = remember(text, handler) { { url ->
+        report(false)
         try { handler.openUri(url) }
-        catch (_: IllegalArgumentException) { openFailed = true }
-        catch (_: ActivityNotFoundException) { openFailed = true }
-        catch (_: SecurityException) { openFailed = true }
+        catch (_: IllegalArgumentException) { report(true) }
+        catch (_: ActivityNotFoundException) { report(true) }
+        catch (_: SecurityException) { report(true) }
     } }
     val style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)
-    val body = remember(message.text, links, style, open, interactive) {
+    return remember(text, links, style, open, interactive) {
         buildAnnotatedString {
-            append(message.text)
+            append(text)
             for (link in links) {
                 if (interactive) addLink(LinkAnnotation.Url(link.url, TextLinkStyles(style)) { open(link.url) }, link.start, link.end)
                 else addStyle(style, link.start, link.end)
             }
         }
     }
+}
+
+/** The Agent's live answer in the Working… bubble, drawn as its reply will be in the timeline: the same text size
+ * and tappable links (no link cards: the Web's live bubble shows addresses only). */
+@Composable
+internal fun AgentLiveText(text: String, display: DisplayOptions) {
+    val links = remember(text) { messageLinks(text) }
+    var openFailed by remember(text) { mutableStateOf(false) }
+    val body = linkedBody(text, links, interactive = true) { openFailed = it }
+    Column {
+        Text(body, fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+        if (openFailed) ErrorText("No app could open this link.")
+    }
+}
+
+@Composable
+internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, viewport: LayoutBoundsHolder?, modifier: Modifier,
+                         interactive: Boolean, surface: PreviewSurface, model: FerryViewModel) {
+    val links = remember(message.text) { messageLinks(message.text) }
+    var openFailed by remember(message.text) { mutableStateOf(false) }
+    val body = linkedBody(message.text, links, interactive) { openFailed = it }
     val candidates = remember(links, display.linkCards, display.automaticYouTubeThumbnails) {
         links.filter { it.enabled(display) }.groupBy { it.url }.values.take(3)
     }
