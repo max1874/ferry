@@ -163,17 +163,20 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
                 is FerryMessage.File -> Box {
-                    // A group member sits in its group's bubble; a lone file gets its own, the file card blending into it.
+                    // A lone file gets its own bubble, the file card blending into it. A group member's row (file bar,
+                    // picture, seek bar) is a card of its own on the group's bubble, so files read apart from the group.
                     val body: @Composable () -> Unit = { Column {
                         val kind = remember(message.file) { message.file.playbackKind }
                         val attachment: @Composable ((@Composable () -> Unit)?) -> Unit = { play ->
                             Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) },
-                                save = { save(id, message.file) }, play = play, inBubble = !grouped)
+                                save = { save(id, message.file) }, play = play, inset = !grouped || tile)
                         }
                         if (kind != null) InlinePlayback(message, kind, model, surface, state.playbackRowActive(id, surface), thumbnailViewport, attachment)
                         else attachment(null)
                     } }
-                    if (grouped) body() else MessageBubble(mine, padding = PaddingValues(4.dp), content = body)
+                    if (grouped && !tile) GroupFileCard(body)
+                    else if (grouped) body()
+                    else MessageBubble(mine, padding = PaddingValues(4.dp), content = body)
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
                         Box(Modifier.matchParentSize().wrapContentSize(Alignment.BottomEnd)) {
@@ -257,15 +260,15 @@ private fun OriginIcon(message: FerryMessage) {
 // when anything else in the state changes.
 @Composable
 private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
-                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) =
+                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inset: Boolean = true) =
     AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
         bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id,
-        textSize = state.display.size, load, save, play, inBubble)
+        textSize = state.display.size, load, save, play, inset)
 
 @Composable
 private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
                            automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean, textSize: MessageSize,
-                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inBubble: Boolean = false) {
+                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null, inset: Boolean = true) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     val gallery = LocalGallery.current
@@ -299,10 +302,12 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
             val tapToLoad = file.canPreviewInline && !preview
             val action = if (!interactive) Modifier else if (tapToLoad) Modifier.clickable(onClickLabel = "Load image preview") { tapped = true }
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
-            Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp),
-                color = if (inBubble) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant, contentColor = LocalContentColor.current) {
+            // Transparent: the card takes the colour of what holds it (a lone file's bubble, a group member's card).
+            Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(12.dp),
+                color = Color.Transparent, contentColor = LocalContentColor.current) {
                 // A media file's compact Play control sits at the end, centred; the name takes the rest of the width.
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // [inset] false: the group card already pads it.
+                Row(Modifier.padding(if (inset) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                     StrokeIcon(when (kind) { PlaybackKind.Audio -> musicIconPaths; PlaybackKind.Video -> videoIconPaths; null -> fileIconPaths },
                         MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
                     Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -318,6 +323,17 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
         }
     }
     if (saving) Text("Saving…", style = MaterialTheme.typography.labelSmall)
+}
+
+/** A file row inside a group: the plain surface, a tonal step from both bubble colours (lighter in the light
+ * theme, darker in the dark one). The group keeps the tinted background, as on the Web (`.file-batch` on `--soft`,
+ * where file rows are split by dividers); here each row is a card on it. Text on it is onSurface, the same contrast
+ * as on the screen itself. */
+@Composable
+private fun GroupFileCard(content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(8.dp)) { content() }
+    }
 }
 
 /**
