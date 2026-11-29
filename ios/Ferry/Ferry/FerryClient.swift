@@ -11,6 +11,8 @@ protocol FerryServicing: Sendable {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> DevicePhoto
     /// Set (`jpeg`) or remove (nil) this device's own shared photo. Returns the new revision, or "" once removed.
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws -> String
+    /// Set (`name`) or remove (nil) this device's own shared display name.
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
     func history(endpoint: ServerEndpoint, token: String, source: HistorySource, before: Int64) async throws -> HistorySnapshot
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64?, afterFavorite: Int64?, limit: Int) async throws -> MessagesPage
     func editText(endpoint: ServerEndpoint, token: String, message: MessagePayload, text: String) async throws -> MessagePayload
@@ -324,6 +326,17 @@ extension FerryClient {
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] {
         let request = SmallJSON.request(endpoint.url(path: "/api/v1/devices"), method: "GET", token: token)
         return try DeviceJSON.list(try await SmallJSON.exchange(request, session: session, expecting: 200))
+    }
+
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws {
+        guard TimelineJSON.hex(device) else { throw ClientError.invalidResponse }
+        let url = endpoint.url(path: "/api/v1/devices/\(device)/name")
+        if let name {
+            let body = try JSONEncoder().encode(["name": name])
+            _ = try await SmallJSON.exchange(SmallJSON.request(url, method: "PUT", token: token, body: body), session: session, expecting: 200)
+        } else {
+            _ = try await SmallJSON.exchange(SmallJSON.request(url, method: "DELETE", token: token), session: session, expecting: 204)
+        }
     }
 
     /// Revokes another device and every integration token it owns. The server refuses the current or last device with 409.

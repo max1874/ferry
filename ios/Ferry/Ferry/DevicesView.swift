@@ -22,14 +22,18 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
     let createdAt: String
     /// The server's `last_seen_at`, if any.
     let lastSeenAt: String?
+    /// The device's shared display name (its user's profile name); nil without one.
+    let displayName: String?
     /// Nil when the server doesn't report presence (an older server). Set by `DeviceJSON.list`.
     var presence: DevicePresence?
 
-    private enum CodingKeys: String, CodingKey { case id, name, kind, createdAt = "created_at", lastSeenAt = "last_seen_at" }
+    private enum CodingKeys: String, CodingKey { case id, name, kind, createdAt = "created_at", lastSeenAt = "last_seen_at",
+                                                displayName = "display_name" }
 
-    init(id: String, name: String, kind: String, createdAt: String, lastSeenAt: String? = nil, presence: DevicePresence? = nil) {
+    init(id: String, name: String, kind: String, createdAt: String, lastSeenAt: String? = nil, presence: DevicePresence? = nil,
+         displayName: String? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.createdAt = createdAt
-        self.lastSeenAt = lastSeenAt; self.presence = presence
+        self.lastSeenAt = lastSeenAt; self.presence = presence; self.displayName = SenderRuns.sharedName(displayName)
     }
 
     init(from decoder: Decoder) throws {
@@ -39,11 +43,16 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
         kind = try keys.decode(String.self, forKey: .kind)
         createdAt = try keys.decode(String.self, forKey: .createdAt)
         lastSeenAt = try keys.decodeIfPresent(String.self, forKey: .lastSeenAt)
+        // Display only: a malformed name is absent, never a broken list.
+        displayName = SenderRuns.sharedName(try? keys.decodeIfPresent(String.self, forKey: .displayName))
         presence = nil
         guard TimelineJSON.hex(id) else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: keys, debugDescription: "Invalid device ID")
         }
     }
+
+    /// "Name · device name" when the device shares a name, as on the Web; else the device name.
+    var title: String { displayName.map { "\($0) · \(name)" } ?? name }
 
     /// The same symbols as a message's sender kind.
     var symbol: String {
@@ -266,7 +275,7 @@ struct DevicesView: View {
             Image(systemName: device.symbol).frame(width: 28).foregroundStyle(.secondary)
                 .accessibilityLabel(Text(verbatim: device.kindLabel))
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: device.name).lineLimit(2)
+                Text(verbatim: device.title).lineLimit(2)
                 // Ticks every second between lists.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let presence = DeviceJSON.presenceText(device.presence, elapsed: context.date.timeIntervalSince(panel.listedAt ?? context.date))

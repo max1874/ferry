@@ -88,7 +88,11 @@ final class AppModel {
     let senderPhotos = SenderPhotos()
     /// Why this installation's photo is not the server's copy; nil once they match.
     private(set) var photoShareIssue: String?
+    /// Why this installation's profile name is not the server's copy; nil once they match.
+    private(set) var nameShareIssue: String?
     private var photoShare: Task<Void, Never>?
+    /// The parts a share run that has not started yet will reconcile; later requests join it.
+    private var profileQueued: (photo: Bool, name: Bool)?
 
     private let client: any FerryServicing
     private let credentials: CredentialStoring
@@ -185,7 +189,7 @@ final class AppModel {
             // Join does not advertise features; the session read does. A failed probe leaves them off, as on an older server.
             if let info = try? await client.sessionInfo(endpoint: endpoint, token: claim.token), current == generation, info.device.id == claim.device.id {
                 serverFeatures = info.features
-                shareProfilePhoto()
+                shareProfile()
             }
             guard current == generation else { return }
             await beginHistory(generation: current)
@@ -295,30 +299,65 @@ final class AppModel {
         senderPhotos.begin(key, ticket: ticket, task: task)
     }
 
-    /// Make the server's copy match this installation's local photo, as the Web does: one at a time, each reading
-    /// the photo when it starts, so the last save wins. Runs at session start and after the photo changes.
-    func shareProfilePhoto() {
-        guard serverFeatures.senderPhotos, let device = currentDevice else { return }
+    /// Make the server's copies match this installation's local photo and name, as the Web does: runs go one at a
+    /// time and each reads the local values when it starts, so the last save wins; while one waits to start, further
+    /// requests join it. Runs at session start (both parts) and after the photo or the name changes. Each part only
+    /// when the session advertises it.
+    func shareProfile(photo: Bool = true, name: Bool = true) {
+        guard let device = currentDevice else { return }
+        let wantPhoto = photo && serverFeatures.senderPhotos, wantName = name && serverFeatures.senderNames
+        guard wantPhoto || wantName else { return }
+        if let queued = profileQueued { profileQueued = (photo: queued.photo || wantPhoto, name: queued.name || wantName); return }
+        profileQueued = (photo: wantPhoto, name: wantName)
         let current = generation, previous = photoShare
         photoShare = Task {
             await previous?.value
+            // A cancelled run was dropped by a reset, which also cleared the queue; any queue now is a newer run's.
+            guard !Task.isCancelled else { return }
+            let parts = profileQueued ?? (photo: false, name: false)
+            profileQueued = nil
             guard current == generation, isActive, !localLock.locked else { return }
-            let local = defaults.data(forKey: LocalPreferences.photoKey).flatMap { $0.isEmpty ? nil : $0 }
-            do {
-                var remote: DevicePhoto?
-                do { remote = try await foreground { try await $0.devicePhoto(endpoint: $1, token: $2, device: device.id) } }
-                catch let error as FerryAPIError where error.status == 404 { remote = nil }
-                guard current == generation else { return }
-                if remote?.data == local {
-                    senderPhotos.setOwn(device: device.id, revision: remote?.revision ?? ""); photoShareIssue = nil; return
-                }
-                let revision = try await foreground { try await $0.setDevicePhoto(endpoint: $1, token: $2, device: device.id, jpeg: local) }
-                guard current == generation else { return }
-                senderPhotos.setOwn(device: device.id, revision: revision); photoShareIssue = nil
-            } catch {
-                guard current == generation, !Self.cancelled(error) else { return }
-                photoShareIssue = "Saved on this device, but the photo was not updated on the server: \(Self.readable(error))"
+            if parts.photo { await sharePhoto(device: device, generation: current) }
+            if parts.name { await shareName(device: device, generation: current) }
+        }
+    }
+
+    private func sharePhoto(device: Device, generation current: UUID) async {
+        guard current == generation else { return }
+        let local = defaults.data(forKey: LocalPreferences.photoKey).flatMap { $0.isEmpty ? nil : $0 }
+        do {
+            var remote: DevicePhoto?
+            do { remote = try await foreground { try await $0.devicePhoto(endpoint: $1, token: $2, device: device.id) } }
+            catch let error as FerryAPIError where error.status == 404 { remote = nil }
+            guard current == generation else { return }
+            if remote?.data == local {
+                senderPhotos.setOwn(device: device.id, revision: remote?.revision ?? ""); photoShareIssue = nil; return
             }
+            let revision = try await foreground { try await $0.setDevicePhoto(endpoint: $1, token: $2, device: device.id, jpeg: local) }
+            guard current == generation else { return }
+            senderPhotos.setOwn(device: device.id, revision: revision); photoShareIssue = nil
+        } catch {
+            guard current == generation, !Self.cancelled(error) else { return }
+            photoShareIssue = "Saved on this device, but the photo was not updated on the server: \(Self.readable(error))"
+        }
+    }
+
+    /// The devices list carries this device's current shared name; it is written only when it differs.
+    private func shareName(device: Device, generation current: UUID) async {
+        guard current == generation else { return }
+        let alias = defaults.string(forKey: LocalPreferences.aliasKey) ?? ""
+        do {
+            let listed = try await foreground { try await $0.devices(endpoint: $1, token: $2) }
+            guard current == generation else { return }
+            let remote = listed.first(where: { $0.id == device.id })?.displayName
+            if let update = SenderRuns.nameUpdate(local: alias, remote: remote) {
+                try await foreground { try await $0.setDeviceName(endpoint: $1, token: $2, device: device.id, name: update) }
+                guard current == generation else { return }
+            }
+            senderPhotos.setOwn(device: device.id, name: SenderRuns.sharedName(alias)); nameShareIssue = nil
+        } catch {
+            guard current == generation, !Self.cancelled(error) else { return }
+            nameShareIssue = "Saved on this device, but the name was not updated on the server: \(Self.readable(error))"
         }
     }
 
@@ -573,7 +612,7 @@ final class AppModel {
         groups.reset(); integrations.reset(); resetManagement()
         resetAutoCleanup()
         replyDraft = nil
-        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil
+        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil; profileQueued = nil
         agent.activity = [:]; agent.activityOrder = [] // Live progress is display only; it never survives the lock.
         if phase == .connecting { phase = .setup }
     }
@@ -671,7 +710,7 @@ final class AppModel {
         self.token = token
         currentDevice = nil
         serverFeatures = ServerFeatures(); replyDraft = nil
-        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil; photoShareIssue = nil
+        senderPhotos.reset(); photoShare?.cancel(); photoShare = nil; profileQueued = nil; photoShareIssue = nil; nameShareIssue = nil
         timelineIDs = []; records = [:]; editVersions = [:]; pageReads = []; overlappingEdits = [:]
         images = [:]
         loadingImages = [:]
@@ -702,7 +741,7 @@ final class AppModel {
             guard current == generation else { return }
             currentDevice = info.device
             serverFeatures = info.features
-            shareProfilePhoto()
+            shareProfile()
             phase = .connected
             statusMessage = nil
             await beginHistory(generation: current)

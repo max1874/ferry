@@ -26,6 +26,19 @@ enum SenderRuns {
 
     static func name(_ message: MessagePayload) -> String { message.senderName.isEmpty ? "Unknown device" : message.senderName }
 
+    /// A shared display name as the wire carries it: trimmed, nil when absent or blank.
+    nonisolated static func sharedName(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    /// The reconcile decision for this installation's profile name: nil when the server already matches, else
+    /// `.some(name)` to set it or `.some(nil)` to remove it.
+    nonisolated static func nameUpdate(local alias: String, remote: String?) -> String?? {
+        let local = sharedName(alias)
+        return local == sharedName(remote) ? nil : .some(local)
+    }
+
     /// The fallback circle's letter.
     static func initial(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "?"
@@ -42,16 +55,32 @@ enum SenderRuns {
     private(set) var failed = Set<String>()
     /// Device ID -> newest revision read ("" = none). Every read carries the sender's current revision.
     private(set) var latest: [String: String] = [:]
+    /// Device ID -> newest shared display name read ("" = none), like `latest`.
+    private(set) var names: [String: String] = [:]
     @ObservationIgnored private var tasks: [String: (ticket: UUID, task: Task<Void, Never>)] = [:]
 
     func note(_ message: MessagePayload) {
         guard !message.agent, let device = message.senderID else { return }
         let revision = message.senderPhoto ?? ""
         if latest[device] != revision { latest[device] = revision }
+        let name = message.senderDisplayName ?? ""
+        if names[device] != name { names[device] = name }
     }
 
     func setOwn(device: String, revision: String) {
         if latest[device] != revision { latest[device] = revision }
+    }
+
+    func setOwn(device: String, name: String?) {
+        let name = name ?? ""
+        if names[device] != name { names[device] = name }
+    }
+
+    /// The name a run start shows: the sender's shared name when it has one, else the device name.
+    func name(for message: MessagePayload) -> String {
+        guard !message.agent, let device = message.senderID else { return SenderRuns.name(message) }
+        let shared = names[device] ?? message.senderDisplayName ?? ""
+        return shared.isEmpty ? SenderRuns.name(message) : shared
     }
 
     /// The revision a run start shows for this sender; nil without a shared photo.
@@ -82,7 +111,7 @@ enum SenderRuns {
 
     func reset() {
         tasks.values.forEach { $0.task.cancel() }
-        tasks = [:]; images = [:]; failed = []; latest = [:]
+        tasks = [:]; images = [:]; failed = []; latest = [:]; names = [:]
     }
 }
 
@@ -104,7 +133,7 @@ struct SenderMark: View {
     }
 
     var body: some View {
-        let name = SenderRuns.name(message)
+        let name = model.senderPhotos.name(for: message)
         HStack(spacing: 8) {
             if mine { Spacer(minLength: 0); label(name); avatar(name) } else { avatar(name); label(name); Spacer(minLength: 0) }
         }

@@ -4,7 +4,7 @@ import XCTest
 
 extension FerryTests {
     private func senderRow(_ id: String, _ sequence: Int, name: String = "Phone", device: String? = nil, photo: String? = nil,
-                           agent: Bool = false, batch: String? = nil) throws -> MessagePayload {
+                           displayName: String? = nil, agent: Bool = false, batch: String? = nil) throws -> MessagePayload {
         var row: [String: Any] = ["id": id, "sequence": sequence, "sender_name": name, "sender_kind": "iphone",
                                   "created_at": "2026-11-28T10:00:00Z"]
         if let batch {
@@ -13,6 +13,7 @@ extension FerryTests {
         } else { row["kind"] = "text"; row["text"] = id }
         if let device { row["sender_id"] = device }
         if let photo { row["sender_photo"] = photo }
+        if let displayName { row["sender_display_name"] = displayName }
         if agent { row["agent"] = true }
         return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
     }
@@ -76,5 +77,48 @@ extension FerryTests {
         XCTAssertTrue(photos.needsLoad(key), "Released with its run start")
         photos.reset()
         XCTAssertTrue(photos.latest.isEmpty)
+    }
+
+    func testSharedNamesDecodeAndRunsPreferThemOverTheDeviceName() throws {
+        let device = String(repeating: "a", count: 32)
+        let named = try senderRow("m1", 1, name: "iPhone", device: device, displayName: "  Ana ")
+        XCTAssertEqual(named.senderDisplayName, "Ana")
+        XCTAssertNil(try senderRow("m2", 2, device: device, displayName: "   ").senderDisplayName, "A blank name is absent")
+        XCTAssertNil(try senderRow("m3", 3, device: device).senderDisplayName)
+
+        let photos = SenderPhotos()
+        XCTAssertEqual(photos.name(for: named), "Ana", "Unread senders use the row's own name")
+        photos.note(named)
+        let earlier = try senderRow("m0", 0, name: "iPhone", device: device)
+        XCTAssertEqual(photos.name(for: earlier), "Ana", "The newest read reaches earlier rows")
+        photos.note(try senderRow("m4", 4, name: "iPhone", device: device))
+        XCTAssertEqual(photos.name(for: named), "iPhone", "A removed name falls back to the device name")
+        photos.setOwn(device: device, name: "Bea")
+        XCTAssertEqual(photos.name(for: earlier), "Bea")
+        let agent = try senderRow("m5", 5, name: "Agent", displayName: "Ana", agent: true)
+        XCTAssertEqual(photos.name(for: agent), "Agent", "The Agent keeps its name")
+        photos.reset()
+        XCTAssertTrue(photos.names.isEmpty)
+    }
+
+    func testDevicesListCarriesTheSharedName() throws {
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32)
+        let json = """
+        {"devices":[{"id":"\(a)","name":"iPhone","kind":"iphone","created_at":"2026-11-28T10:00:00Z","display_name":"Ana"},
+                    {"id":"\(b)","name":"Mac","kind":"mac","created_at":"2026-11-28T10:00:00Z","display_name":7}]}
+        """
+        let rows = try DeviceJSON.list(Data(json.utf8))
+        XCTAssertEqual(rows.map(\.displayName), ["Ana", nil], "A malformed name is absent, not a broken list")
+        XCTAssertEqual(rows.map(\.title), ["Ana · iPhone", "Mac"])
+    }
+
+    func testProfileNameIsWrittenOnlyWhenTheServerDiffers() {
+        XCTAssertNil(SenderRuns.nameUpdate(local: "Ana", remote: "Ana"))
+        XCTAssertNil(SenderRuns.nameUpdate(local: " Ana ", remote: "Ana"), "Compared trimmed, as the server stores it")
+        XCTAssertNil(SenderRuns.nameUpdate(local: "", remote: nil))
+        XCTAssertNil(SenderRuns.nameUpdate(local: "  ", remote: nil), "A blank name is no name")
+        XCTAssertEqual(SenderRuns.nameUpdate(local: "Ana", remote: nil), .some("Ana"))
+        XCTAssertEqual(SenderRuns.nameUpdate(local: "Bea", remote: "Ana"), .some("Bea"))
+        XCTAssertEqual(SenderRuns.nameUpdate(local: "", remote: "Ana"), .some(nil), "Clearing it removes it from the server")
     }
 }

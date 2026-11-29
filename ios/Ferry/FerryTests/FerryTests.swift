@@ -747,6 +747,9 @@ extension ScriptedServiceAPI {
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws -> String {
         throw FerryClient.ClientError.invalidResponse
     }
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws {
+        throw FerryClient.ClientError.invalidResponse
+    }
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview {
         throw FerryClient.ClientError.invalidResponse
     }

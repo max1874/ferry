@@ -5,9 +5,11 @@ import UIKit
 import UniformTypeIdentifiers
 
 // The profile is display state. These keys never feed the join payload, message attribution or the
-// shared access settings request; only the photo is also shared, as this device's sender photo.
+// shared access settings request; the name and photo are also shared, as this device's sender name and photo.
 struct LocalPreferences: DynamicProperty {
-    @AppStorage("ferry.profile.alias") var alias = ""
+    /// The local name, also this device's shared display name when the server supports it (AppModel reads it to share).
+    @AppStorage(LocalPreferences.aliasKey) var alias = ""
+    nonisolated static let aliasKey = "ferry.profile.alias"
     /// The local photo, also this device's shared photo when the server supports it (AppModel reads it to share).
     @AppStorage(LocalPreferences.photoKey) var photo = Data()
     nonisolated static let photoKey = "ferry.profile.photo"

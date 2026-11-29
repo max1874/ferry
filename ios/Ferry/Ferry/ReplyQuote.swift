@@ -6,15 +6,19 @@ nonisolated struct ServerFeatures: Equatable, Sendable {
     var replies = false
     /// `X-Ferry-Sender-Photos`: devices can share a photo and messages may carry `sender_id`/`sender_photo`.
     var senderPhotos = false
+    /// `X-Ferry-Sender-Names`: devices can share a display name and messages may carry `sender_display_name`.
+    var senderNames = false
 
-    init(replies: Bool = false, senderPhotos: Bool = false) {
+    init(replies: Bool = false, senderPhotos: Bool = false, senderNames: Bool = false) {
         self.replies = replies
         self.senderPhotos = senderPhotos
+        self.senderNames = senderNames
     }
 
     init(headers: HTTPURLResponse?) {
         replies = headers?.value(forHTTPHeaderField: "X-Ferry-Replies") == "1"
         senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
+        senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
     }
 }
 
