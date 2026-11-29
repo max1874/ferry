@@ -64,12 +64,13 @@ struct TimelineBlockView<Member: View>: View {
             .padding(grouped ? 10 : 0)
             .background {
                 // Stateless chrome only: toggling the menu never changes member row identity.
+                // The group is one message bubble, the same shape and colour as a single row's.
                 if grouped {
-                    RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground))
+                    MessageBubble.shape(mine: first.isCurrentDevice).fill(MessageBubble.fill(mine: first.isCurrentDevice))
                         .modifier(GroupMenuModifier(members: block.members, context: selection.active ? nil : group))
                 }
             }
-            .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? 24 : 0)
+            .padding(first.isCurrentDevice ? .leading : .trailing, grouped ? MessageBubble.inset : 0)
         }
     }
 }

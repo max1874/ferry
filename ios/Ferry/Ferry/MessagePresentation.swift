@@ -2,19 +2,46 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// A message's text. The bubble around it is `MessageBubble`'s, shared by every message surface.
 struct ChatText: View {
     let text: AttributedString
-    let mine: Bool
 
-    var body: some View {
-        if mine {
-            Text(text).padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-            Text(text).frame(maxWidth: .infinity, alignment: .leading)
-        }
+    var body: some View { Text(text) }
+}
+
+/// The one message bubble, as on Web: every message body (text, link, file, file group, reply, Agent result)
+/// sits in a rounded bubble with a background, the same padding and a bounded width, leading for other
+/// senders and trailing for this device. Metadata (origin, time, edit mark, expiry, tags) stays outside it.
+struct MessageBubble: ViewModifier {
+    let mine: Bool
+    /// Off for a bare image, which fills its bubble edge to edge.
+    var padded = true
+
+    /// Space kept free on the opposite side, so a bubble never spans the whole row.
+    static let inset: CGFloat = 44
+
+    static func shape(mine: Bool) -> UnevenRoundedRectangle {
+        // The corner toward the sender's side is tighter, as on Web.
+        UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6,
+                               bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20)
     }
+
+    static func fill(mine: Bool) -> Color { mine ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground) }
+
+    func body(content: Content) -> some View {
+        let shape = Self.shape(mine: mine)
+        content
+            .padding(.horizontal, padded ? 14 : 0).padding(.vertical, padded ? 9 : 0)
+            .background(Self.fill(mine: mine), in: shape)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5).allowsHitTesting(false) }
+            .padding(mine ? .leading : .trailing, Self.inset)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+}
+
+extension View {
+    func messageBubble(mine: Bool, padded: Bool = true) -> some View { modifier(MessageBubble(mine: mine, padded: padded)) }
 }
 
 struct MessageMetadata: View {
@@ -41,6 +68,7 @@ struct MessageMetadata: View {
         HStack(spacing: 5) {
             // This device's rows sit on the trailing side: the timer goes on the inner side, before the origin.
             if message.isCurrentDevice, let expiresAt { ExpiryBadge(expiresAt: expiresAt) }
+            if message.agent { Text("Agent") }
             Image(systemName: symbol).accessibilityLabel(source).help(source)
             if message.editSequence > 0 {
                 let detail = message.editedBy.flatMap { $0.isEmpty ? nil : "Edited by " + $0 } ?? "Edited"

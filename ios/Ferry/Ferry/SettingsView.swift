@@ -47,8 +47,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)
                     VStack(spacing: prefs.timelineSpacing) {
-                        ChatText(text: AttributedString("Meet at the ferry?"), mine: false)
-                        ChatText(text: AttributedString("See you at the pier."), mine: true)
+                        ChatText(text: AttributedString("Meet at the ferry?")).messageBubble(mine: false)
+                        ChatText(text: AttributedString("See you at the pier.")).messageBubble(mine: true)
                     }.font(prefs.textSize.font)
                 }.padding(.vertical, 6)
             }

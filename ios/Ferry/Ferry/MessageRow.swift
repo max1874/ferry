@@ -59,8 +59,14 @@ struct MessageRow: View {
         return inBatch && showingImage
     }
 
-    // Other devices' text reads as plain full-width text; this device's sends sit
-    // in a bubble on the trailing side, as in a chat. Attachments keep their shape.
+    /// A decoded image shown in a single row fills its bubble without padding.
+    private var bareImage: Bool {
+        if showingImage, case .some(.some) = image { return true }
+        return false
+    }
+
+    // Every body sits in the shared bubble: leading for other senders, trailing for this device.
+    // Members of a file group sit in the group's bubble instead.
     var body: some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
             if !inBatch {
@@ -83,7 +89,7 @@ struct MessageRow: View {
                 }
             }
             .font(prefs.textSize.font)
-            .padding(mine ? .leading : .trailing, mine && !inBatch ? 56 : 0)
+            .modifier(RowBubble(mine: mine, enabled: !inBatch, padded: !bareImage))
             if let reply { ReplyKeyboard(menu: reply) }
             if let history {
                 HStack {
@@ -208,7 +214,7 @@ struct MessageRow: View {
         return Button {
             if preview { revealImage = true } else { saving.toggle(load: loadFile) }
         } label: {
-            FileCard(file: file, symbol: preview ? "photo" : symbol) {
+            FileCard(file: file, symbol: preview ? "photo" : symbol, chrome: inBatch) {
                 if inBatch { batchChoice.opacity(selection.active ? 1 : 0) }
                 if reserving { Color.clear.frame(width: 44, height: 44).accessibilityHidden(true) }
             }
@@ -332,6 +338,8 @@ private struct EditMessageView: View {
 private struct FileCard<Trailing: View>: View {
     let file: FileInfo
     let symbol: String
+    /// Its own card only inside a file group; a single row's bubble is the card otherwise.
+    let chrome: Bool
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
@@ -346,7 +354,24 @@ private struct FileCard<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing()
         }
-        .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .modifier(FileCardChrome(enabled: chrome))
+    }
+}
+
+private struct FileCardChrome: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18)) } else { content }
+    }
+}
+
+/// The shared bubble for a single row; a group member is laid out by its group.
+private struct RowBubble: ViewModifier {
+    let mine: Bool
+    let enabled: Bool
+    let padded: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.messageBubble(mine: mine, padded: padded) } else { content }
     }
 }
 
