@@ -88,21 +88,31 @@ test('sender photos and names mark the start of each run', async t => {
   assert.equal(photoCalls.filter(m => m === 'GET').length, 1);
 
   // Geometry: B sees A's photo in the left gutter outside the bubble; A sees its own on the right.
+  // The circle's centre sits on the name's line, clear of the bubble, the metadata line and the row above.
   const geometry = p => p.evaluate(() => [...document.querySelectorAll('#messages > .run-start')].map(node => {
     const avatar = node.querySelector('.sender-avatar').getBoundingClientRect();
     const label = node.querySelector('.sender-label').getBoundingClientRect();
     const bubble = node.querySelector('.message-body').getBoundingClientRect();
     const head = node.querySelector('.message-head').getBoundingClientRect();
+    const previous = node.previousElementSibling?.getBoundingClientRect();
     return {mine: node.classList.contains('is-current-device'), avatarRight: avatar.right, avatarLeft: avatar.left,
-      bubbleLeft: bubble.left, bubbleRight: bubble.right, labelBottom: label.bottom, headTop: head.top, labelRight: label.right, labelLeft: label.left};
+      avatarTop: avatar.top, avatarCentre: (avatar.top + avatar.bottom) / 2, labelCentre: (label.top + label.bottom) / 2,
+      bubbleLeft: bubble.left, bubbleRight: bubble.right, labelBottom: label.bottom, headTop: head.top, headLeft: head.left,
+      headRight: head.right, labelRight: label.right, labelLeft: label.left, previousBottom: previous?.bottom ?? null};
   }));
-  for (const p of [a, b]) {
-    for (const g of await geometry(p)) {
-      if (g.mine) assert.ok(g.avatarLeft >= g.bubbleRight, `own avatar right of bubble ${JSON.stringify(g)}`);
-      else assert.ok(g.avatarRight <= g.bubbleLeft, `peer avatar left of bubble ${JSON.stringify(g)}`);
-      assert.ok(g.labelBottom <= g.headTop + 0.5, `name above the first row ${JSON.stringify(g)}`);
+  const checkGeometry = async (p, who) => {
+    const rows = await geometry(p);
+    assert.ok(rows.length >= 3, `${who}: run starts ${rows.length}`);
+    for (const g of rows) {
+      const at = `${who} ${JSON.stringify(g)}`;
+      if (g.mine) assert.ok(g.avatarLeft >= g.bubbleRight && g.avatarLeft >= g.headRight && g.avatarLeft >= g.labelRight, `own avatar right of row ${at}`);
+      else assert.ok(g.avatarRight <= g.bubbleLeft && g.avatarRight <= g.headLeft && g.avatarRight <= g.labelLeft, `peer avatar left of row ${at}`);
+      assert.ok(g.labelBottom <= g.headTop + 0.5, `name above the first row ${at}`);
+      assert.ok(Math.abs(g.avatarCentre - g.labelCentre) <= 2, `avatar centred on the name line ${at}`);
+      if (g.previousBottom !== null) assert.ok(g.avatarTop >= g.previousBottom, `avatar below the previous row ${at}`);
     }
-  }
+  };
+  for (const [p, who] of [[a, 'own'], [b, 'peer']]) await checkGeometry(p, who);
   seen = await runs(a);
   assert.equal(seen[0].mine, true);
   assert.equal(seen[0].label, devA.name);
@@ -140,6 +150,7 @@ test('sender photos and names mark the start of each run', async t => {
       });
     });
     assert.equal(overflow, false, `${who}: an avatar left the timeline at 390px`);
+    await checkGeometry(p, `${who} 390px`);
     await screenshot(p, `sender-photos-${who}-phone-dark.png`);
     await p.emulateMedia({colorScheme: 'light'});
     await p.setViewportSize({width: 1280, height: 840});
