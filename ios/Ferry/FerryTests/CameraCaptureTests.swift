@@ -48,6 +48,31 @@ extension FerryTests {
         XCTAssertEqual(model.draft, "unsent"); XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    /// A sideways photo keeps its pixels and EXIF orientation in the file; every preview (inline row, batch tile,
+    /// gallery) is decoded through ImageSample, which must apply that orientation so the photo shows upright.
+    func testPreviewDecodeAppliesExifOrientationWithoutTouchingTheFile() async throws {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let landscape = UIGraphicsImageRenderer(size: CGSize(width: 1024, height: 768), format: format).image { ctx in
+            UIColor.orange.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 1024, height: 768))
+        }
+        let data = NSMutableData()
+        let writer = try XCTUnwrap(CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil))
+        let tag: [CFString: Any] = [kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue]
+        CGImageDestinationAddImage(writer, try XCTUnwrap(landscape.cgImage), tag as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(writer))
+        let file = data as Data
+        let inline = try XCTUnwrap(ImageSample.decode(file, maxPixel: 1600)?.cgImage)
+        XCTAssertEqual(inline.width, 768); XCTAssertEqual(inline.height, 1024)
+        let decoded = await ImageSample.decodeInBackground(file, maxPixel: 1600)
+        let background = try XCTUnwrap(decoded)
+        XCTAssertEqual(background.width, 768); XCTAssertEqual(background.height, 1024)
+        // The stored original is untouched: landscape pixels plus the orientation tag.
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(file as CFData, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(props[kCGImagePropertyPixelWidth] as? Int, 1024)
+        XCTAssertEqual(props[kCGImagePropertyOrientation] as? UInt32, CGImagePropertyOrientation.right.rawValue)
+    }
+
     func testCameraVideoSurvivesPickerRemovingItsURLBeforeCopy() async throws {
         let (model, access, service) = await connectedCamera(); defer { model.setActive(false) }
         let request = try access.open(.video, in: model)
