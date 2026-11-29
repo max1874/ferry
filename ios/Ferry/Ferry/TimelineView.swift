@@ -158,7 +158,10 @@ struct TimelineView: View {
     private var composerUncovered: Bool { timelineUncovered && !selection.active }
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
     // In the managed timeline only a media v1 connector takes files, and only between turns.
-    private var addingDisabled: Bool { model.isSending || captureBusy || prep.busy || model.queueRoom <= 0 || !model.agentFilesAllowed }
+    // A reply carries text only: cancel it to add files.
+    private var addingDisabled: Bool {
+        model.isSending || captureBusy || prep.busy || model.queueRoom <= 0 || !model.agentFilesAllowed || model.replyDraft != nil
+    }
 
     private var cameraPresentation: Binding<CameraRequest?> {
         Binding(get: { model.camera.picker }, set: { [request = model.camera.picker] value in
@@ -206,6 +209,7 @@ struct TimelineView: View {
                     .scrollTargetLayout()
                     .id(model.sessionID)
                     .environment(\.openGallery, GalleryAction { galleryID = $0 })
+                    .environment(\.openQuote, QuoteAction { openQuote($0, proxy: proxy) })
                     .frame(maxWidth: 760)
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
@@ -490,6 +494,23 @@ struct TimelineView: View {
         proxy.scrollTo(block.id, anchor: .center)
     }
 
+    /// A reply's quote: reveal its original in the chat, located first when the chat hasn't loaded it.
+    private func openQuote(_ ref: ReplyRef, proxy: ScrollViewProxy) {
+        guard ref.live, !selection.active, model.isActive, !model.localLock.locked else { return }
+        if let loaded = model.messages.first(where: { $0.id == ref.id }) { reveal(loaded, proxy: proxy); return }
+        let session = model.sessionID
+        Task {
+            do {
+                let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                guard session == model.sessionID, model.isActive else { return }
+                reveal(original, proxy: proxy)
+            } catch is CancellationError {
+            } catch {
+                if session == model.sessionID { model.fileImportFailed(error) }
+            }
+        }
+    }
+
     /// The play bar's Go to message: leave Settings, a filter, Devices or a Search, Favorites or Export sheet and reveal
     /// the playing message in the chat, as Search's Go to message does. One the chat hasn't loaded is located first.
     private func revealPlaying(_ message: MessagePayload, proxy: ScrollViewProxy) {
@@ -757,6 +778,7 @@ struct TimelineView: View {
                 if !model.draft.isEmpty && !model.timeline.protected { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
             }
             if model.timeline.protected { AgentBar(model: model) }
+            if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 6) {
                     attachMenu
@@ -767,7 +789,7 @@ struct TimelineView: View {
                     }
                     MessageInput(text: $model.draft, isFocused: $composerFocused, isEnabled: !selection.active && !captureBusy,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile && model.agentFilesAllowed ? handlePaste : nil,
-                                 hint: model.agentHint)
+                                 hint: model.replyDraft != nil ? "Write your reply" : model.agentHint)
                     cameraButton
                     microphoneButton
                     Button(model.selectedFile?.assignedToSend == true ? "Retry remaining files" : model.agentLiteralSend ? "Send as text" : "Send", systemImage: model.selectedFile?.assignedToSend == true && !model.isSending ? "arrow.clockwise" : "arrow.up") { Task { await model.send() } }

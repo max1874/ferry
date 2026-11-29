@@ -152,6 +152,14 @@ struct HistoryBrowser: View {
                 .scrollTargetLayout()
                 .id(model.sessionID)
                 .environment(\.openGallery, GalleryAction { galleryID = $0 })
+                .environment(\.openQuote, QuoteAction { ref in
+                    guard ref.live else { return }
+                    run {
+                        let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                        try Task.checkCancellation()
+                        jump(original); dismiss()
+                    }
+                })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
             .scrollPosition(id: $readingBlock)

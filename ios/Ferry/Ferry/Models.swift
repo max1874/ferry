@@ -52,11 +52,14 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let expiresAt: Date?
     /// Tag IDs as this row was read, sorted. Absent means none. Shown tags come from `TagStore`, never from here.
     let tags: [String]
+    /// The original this text replies to, resolved by the server on every read; nil when it is not a reply.
+    let replyTo: ReplyRef?
 
     // Read only; kept out of `CodingKeys` so encoding stays unchanged.
     private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
     private enum ExpiryKeys: String, CodingKey { case expiresAt = "expires_at" }
     private enum TagKeys: String, CodingKey { case tags }
+    private enum ReplyKeys: String, CodingKey { case replyTo = "reply_to" }
     private nonisolated struct WireMarkup: Decodable {
         nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
         let inline_keyboard: [[Choice]]
@@ -121,6 +124,11 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         guard TagJSON.validList(tags) else {
             throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list")
         }
+        // A present but unreadable reference still marks a reply: it shows as unavailable, never as plain text.
+        let reply = try decoder.container(keyedBy: ReplyKeys.self)
+        if reply.contains(.replyTo), (try? reply.decodeNil(forKey: .replyTo)) != true {
+            replyTo = (try? reply.decode(ReplyRef.self, forKey: .replyTo)) ?? ReplyRef.unavailable
+        } else { replyTo = nil }
     }
 }
 

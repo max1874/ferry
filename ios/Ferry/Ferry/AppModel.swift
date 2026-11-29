@@ -29,6 +29,10 @@ final class AppModel {
     /// The join form is open over a session that Cancel can return to. Nothing is left until Connect succeeds.
     private(set) var changingServer = false
     private(set) var currentDevice: Device?
+    /// What this join's server advertises; reset with the session.
+    private(set) var serverFeatures = ServerFeatures()
+    /// The pending reply of the next text send or prompt. Cleared by a timeline switch, the lock or a new session.
+    private(set) var replyDraft: ReplyDraft?
     // A search, favorite or edit may supply a newer payload without loading the
     // original into chat. Only chat pages, sends, creations and explicit jumps add IDs.
     private var records: [String: MessagePayload] = [:]
@@ -123,6 +127,8 @@ final class AppModel {
 
     var canSend: Bool {
         guard timelineBefore != nil, !isSending, !voice.busy, !camera.busy else { return false }
+        // A reply carries text only, and only while its original is still valid.
+        if replyDraft != nil && (replyProblem != nil || !files.isEmpty) { return false }
         // The managed timeline takes deliberate turns only, never ordinary content.
         if timeline.protected { return agentCanSend }
         return selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -171,6 +177,11 @@ final class AppModel {
             accessPassword = ""
             changingServer = false
             phase = .connected
+            // Join does not advertise features; the session read does. A failed probe leaves them off, as on an older server.
+            if let info = try? await client.sessionInfo(endpoint: endpoint, token: claim.token), current == generation, info.device.id == claim.device.id {
+                serverFeatures = info.features
+            }
+            guard current == generation else { return }
             await beginHistory(generation: current)
         } catch { handle(error, generation: current) }
     }
@@ -208,14 +219,20 @@ final class AppModel {
                 stoppingQueue = false
             }
         }
+        // A reply names its original's ID; the server resolves the quote.
+        let replyTo = sending.isEmpty ? replyDraft?.id : nil
         do {
             if sending.isEmpty {
-                let task = Task { try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry) }
+                let task = Task {
+                    if let replyTo { return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry, replyTo: replyTo) }
+                    return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry)
+                }
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
                 append(message)
                 if sentDraftRevision == draftRevision { draft = "" }
+                if let replyTo, replyDraft?.id == replyTo { replyDraft = nil }
                 if expiry != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
             } else {
                 for id in sending {
@@ -248,6 +265,45 @@ final class AppModel {
                 if uncertain { phase = .offline }
             }
         }
+    }
+
+    // MARK: Reply with quote
+
+    /// The pending reply's original as the chat holds it now; nil when it left the chat.
+    var replyOriginal: MessagePayload? {
+        guard let replyDraft, timelineIDs.contains(replyDraft.id), !retracted.contains(replyDraft.id) else { return nil }
+        return records[replyDraft.id]
+    }
+
+    /// Why the pending reply cannot be sent. Never silently turns the draft into a plain send or a command.
+    var replyProblem: String? {
+        guard let replyDraft else { return nil }
+        guard let original = replyOriginal else { return "The original message was removed. Choose “Reply” again or cancel the reply." }
+        if !replyDraft.ordinary && original.editSequence != replyDraft.editSequence {
+            return "The original changed or was removed. Choose “Reply” again or cancel the reply."
+        }
+        return nil
+    }
+
+    /// Reply is offered on a live, confirmed chat row when the server supports replies and no files are queued.
+    func canReply(to message: MessagePayload) -> Bool {
+        guard serverFeatures.replies, isActive, !localLock.locked, phase == .connected, timelineBefore != nil,
+              timelineIDs.contains(message.id), records[message.id] == message, !retracted.contains(message.id),
+              TimelineJSON.hex(message.id), message.sequence > 0, files.isEmpty, !isSending else { return false }
+        return timeline.protected ? agentReady && agent.pending == nil && agent.media == nil : true
+    }
+
+    /// Only the composer changes; the draft stays as it is and nothing is sent.
+    func startReply(to message: MessagePayload) {
+        guard canReply(to: message) else { return }
+        replyDraft = ReplyDraft(id: message.id, sequence: message.sequence, editSequence: message.editSequence,
+                                timeline: timeline.id, ordinary: !timeline.protected)
+        sendError = nil
+    }
+
+    func cancelReply() {
+        guard replyDraft != nil, !isSending else { return }
+        replyDraft = nil
     }
 
     func retract(_ message: MessagePayload) async {
@@ -461,6 +517,7 @@ final class AppModel {
         clear = nil; catalogTicket = nil; downloads = []; exporting = false
         groups.reset(); integrations.reset(); resetManagement()
         resetAutoCleanup()
+        replyDraft = nil
         if phase == .connecting { phase = .setup }
     }
 
@@ -556,6 +613,7 @@ final class AppModel {
         self.endpoint = endpoint
         self.token = token
         currentDevice = nil
+        serverFeatures = ServerFeatures(); replyDraft = nil
         timelineIDs = []; records = [:]; editVersions = [:]; pageReads = []; overlappingEdits = [:]
         images = [:]
         loadingImages = [:]
@@ -582,9 +640,10 @@ final class AppModel {
     private func authenticate(generation current: UUID) async {
         guard let endpoint, let token else { return }
         do {
-            let device = try await client.currentDevice(endpoint: endpoint, token: token)
+            let info = try await client.sessionInfo(endpoint: endpoint, token: token)
             guard current == generation else { return }
-            currentDevice = device
+            currentDevice = info.device
+            serverFeatures = info.features
             phase = .connected
             statusMessage = nil
             await beginHistory(generation: current)
@@ -804,20 +863,25 @@ final class AppModel {
     }
 
     func locate(_ hit: MessagePayload) async throws -> MessagePayload {
-        guard hit.sequence > 0 else { throw FerryClient.ClientError.invalidResponse }
+        try await locate(id: hit.id, sequence: hit.sequence)
+    }
+
+    /// The exact original by ID and sequence, e.g. a reply's quote. Merged into the chat without moving its cursors.
+    func locate(id: String, sequence: Int64) async throws -> MessagePayload {
+        guard sequence > 0 else { throw FerryClient.ClientError.invalidResponse }
         let current = generation, recallCursor = retractionCursor
         let read = beginPageRead(); defer { endPageRead(read) }
         let page = try await foreground { client, endpoint, token in
-            try await client.messages(endpoint: endpoint, token: token, after: hit.sequence - 1, afterRetraction: recallCursor, afterEdit: nil, afterFavorite: nil, limit: 1)
+            try await client.messages(endpoint: endpoint, token: token, after: sequence - 1, afterRetraction: recallCursor, afterEdit: nil, afterFavorite: nil, limit: 1)
         }
         guard current == generation, pageReads.contains(read), !Task.isCancelled else { throw CancellationError() }
         removeMessages(page.retractedIDs)
-        guard !retracted.contains(hit.id), let original = page.messages.first, original.id == hit.id, original.sequence == hit.sequence else {
+        guard !retracted.contains(id), let original = page.messages.first, original.id == id, original.sequence == sequence else {
             throw TransferIssue("That message is no longer available. Refresh the results.")
         }
         append(original) // Never advance the independent background poll cursors for a jump.
         tags.absorb([original], mark: 0, model: self)
-        guard let currentOriginal = records[hit.id] else { throw TransferIssue("That message changed. Refresh the results.") }
+        guard let currentOriginal = records[id] else { throw TransferIssue("That message changed. Refresh the results.") }
         return currentOriginal
     }
 
@@ -1042,6 +1106,7 @@ final class AppModel {
         cursor = 0; retractionCursor = 0; editCursor = 0; favoriteCursor = 0
         favorites = [:]; retracted = []; retracting = []
         draft = ""; files = []; isSending = false; sendError = nil; statusMessage = nil
+        replyDraft = nil
         resetAgent()
         resetExpiry(); resetAutoCleanup()
         startPolling()
@@ -1661,24 +1726,30 @@ final class AppModel {
         let text = draft
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         if text.utf8.count > 65536 { agent.feedback = "Text exceeds 64 KiB. Shorten the message."; return nil }
+        // A reply is always a prompt: the quoted original goes to the connector as reference text.
+        if let reply = replyDraft {
+            guard replyProblem == nil else { return nil }
+            return submitAgent(.prompt, text: text, callback: nil, draft: text, revision: draftRevision, menu: nil, reply: reply.id)
+        }
         return submitAgent(AgentCommands.isCommand(status, text) ? .command : .prompt, text: text, callback: nil,
                            draft: text, revision: draftRevision, menu: nil)
     }
 
     private func submitAgent(_ kind: AIKind, text: String?, callback: String?, files ids: [String] = [],
-                             draft: String?, revision: UInt64, menu: String?, media: Bool = false) -> Task<Void, Never>? {
+                             draft: String?, revision: UInt64, menu: String?, media: Bool = false, reply: String? = nil) -> Task<Void, Never>? {
         let id = Self.newRequestID()
         let body: Data
         do {
             guard let status = agentStatus else { throw TransferIssue("The connector binding is not confirmed.") }
-            body = try IntegrationJSON.interactionBody(id: id, revision: status.revision, kind: kind, text: text, callback: callback, files: ids)
+            body = try IntegrationJSON.interactionBody(id: id, revision: status.revision, kind: kind, text: text, callback: callback,
+                                                       files: ids, replyTo: reply)
         } catch {
             // Nothing left the device.
             if let menu { agent.used.remove(menu) }
             agent.feedback = "Not submitted: \(Self.readable(error))"
             return nil
         }
-        let submission = AgentSubmission(id: id, draft: draft, draftRevision: revision, menu: menu, media: media)
+        let submission = AgentSubmission(id: id, draft: draft, draftRevision: revision, menu: menu, media: media, reply: reply)
         agent.pending = submission
         agent.feedback = "Submitting…"
         return startAgentExchange(submission, body: body)
@@ -1706,6 +1777,7 @@ final class AppModel {
             guard live() else { return }
             // From here the receipt, not an admission banner, reports the outcome.
             if p.draft != nil && p.draftRevision == draftRevision { draft = "" }
+            if let reply = p.reply, replyDraft?.id == reply { replyDraft = nil }
             let number = (agent.receipts.first?.number ?? 0) + 1
             if p.media { agent.media = nil }
             agent.pending = nil; agent.feedback = nil

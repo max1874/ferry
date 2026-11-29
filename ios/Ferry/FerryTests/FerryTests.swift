@@ -729,6 +729,13 @@ extension ScriptedServiceAPI {
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
         try await sendText(endpoint: endpoint, token: token, text: text)
     }
+    // Replies are off unless a double advertises them; a reply send then fails like an older server.
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String) async throws -> MessagePayload {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionInfo {
+        SessionInfo(device: try await currentDevice(endpoint: endpoint, token: token), features: ServerFeatures())
+    }
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview {
         throw FerryClient.ClientError.invalidResponse
     }

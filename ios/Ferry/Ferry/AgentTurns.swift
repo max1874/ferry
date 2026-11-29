@@ -13,6 +13,8 @@ struct AgentSubmission {
     /// The reply message whose one-shot menu this choice consumed.
     var menu: String?
     var media = false
+    /// The original this prompt replies to; admission clears the pending reply only if it still names it.
+    var reply: String?
 }
 
 /// A file turn: every original is shared on Ferry first, then one prompt names their acknowledged IDs in order.

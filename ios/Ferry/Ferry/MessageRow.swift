@@ -37,6 +37,8 @@ struct MessageRow: View {
     var tagPills: [TagInfo] = []
     /// The chat menu's `Tags` submenu; nil in Search, Favorites and the filter, or without tags on the server.
     var tagMenu: TagMenuContext?
+    /// The chat menu's `Reply`; nil where a reply cannot start (results lists, files queued, older server).
+    var startReply: (() -> Void)?
     var prefs = LocalPreferences()
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
@@ -80,10 +82,14 @@ struct MessageRow: View {
             }
             Group {
                 if let text = message.text {
-                    let linked = previewMemory.linked(text, previews: prefs.linkCards && linkPreviews, videos: prefs.autoYouTubeThumbnails)
-                    LinkedChatText(linked: linked, mine: mine, message: message, memory: previewMemory,
-                                   active: active && !recalling, loadPreview: loadPreview)
-                        .id(message.editSequence)
+                    // One body: the quote sits above the reply inside the same bubble.
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let quote = message.replyTo { ReplyQuoteBlock(ref: quote) }
+                        let linked = previewMemory.linked(text, previews: prefs.linkCards && linkPreviews, videos: prefs.autoYouTubeThumbnails)
+                        LinkedChatText(linked: linked, mine: mine, message: message, memory: previewMemory,
+                                       active: active && !recalling, loadPreview: loadPreview)
+                            .id(message.editSequence)
+                    }
                 } else if let file = message.file {
                     attachment(file)
                 }
@@ -229,6 +235,9 @@ struct MessageRow: View {
 
     /// `tags`: the context menu's `Tags` submenu, which accessibility actions leave out.
     @ViewBuilder private func timelineActions(tags: Bool) -> some View {
+        if let startReply {
+            Button("Reply", systemImage: "arrowshape.turn.up.left", action: startReply).accessibilityIdentifier("reply-message")
+        }
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
             Button("Edit", systemImage: "pencil") { editing = message }.accessibilityIdentifier("edit-message")
@@ -292,7 +301,8 @@ extension MessageRow {
                   linkPreviews: !model.timeline.protected, playerActive: playable.map { $0 && foreground },
                   reply: history == nil ? model.replyMenu(for: message) : nil,
                   tagPills: model.tags.shown(message, in: model.timeline.id),
-                  tagMenu: history == nil ? TagMenuContext(model: model, members: [message], key: message.id) : nil)
+                  tagMenu: history == nil ? TagMenuContext(model: model, members: [message], key: message.id) : nil,
+                  startReply: history == nil && model.canReply(to: message) ? { model.startReply(to: message) } : nil)
     }
 }
 

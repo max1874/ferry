@@ -173,15 +173,18 @@ nonisolated enum IntegrationJSON {
     }
 
     /// One explicit turn. An action carries only its opaque choice; a file prompt names the acknowledged uploads in order.
+    /// `replyTo`: text prompts only, never with files; the server derives the connector's reference text.
     static func interactionBody(id: String, revision: String, kind: AIKind, text: String?, callback: String?,
-                                files: [String] = []) throws -> Data {
+                                files: [String] = [], replyTo: String? = nil) throws -> Data {
         guard TimelineJSON.hex(id), (kind == .action) == (callback != nil), (text == nil) == (callback != nil),
               callback.map(TimelineJSON.hex) ?? true, files.isEmpty || kind == .prompt, files.count <= 16,
-              Set(files).count == files.count, files.allSatisfy(TimelineJSON.hex) else {
+              Set(files).count == files.count, files.allSatisfy(TimelineJSON.hex),
+              replyTo == nil || (kind == .prompt && files.isEmpty && TimelineJSON.hex(replyTo ?? "")) else {
             throw TransferIssue("Invalid interaction.")
         }
         var body: [String: Any] = ["id": id, "revision": revision, "kind": kind.rawValue]
         if let text { body["text"] = text }
+        if let replyTo { body["reply_to"] = replyTo }
         if let callback { body["callback_data"] = callback }
         if !files.isEmpty { body["file_ids"] = files }
         return try JSONSerialization.data(withJSONObject: body)

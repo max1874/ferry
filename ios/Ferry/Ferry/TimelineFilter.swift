@@ -88,6 +88,7 @@ struct FilteredTimeline: View {
                 }
             }
             .environment(\.openGallery, GalleryAction { galleryID = $0 })
+            .environment(\.openQuote, QuoteAction { locateQuote($0) })
             .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
         }
         .prefetchHistory(toward: .more, available: searched && before > 0 && job == nil && !covered && galleryID == nil && model.isActive,
@@ -126,6 +127,24 @@ struct FilteredTimeline: View {
                 searched = true
             } catch {
                 guard !Task.isCancelled, revision == current, session == model.sessionID else { return }
+                issue = AppModel.readable(error)
+            }
+        }
+    }
+
+    /// A reply's quote opens its original in the chat, like Go to message.
+    private func locateQuote(_ ref: ReplyRef) {
+        guard ref.live, locating == nil else { return }
+        issue = nil
+        let session = model.sessionID
+        locating = Task {
+            defer { locating = nil }
+            do {
+                let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                guard !Task.isCancelled, session == model.sessionID else { return }
+                jump(original)
+            } catch {
+                guard !Task.isCancelled, session == model.sessionID else { return }
                 issue = AppModel.readable(error)
             }
         }

@@ -85,9 +85,10 @@ nonisolated enum MessageExpiry {
     }
 
     /// The text send body: `text`, plus `expires_in` only when set.
-    static func textBody(_ text: String, expiresIn: Int?) throws -> Data {
+    static func textBody(_ text: String, expiresIn: Int?, replyTo: String? = nil) throws -> Data {
         var body: [String: Any] = ["text": text]
         if let expiresIn { body["expires_in"] = try checked(expiresIn) }
+        if let replyTo { body["reply_to"] = replyTo }
         return try JSONSerialization.data(withJSONObject: body)
     }
 
