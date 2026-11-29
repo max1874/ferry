@@ -149,7 +149,7 @@ func (s *server) aiInvoke(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		return ErrInvalid
-	}}) {
+	}, "reply_to_group": func(d *json.Decoder) error { return decodeReplyGroup(d, &q.ReplyGroup) }}) {
 		return
 	}
 	if (text != nil) == (callback != nil) || ((q.Kind == "action") != (callback != nil)) {

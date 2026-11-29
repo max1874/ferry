@@ -329,6 +329,7 @@ func setCapabilityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
+	w.Header().Set("X-Ferry-Reply-Groups", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
 }
@@ -706,7 +707,7 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text, an optional expires_in from 60 to 31536000 seconds and an optional reply_to message id")
 		return
 	}
-	message, err := s.store.createReplyForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn, string(request.ReplyTo))
+	message, err := s.store.createReplyForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn, replyTarget{string(request.ReplyTo), request.ReplyGroup})
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -882,6 +883,8 @@ type textRequest struct {
 	Text      strictString
 	ExpiresIn int64
 	ReplyTo   strictString
+	// Quote the whole send of the reply_to file, not that file alone.
+	ReplyGroup bool
 }
 
 func decodeTextRequest(source io.Reader) (textRequest, error) {
@@ -898,7 +901,11 @@ func decodeTextRequest(source io.Reader) (textRequest, error) {
 			}
 			return nil
 		},
-	}, map[string]bool{"expires_in": true, "reply_to": true})
+		"reply_to_group": func(decoder *json.Decoder) error { return decodeReplyGroup(decoder, &request.ReplyGroup) },
+	}, map[string]bool{"expires_in": true, "reply_to": true, "reply_to_group": true})
+	if err == nil && request.ReplyGroup && request.ReplyTo == "" {
+		err = fmt.Errorf("reply_to_group needs reply_to")
+	}
 	return request, err
 }
 

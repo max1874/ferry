@@ -153,3 +153,78 @@ test('reply: jump to an original older than the loaded page; recalled original b
   await screenshot(page, 'reply-unavailable.png');
   assert.deepEqual(errors, []);
 });
+
+test('reply to a file group: group menu → preview → quote in both alignments → jump; a member reply stays single; the group dissolving makes it unavailable', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const peerName = ok(await api(peer, '/api/v1/session'), 200).device.name;
+  const batch = 'ab'.repeat(16);
+  const files = [];
+  for (const name of ['Harbor a.txt', 'Harbor b.txt', 'Harbor c.txt']) files.push(await peer.evaluate(async ({name, batch}) => {
+    const form = new FormData(); form.append('file', new Blob([`${name}\n`], {type: 'text/plain'}), name);
+    const r = await fetch('/api/v1/messages/file', {method: 'POST', body: form,
+      headers: {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`, 'X-Ferry-Batch-ID': batch}});
+    return r.json();
+  }, {name, batch}));
+  const group = page.locator('#messages details.file-batch'), panel = page.locator('#reply-quote'), draft = page.locator('#text');
+  await group.locator('article.message').nth(2).waitFor();
+  const calls = posts(page);
+
+  // The group's own menu offers Reply; the preview names the group, not one file.
+  await group.locator('summary').click({button: 'right'});
+  const menu = page.getByRole('group', {name: 'Group actions'});
+  await menu.getByRole('button', {name: 'Reply', exact: true}).click();
+  await panel.waitFor();
+  assert.equal(await page.locator('#reply-source').innerText(), `Replying to ${peerName}`);
+  assert.equal(await page.locator('#reply-excerpt').innerText(), '3 files · Harbor a.txt');
+  assert.ok(await menu.count() === 0, 'the group menu closes');
+  assert.equal(await draft.evaluate(el => document.activeElement === el), true);
+  await draft.fill('About all three');
+  await page.locator('#send').click();
+  const reply = article(page, 'About all three');
+  await reply.waitFor(); await panel.waitFor({state: 'hidden'});
+  assert.deepEqual(JSON.parse(calls.at(-1).body), {text: 'About all three', reply_to: files[0].id, reply_to_group: true});
+  const quote = reply.locator('button.reply-ref');
+  assert.equal(await quote.locator('.reply-ref-sender').innerText(), peerName);
+  assert.equal(await quote.locator('.reply-ref-excerpt').innerText(), '3 files · Harbor a.txt');
+  assert.match(await quote.getAttribute('aria-label'), /^Go to original group from /);
+  assert.ok(await reply.evaluate(el => el.classList.contains('is-current-device')));
+
+  // A file tile's own menu still replies to that file alone.
+  const second = page.locator(`#messages article[data-message-id="${files[1].id}"]`);
+  await chooseReply(second);
+  assert.equal(await page.locator('#reply-excerpt').innerText(), 'Harbor b.txt · text/plain');
+  await draft.fill('Only b'); await page.locator('#send').click();
+  const single = article(page, 'Only b'); await single.waitFor();
+  assert.deepEqual(JSON.parse(calls.at(-1).body), {text: 'Only b', reply_to: files[1].id});
+  assert.equal(await single.locator('.reply-ref-excerpt').innerText(), 'Harbor b.txt · text/plain');
+
+  // The peer sees the same group quote left-aligned.
+  const peerReply = article(peer, 'About all three');
+  await peerReply.locator('button.reply-ref').waitFor();
+  assert.equal(await peerReply.locator('.reply-ref-excerpt').innerText(), '3 files · Harbor a.txt');
+  assert.ok(!(await peerReply.evaluate(el => el.classList.contains('is-current-device'))));
+  await peer.emulateMedia({colorScheme: 'dark'});
+  await peerReply.scrollIntoViewIfNeeded();
+  await screenshot(peer, 'reply-group-peer-dark.png');
+
+  // Selecting the quote jumps to the group and highlights the whole group.
+  await page.setViewportSize({width: 390, height: 780});
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await quote.click();
+  await page.waitForFunction(id => document.activeElement?.dataset?.messageId === id, files[0].id);
+  assert.ok(await group.evaluate(el => el.classList.contains('jump-highlight') && el.open));
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await reply.scrollIntoViewIfNeeded();
+  await screenshot(page, 'reply-group-phone-light.png');
+
+  // A recalled member shrinks the group; below two files the quote is unavailable, also after a reload.
+  ok(await api(peer, `/api/v1/messages/${files[2].id}`, 'DELETE'), 200);
+  await reply.locator('.reply-ref-excerpt', {hasText: '2 files · Harbor a.txt'}).waitFor();
+  ok(await api(peer, `/api/v1/messages/${files[1].id}`, 'DELETE'), 200);
+  await reply.locator('.reply-ref.is-unavailable').waitFor();
+  assert.equal(await single.locator('.reply-ref').innerText(), 'Original message unavailable');
+  await page.reload(); await page.locator('#composer').waitFor();
+  await article(page, 'About all three').locator('.reply-ref.is-unavailable').waitFor();
+  assert.equal(await article(page, 'About all three').locator('.reply-ref').innerText(), 'Original message unavailable');
+  assert.deepEqual(errors, []);
+});
