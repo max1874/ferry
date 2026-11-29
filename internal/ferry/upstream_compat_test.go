@@ -28,6 +28,7 @@ func upstreamCompatFile(t *testing.T, s *Store, sender Device, size int64) Messa
 		t.Fatal(err)
 	}
 	m.File.Size = size
+	m.SenderID = sender.ID // as a read returns it
 	return m
 }
 

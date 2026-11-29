@@ -174,7 +174,7 @@ func TestExpiresInBodyValidation(t *testing.T) {
 				continue
 			}
 			w := a.call("POST", base+"/messages/text", body, 201)
-			assertJSONKeys(t, w.Body.Bytes(), tc.name, []string{"created_at", "expires_at", "id", "is_current_device", "kind", "sender_kind", "sender_name", "sequence", "text"})
+			assertJSONKeys(t, w.Body.Bytes(), tc.name, []string{"created_at", "expires_at", "id", "is_current_device", "kind", "sender_id", "sender_kind", "sender_name", "sequence", "text"})
 			var m Message
 			decodeResponse(t, w, &m)
 			assertExpiry(t, m, tc.seconds)

@@ -121,7 +121,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema); err != nil {
+	if _, err := transaction.ExecContext(ctx, schema+favoritesSchema+devicePhotosSchema); err != nil {
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	columns := []struct {
@@ -352,7 +352,8 @@ func (s *Store) AuthenticateDevice(ctx context.Context, tokenHash [32]byte) (Dev
 
 func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, name, kind, created_at, last_seen_at FROM devices ORDER BY created_at, id
+        SELECT d.id, d.name, d.kind, d.created_at, d.last_seen_at, COALESCE(p.revision, '')
+        FROM devices d LEFT JOIN device_photos p ON p.device_id = d.id ORDER BY d.created_at, d.id
     `)
 	if err != nil {
 		return nil, fmt.Errorf("query devices: %w", err)
@@ -361,7 +362,8 @@ func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	devices := make([]ListedDevice, 0)
 	for rows.Next() {
 		var stored sql.NullString
-		device, err := scanDevice(presenceRow{rows, &stored})
+		var photo string
+		device, err := scanDevice(presenceRow{rows, &stored, &photo})
 		if err != nil {
 			return nil, err
 		}
@@ -369,7 +371,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 		if err != nil {
 			return nil, err
 		}
-		devices = append(devices, ListedDevice{device, seen})
+		devices = append(devices, ListedDevice{device, seen, photo})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate devices: %w", err)
@@ -669,7 +671,7 @@ const baseMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_ki
     m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at`
 
 const messageColumns = baseMessageColumns + `,
-    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn + messageLifecycleColumns + replyColumns
+    COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''), COALESCE(m.batch_id, '')` + aiMessageColumn + messageLifecycleColumns + replyColumns + senderPhotoColumn
 
 const messageJoins = ` JOIN timelines t ON t.id = m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
 const messageFrom = ` FROM messages m` + messageJoins
@@ -902,7 +904,7 @@ func scanMessageRow(row rowScanner, extended bool, extra ...any) (Message, strin
 	}
 	if extended {
 		columns = append(columns, &message.EditSequence, &message.EditedBy, &message.BatchID, aiMarkupScanner{&message},
-			expiresAtScanner{&message}, messageTagsScanner{&message}, replyIDScanner{&message}, replyOriginalScanner{&message})
+			expiresAtScanner{&message}, messageTagsScanner{&message}, replyIDScanner{&message}, replyOriginalScanner{&message}, senderPhotoScanner{&message})
 	}
 	if err := row.Scan(append(columns, extra...)...); err != nil {
 		return Message{}, "", err
@@ -917,6 +919,9 @@ func scanMessageRow(row rowScanner, extended bool, extra ...any) (Message, strin
 			return Message{}, "", fmt.Errorf("stored sender device id is invalid")
 		}
 		message.SenderDeviceID = senderDeviceID.String
+	}
+	if extended {
+		publishSender(&message)
 	}
 
 	switch Kind(kind) {

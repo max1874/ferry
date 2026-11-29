@@ -25,6 +25,7 @@ type presenceEntry struct{ at, persisted time.Time }
 type ListedDevice struct {
 	Device
 	LastSeenAt string `json:"last_seen_at,omitempty"`
+	Photo      string `json:"photo,omitempty"`
 }
 
 // markSeen records a device token's successful authentication at now. A failed write is returned and
@@ -91,6 +92,7 @@ func (s *Store) lastSeen(id string, stored sql.NullString) (string, error) {
 type presenceRow struct {
 	rows     rowScanner
 	lastSeen *sql.NullString
+	photo    *string
 }
 
-func (r presenceRow) Scan(dest ...any) error { return r.rows.Scan(append(dest, r.lastSeen)...) }
+func (r presenceRow) Scan(dest ...any) error { return r.rows.Scan(append(dest, r.lastSeen, r.photo)...) }

@@ -94,6 +94,9 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.route("POST /api/v1/ai/menu", connectorOnly, s.aiMenu)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
+	api.route("GET /api/v1/devices/{device_id}/photo", readContent, s.getDevicePhoto)
+	api.HandleFunc("PUT /api/v1/devices/{device_id}/photo", s.putDevicePhoto)
+	api.HandleFunc("DELETE /api/v1/devices/{device_id}/photo", s.deleteDevicePhoto)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
 	api.HandleFunc("GET /api/v1/settings/integrations", s.listIntegrations)
@@ -712,6 +715,10 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
+	if err := s.withSenderPhoto(r.Context(), &message); err != nil {
+		s.internalError(w, err)
+		return
+	}
 	message.IsCurrentDevice = true
 	writeJSON(w, http.StatusCreated, message)
 }
@@ -743,6 +750,10 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.domainError(w, err)
+		return
+	}
+	if err := s.withSenderPhoto(r.Context(), &message); err != nil {
+		s.internalError(w, err)
 		return
 	}
 	message.IsCurrentDevice = true

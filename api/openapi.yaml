@@ -367,6 +367,69 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error", description: cannot_revoke_device — cannot revoke the current or last device. }
+  /api/v1/devices/{device_id}/photo:
+    get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      summary: Read a joined device's shared photo
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      responses:
+        "200":
+          description: >-
+            The stored bytes with their verified type, X-Content-Type-Options nosniff and the revision as ETag. Revoking
+            the device deletes its photo.
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: not_found — no such device or it has no photo. }
+    put:
+      summary: Set or replace this device's own shared photo
+      description: >-
+        Device token only, and only for the caller's own device_id. The body is the raw image, at most 256 KiB. The bytes
+        must be a complete JPEG or PNG (at most 1024×1024) or a well-formed WebP container, and must match Content-Type.
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photo]
+                properties:
+                  photo: { $ref: '#/components/schemas/PhotoRevision' }
+                additionalProperties: false
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: forbidden — another device's photo; insufficient_scope — not a device token. }
+        "413": { $ref: "#/components/responses/Error", description: payload_too_large — over 256 KiB. }
+        "415": { $ref: "#/components/responses/Error", description: unsupported_media_type — not a valid JPEG, PNG or WebP, or the bytes do not match Content-Type. }
+    delete:
+      summary: Remove this device's own shared photo
+      parameters:
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      responses:
+        "204": { description: Removed, or there was none. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: forbidden — another device's photo; insufficient_scope — not a device token. }
   /api/v1/timelines:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
@@ -968,7 +1031,7 @@ paths:
         live_only, after_edit, after_favorite or after_tag get the Ferry v1.0.5 Default feed.
         Each legacy row contains only id, sequence, kind, sender_name, sender_kind,
         is_current_device, created_at and either text or file (name, media_type, size,
-        download_url); it never carries expires_at or tags. Files over 64 MiB are omitted before LIMIT. An empty page echoes
+        download_url); it never carries expires_at, tags, sender_id or sender_photo. Files over 64 MiB are omitted before LIMIT. An empty page echoes
         the supplied creation cursor; it can still carry recalls, even for omitted files.
         Use /api/v1/timelines/default/messages for full Default rows.
         Scoped routes, content tokens and the history, live_only, after_edit,
@@ -2348,6 +2411,18 @@ components:
         kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }
       additionalProperties: false
+    SenderID:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      description: >-
+        The joined device that sent this message, also after it was revoked. Absent for connector results and messages
+        older than device identities. Not in the legacy unscoped device projection.
+    PhotoRevision:
+      type: string
+      pattern: '^[0-9a-f]{16}$'
+      description: >-
+        Revision of the sender device's current shared photo, read when the message is read, so a changed or removed
+        photo reaches earlier messages. Absent when the device has no photo or was revoked. Cache photo bytes by it.
     ListedDevice:
       type: object
       required: [id, name, kind, created_at]
@@ -2363,6 +2438,7 @@ components:
             The last time this device authenticated with its own device token (joining counts). Requests made with an
             integration or AI connector token it owns do not count. The server writes it at most once a minute, so after
             a restart it can be up to a minute early. Absent for a device not seen since the server started recording it.
+        photo: { $ref: '#/components/schemas/PhotoRevision' }
       additionalProperties: false
     DeviceKind:
       type: string
@@ -2523,6 +2599,8 @@ components:
         edited_by: { type: string, description: Latest editor name; a connector menu change can also advance the edit sequence. }
         expires_at: { $ref: '#/components/schemas/ExpiresAt' }
         tags: { $ref: '#/components/schemas/MessageTags' }
+        sender_id: { $ref: '#/components/schemas/SenderID' }
+        sender_photo: { $ref: '#/components/schemas/PhotoRevision' }
         reply_to: { $ref: '#/components/schemas/ReplyRef' }
         agent: { const: true, description: 'Ferry recorded a result from a connector; this does not identify its backend or the author of later edits. Text results have legacy sender_name Agent and sender_kind browser, not a joined device. A name or text alone cannot establish attribution.' }
         reply_markup:
@@ -2601,6 +2679,8 @@ components:
         file: { $ref: "#/components/schemas/FileInfo" }
         expires_at: { $ref: '#/components/schemas/ExpiresAt' }
         tags: { $ref: '#/components/schemas/MessageTags' }
+        sender_id: { $ref: '#/components/schemas/SenderID' }
+        sender_photo: { $ref: '#/components/schemas/PhotoRevision' }
       additionalProperties: false
     Message:
       oneOf:

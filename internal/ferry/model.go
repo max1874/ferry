@@ -73,6 +73,8 @@ type Message struct {
 	ExpiresAt       string     `json:"expires_at,omitempty"`
 	Tags            []string   `json:"tags,omitempty"`
 	ReplyTo         *ReplyRef  `json:"reply_to,omitempty"`
+	SenderID        string     `json:"sender_id,omitempty"`
+	SenderPhoto     string     `json:"sender_photo,omitempty"`
 }
 
 type Device struct {
