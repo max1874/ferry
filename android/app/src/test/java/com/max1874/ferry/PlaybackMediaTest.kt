@@ -13,6 +13,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackMediaTest {
+    @Test fun thePlayControlStaysInOneSlotFromPlayThroughOpeningToPause() {
+        // Every phase of one session maps to the same end-of-bar control; only its content changes.
+        assertEquals(PlaySlot.Play, playSlot(active = false, ready = false, playing = false))
+        assertEquals(PlaySlot.Play, playSlot(active = false, ready = true, playing = true)) // another row's player is not this one
+        assertEquals(PlaySlot.Opening, playSlot(active = true, ready = false, playing = false))
+        assertEquals(PlaySlot.Pause, playSlot(active = true, ready = true, playing = true))
+        assertEquals(PlaySlot.Resume, playSlot(active = true, ready = true, playing = false))
+        assertEquals("Play audio: song.mp3", PlaySlot.Play.description(PlaybackKind.Audio, "song.mp3"))
+        assertEquals("Play video: clip.mp4", PlaySlot.Play.description(PlaybackKind.Video, "clip.mp4"))
+        assertEquals("Opening video: clip.mp4", PlaySlot.Opening.description(PlaybackKind.Video, "clip.mp4"))
+        assertEquals("Pause clip.mp4", PlaySlot.Pause.description(PlaybackKind.Video, "clip.mp4"))
+        assertEquals("Play clip.mp4", PlaySlot.Resume.description(PlaybackKind.Video, "clip.mp4"))
+    }
+
     @Test fun aReturningVideoPictureResumesWhereTheSoundIsNotAtThePreviousKeyframe() {
         // Model of Android's player: a new surface seeks to the previous sync frame (here the start of the clip).
         var clock = 12_345; val calls = mutableListOf<String>()

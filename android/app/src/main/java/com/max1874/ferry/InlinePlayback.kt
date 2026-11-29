@@ -11,9 +11,11 @@ import android.os.Looper
 import android.view.Surface
 import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.LayoutBoundsHolder
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
@@ -169,19 +173,20 @@ internal fun NowPlayingBar(model: FerryViewModel) {
 private val goToMessageIconPaths = listOf("M9 14l-4-4 4-4", "M5 10h11a4 4 0 1 1 0 8h-1")
 private val closeIconPaths = listOf("M6 6l12 12", "M18 6L6 18")
 
-/** The audio bar's controls: Play/Pause, seek and time. Shared by the row and [NowPlayingBar]. */
+/** The audio bar's controls: Play/Pause, seek and time. [NowPlayingBar] shows them all; a row has Play/Pause
+ * in its file bar ([MediaPlayButton]) and only seek and time below it ([toggle] false). */
 @Composable
-private fun PlaybackControls(active: ActivePlayback, onBlue: Boolean = false) {
+private fun PlaybackControls(active: ActivePlayback, onBlue: Boolean = false, toggle: Boolean = true) {
     val player = active.player
     val name = active.message.file.name
     val buttons = if (onBlue) ButtonDefaults.textButtonColors(contentColor = Color.White, disabledContentColor = Color.White.copy(alpha = .7f))
         else ButtonDefaults.textButtonColors()
     // Same button slot as Play and Pause, so the control doesn't shift while the file opens.
-    if (!player.ready) TextButton({}, enabled = false, colors = buttons) { Text("Opening ${if (active.kind == PlaybackKind.Audio) "audio" else "video"}…") }
+    if (!player.ready) { if (toggle) TextButton({}, enabled = false, colors = buttons) { Text("Opening ${if (active.kind == PlaybackKind.Audio) "audio" else "video"}…") } }
     else {
         var seeking by remember(active) { mutableStateOf<Float?>(null) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ player.command(PlaybackCommand.Toggle) }, colors = buttons) { Text(if (player.playing) "Pause" else "Play") }
+        if (toggle || player.duration > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+            if (toggle) TextButton({ player.command(PlaybackCommand.Toggle) }, colors = buttons) { Text(if (player.playing) "Pause" else "Play") }
             if (player.duration > 0) {
                 Slider(value = seeking ?: player.position.toFloat(), onValueChange = { seeking = it },
                     onValueChangeFinished = { seeking?.let { player.command(PlaybackCommand.Seek(it.toLong())) }; seeking = null },
@@ -194,27 +199,67 @@ private fun PlaybackControls(active: ActivePlayback, onBlue: Boolean = false) {
     }
 }
 
+/** What the Play control at the end of a media file bar shows. It never moves: Play, then the opening
+ * state, then Pause (and Play again while paused), all in the same slot. */
+internal enum class PlaySlot { Play, Opening, Pause, Resume }
+
+internal fun playSlot(active: Boolean, ready: Boolean, playing: Boolean): PlaySlot = when {
+    !active -> PlaySlot.Play
+    !ready -> PlaySlot.Opening
+    playing -> PlaySlot.Pause
+    else -> PlaySlot.Resume
+}
+
+internal fun PlaySlot.description(kind: PlaybackKind, name: String): String {
+    val media = if (kind == PlaybackKind.Audio) "audio" else "video"
+    return when (this) {
+        PlaySlot.Play -> "Play $media: $name"
+        PlaySlot.Opening -> "Opening $media: $name"
+        PlaySlot.Pause -> "Pause $name"
+        PlaySlot.Resume -> "Play $name"
+    }
+}
+
+/** The end block of a media file bar, mirroring the type icon at its start, in the theme's primary colour.
+ * [onClick] null: shown but not a button, so a row in bulk selection keeps its own toggle gesture. */
+@Composable
+private fun MediaPlayButton(slot: PlaySlot, description: String, onClick: (() -> Unit)?) {
+    val fill = MaterialTheme.colorScheme.primary
+    // Light primary takes white text, the brighter dark-theme primary takes black: both keep AA contrast.
+    val ink = if (fill.luminance() > 0.18f) Color.Black else Color.White
+    Box(Modifier.fillMaxHeight().widthIn(min = 76.dp).background(fill)
+        .semantics(mergeDescendants = true) { contentDescription = description }
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        if (slot == PlaySlot.Opening) CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
+        else Text(if (slot == PlaySlot.Pause) "Pause" else "Play", color = ink, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** A media file row: [bar] draws the file bar with the Play control this passes it; the picture (video), the
+ * seek bar and errors go below it. */
 @Composable
 internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, model: FerryViewModel, surface: PreviewSurface,
-                            enabled: Boolean, viewport: LayoutBoundsHolder?) {
-    val controller = LocalInlinePlayback.current ?: return
+                            enabled: Boolean, viewport: LayoutBoundsHolder?, bar: @Composable ((@Composable () -> Unit)?) -> Unit) {
+    val controller = LocalInlinePlayback.current ?: return bar(null)
     OnScreen(viewport) { visible ->
-        val label = if (kind == PlaybackKind.Audio) "Play audio" else "Play video"
         val active = controller.session(message, surface)
         // Without the bar, the row is the only control: scrolling it away, leaving or covering its surface ends it.
         if (!controller.bar && active != null) {
             if (!visible || !enabled) SideEffect { controller.stop(active) }
             DisposableEffect(active) { onDispose { if (!controller.bar) controller.stop(active) } }
         }
-        if (!visible || !enabled) {
-            // Don't consume the parent row's selection gesture. Off screen or while selecting, the bar carries the controls.
-            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) { Text(label) }
-        } else if (active == null) {
-            val lifecycle = LocalLifecycleOwner.current.lifecycle
-            TextButton(onClick = { controller.start(message, kind, surface, model) { playbackForeground(lifecycle.currentState) } },
-                modifier = Modifier.semantics { contentDescription = "$label: ${message.file.name}" }) { Text(label) }
+        val slot = playSlot(active != null, active?.player?.ready == true, active?.player?.playing == true)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // Don't consume the parent row's selection gesture. Off screen or while selecting, the play bar carries the controls.
+        // While the file opens the control takes taps without acting, so they don't fall through to the bar's Save.
+        val tap: (() -> Unit)? = if (!visible || !enabled) null else if (slot == PlaySlot.Opening) { {} }
+            else if (active == null) { { controller.start(message, kind, surface, model) { playbackForeground(lifecycle.currentState) } } }
+            else { { active.player.command(PlaybackCommand.Toggle) } }
+        bar { MediaPlayButton(slot, slot.description(kind, message.file.name), tap) }
+        if (visible && enabled && active == null) {
             if (controller.failed == (message.id to surface)) ErrorText("Cannot play this file. Try again or save the original.")
-        } else {
+        } else if (visible && enabled && active != null) {
             if (kind == PlaybackKind.Video) Box(Modifier.fillMaxWidth().height(192.dp).background(Color.Black), contentAlignment = Alignment.Center) {
                 AndroidEmbeddedExternalSurface(Modifier.aspectRatio(active.player.aspect)) {
                     onSurface { output, _, _ ->
@@ -224,7 +269,7 @@ internal fun InlinePlayback(message: FerryMessage.File, kind: PlaybackKind, mode
                     }
                 }
             }
-            PlaybackControls(active)
+            PlaybackControls(active, toggle = false)
         }
     }
 }

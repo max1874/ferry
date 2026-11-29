@@ -152,9 +152,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 is FerryMessage.File -> Box {
                     Column {
                         val kind = remember(message.file) { message.file.playbackKind }
-                        Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) }, save = { save(id, message.file) })
-                        if (kind != null) InlinePlayback(message, kind, model, surface,
-                            state.playbackRowActive(id, surface), thumbnailViewport)
+                        val attachment: @Composable ((@Composable () -> Unit)?) -> Unit = { play ->
+                            Attachment(message, state, tile, interactive, thumbnailViewport, kind, load = { model.loadImage(message, surface) },
+                                save = { save(id, message.file) }, play = play)
+                        }
+                        if (kind != null) InlinePlayback(message, kind, model, surface, state.playbackRowActive(id, surface), thumbnailViewport, attachment)
+                        else attachment(null)
                     }
                     if (grouped && batch != null) {
                         // A per-ID overlay, outside measurement: neither tiles nor file rows move on selection.
@@ -235,14 +238,15 @@ private fun OriginIcon(message: FerryMessage) {
 // Reads the few state fields a file row needs, so that the body below (image, painter, card) skips
 // when anything else in the state changes.
 @Composable
-private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?, load: suspend () -> Unit, save: () -> Unit) =
+private fun Attachment(message: FerryMessage.File, state: FerryUiState, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
+                       load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null) =
     AttachmentBody(message, tile, interactive, viewport, kind, automatic = state.display.automaticImages, resolved = message.id in state.images,
-        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save)
+        bitmap = state.images[message.id], saveEnabled = state.downloadingMessageId == null, saving = state.downloadingMessageId == message.id, load, save, play)
 
 @Composable
 private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactive: Boolean, viewport: LayoutBoundsHolder?, kind: PlaybackKind?,
                            automatic: Boolean, resolved: Boolean, bitmap: Bitmap?, saveEnabled: Boolean, saving: Boolean,
-                           load: suspend () -> Unit, save: () -> Unit) {
+                           load: suspend () -> Unit, save: () -> Unit, play: (@Composable () -> Unit)? = null) {
     val file = message.file
     var viewing by remember(message.id) { mutableStateOf(false) }
     val gallery = LocalGallery.current
@@ -277,7 +281,9 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
             val action = if (!interactive) Modifier else if (tapToLoad) Modifier.clickable(onClickLabel = "Load image preview") { tapped = true }
                 else Modifier.clickable(enabled = saveEnabled, onClickLabel = "Save file", onClick = save)
             Surface(Modifier.fillMaxWidth().then(action), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+              // A media file's Play control is the block at the end of this bar, full height (the shape clips its corners).
+              Row(Modifier.height(IntrinsicSize.Min)) {
+                Row(Modifier.weight(1f).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     StrokeIcon(when (kind) { PlaybackKind.Audio -> musicIconPaths; PlaybackKind.Video -> videoIconPaths; null -> fileIconPaths },
                         MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp)
                     Column(Modifier.padding(start = 8.dp)) {
@@ -288,6 +294,8 @@ private fun AttachmentBody(message: FerryMessage.File, tile: Boolean, interactiv
                         if (preview && resolved) Text("Preview unavailable", style = MaterialTheme.typography.labelSmall)
                     }
                 }
+                play?.invoke()
+              }
             }
         }
     }
