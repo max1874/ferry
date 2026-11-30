@@ -102,6 +102,34 @@ func TestLegacyDatabaseMigratesDeviceKindsAndInfersHistory(t *testing.T) {
 	}
 }
 
+func TestOrphanBlobRecoveryWaitsForOtherStoresToClose(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Store {
+		t.Helper()
+		store, err := OpenStore(t.Context(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { store.Close() })
+		return store
+	}
+	first := open()
+	path := filepath.Join(first.blobsDir, strings.Repeat("a", 32)+".blob")
+	if err := os.WriteFile(path, []byte("unfinished upload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := open()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("live upload disappeared: %v", err)
+	}
+	second.Close()
+	first.Close()
+	open()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unreferenced upload survived recovery: %v", err)
+	}
+}
+
 func TestDeviceKindInferenceUsesFiniteFallback(t *testing.T) {
 	for _, test := range []struct {
 		name string
