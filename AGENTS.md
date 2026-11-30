@@ -20,7 +20,7 @@ This file is Ferry's repository-level collaboration contract and the single auth
 
 - Once the product direction is clear, create `docs/product-core.md` first: target users, core problem, core actions, explicit non-goals and the criteria for judging feature proposals.
 - Read `docs/product-core.md` before evaluating or implementing a feature. A feature must serve the core problem; "every common app has it" is not a reason.
-- Hard product decisions are confirmed only by the user. Record the basis of each: `Observed` (fact), `Decided` (by the user or an authorised decision), `Recommended` (suggestion); never dress an inference up as a decision.
+- Ferry belongs to its contributors: a contributor may record a product decision as `Decided (name, date)` in their own pull request, and merging it accepts the decision. Record the basis of each statement: `Observed` (fact), `Decided` (by a named person), `Recommended` (suggestion); never dress an inference up as a decision.
 - When requirements change, update the product core and acceptance criteria together so code, copy and store positioning do not drift apart.
 
 ## How to work

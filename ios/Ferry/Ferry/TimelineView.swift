@@ -19,6 +19,7 @@ struct TimelineView: View {
     @State private var importingFile = false
     @State private var composerFocused = false
     @State private var awayFromNewest = false
+    @State private var confirmingRecall = false
 
     var body: some View {
         NavigationStack {
@@ -34,7 +35,9 @@ struct TimelineView: View {
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileData(for: message) },
                                        recalling: model.retracting.contains(message.id),
-                                       recall: { await model.retract(message) })
+                                       recall: { await model.retract(message) },
+                                       selection: model.recallSelection,
+                                       toggleSelection: { model.toggleRecallSelection(message.id) })
                                 .id(message.id)
                         }
                     }
@@ -52,7 +55,9 @@ struct TimelineView: View {
                 } action: { _, away in awayFromNewest = away }
                 .onChange(of: model.messages.count) { oldCount, newCount in
                     // `awayFromNewest` still describes the reader's place before the new rows.
-                    guard JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest,
+                    // A message arriving while the user is selecting must not scroll the rows away.
+                    guard model.recallSelection == nil,
+                          JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest,
                                                newestIsMine: model.messages.last?.isCurrentDevice == true),
                           let id = model.messages.last?.id else { return }
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
@@ -64,10 +69,43 @@ struct TimelineView: View {
             }
             .navigationTitle("FerryDrop")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Label(model.currentDevice?.name ?? "Device", systemImage: "iphone")
-                        .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+                ToolbarItem(placement: .topBarLeading) {
+                    if let selection = model.recallSelection {
+                        Button(selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel") {
+                            model.cancelRecallSelection()
+                        }
+                        .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
+                    } else {
+                        Button("Select messages", systemImage: "checklist") {
+                            composerFocused = false
+                            model.startRecallSelection()
+                        }
+                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty)
+                        .accessibilityIdentifier("select-messages")
+                    }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if let selection = model.recallSelection {
+                        if selection.isBusy {
+                            ProgressView()
+                        } else {
+                            let count = selection.ids.count
+                            let title: LocalizedStringKey = selection.attempted == 0 ? "Recall \(count)" : "Retry \(count)"
+                            Button(title, role: .destructive) { confirmingRecall = true }
+                                .disabled(count == 0).accessibilityIdentifier("recall-selected")
+                        }
+                    } else {
+                        Label(model.currentDevice?.name ?? "Device", systemImage: "iphone")
+                            .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+                    }
+                }
+            }
+            .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
+                                titleVisibility: .visible) {
+                Button("Recall", role: .destructive) { Task { await model.recallSelected() } }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Copies, downloads and backups outside Ferry will remain.")
             }
         }
         .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
@@ -107,6 +145,9 @@ struct TimelineView: View {
                 Label(error, systemImage: "arrow.up.circle")
                     .font(.footnote).foregroundStyle(.red)
             }
+            if let selection = model.recallSelection, selection.attempted > 0 {
+                recallSummary(selection)
+            }
             if model.phase == .offline {
                 Button("Change Server", systemImage: "network") { model.disconnect() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
@@ -139,5 +180,28 @@ struct TimelineView: View {
         .frame(maxWidth: 760)
         .padding(.horizontal, 12).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
+    }
+
+    private func recallQuestion(_ count: Int) -> String {
+        "Recall \(count) selected \(count == 1 ? "message" : "messages") from all devices?"
+    }
+
+    /// Counts come from the batch that ran, so a partial result never reads as
+    /// complete: what failed and what was never sent stay selected and counted.
+    private func recallSummary(_ selection: AppModel.RecallSelection) -> some View {
+        let recalled = selection.attempted - selection.ids.count
+        let failed = selection.failures.count
+        let unattempted = selection.ids.count - failed
+        var summary = selection.isBusy
+            ? "Recalling… \(recalled) of \(selection.attempted) recalled."
+            : "Recalled \(recalled) of \(selection.attempted)."
+        if failed > 0 { summary += " \(failed) failed." }
+        if selection.phase == .stopping {
+            summary += " Stopping after the current request."
+        } else if !selection.isBusy, unattempted > 0 {
+            summary += " \(unattempted) not attempted."
+        }
+        return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
+            .font(.footnote).foregroundStyle(failed > 0 ? Color.red : Color.secondary)
     }
 }

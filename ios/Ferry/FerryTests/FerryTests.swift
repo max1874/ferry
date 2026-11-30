@@ -503,6 +503,159 @@ final class FerryTests: XCTestCase {
         XCTAssertFalse(JumpToLatest.follows(previousCount: 41, count: 40, away: false, newestIsMine: false), "recall")
     }
 
+    func testRecallSelectionCountsTogglesAndCancelRecallsNothing() async throws {
+        let service = RecallService(messages: try textMessages(3))
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+
+        model.toggleRecallSelection("m1")
+        XCTAssertNil(model.recallSelection, "Rows are not selectable outside selection mode")
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+        model.toggleRecallSelection("m2")
+        model.toggleRecallSelection("missing")
+        model.toggleRecallSelection("m3")
+        XCTAssertEqual(model.recallSelection?.ids, ["m1", "m3"])
+        XCTAssertEqual(model.recallSelection?.ids.count, 2)
+        XCTAssertEqual(model.recallSelection?.attempted, 0)
+
+        model.cancelRecallSelection()
+        await model.recallSelected() // A confirmation that outlived Cancel.
+
+        XCTAssertNil(model.recallSelection)
+        XCTAssertTrue(service.recallCalls.isEmpty)
+        XCTAssertEqual(model.messages.map(\.id), ["m1", "m2", "m3"])
+        model.setActive(false)
+    }
+
+    func testPartialRecallKeepsOnlyTheFailedItemSelectedForRetry() async throws {
+        let service = RecallService(messages: try textMessages(4))
+        service.failures["m2"] = FerryClient.ClientError.rejected("Disk unavailable")
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        model.startRecallSelection()
+        for id in ["m3", "m1", "m2"] { model.toggleRecallSelection(id) }
+
+        await model.recallSelected()
+
+        XCTAssertEqual(service.recallCalls, ["m1", "m2", "m3"], "One request per item, in timeline order")
+        XCTAssertEqual(model.messages.map(\.id), ["m2", "m4"])
+        XCTAssertEqual(model.recallSelection?.ids, ["m2"])
+        XCTAssertEqual(model.recallSelection?.failures, ["m2": "Disk unavailable"])
+        XCTAssertEqual(model.recallSelection?.attempted, 3, "Two of three is reported as partial, not complete")
+        XCTAssertEqual(model.recallSelection?.phase, .selecting)
+
+        service.failures = [:]
+        await model.recallSelected()
+
+        XCTAssertEqual(service.recallCalls, ["m1", "m2", "m3", "m2"], "A retry sends only the failed item")
+        XCTAssertEqual(model.messages.map(\.id), ["m4"])
+        XCTAssertNil(model.recallSelection)
+        model.setActive(false)
+    }
+
+    func testAnItemRecalledByAnotherDeviceLeavesTheSelection() async throws {
+        let service = RecallService(messages: try textMessages(3))
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+
+        service.recalledElsewhere = ["m1"]
+        model.setActive(false)
+        model.setActive(true)
+        await waitUntil { model.messages.count == 2 }
+
+        XCTAssertEqual(model.messages.map(\.id), ["m2", "m3"])
+        XCTAssertEqual(model.recallSelection?.ids, ["m2"])
+        await model.recallSelected()
+        XCTAssertEqual(service.recallCalls, ["m2"])
+        XCTAssertEqual(model.messages.map(\.id), ["m3"])
+        XCTAssertNil(model.recallSelection)
+        model.setActive(false)
+    }
+
+    func testStopLetsTheSentRecallFinishAndKeepsTheRestSelected() async throws {
+        let service = RecallService(messages: try textMessages(3))
+        service.held = ["m1"]
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        model.startRecallSelection()
+        for id in ["m1", "m2", "m3"] { model.toggleRecallSelection(id) }
+        let run = Task { await model.recallSelected() }
+        await waitUntil { service.isHolding }
+
+        await model.recallSelected() // A repeated confirmation must not start a second batch.
+        model.toggleRecallSelection("m2") // The confirmed scope cannot change mid-batch.
+        model.cancelRecallSelection()
+        XCTAssertEqual(model.recallSelection?.phase, .stopping)
+        service.release()
+        await run.value
+
+        XCTAssertEqual(service.recallCalls, ["m1"])
+        XCTAssertEqual(model.messages.map(\.id), ["m2", "m3"])
+        XCTAssertEqual(model.recallSelection?.ids, ["m2", "m3"])
+        XCTAssertEqual(model.recallSelection?.failures, [:])
+        XCTAssertEqual(model.recallSelection?.attempted, 3)
+        XCTAssertEqual(model.recallSelection?.phase, .selecting)
+        model.setActive(false)
+    }
+
+    func testANewSessionEndsSelectionAndALateRecallCannotChangeIt() async throws {
+        let service = RecallService(messages: try textMessages(2))
+        service.held = ["m1"]
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+        let run = Task { await model.recallSelected() }
+        await waitUntil { service.isHolding }
+
+        model.disconnect()
+        XCTAssertNil(model.recallSelection)
+        await model.connect()
+        model.startRecallSelection()
+        model.toggleRecallSelection("m2")
+        service.release()
+        await run.value
+
+        XCTAssertEqual(service.recallCalls, ["m1"], "The old batch must not continue into the new session")
+        XCTAssertEqual(model.messages.map(\.id), ["m1", "m2"])
+        XCTAssertEqual(model.recallSelection?.ids, ["m2"])
+        XCTAssertEqual(model.recallSelection?.phase, .selecting)
+        model.setActive(false)
+    }
+
+    func testARevokedDeviceEndsTheBatchInsteadOfOfferingARetry() async throws {
+        let service = RecallService(messages: try textMessages(2))
+        service.failures["m1"] = FerryClient.ClientError.unauthorized
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+
+        await model.recallSelected()
+
+        XCTAssertEqual(service.recallCalls, ["m1"])
+        XCTAssertEqual(model.phase, .setup)
+        XCTAssertNil(model.recallSelection)
+        XCTAssertTrue(model.messages.isEmpty)
+    }
+
+    /// Text rows m1…mN whose sequences match their numbers.
+    private func textMessages(_ count: Int) throws -> [MessagePayload] {
+        try (1...count).map { n in
+            let data = Data("""
+            {"id":"m\(n)","sequence":\(n),"kind":"text","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z","text":"Text \(n)"}
+            """.utf8)
+            return try JSONDecoder().decode(MessagePayload.self, from: data)
+        }
+    }
+
     /// A file message carries no text at all; the decoder rejects a payload
     /// that has both, so this cannot go through `decodeMessage`.
     private func decodeImageMessage() throws -> MessagePayload {
@@ -620,6 +773,46 @@ private final class SuspendingAttachmentService: BaseService {
         guard let data else { throw FerryClient.ClientError.invalidResponse }
         return data
     }
+}
+
+/// Serves a fixed timeline and records every recall request. A recall of an ID
+/// in `failures` throws; one in `held` waits for `release()`, so a test can act
+/// while it is in flight. Polls report `recalledElsewhere` as recalled by
+/// another device.
+@MainActor
+private final class RecallService: FerryServicing {
+    var failures: [String: any Error] = [:]
+    var held: Set<String> = []
+    var recalledElsewhere: [String] = []
+    private(set) var recallCalls: [String] = []
+    private let timeline: [MessagePayload]
+    private var waiter: CheckedContinuation<Void, Never>?
+    private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
+
+    init(messages: [MessagePayload]) { timeline = messages }
+
+    var isHolding: Bool { waiter != nil }
+
+    func release() {
+        waiter?.resume()
+        waiter = nil
+    }
+
+    func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
+        AccessClaim(device: device, token: "token")
+    }
+    func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+        MessagesPage(messages: timeline.filter { $0.sequence > after },
+                     nextCursor: max(after, timeline.last?.sequence ?? 0), retractedIDs: recalledElsewhere)
+    }
+    func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
+        recallCalls.append(id)
+        if held.contains(id) { await withCheckedContinuation { waiter = $0 } }
+        if let error = failures[id] { throw error }
+    }
+    func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
+    func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload { fatalError() }
 }
 
 private final class URLStub: URLProtocol, @unchecked Sendable {
