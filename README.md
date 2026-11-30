@@ -124,6 +124,8 @@ Any joined browser can turn on the shared password in **Devices → Access passw
 
 Choose **Recall** on a message and confirm to remove it from the server and updated devices. Any joined device can recall any message without a time limit; existing copies, downloads and backups remain outside recall.
 
+To recall several messages at once, choose **Select messages** (**Select** on Android), pick the messages and confirm once. Any that fail stay selected with the reason, ready to retry; the others are gone. This is in the current source, not yet in a published release or app. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

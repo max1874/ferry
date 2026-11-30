@@ -9,13 +9,30 @@ struct MessageRow: View {
     let loadFile: () async -> Data?
     let recalling: Bool
     let recall: () async -> Void
+    /// `nil` outside selection mode.
+    let selection: AppModel.RecallSelection?
+    let toggleSelection: () -> Void
     @State private var confirmingRecall = false
     @State private var copied = false
     @State private var viewing = false
+    /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
+    @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
     private var isImage: Bool { message.file?.mediaType.hasPrefix("image/") == true }
 
     private var mine: Bool { message.isCurrentDevice }
+
+    private var selected: Bool? { selection.map { $0.ids.contains(message.id) } }
+
+    private var recallFailure: String? {
+        guard let reason = selection?.failures[message.id] else { return nil }
+        return "Recall failed: \(reason)"
+    }
+
+    private var selectionLabel: String {
+        let description = message.text.map { String($0.prefix(80)) } ?? message.file?.name ?? ""
+        return "Select message from \(message.senderName): \(description)"
+    }
 
     /// "iPhone · 14:08". The server writes RFC 3339 with up to nanosecond
     /// fractions, which the ISO 8601 parser rejects, and minutes are enough.
@@ -28,7 +45,17 @@ struct MessageRow: View {
     // in a bubble on the trailing side, as in a chat. Attachments keep their shape.
     var body: some View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
-            Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            // The checkbox takes room only while selecting, after the time; the line keeps
+            // its height, so bubbles do not move when selection starts.
+            HStack(spacing: 6) {
+                Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let selected {
+                    Image(systemName: selected ? "checkmark.square.fill" : "square")
+                        .font(.callout).foregroundStyle(Color.accentColor)
+                        .frame(width: 20, height: checkSide).accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: checkSide)
             Group {
                 if let text = message.text {
                     if mine {
@@ -64,9 +91,28 @@ struct MessageRow: View {
                 }
             }
             .padding(mine ? .leading : .trailing, mine ? 56 : 0)
-            actions
+            if let recallFailure {
+                Text(recallFailure).font(.caption).foregroundStyle(.red)
+            }
+            // While selecting, the actions keep their place, hidden, so bubbles do not move.
+            actions.opacity(selection == nil ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        // While selecting, a tap anywhere on the row chooses it, even on an
+        // image or a file card, and the row's own controls stay out of reach.
+        .allowsHitTesting(selection == nil)
+        .accessibilityHidden(selection != nil)
+        .overlay {
+            if let selected {
+                Button(action: toggleSelection) { Color.clear.contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .disabled(selection?.isBusy == true)
+                    .accessibilityLabel(selectionLabel)
+                    .accessibilityValue(recallFailure ?? "")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("select-message")
+            }
+        }
         .confirmationDialog("Recall this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
             Button("Recall", role: .destructive) { Task { await recall() } }
             Button("Cancel", role: .cancel) { }

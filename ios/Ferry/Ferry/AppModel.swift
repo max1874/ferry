@@ -6,6 +6,22 @@ import UIKit
 final class AppModel {
     enum Phase: Equatable { case setup, connecting, connected, offline }
 
+    /// Selecting several messages to recall them after one confirmation. It
+    /// belongs to the session that started it: a new session, a disconnect or
+    /// a revoked device ends it.
+    struct RecallSelection {
+        enum Phase: Equatable { case selecting, recalling, stopping }
+        var ids: Set<String> = []
+        var phase: Phase = .selecting
+        /// Size of the last confirmed batch. Zero before the first confirmation
+        /// and again once the user changes the selection, so a summary only
+        /// ever describes the batch that ran.
+        var attempted = 0
+        /// Why each failed recall failed. A failed item stays selected.
+        var failures: [String: String] = [:]
+        var isBusy: Bool { phase != .selecting }
+    }
+
     var serverAddress: String {
         didSet {
             guard serverAddress != oldValue else { return }
@@ -37,6 +53,8 @@ final class AppModel {
     /// or the decode failed and the row should stay on its file card instead of
     /// retrying on every redraw.
     private(set) var images: [String: UIImage?] = [:]
+    /// `nil` outside selection mode.
+    private(set) var recallSelection: RecallSelection?
 
     private let client: any FerryServicing
     private let credentials: CredentialStoring
@@ -151,7 +169,7 @@ final class AppModel {
     }
 
     func retract(_ message: MessagePayload) async {
-        guard !retracting.contains(message.id), let endpoint, let token else { return }
+        guard recallSelection == nil, !retracting.contains(message.id), let endpoint, let token else { return }
         let current = generation
         retracting.insert(message.id)
         sendError = nil
@@ -169,10 +187,86 @@ final class AppModel {
         }
     }
 
+    func startRecallSelection() {
+        guard recallSelection == nil, !messages.isEmpty, retracting.isEmpty else { return }
+        recallSelection = RecallSelection()
+    }
+
+    func toggleRecallSelection(_ id: String) {
+        guard var selection = recallSelection, !selection.isBusy, messages.contains(where: { $0.id == id }) else { return }
+        if selection.ids.remove(id) == nil { selection.ids.insert(id) }
+        selection.failures[id] = nil
+        selection.attempted = 0
+        recallSelection = selection
+    }
+
+    /// Before a batch, Cancel changes nothing. During one it stops after the
+    /// request already sent: that request may have committed, so it resolves,
+    /// and no further request starts.
+    func cancelRecallSelection() {
+        guard var selection = recallSelection else { return }
+        if selection.isBusy {
+            selection.phase = .stopping
+            recallSelection = selection
+        } else {
+            recallSelection = nil
+        }
+    }
+
+    /// Recalls the confirmed selection one message at a time through the same
+    /// request as `retract`. A success leaves the selection with its row; a
+    /// failure stays selected with its reason, so a retry sends only those.
+    func recallSelected() async {
+        guard var selection = recallSelection, !selection.isBusy, !selection.ids.isEmpty,
+              let endpoint, let token else { return }
+        let current = generation
+        // Freeze IDs, not row positions: polling can add or remove rows between requests.
+        let ids = messages.map(\.id).filter { selection.ids.contains($0) }
+        selection.ids = Set(ids)
+        selection.phase = .recalling
+        selection.attempted = ids.count
+        selection.failures = [:]
+        recallSelection = selection
+        for id in ids {
+            guard current == generation, let live = recallSelection, live.phase == .recalling else { break }
+            guard live.ids.contains(id) else { continue } // Recalled by another device meanwhile.
+            do {
+                try await client.retract(endpoint: endpoint, token: token, id: id)
+                guard current == generation else { return }
+                removeMessage(id)
+            } catch is CancellationError {
+                break
+            } catch {
+                guard current == generation else { return }
+                if error as? FerryClient.ClientError == .unauthorized {
+                    handle(error, generation: current)
+                    return
+                }
+                if recallSelection?.ids.contains(id) == true {
+                    recallSelection?.failures[id] = error.localizedDescription
+                }
+            }
+        }
+        guard current == generation, var finished = recallSelection else { return }
+        finished.phase = .selecting
+        recallSelection = finished.ids.isEmpty ? nil : finished
+    }
+
     private func removeMessage(_ id: String) {
         retracted.insert(id)
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
+        // A recalled item leaves the selection with its row. Outside a running
+        // batch, selection ends once nothing is left to act on.
+        if var selection = recallSelection {
+            let wasSelected = selection.ids.remove(id) != nil
+            selection.failures[id] = nil
+            if !selection.isBusy, messages.isEmpty || (wasSelected && selection.ids.isEmpty) {
+                recallSelection = nil
+            } else {
+                recallSelection = selection
+            }
+        }
     }
 
     func selectFile(_ url: URL) {
@@ -226,6 +320,7 @@ final class AppModel {
             pollTask?.cancel()
             pollTask = nil
             sendTask?.cancel()
+            if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
     }
 
@@ -287,6 +382,7 @@ final class AppModel {
         retractionCursor = 0
         retracted = []
         retracting = []
+        recallSelection = nil
         draft = ""
         isSending = false
         setSelectedFile(nil)

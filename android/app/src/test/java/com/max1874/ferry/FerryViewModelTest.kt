@@ -2,6 +2,9 @@ package com.max1874.ferry
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -292,6 +295,169 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun recallSelectionAndConfirmationCanBothBeCancelledWithoutDeletingAnything() = runTest {
+        val service = FakeService()
+        val model = connectedTimeline(service, imageMessage(), textMessage(2))
+        model.startRecallSelection()
+        model.toggleRecallSelection("missing")
+        model.toggleRecallSelection("m2")
+        model.toggleRecallSelection("m2")
+        model.requestBulkRecall()
+        assertEquals(BulkRecallPhase.SELECTING, model.state.value.bulkRecall?.phase)
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+        model.requestBulkRecall()
+        model.toggleRecallSelection("m1") // Cannot change the confirmed scope behind the dialog.
+        assertEquals(BulkRecallPhase.CONFIRMING, model.state.value.bulkRecall?.phase)
+        model.cancelBulkRecall()
+        model.confirmBulkRecall() // Stale confirm callback.
+        assertEquals(setOf("m1", "m2"), model.state.value.bulkRecall?.selectedIds)
+        model.cancelBulkRecall()
+        runCurrent()
+        assertNull(model.state.value.bulkRecall)
+        assertTrue(service.retractCalls.isEmpty())
+        assertEquals(listOf("m1", "m2"), model.state.value.messages.map { it.id })
+        model.disconnect()
+    }
+
+    @Test fun partialRecallKeepsOnlyFailedRowsSelectedAndRetriesOnlyThoseIds() = runTest {
+        val service = FakeService().apply {
+            retractResult = { if (it == "m2") throw FerryApiException(503, "unavailable", "Disk unavailable") }
+            attachmentResult = { throw FerryProtocolException("no thumbnail") }
+        }
+        val image = imageMessage()
+        val model = connectedTimeline(service, image, textMessage(2), textMessage(3), textMessage(4))
+        model.loadImage(image)
+        runCurrent()
+        assertTrue(model.state.value.images.containsKey("m1"))
+        model.startRecallSelection()
+        listOf("m1", "m2", "m3").forEach(model::toggleRecallSelection)
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        model.confirmBulkRecall()
+        model.toggleRecallSelection("m4")
+        runCurrent()
+
+        assertEquals(listOf("m1", "m2", "m3"), service.retractCalls)
+        val partial = model.state.value
+        assertEquals(listOf("m2", "m4"), partial.messages.map { it.id })
+        assertTrue(partial.images.isEmpty())
+        assertEquals(BulkRecall(setOf("m2"), attemptSize = 3, failures = mapOf("m2" to "Disk unavailable")), partial.bulkRecall)
+
+        service.retractResult = {}
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        runCurrent()
+        assertEquals(listOf("m1", "m2", "m3", "m2"), service.retractCalls)
+        assertEquals(listOf("m4"), model.state.value.messages.map { it.id })
+        assertNull(model.state.value.bulkRecall)
+        model.disconnect()
+    }
+
+    @Test fun stopFinishesTheInFlightDeleteAndLeavesTheRestForExplicitRetry() = runTest {
+        val inFlight = CompletableDeferred<Unit>()
+        val service = FakeService().apply { retractResult = { if (it == "m2") inFlight.await() } }
+        val model = connectedTimeline(service, imageMessage(), textMessage(2), textMessage(3))
+        model.startRecallSelection()
+        listOf("m1", "m2", "m3").forEach(model::toggleRecallSelection)
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        runCurrent()
+        model.cancelBulkRecall()
+        assertEquals(BulkRecallPhase.STOPPING, model.state.value.bulkRecall?.phase)
+        inFlight.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("m1", "m2"), service.retractCalls)
+        assertEquals(listOf("m3"), model.state.value.messages.map { it.id })
+        assertEquals(BulkRecall(setOf("m3"), attemptSize = 3), model.state.value.bulkRecall)
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        runCurrent()
+        assertEquals(listOf("m1", "m2", "m3"), service.retractCalls)
+        assertTrue(model.state.value.messages.isEmpty())
+        assertNull(model.state.value.bulkRecall)
+        model.disconnect()
+    }
+
+    @Test fun remoteRetractionsPruneConfirmationAndQueueAndStalePagesCannotRestoreThem() = runTest {
+        val inFlight = CompletableDeferred<Unit>()
+        val service = FakeService().apply { retractResult = { inFlight.await() } }
+        val model = connectedTimeline(service, imageMessage(), textMessage(2), textMessage(3))
+        model.startRecallSelection()
+        listOf("m1", "m2", "m3").forEach(model::toggleRecallSelection)
+        model.requestBulkRecall()
+        service.messagesResult = { after, _ -> MessagesPage(listOf(imageMessage()), after, listOf("m1"), 1) }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(setOf("m2", "m3"), model.state.value.bulkRecall?.selectedIds)
+        model.confirmBulkRecall()
+        runCurrent()
+        service.messagesResult = { after, _ -> MessagesPage(listOf(textMessage(3)), after, listOf("m3"), 2) }
+        advanceTimeBy(2_000)
+        runCurrent()
+        inFlight.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("m2"), service.retractCalls)
+        assertTrue(model.state.value.messages.isEmpty())
+        assertNull(model.state.value.bulkRecall)
+        model.disconnect()
+    }
+
+    @Test fun disconnectStopsTheQueueAndALateDeleteCannotChangeTheNewSession() = runTest {
+        lateinit var lateDelete: Continuation<Unit>
+        val service = FakeService().apply { retractResult = { suspendCoroutine<Unit> { lateDelete = it } } }
+        val model = connectedTimeline(service, imageMessage(), textMessage(2))
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        runCurrent()
+        model.disconnect()
+        model.connect()
+        runCurrent()
+        model.startRecallSelection()
+        model.toggleRecallSelection("m2")
+        lateDelete.resume(Unit)
+        runCurrent()
+        assertEquals(listOf("m1"), service.retractCalls)
+        assertEquals(listOf("m1", "m2"), model.state.value.messages.map { it.id })
+        assertEquals(BulkRecall(setOf("m2")), model.state.value.bulkRecall)
+        model.disconnect()
+    }
+
+    @Test fun revokedCredentialStopsBulkRecallRatherThanOfferingARetryInTheOldSession() = runTest {
+        val service = FakeService().apply { retractResult = { throw FerryApiException(401, "invalid_token", "expired") } }
+        val model = connectedTimeline(service, imageMessage(), textMessage(2))
+        model.startRecallSelection()
+        model.toggleRecallSelection("m1")
+        model.toggleRecallSelection("m2")
+        model.requestBulkRecall()
+        model.confirmBulkRecall()
+        runCurrent()
+        assertEquals(listOf("m1"), service.retractCalls)
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+        assertTrue(model.state.value.messages.isEmpty())
+        assertNull(model.state.value.bulkRecall)
+    }
+
+    private fun TestScope.connectedTimeline(service: FakeService, vararg rows: FerryMessage): FerryViewModel {
+        service.joinResult = { AccessClaim(device(), "token") }
+        service.messagesResult = { after, retraction ->
+            val page = rows.filter { it.sequence > after }.take(FerryJson.MESSAGE_PAGE_LIMIT)
+            MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
+        }
+        val model = model(service, this)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        return model
+    }
+
+    private fun textMessage(n: Int) = FerryMessage.Text(
+        "m$n", n.toLong(), "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "Text $n", isCurrentDevice = true,
+    )
+
     private fun imageMessage() = FerryMessage.File(
         "m1", 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
         FerryFile("shot.png", "image/png", 4, "/api/v1/files/m1"),
@@ -320,13 +486,21 @@ class FerryViewModelTest {
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
         val messageCursors = mutableListOf<Long>()
+        var messagesResult: suspend (Long, Long) -> MessagesPage = { after, retraction ->
+            MessagesPage(emptyList(), after, nextRetractionCursor = retraction)
+        }
+        val retractCalls = mutableListOf<String>()
+        var retractResult: suspend (String) -> Unit = { error("unexpected recall") }
         override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String) = joinResult()
         override suspend fun session(endpoint: ServerEndpoint, token: String) = sessionResult()
         override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage {
             messageCursors += after
-            return MessagesPage(emptyList(), after)
+            return messagesResult(after, afterRetraction)
         }
-        override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) { error("unexpected recall") }
+        override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
+            retractCalls += id
+            retractResult(id)
+        }
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent): FerryMessage = error("unexpected")
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
