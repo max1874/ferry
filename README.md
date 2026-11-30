@@ -126,6 +126,8 @@ Choose **Recall** on a message and confirm to remove it from the server and upda
 
 To recall several messages at once, choose **Select messages** (**Select** on Android), pick the messages and confirm once. Any that fail stay selected with the reason, ready to retry; the others are gone. This is in the current source, not yet in a published release or app. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
 
+Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft, and messages arriving from other devices don't pull you away in the meantime. This is in the current source of the Web app and the native apps, not yet in a published release or app.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

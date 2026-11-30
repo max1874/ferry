@@ -51,6 +51,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Recommended**: the default space serves "my devices", not social relationships.
 - **Recommended**: sending, failure, retry and download states must be clear; a chat appearance must not hide transfer errors.
 - **Decided (Max, 2026-08-31)**: in the chat timeline, messages sent by the current device appear on the right and messages sent by other devices appear on the left.
+- **Recommended**: in the Web, Android and iOS chat, scrolling away from the newest messages reveals a down-arrow above the composer. It returns to the newest message without sending the draft. While it shows, messages arriving from other devices must not pull the reader away from older ones; this device's own send still scrolls into view. Opening the chat lands on the newest message without animating past the older ones.
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
 - **Recommended**: privacy comes before a sense of magic; any future automatic synchronisation must be switched on explicitly and explain its boundaries.
 

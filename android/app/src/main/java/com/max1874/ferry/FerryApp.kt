@@ -55,6 +55,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +63,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -229,6 +232,17 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
     }
 }
 
+/** The chat's jump-to-latest arrow, for a list that shows the oldest message first. */
+internal object JumpToLatest {
+    /** The newest message has scrolled out of view, not merely a few pixels. */
+    fun away(lastVisibleIndex: Int?, itemCount: Int): Boolean =
+        itemCount > 0 && lastVisibleIndex != null && lastVisibleIndex < itemCount - 1
+
+    /** New messages pull the list down on first load, for this device's own send, or while the arrow is hidden. */
+    fun follows(previousCount: Int, count: Int, away: Boolean, newestIsMine: Boolean): Boolean =
+        count > previousCount && (previousCount == 0 || !away || newestIsMine)
+}
+
 @Composable
 private fun TimelineScreen(
     state: FerryUiState,
@@ -241,13 +255,21 @@ private fun TimelineScreen(
     val batch = state.bulkRecall
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     var previousCount by remember { mutableStateOf(0) }
+    val awayFromNewest by remember(listState) {
+        derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
+    }
+    // Decided against the layout from before the new rows; the request applies in the
+    // measure that adds them, instead of animating after they were placed out of view.
+    // A message arriving while the user is selecting must not scroll the rows away.
+    val count = state.messages.size
+    val follow = batch == null &&
+        JumpToLatest.follows(previousCount, count, awayFromNewest, state.messages.lastOrNull()?.isCurrentDevice == true)
+    SideEffect {
+        previousCount = count
+        if (follow) listState.requestScrollToItem(count - 1)
+    }
     // The selection footer keeps the composer's height, so the list does not move when selection starts.
     var composerHeight by remember { mutableStateOf(0) }
-    LaunchedEffect(state.messages.size, batch != null) {
-        val grew = state.messages.size > previousCount
-        previousCount = state.messages.size
-        if (batch == null && grew) listState.animateScrollToItem(state.messages.lastIndex)
-    }
     if (batch?.phase == BulkRecallPhase.CONFIRMING) {
         AlertDialog(
             onDismissRequest = model::cancelBulkRecall,
@@ -295,10 +317,10 @@ private fun TimelineScreen(
                     Text("Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else {
+        } else Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
@@ -310,6 +332,14 @@ private fun TimelineScreen(
                         selection = batch, onToggleSelection = { model.toggleRecallSelection(message.id) })
                 }
             }
+            // Return to the newest message without sending the draft.
+            if (awayFromNewest) SmallFloatingActionButton(
+                onClick = { listState.requestScrollToItem(state.messages.lastIndex) },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
+                    .semantics { contentDescription = "Jump to latest message" },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ) { Text("↓", Modifier.clearAndSetSemantics {}, fontSize = 18.sp) }
         }
         if (batch == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile) }
         else Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {

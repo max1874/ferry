@@ -89,7 +89,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .primary:hover { opacity: .86; }
 .form-error { min-height: 18px; margin: -5px 0 !important; color: #c52c20 !important; font-size: 13px; }
 
-.conversation { width: calc(100% - 257px); min-height: 100vh; margin-left: 257px; padding: 80px 24px 150px; }
+.conversation { width: calc(100% - 257px); min-height: 100vh; margin-left: 257px; padding: 80px 24px max(150px, var(--composer-clearance, 0px)); }
 /* The top leaves room for the empty-timeline guide above the centered
    composer, so the brand does not move when the guide appears. */
 .welcome { position: fixed; inset: calc(50% - 265px) 0 auto 257px; display: grid; justify-items: center; pointer-events: none; }
@@ -170,6 +170,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
   background: linear-gradient(to top, var(--base) 64%, transparent);
   transition: top 180ms ease, bottom 180ms ease;
 }
+#jump-to-bottom { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--focus-border); border-radius: 50%; background: var(--raised); box-shadow: 0 2px 8px rgb(0 0 0 / .14); cursor: pointer; }
+#jump-to-bottom:hover { background: var(--soft); }
 .composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
 .composer.has-attachment { border-radius: 32px; }
 .composer:focus-within { border-color: var(--focus-border); }
@@ -278,7 +280,7 @@ textarea:disabled { color: var(--faint); }
   .sidebar-brand strong, .sidebar-item span, .sidebar-server div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
   .sidebar-item { justify-content: center; padding: 0; }
   .sidebar-server { justify-content: center; padding: 8px 0; }
-  .conversation { width: calc(100% - 56px); margin-left: 56px; padding: 72px 12px 132px; }
+  .conversation { width: calc(100% - 56px); margin-left: 56px; padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
   .devices-page { width: calc(100% - 56px); margin-left: 56px; padding: 40px 16px 64px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }

@@ -65,7 +65,10 @@
       </div>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
-        <form class="composer" id="composer">
+        <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>
+          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
+        </button>
+        <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <div class="file-chip" id="file-chip" hidden>
             <img class="file-preview" id="file-preview" alt="">
             <span class="file-kind-icon" aria-hidden="true">

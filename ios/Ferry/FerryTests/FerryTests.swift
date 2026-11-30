@@ -485,6 +485,24 @@ final class FerryTests: XCTestCase {
         XCTAssertNil(model.sendError)
     }
 
+    func testJumpArrowWaitsUntilTheNewestRowsAreWellOutOfView() {
+        // A phone-sized viewport: a third of 780 points is above the 120-point floor.
+        XCTAssertFalse(JumpToLatest.isAway(bottomGap: 0, viewportHeight: 780))
+        XCTAssertFalse(JumpToLatest.isAway(bottomGap: 260, viewportHeight: 780))
+        XCTAssertTrue(JumpToLatest.isAway(bottomGap: 261, viewportHeight: 780))
+        // A short viewport keeps the floor, so a few points never show the arrow.
+        XCTAssertFalse(JumpToLatest.isAway(bottomGap: 120, viewportHeight: 240))
+        XCTAssertTrue(JumpToLatest.isAway(bottomGap: 121, viewportHeight: 240))
+    }
+
+    func testNewMessagesFollowOnlyWhileTheJumpArrowIsHidden() {
+        XCTAssertTrue(JumpToLatest.follows(previousCount: 0, count: 40, away: true, newestIsMine: false), "first load")
+        XCTAssertTrue(JumpToLatest.follows(previousCount: 40, count: 41, away: false, newestIsMine: false), "reader at the end")
+        XCTAssertFalse(JumpToLatest.follows(previousCount: 40, count: 41, away: true, newestIsMine: false), "reader away")
+        XCTAssertTrue(JumpToLatest.follows(previousCount: 40, count: 41, away: true, newestIsMine: true), "own send")
+        XCTAssertFalse(JumpToLatest.follows(previousCount: 41, count: 40, away: false, newestIsMine: false), "recall")
+    }
+
     func testRecallSelectionCountsTogglesAndCancelRecallsNothing() async throws {
         let service = RecallService(messages: try textMessages(3))
         let model = makeModel(client: service, credentials: MemoryCredentials())
