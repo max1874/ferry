@@ -52,7 +52,7 @@
       <section class="welcome" id="welcome">
         <div class="welcome-brand"><img class="welcome-mark" src="/ferry-icon-256.png" alt=""><h1>Ferry</h1></div>
         <div class="welcome-guide" id="welcome-guide" hidden>
-          <p>Paste text or a link, or choose a file to send to your devices.</p>
+          <p>Paste text or a link, or choose or drop files here. Then press Send.</p>
           <button class="secondary welcome-connect" id="welcome-connect" type="button">Connect another device</button>
         </div>
       </section>
@@ -69,39 +69,44 @@
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
         </button>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
-          <div class="file-chip" id="file-chip" hidden>
-            <img class="file-preview" id="file-preview" alt="">
-            <span class="file-kind-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v5h5M9 13h6M9 17h6"></path></svg>
-            </span>
-            <span id="file-name"></span>
-            <button type="button" id="remove-file" aria-label="Remove selected file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
-          </div>
-          <div class="composer-row">
-            <div class="attachment-picker" id="attachment-picker">
-              <button class="attach" id="attach" type="button" aria-label="Add an attachment" aria-expanded="false" aria-controls="attachment-menu">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-              </button>
-              <div class="attachment-menu" id="attachment-menu" role="group" aria-label="Attachment type" hidden>
-                <button id="choose-photos" type="button">
-                  <span class="attachment-menu-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5.5 18 4.2-4.2 3.1 3.1 2.5-2.5 3.2 3.6"></path></svg>
-                  </span>
-                  <span><strong>Photos</strong><small>Choose from your library</small></span>
+          <template id="attachment-template">
+            <li class="file-chip">
+              <img class="file-preview" alt="">
+              <span class="file-kind-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v5h5M9 13h6M9 17h6"></path></svg>
+              </span>
+              <span class="file-name"></span>
+              <button type="button" class="remove-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
+            </li>
+          </template>
+          <fieldset id="composer-controls" aria-label="Message draft">
+            <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
+            <div class="composer-row">
+              <div class="attachment-picker" id="attachment-picker">
+                <button class="attach" id="attach" type="button" aria-label="Add an attachment" aria-expanded="false" aria-controls="attachment-menu">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
                 </button>
-                <button id="choose-files" type="button">
-                  <span class="attachment-menu-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"></path></svg>
-                  </span>
-                  <span><strong>Files</strong><small>Choose any file</small></span>
-                </button>
+                <div class="attachment-menu" id="attachment-menu" role="group" aria-label="Attachment type" hidden>
+                  <button id="choose-photos" type="button">
+                    <span class="attachment-menu-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5.5 18 4.2-4.2 3.1 3.1 2.5-2.5 3.2 3.6"></path></svg>
+                    </span>
+                    <span><strong>Photos</strong><small>Choose from your library</small></span>
+                  </button>
+                  <button id="choose-files" type="button">
+                    <span class="attachment-menu-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"></path></svg>
+                    </span>
+                    <span><strong>Files</strong><small>Choose files of any type</small></span>
+                  </button>
+                </div>
+                <input type="file" id="photo" accept="image/*,video/*" multiple hidden>
+                <input type="file" id="file" multiple hidden>
               </div>
-              <input type="file" id="photo" accept="image/*,video/*" hidden>
-              <input type="file" id="file" hidden>
+              <textarea id="text" rows="1" placeholder="What's on your mind?" aria-label="Message"></textarea>
+              <button class="send" id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M12 18V6"></path></svg></button>
             </div>
-            <textarea id="text" rows="1" placeholder="What's on your mind?" aria-label="Message"></textarea>
-            <button class="send" id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M12 18V6"></path></svg></button>
-          </div>
+          </fieldset>
         </form>
         <p class="footnote" id="status">Your data stays on this Ferry server.</p>
       </footer>

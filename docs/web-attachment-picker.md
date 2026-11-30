@@ -154,3 +154,7 @@ Status: shipped and visually exercised on the deployed test-server instance.
 - Remove restored class `composer`, height 60, radius 999 px and text focus. Re-paste used 32 px, a real 64.2 KB message sent successfully, and completion restored the normal pill/status. Recording: `ferry-attachment-radius-test-server-final` (6 frames).
 
 Status: shipped and visually exercised on the deployed test-server instance.
+
+## Attachment queue — current source
+
+- **Observed**: the single attachment above is now a queue. Photos and Files accept several files, a drop on the chat adds files, and a pasted image joins the queue; each queued file has its own chip and remove control, and only Send publishes them, in order. The non-goal "no multi-select" in the scope card no longer holds. See the [product core](product-core.md#product-principles).

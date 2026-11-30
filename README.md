@@ -128,6 +128,8 @@ To recall several messages at once, choose **Select messages** (**Select** on An
 
 Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft, and messages arriving from other devices don't pull you away in the meantime. This is in the current source of the Web app and the native apps, not yet in a published release or app.
 
+To send several files, pick them together or drop them onto the chat. They wait above the message field until you press Send, then arrive in order, one message per file. If one fails, it stays queued with the rest, and the next Send continues from it without repeating what already arrived. This is in the current source of the Web app and the native apps, not yet in a published release or app.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.
