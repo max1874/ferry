@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const schema = `
@@ -70,7 +72,11 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("create blob directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "ferry.db"))
+	dbPath := filepath.Join(dataDir, "ferry.db")
+	if err := cleanupOrphanBlobs(ctx, dbPath, blobsDir); err != nil {
+		return nil, fmt.Errorf("recover uploads: %w", err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -86,6 +92,69 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+// A crash can leave the final file on disk before its message is committed.
+func cleanupOrphanBlobs(ctx context.Context, dbPath, blobsDir string) error {
+	entries, err := os.ReadDir(blobsDir)
+	if err != nil {
+		return err
+	}
+	candidates := make(map[string]bool)
+	for _, entry := range entries {
+		if id, ok := strings.CutSuffix(entry.Name(), ".blob"); ok && validID(id) && entry.Type().IsRegular() {
+			candidates[entry.Name()] = true
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		return err
+	}
+	// An open WAL database holds a shared lock even between transactions. Skip the
+	// sweep when another server is live: its unfinished upload has no message yet.
+	// A separate connection releases exclusive locking mode before normal service.
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "PRAGMA locking_mode=EXCLUSIVE"); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, "BEGIN EXCLUSIVE"); err != nil {
+		var sqliteErr *sqlite.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY {
+			return nil
+		}
+		return err
+	}
+	defer db.ExecContext(context.Background(), "ROLLBACK")
+	// Read every reference before unlinking anything. A missing or unreadable
+	// messages table must never make a populated blob directory appear unreferenced.
+	rows, err := db.QueryContext(ctx, "SELECT blob_name FROM messages WHERE blob_name IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		delete(candidates, name)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for name := range candidates {
+		if err := os.Remove(filepath.Join(blobsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) initialize(ctx context.Context) error {
