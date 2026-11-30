@@ -48,6 +48,8 @@ const copyAddressButton = document.querySelector("#copy-address");
 const connectStatus = document.querySelector("#connect-status");
 const connectHint = document.querySelector("#connect-hint");
 const connectQR = document.querySelector("#connect-qr");
+// Before the other Escape handlers: the notice and the drawer close first.
+const sidebarLayout = createSidebar();
 
 const messageImages = new Map();
 const pendingImages = new WeakMap();
@@ -205,6 +207,124 @@ function setAttachmentMenuOpen(open) {
   if (open) choosePhotosButton.focus();
 }
 
+// The toggle changes only the layout: the view, draft and selection stay as
+// they are. On desktop it switches between labels and an icon rail, remembered
+// in this browser. At 640 px or less the rail is the resting layout, and
+// expanding it opens a temporary overlay that leaves that choice alone.
+function createSidebar() {
+  const toggle = document.querySelector("#sidebar-toggle");
+  const shade = document.querySelector("#sidebar-shade");
+  const info = document.querySelector("#server-info");
+  const notice = sidebar.querySelector(".server-popover");
+  const narrow = window.matchMedia("(max-width: 640px)");
+  const key = "ferry.sidebar.collapsed";
+  let collapsed = false;
+  let drawer = false;
+  let pinned = false;
+  try {
+    collapsed = localStorage.getItem(key) === "true";
+  } catch {
+    // Without storage the choice lasts for this tab only.
+  }
+
+  function showNotice() {
+    notice.hidden = false;
+  }
+  function hideNotice() {
+    pinned = false;
+    notice.hidden = true;
+  }
+  function render() {
+    const compact = narrow.matches ? !drawer : collapsed;
+    document.body.classList.toggle("compact-sidebar", compact);
+    shade.hidden = !drawer;
+    const action = compact ? "Expand sidebar" : "Collapse sidebar";
+    toggle.setAttribute("aria-expanded", String(!compact));
+    toggle.setAttribute("aria-label", action);
+    toggle.title = action;
+    hideNotice();
+  }
+  function reset() {
+    drawer = false;
+    render();
+  }
+  function closeDrawer() {
+    reset();
+    toggle.focus({ preventScroll: true });
+  }
+
+  toggle.addEventListener("click", () => {
+    if (narrow.matches) {
+      drawer = !drawer;
+    } else {
+      collapsed = !collapsed;
+      try {
+        localStorage.setItem(key, String(collapsed));
+      } catch {
+        // Still applies to this tab.
+      }
+    }
+    render();
+  });
+  narrow.addEventListener("change", reset);
+  // Another tab of this browser changed the desktop choice.
+  window.addEventListener("storage", (event) => {
+    if (event.key !== key && event.key !== null) return;
+    collapsed = event.newValue === "true";
+    if (!narrow.matches) render();
+  });
+  shade.addEventListener("click", closeDrawer);
+  // Choosing a destination closes the overlay and keeps that destination focused.
+  sidebar.addEventListener("click", (event) => {
+    if (drawer && event.target.closest("nav button")) reset();
+  });
+  // The overlay is a disclosure, not a focus trap: tabbing back to the page closes it.
+  document.addEventListener("focusin", (event) => {
+    if (drawer && event.target !== shade && !sidebar.contains(event.target)) reset();
+  });
+
+  // The privacy notice shows while Local (the server icon in the rail) is
+  // hovered or focused by keyboard, or after a tap, and never covers the page at rest.
+  info.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "touch") showNotice();
+  });
+  for (const element of [info, notice]) {
+    element.addEventListener("pointerleave", (event) => {
+      if (pinned || info.matches(":focus-visible")) return;
+      if (info.contains(event.relatedTarget) || notice.contains(event.relatedTarget)) return;
+      hideNotice();
+    });
+  }
+  info.addEventListener("focus", () => {
+    if (info.matches(":focus-visible")) showNotice();
+  });
+  info.addEventListener("blur", hideNotice);
+  info.addEventListener("click", () => {
+    if (pinned) {
+      hideNotice();
+    } else {
+      showNotice();
+      pinned = true;
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!info.contains(event.target) && !notice.contains(event.target)) hideNotice();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hideNotice();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (!notice.hidden) hideNotice();
+    else if (drawer) closeDrawer();
+    else return;
+    event.preventDefault();
+  });
+
+  render();
+  return { reset };
+}
+
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   authController.abort();
   authController = new AbortController();
@@ -227,6 +347,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   }
   accessElement.hidden = false;
   sidebar.hidden = true;
+  sidebarLayout.reset();
   passwordField.hidden = !passwordRequired;
   // Behind a deployer's TLS proxy the page itself is HTTPS, and the warning
   // would be false.
@@ -287,9 +408,11 @@ function setStatus(message, error = false) {
   statusElement.classList.toggle("error", error);
 }
 
+// The privacy notice lives behind Local in the sidebar; this line is only for
+// what is happening now, and stays empty otherwise.
 function renderStatus() {
   const error = sendError || storageError || connectionError;
-  setStatus(error || activityStatus || "Your data stays on this Ferry server.", Boolean(error));
+  setStatus(error || activityStatus, Boolean(error));
 }
 
 function updateComposer() {
