@@ -448,7 +448,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after_retraction must be a non-negative integer")
 		return
 	}
-	messages, nextCursor, err := s.store.ListMessages(r.Context(), after, limit)
+	messages, nextCursor, err := s.store.listLegacyMessages(r.Context(), currentDevice(r).ID, after, limit)
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -457,10 +457,6 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internalError(w, err)
 		return
-	}
-	deviceID := currentDevice(r).ID
-	for index := range messages {
-		messages[index].IsCurrentDevice = messages[index].SenderDeviceID != "" && messages[index].SenderDeviceID == deviceID
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{

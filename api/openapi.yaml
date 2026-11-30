@@ -136,6 +136,13 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/messages:
     get:
+      description: |
+        The feed the released apps (Ferry 1.0.5) read. Message, text and file objects
+        keep exactly the fields below. File messages over 64 MiB, the released Android
+        app's limit, are left out before limit applies, so a page never fails to decode
+        and a run of them cannot end a sync early; retractions are not filtered. New
+        message fields, kinds or larger files reach newer clients through their own
+        route or opt-in parameter, not through this feed.
       parameters:
         - name: after
           in: query
