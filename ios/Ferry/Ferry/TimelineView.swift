@@ -131,10 +131,10 @@ struct TimelineView: View {
         }
         // The picker runs outside the app and hands over only what the user chose, in the order chosen.
         // It stops at the room left in the queue. With no room left the menu is disabled, so the count is never below one.
-        // Compatible encoding hands over JPEG and H.264 instead of HEIC and HEVC, which Chrome and Firefox cannot preview.
+        // Ferry sends the original (HEIC, HEVC), not a transcoded copy; a browser that cannot preview it shows the file card.
         .photosPicker(isPresented: $pickingPhotos, selection: $pickedPhotos,
                       maxSelectionCount: max(1, model.queueRoom), selectionBehavior: .ordered,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
             pickedPhotos = []
