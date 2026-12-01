@@ -65,6 +65,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
+	api.HandleFunc("GET /api/v1/files/{message_id}/preview", s.previewFile)
 	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
@@ -563,14 +564,21 @@ func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
 	s.serveFile(w, r, r.PathValue("message_id"))
 }
 
-func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) {
-	message, file, err := s.store.OpenFile(r.Context(), messageID)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
+	mediaType, file, err := s.store.OpenPreview(r.Context(), r.PathValue("message_id"))
+	if err != nil {
+		s.fileError(w, err)
 		return
 	}
+	defer file.Close()
+	w.Header().Set("Content-Type", mediaType)
+	http.ServeContent(w, r, "", time.Time{}, file)
+}
+
+func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) {
+	message, file, err := s.store.OpenFile(r.Context(), messageID)
 	if err != nil {
-		s.internalError(w, err)
+		s.fileError(w, err)
 		return
 	}
 	defer file.Close()
@@ -583,6 +591,14 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 	if _, err := io.Copy(w, file); err != nil {
 		s.logger.Printf("stream file %s: %v", message.ID, err)
 	}
+}
+
+func (s *server) fileError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+		return
+	}
+	s.internalError(w, err)
 }
 
 func (s *server) domainError(w http.ResponseWriter, err error) {

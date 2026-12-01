@@ -2,7 +2,10 @@ module github.com/max1874/ferry
 
 go 1.26.3
 
-require modernc.org/sqlite v1.57.0
+require (
+	github.com/gen2brain/h265 v0.3.1
+	modernc.org/sqlite v1.57.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

@@ -259,6 +259,21 @@ paths:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/files/{message_id}/preview:
+    get:
+      description: What a browser can display for an image message. A HEIC or HEIF image comes back as a JPEG rendering, made on the first request and kept until the message is recalled; any other image comes back as its original bytes; a file that is not an image has no preview (404). Downloads use `/api/v1/files/{message_id}`.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      responses:
+        "200":
+          description: JPEG rendering of a HEIC or HEIF image, otherwise the original image bytes
+          content:
+            "*/*": {}
+        "404": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
   /api/v1/files/{message_id}/link:
     post:
       description: Issues a URL that downloads this one file without the Bearer header, for browsers that can save a file only by navigating to it. The URL works for five minutes, may be requested more than once in that time, and stops working once the issuing device is revoked or the Server restarts.

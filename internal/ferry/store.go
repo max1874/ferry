@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -56,8 +55,9 @@ CREATE TABLE IF NOT EXISTS access_settings (
 `
 
 type Store struct {
-	db       *sql.DB
-	blobsDir string
+	db        *sql.DB
+	blobsDir  string
+	rendering chan struct{}
 }
 
 func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
@@ -82,7 +82,7 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	store := &Store{db: db, blobsDir: blobsDir}
+	store := &Store{db: db, blobsDir: blobsDir, rendering: make(chan struct{}, 1)}
 	if err := store.initialize(ctx); err != nil {
 		db.Close()
 		return nil, err
@@ -94,16 +94,17 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 	return store, nil
 }
 
-// A crash can leave the final file on disk before its message is committed.
+// A crash can leave the final file on disk before its message is committed,
+// or a preview half written or rendered while its message was recalled.
 func cleanupOrphanBlobs(ctx context.Context, dbPath, blobsDir string) error {
 	entries, err := os.ReadDir(blobsDir)
 	if err != nil {
 		return err
 	}
-	candidates := make(map[string]bool)
+	candidates := make(map[string]string)
 	for _, entry := range entries {
-		if id, ok := strings.CutSuffix(entry.Name(), ".blob"); ok && validID(id) && entry.Type().IsRegular() {
-			candidates[entry.Name()] = true
+		if id, ok := blobOwner(entry.Name()); ok && entry.Type().IsRegular() {
+			candidates[entry.Name()] = id
 		}
 	}
 	if len(candidates) == 0 {
@@ -139,17 +140,22 @@ func cleanupOrphanBlobs(ctx context.Context, dbPath, blobsDir string) error {
 		return err
 	}
 	defer rows.Close()
+	referenced := make(map[string]bool)
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			return err
 		}
-		delete(candidates, name)
+		referenced[name] = true
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for name := range candidates {
+	for name, id := range candidates {
+		// No render is running before the Server serves, so a .part never finishes.
+		if referenced[id+".blob"] && filepath.Ext(name) != ".part" {
+			continue
+		}
 		if err := os.Remove(filepath.Join(blobsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -743,8 +749,10 @@ func (s *Store) finishRetraction(ctx context.Context, id string) error {
 }
 
 func (s *Store) removeRetractedBlob(id string) error {
-	if err := os.Remove(filepath.Join(s.blobsDir, id+".blob")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove retracted blob: %w", err)
+	for _, suffix := range blobSuffixes {
+		if err := os.Remove(filepath.Join(s.blobsDir, id+suffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove retracted blob: %w", err)
+		}
 	}
 	return nil
 }

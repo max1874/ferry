@@ -771,9 +771,10 @@ function fileCard(message) {
   return link;
 }
 
-// The bytes need the device token, so an <img src> pointing at the download URL
-// would come back 401. Every image is fetched, turned into an object URL and
-// revoked when the timeline resets.
+// The bytes need the device token, so an <img src> pointing at the Server would
+// come back 401. Every image is fetched, turned into an object URL and revoked
+// when the timeline resets. The preview is what a browser can display: the
+// Server renders a HEIC photo, which only Safari decodes, as a JPEG.
 function imageAttachment(message) {
   const figure = document.createElement("figure");
   figure.className = "message-image is-loading";
@@ -805,7 +806,7 @@ async function loadMessageImage(figure) {
     request.abort();
   }, IMAGE_LOAD_TIMEOUT_MS);
   try {
-    const response = await authenticatedFetch(message.file.download_url, { cache: "no-store", signal: request.signal });
+    const response = await authenticatedFetch(`${message.file.download_url}/preview`, { cache: "no-store", signal: request.signal });
     if (generation !== authGeneration) return retryMessageImage(figure);
     if (!response.ok) throw new Error(await readError(response));
     const blob = await response.blob();
@@ -819,7 +820,7 @@ async function loadMessageImage(figure) {
       figure.removeAttribute("aria-busy");
     }, { once: true });
     image.addEventListener("error", () => fallBackToFileCard(figure, message), { once: true });
-    image.addEventListener("click", () => openViewer(objectURL, message.file.name, message.id));
+    image.addEventListener("click", () => openViewer(objectURL, message));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
@@ -842,24 +843,26 @@ function fallBackToFileCard(figure, message) {
   figure.replaceWith(fileCard(message));
 }
 
-function openViewer(source, name, messageID) {
+function openViewer(source, message) {
   const overlay = document.createElement("div");
   overlay.className = "viewer";
-  overlay.dataset.messageId = messageID;
+  overlay.dataset.messageId = message.id;
   overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-label", name);
+  overlay.setAttribute("aria-label", message.file.name);
   const image = document.createElement("img");
   image.src = source;
-  image.alt = name;
+  image.alt = message.file.name;
   // Rendering the image inline replaced the file card, which was the only way
   // to save it; the viewer carries that back rather than leaving the reader to
-  // find the browser's own context menu.
-  const save = document.createElement("a");
+  // find the browser's own context menu. It saves the original, not the preview.
+  const save = document.createElement("button");
+  save.type = "button";
   save.className = "viewer-save";
   save.textContent = "Save";
-  save.href = source;
-  save.download = name;
-  save.addEventListener("click", (event) => event.stopPropagation());
+  save.addEventListener("click", (event) => {
+    event.stopPropagation();
+    downloadMessageFile(message);
+  });
   overlay.append(image, save);
   const dismiss = (event) => {
     if (event.type === "keydown" && event.key !== "Escape") return;
