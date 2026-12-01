@@ -119,3 +119,62 @@ func TestLegacyFeedPagesPastFilesReleasedClientsReject(t *testing.T) {
 		t.Fatalf("hidden file blob: %v, err %v", info, err)
 	}
 }
+
+// Page size can change between polls. A released client stops at a short page,
+// so concatenating the pages must give every readable message exactly once.
+func TestLegacyFeedIsIndependentOfPageBoundaries(t *testing.T) {
+	store := openTestStore(t)
+	ctx := t.Context()
+	_, hash, err := newDeviceToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := store.CreateDevice(ctx, "reader", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var readable []Message
+	cursors := []int64{0}
+	for _, kind := range "xxxtxfxxfttxxtx" {
+		var message Message
+		switch kind {
+		case 'x':
+			message = legacyFeedFile(t, store, device, legacyMaxFileBytes+1)
+		case 'f':
+			message = legacyFeedFile(t, store, device, legacyMaxFileBytes)
+		case 't':
+			message, err = store.CreateText(ctx, "Peer", "hello")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		cursors = append(cursors, message.Sequence)
+		if kind != 'x' {
+			readable = append(readable, message)
+		}
+	}
+
+	for _, cursor := range cursors {
+		for limit := 1; limit <= len(readable)+1; limit++ {
+			rows, next, err := store.listLegacyMessages(ctx, device.ID, cursor, limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want []string
+			wantNext := cursor
+			for _, message := range readable {
+				if message.Sequence > cursor && len(want) < limit {
+					want = append(want, message.ID)
+					wantNext = message.Sequence
+				}
+			}
+			for _, row := range rows {
+				got = append(got, row.ID)
+			}
+			if !slices.Equal(got, want) || next != wantNext {
+				t.Fatalf("after %d limit %d: got %v at %d, want %v at %d", cursor, limit, got, next, want, wantNext)
+			}
+		}
+	}
+}
