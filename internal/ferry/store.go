@@ -636,9 +636,12 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	}, nil
 }
 
+// messageColumns is the column order scanMessage reads.
+const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at`
+
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at
+        SELECT `+messageColumns+`
         FROM messages
         WHERE sequence > ?
         ORDER BY sequence ASC
@@ -783,7 +786,7 @@ func (s *Store) OpenFile(ctx context.Context, id string) (Message, *os.File, err
 		return Message{}, nil, ErrNotFound
 	}
 	row := s.db.QueryRowContext(ctx, `
-        SELECT sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at
+        SELECT `+messageColumns+`
         FROM messages
         WHERE id = ?
     `, id)
