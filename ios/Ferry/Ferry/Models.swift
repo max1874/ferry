@@ -60,10 +60,17 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
 struct SessionPayload: Decodable, Sendable { let device: Device }
 struct MessagesPage: Decodable, Sendable {
+    static let limit = 200
     let messages: [MessagePayload]
     let nextCursor: Int64
     let retractedIDs: [String]
     let nextRetractionCursor: Int64
+
+    func hasMore(after: Int64, afterRetraction: Int64) -> Bool {
+        (messages.count == Self.limit && nextCursor > after) ||
+        (retractedIDs.count == Self.limit && nextRetractionCursor > afterRetraction)
+    }
+
     enum CodingKeys: String, CodingKey {
         case messages
         case nextCursor = "next_cursor"

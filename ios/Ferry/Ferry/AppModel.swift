@@ -68,7 +68,8 @@ final class AppModel {
     private var token: String?
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
-    private var retracted: Set<String> = []
+    private enum MessageState: Equatable { case visible, retracted }
+    private var messageStates: [String: MessageState] = [:]
     private(set) var retracting: Set<String> = []
     private var generation = UUID()
     private var loadingImages: Set<String> = []
@@ -159,7 +160,7 @@ final class AppModel {
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
-                append(message)
+                append([message])
                 if sentDraftRevision == draftRevision { draft = "" }
             } else {
                 for id in sending {
@@ -169,7 +170,7 @@ final class AppModel {
                     sendTask = task
                     let message = try await task.value
                     guard current == generation else { return }
-                    append(message)
+                    append([message])
                     files.removeAll { $0.id == id }
                 }
             }
@@ -280,7 +281,7 @@ final class AppModel {
     }
 
     private func removeMessage(_ id: String) {
-        retracted.insert(id)
+        messageStates[id] = .retracted
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
         // A recalled item leaves the selection with its row. Outside a running
@@ -442,10 +443,10 @@ final class AppModel {
         defer { loadingImages.remove(message.id) }
         do {
             let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
-            guard current == generation, !retracted.contains(message.id) else { return }
+            guard current == generation, messageStates[message.id] != .retracted else { return }
             images[message.id] = UIImage(data: data)
         } catch {
-            guard current == generation, !retracted.contains(message.id) else { return }
+            guard current == generation, messageStates[message.id] != .retracted else { return }
             images[message.id] = UIImage?.none
         }
     }
@@ -458,7 +459,7 @@ final class AppModel {
         let current = generation
         do {
             let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
-            guard current == generation, !retracted.contains(message.id) else { return nil }
+            guard current == generation, messageStates[message.id] != .retracted else { return nil }
             return data
         } catch {
             guard current == generation else { return nil }
@@ -487,7 +488,7 @@ final class AppModel {
         loadingImages = []
         cursor = 0
         retractionCursor = 0
-        retracted = []
+        messageStates = [:]
         retracting = []
         recallSelection = nil
         draft = ""
@@ -520,34 +521,47 @@ final class AppModel {
         let current = generation
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refreshMessages(generation: current)
-                try? await Task.sleep(for: .seconds(2))
+                guard let more = await self?.refreshMessages(generation: current) else { return }
+                if more { await Task.yield() }
+                else { try? await Task.sleep(for: .seconds(2)) }
             }
         }
     }
 
-    private func refreshMessages(generation current: UUID) async {
-        guard current == generation, let endpoint, let token else { return }
+    @discardableResult
+    private func refreshMessages(generation current: UUID) async -> Bool {
+        guard current == generation, let endpoint, let token else { return false }
         do {
             let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor)
-            guard current == generation else { return }
+            guard current == generation, !Task.isCancelled else { return false }
+            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor)
             page.retractedIDs.forEach(removeMessage)
-            page.messages.forEach(append)
-            cursor = page.nextCursor
-            retractionCursor = page.nextRetractionCursor
+            append(page.messages)
+            cursor = max(cursor, page.nextCursor)
+            retractionCursor = max(retractionCursor, page.nextRetractionCursor)
             phase = .connected
             statusMessage = nil
+            return more
         } catch is CancellationError {
-            return
+            return false
         } catch let error as URLError where error.code == .cancelled {
-            return
+            return false
         } catch { handle(error, generation: current) }
+        return false
     }
 
-    private func append(_ message: MessagePayload) {
-        guard !retracted.contains(message.id), !messages.contains(where: { $0.id == message.id }) else { return }
-        messages.append(message)
-        messages.sort { $0.sequence < $1.sequence }
+    private func append(_ incoming: [MessagePayload]) {
+        guard !incoming.isEmpty else { return }
+        let fresh = incoming.filter { message in
+            guard messageStates[message.id] == nil else { return false }
+            messageStates[message.id] = .visible
+            return true
+        }.sorted { $0.sequence < $1.sequence }
+        guard let first = fresh.first else { return }
+        // A send confirmation can reach us before a poll with older messages.
+        let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false
+        messages.append(contentsOf: fresh)
+        if overlaps { messages.sort { $0.sequence < $1.sequence } }
     }
 
     private func handle(_ error: Error, generation current: UUID) {

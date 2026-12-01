@@ -772,6 +772,47 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testOnlyAFullFeedWithItsOwnAdvancingCursorContinuesImmediately() throws {
+        let rows = try textMessages(MessagesPage.limit)
+        for count in [0, 1, MessagesPage.limit - 1, MessagesPage.limit] {
+            for retractions in [0, 1, MessagesPage.limit - 1, MessagesPage.limit] {
+                for next in [9, 10, 11] as [Int64] {
+                    for nextRetraction in [19, 20, 21] as [Int64] {
+                        let page = MessagesPage(messages: Array(rows.prefix(count)), nextCursor: next,
+                                                retractedIDs: rows.prefix(retractions).map(\.id),
+                                                nextRetractionCursor: nextRetraction)
+                        let backlog = (count == MessagesPage.limit && next == 11) ||
+                            (retractions == MessagesPage.limit && nextRetraction == 21)
+                        XCTAssertEqual(page.hasMore(after: 10, afterRetraction: 20), backlog)
+                    }
+                }
+            }
+        }
+    }
+
+    func testOverlappingPagesKeepEachUnrecalledMessageOnceInSequenceOrder() async throws {
+        let rows = try textMessages(4)
+        for first in 0..<3 {
+            for second in 0..<3 where first != second {
+                let order = [first, second, 3 - first - second]
+                for mask in 0..<8 {
+                    let service = RecallService(messages: [rows[2]])
+                    let model = makeModel(client: service, credentials: MemoryCredentials())
+                    model.setActive(false)
+                    await model.connect()
+                    let recalled = (0..<3).filter { mask & (1 << $0) != 0 }.map { rows[$0].id }
+                    let arrivals = (order + order).map { rows[$0] } + [rows[3]]
+                    service.nextPage = MessagesPage(messages: arrivals, nextCursor: 4, retractedIDs: recalled)
+                    model.setActive(true)
+                    await waitUntil { model.messages.last?.id == rows[3].id }
+                    model.setActive(false)
+                    XCTAssertEqual(model.messages, rows.filter { !recalled.contains($0.id) },
+                                   "Arrival order \(order), recalled \(recalled)")
+                }
+            }
+        }
+    }
+
     func testAnItemRecalledByAnotherDeviceLeavesTheSelection() async throws {
         let service = RecallService(messages: try textMessages(3))
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1014,6 +1055,7 @@ private final class SuspendingAttachmentService: BaseService {
 /// another device.
 @MainActor
 private final class RecallService: FerryServicing {
+    var nextPage: MessagesPage?
     var failures: [String: any Error] = [:]
     var held: Set<String> = []
     var recalledElsewhere: [String] = []
@@ -1036,8 +1078,8 @@ private final class RecallService: FerryServicing {
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
-        MessagesPage(messages: timeline.filter { $0.sequence > after },
-                     nextCursor: max(after, timeline.last?.sequence ?? 0), retractedIDs: recalledElsewhere)
+        nextPage ?? MessagesPage(messages: timeline.filter { $0.sequence > after },
+                                 nextCursor: max(after, timeline.last?.sequence ?? 0), retractedIDs: recalledElsewhere)
     }
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
         recallCalls.append(id)

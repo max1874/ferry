@@ -43,7 +43,7 @@ struct FerryClient: FerryServicing {
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0) async throws -> MessagesPage {
         try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
-                       query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: "200"), URLQueryItem(name: "after_retraction", value: String(afterRetraction))])
+                       query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(MessagesPage.limit)), URLQueryItem(name: "after_retraction", value: String(afterRetraction))])
     }
 
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
