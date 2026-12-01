@@ -469,7 +469,7 @@ final class FerryTests: XCTestCase {
 
         XCTAssertTrue(model.drop([try XCTUnwrap(NSItemProvider(contentsOf: image)), NSItemProvider(object: "just text" as NSString)]))
         XCTAssertFalse(model.canSend)
-        await waitUntil { !model.preparingDrop }
+        await waitUntil { !model.preparingFiles }
 
         let queued = try XCTUnwrap(model.files.first)
         XCTAssertEqual(model.files.count, 1)
@@ -478,6 +478,126 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(queued.size, Int64(Self.onePixelPNG.count))
         guard case .dropped = queued.contents else { return XCTFail("A drop must queue its private copy") }
         XCTAssertEqual(model.sendError, "Not queued:\nItem 2: Drop files, not text or links.")
+        model.setActive(false)
+    }
+
+    /// The Photos picker delivers items one by one; each takes as long as its
+    /// copy (or its download from iCloud), and the queue keeps the order chosen.
+    func testPickedItemsJoinTheQueueInSelectionOrderHoweverLongEachTakes() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        model.draft = "kept"
+
+        let accepted = model.prepareFiles(count: 3) { index in
+            try await Task.sleep(for: .milliseconds(30 - index * 10))
+            return Self.pickedItem(index)
+        }
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(model.preparingFiles)
+        XCTAssertFalse(model.canSend)
+        XCTAssertFalse(model.canAddFiles)
+        await waitUntil { !model.preparingFiles }
+
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg", "photo-2.jpg", "photo-3.jpg"])
+        XCTAssertNil(model.sendError)
+        XCTAssertEqual(model.draft, "kept")
+        XCTAssertTrue(model.canSend)
+    }
+
+    func testAPickedItemThatCannotBeLoadedIsReportedAndTheRestAreQueued() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+
+        let accepted = model.prepareFiles(count: 3) { index in
+            if index == 1 { throw DropIssue("This photo or video could not be read.") }
+            return Self.pickedItem(index)
+        }
+        XCTAssertTrue(accepted)
+        await waitUntil { !model.preparingFiles }
+
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg", "photo-3.jpg"])
+        XCTAssertEqual(model.sendError, "Not queued:\nItem 2: This photo or video could not be read.")
+    }
+
+    func testAPickedSelectionFitsTheRoomLeftAndALargerOneAddsNothing() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        XCTAssertEqual(model.queueRoom, AppModel.queueLimit)
+        let urls = try queueFixtures(["a.txt", "b.txt"])
+        defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
+        model.selectFiles(urls)
+        let room = AppModel.queueLimit - 2
+        XCTAssertEqual(model.queueRoom, room)
+
+        XCTAssertFalse(model.prepareFiles(count: room + 1) { Self.pickedItem($0) })
+        XCTAssertFalse(model.preparingFiles)
+        XCTAssertEqual(model.files.map(\.name), ["a.txt", "b.txt"])
+        XCTAssertEqual(model.sendError, "Queue up to \(AppModel.queueLimit) files. No files added.")
+
+        XCTAssertTrue(model.prepareFiles(count: room) { Self.pickedItem($0) })
+        await waitUntil { !model.preparingFiles }
+        XCTAssertEqual(model.files.count, AppModel.queueLimit)
+        XCTAssertEqual(Array(model.files.map(\.name).prefix(3)), ["a.txt", "b.txt", "photo-1.jpg"])
+        XCTAssertEqual(model.queueRoom, 0)
+        XCTAssertFalse(model.canAddFiles)
+        XCTAssertNil(model.sendError)
+    }
+
+    func testASelectionMadeWhileAnotherIsBeingPreparedAddsNothing() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        let items = HeldItems()
+        XCTAssertTrue(model.prepareFiles(count: 1) { try await items.load($0) })
+        await waitUntil { items.isWaiting }
+
+        XCTAssertFalse(model.prepareFiles(count: 1) { Self.pickedItem($0) })
+        XCTAssertEqual(model.sendError, "Wait for the files being prepared. No files added.")
+        items.release()
+        await waitUntil { !model.preparingFiles }
+
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg"])
+    }
+
+    func testStopPreparingKeepsWhatIsQueuedAndAddsNothingMore() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        let items = HeldItems(from: 1)
+        XCTAssertTrue(model.prepareFiles(count: 3) { try await items.load($0) })
+        await waitUntil { items.isWaiting }
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg"])
+
+        model.stopPreparing()
+        // The copy in flight finished anyway: it must not slip into the queue after Stop.
+        items.release()
+        await waitUntil { !model.preparingFiles }
+
+        XCTAssertFalse(model.preparingFiles)
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg"])
+        XCTAssertEqual(items.loaded, [0, 1])
+        XCTAssertEqual(model.sendError, "Preparation stopped. Files already queued were kept.")
+        XCTAssertTrue(model.canSend)
+    }
+
+    func testAnItemLoadedAfterTheSessionEndedNeverEntersTheNextQueue() async throws {
+        let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        model.accessPassword = "4444"
+        await model.connect()
+        let stale = HeldItems()
+        XCTAssertTrue(model.prepareFiles(count: 2) { try await stale.load($0) })
+        await waitUntil { stale.isWaiting }
+
+        model.disconnect()
+        XCTAssertFalse(model.preparingFiles)
+        await model.connect()
+        let next = HeldItems()
+        XCTAssertTrue(model.prepareFiles(count: 1) { try await next.load($0) })
+        await waitUntil { next.isWaiting }
+        stale.release()
+        await waitUntil { stale.finished }
+        try await Task.sleep(for: .milliseconds(20)) // The old batch runs to its end.
+
+        XCTAssertTrue(model.files.isEmpty, "A copy from the old session must be discarded")
+        XCTAssertTrue(model.preparingFiles, "The old batch must not end the new session's preparation")
+        XCTAssertEqual(stale.loaded, [0], "The old batch must not continue into the new session")
+        next.release()
+        await waitUntil { !model.preparingFiles }
+        XCTAssertEqual(model.files.map(\.name), ["photo-1.jpg"])
+        XCTAssertNil(model.sendError)
         model.setActive(false)
     }
 
@@ -775,6 +895,11 @@ final class FerryTests: XCTestCase {
         return value
     }
 
+    /// What loading the picked item at `index` yields: a file named by its place in the selection.
+    fileprivate static func pickedItem(_ index: Int) -> SelectedFile {
+        SelectedFile(pasted: Data("photo \(index + 1)".utf8), name: "photo-\(index + 1).jpg", mediaType: "image/jpeg")
+    }
+
     /// Small files named as given, in a fresh temporary folder each time.
     private func queueFixtures(_ names: [String]) throws -> [URL] {
         let folder = FileManager.default.temporaryDirectory.appending(path: "queue-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -1044,6 +1169,34 @@ private final class FileSendingService: FerryServicing {
         {"id":"file","sequence":1,"kind":"file","sender_name":"Test iPhone","created_at":"2026-08-30T00:00:00Z","text":null,"file":{"name":"\(file.name)","media_type":"text/plain","size":\(file.size),"download_url":"/api/v1/files/file"}}
         """.utf8)
         return try JSONDecoder().decode(MessagePayload.self, from: data)
+    }
+}
+
+/// Stands in for items the system is still delivering: from index `from` on,
+/// each load waits for `release()` and ignores cancellation, as a copy already
+/// running inside the system's callback does.
+@MainActor
+private final class HeldItems {
+    private(set) var loaded: [Int] = []
+    private(set) var finished = false
+    private let from: Int
+    private var waiter: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { waiter != nil }
+
+    init(from: Int = 0) { self.from = from }
+
+    func release() {
+        waiter?.resume()
+        waiter = nil
+    }
+
+    func load(_ index: Int) async throws -> SelectedFile {
+        loaded.append(index)
+        if index >= from {
+            await withCheckedContinuation { waiter = $0 }
+            finished = true
+        }
+        return FerryTests.pickedItem(index)
     }
 }
 

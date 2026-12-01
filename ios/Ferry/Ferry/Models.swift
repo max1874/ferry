@@ -100,8 +100,8 @@ struct SelectedFile: Identifiable, Equatable, Sendable {
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released
-    /// with it. A dropped file exists only during the drop, so Ferry sends a
-    /// private copy of it.
+    /// with it. A dropped file, like a photo or video picked in Photos, exists
+    /// only while the system delivers it, so Ferry sends a private copy of it.
     enum Contents: Equatable, Sendable {
         case file(URL)
         case pasted(Data)

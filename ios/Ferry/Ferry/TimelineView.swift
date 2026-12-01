@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -17,6 +18,8 @@ enum JumpToLatest {
 struct TimelineView: View {
     @Bindable var model: AppModel
     @State private var importingFile = false
+    @State private var pickingPhotos = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
     @State private var awayFromNewest = false
     @State private var confirmingRecall = false
@@ -126,6 +129,16 @@ struct TimelineView: View {
                 model.fileImportFailed(error)
             }
         }
+        // The picker runs outside the app and hands over only what the user chose, in the order chosen.
+        // It stops at the room left in the queue. With no room left the menu is disabled, so the count is never below one.
+        .photosPicker(isPresented: $pickingPhotos, selection: $pickedPhotos,
+                      maxSelectionCount: max(1, model.queueRoom), selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .onChange(of: pickedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            pickedPhotos = []
+            model.addPhotos(items)
+        }
     }
 
     /// Returns to the newest message without sending the draft.
@@ -162,16 +175,17 @@ struct TimelineView: View {
                 Button("Change Server", systemImage: "network") { model.disconnect() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
-            if model.preparingDrop {
-                Label("Preparing dropped files…", systemImage: "hourglass").font(.footnote).foregroundStyle(.secondary)
+            if model.preparingFiles {
+                HStack {
+                    Label("Preparing files…", systemImage: "hourglass").foregroundStyle(.secondary)
+                    Button("Stop preparing") { model.stopPreparing() }.accessibilityIdentifier("stop-preparing")
+                }
+                .font(.footnote)
             }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 10) {
-                    Button("Attach file", systemImage: "plus") { importingFile = true }
-                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                        .disabled(!model.canAddFiles)
-                        .accessibilityIdentifier("attach-file")
+                    attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty,
                                  onPasteImage: { model.pasteImage($0) })
@@ -187,6 +201,23 @@ struct TimelineView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Photos and Files, each into the same queue. Only Send publishes them.
+    private var attachMenu: some View {
+        Menu {
+            Button("Photos", systemImage: "photo.on.rectangle") {
+                composerFocused = false
+                pickingPhotos = true
+            }
+            Button("Files", systemImage: "doc") { importingFile = true }
+        } label: {
+            Label("Attach file", systemImage: "plus").labelStyle(.iconOnly)
+        }
+        .buttonStyle(.glass).controlSize(.large)
+        .disabled(!model.canAddFiles)
+        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files. Only Send shares them.")
+        .accessibilityIdentifier("attach-file")
+    }
+
     /// The files waiting for Send, in upload order, each with its own remove button.
     private var sendQueue: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -195,7 +226,7 @@ struct TimelineView: View {
                     .font(.caption.weight(.semibold))
                 Spacer()
                 if !model.isSending {
-                    Button("Clear queue") { model.clearFiles() }.font(.caption).disabled(model.preparingDrop)
+                    Button("Clear queue") { model.clearFiles() }.font(.caption).disabled(model.preparingFiles)
                 }
             }
             ScrollView(.horizontal) {

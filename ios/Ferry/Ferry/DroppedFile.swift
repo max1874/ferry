@@ -7,9 +7,10 @@ nonisolated struct DropIssue: LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
-/// A private copy of a dropped file. The system's own file exists only inside
-/// the drop's load callback, long before Send, so the queue holds this copy
-/// and deletes it with the last entry that refers to it.
+/// A private copy of a dropped file, or of a photo or video picked in Photos.
+/// The system's own file exists only inside the load callback, long before
+/// Send, so the queue holds this copy and deletes it with the last entry that
+/// refers to it.
 nonisolated final class DroppedFile: Equatable, Sendable {
     static func == (lhs: DroppedFile, rhs: DroppedFile) -> Bool { lhs === rhs }
 
@@ -91,7 +92,7 @@ enum DropIntake {
         }
     }
 
-    private nonisolated static func queued(_ copy: DroppedFile) throws -> SelectedFile {
+    nonisolated static func queued(_ copy: DroppedFile) throws -> SelectedFile {
         let size = try copy.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         return SelectedFile(dropped: copy, size: Int64(size))
     }

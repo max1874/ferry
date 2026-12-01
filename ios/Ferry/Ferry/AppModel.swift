@@ -48,8 +48,8 @@ final class AppModel {
     /// confirmed upload leaves the queue.
     private(set) var files: [SelectedFile] = []
     var selectedFile: SelectedFile? { files.first }
-    /// Dropped files are still being copied into the queue.
-    private(set) var preparingDrop = false
+    /// Dropped or picked items are still being copied into the queue.
+    var preparingFiles: Bool { prepareTask != nil }
     private(set) var statusMessage: String?
     private(set) var sendError: String?
     private(set) var credentialWarning: String?
@@ -74,6 +74,7 @@ final class AppModel {
     private var loadingImages: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
+    private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
     private var isActive = true
     private static let serverKey = "ferry.server.origin"
@@ -89,10 +90,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        !isSending && !preparingDrop && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
-    var canAddFiles: Bool { !preparingDrop && files.count < Self.queueLimit }
+    /// How many more files the queue takes; the Photos picker stops a selection there.
+    var queueRoom: Int { Self.queueLimit - files.count }
+
+    var canAddFiles: Bool { !preparingFiles && queueRoom > 0 }
 
     func start() async {
         guard phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -294,8 +298,8 @@ final class AppModel {
 
     /// Room for `count` more files. A refusal adds none of them.
     func canQueue(_ count: Int) -> Bool {
-        guard !preparingDrop else { sendError = "Wait for the dropped files to be ready. No files added."; return false }
-        guard count > 0, count <= Self.queueLimit - files.count else {
+        guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
+        guard count > 0, count <= queueRoom else {
             sendError = "Queue up to \(Self.queueLimit) files. No files added."
             return false
         }
@@ -342,29 +346,45 @@ final class AppModel {
     /// Files dropped on the timeline are copied in drop order, then queued.
     /// Returns whether the drop was accepted; nothing is sent until Send.
     func drop(_ providers: [NSItemProvider]) -> Bool {
-        guard currentDevice != nil, recallSelection == nil, canQueue(providers.count) else { return false }
+        guard currentDevice != nil, recallSelection == nil else { return false }
+        return prepareFiles(count: providers.count) { index in try await DropIntake.load(providers[index]) }
+    }
+
+    /// Copies `count` dropped or picked items into the queue one at a time, so
+    /// they join in the order given however long each copy takes. Returns
+    /// whether the batch was accepted. An item that fails is reported by its
+    /// position and the rest still join.
+    func prepareFiles(count: Int, load: @escaping @MainActor (Int) async throws -> SelectedFile) -> Bool {
+        guard canQueue(count) else { return false }
         let current = generation
-        preparingDrop = true
         sendError = nil
-        Task {
+        prepareTask = Task {
             var failures: [String] = []
-            for (index, provider) in providers.enumerated() {
+            for index in 0..<count {
                 do {
-                    let file = try await DropIntake.load(provider)
+                    try Task.checkCancellation()
+                    let file = try await load(index)
                     // A copy finishing after a disconnect or a new session is discarded with its file.
                     guard current == generation else { return }
+                    try Task.checkCancellation()
                     files.append(file)
                 } catch {
                     guard current == generation else { return }
+                    if Task.isCancelled { break }
                     failures.append("Item \(index + 1): \(error.localizedDescription)")
                 }
             }
             guard current == generation else { return }
-            preparingDrop = false
-            if !failures.isEmpty { sendError = "Not queued:\n" + failures.joined(separator: "\n") }
+            prepareTask = nil
+            var report: [String] = failures.isEmpty ? [] : ["Not queued:"] + failures
+            if Task.isCancelled { report.append("Preparation stopped. Files already queued were kept.") }
+            if !report.isEmpty { sendError = report.joined(separator: "\n") }
         }
         return true
     }
+
+    /// Stops after the item being copied. What already joined the queue stays.
+    func stopPreparing() { prepareTask?.cancel() }
 
     func removeFile(_ id: SelectedFile.ID) { files.removeAll { $0.id == id } }
 
@@ -456,6 +476,8 @@ final class AppModel {
         pollTask = nil
         sendTask?.cancel()
         sendTask = nil
+        prepareTask?.cancel()
+        prepareTask = nil
         generation = UUID()
         self.endpoint = endpoint
         self.token = token
@@ -471,7 +493,6 @@ final class AppModel {
         draft = ""
         isSending = false
         files = []
-        preparingDrop = false
         sendError = nil
         credentialWarning = nil
         return generation
