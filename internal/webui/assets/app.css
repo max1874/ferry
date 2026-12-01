@@ -36,18 +36,34 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
   background: var(--base);
   border-right: 1px solid var(--border);
 }
-.sidebar-brand { height: 42px; display: flex; align-items: center; gap: 11px; padding: 0 8px; }
-.sidebar-brand strong { font-size: 18px; letter-spacing: -.03em; }
+/* The page content starts after the sidebar: the full 257px column or the 56px icon rail. */
+body { --content-left: 257px; }
+body.compact-sidebar { --content-left: 56px; }
+.sidebar-top { min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-width: thin; padding: 3px; margin: -3px; }
+.sidebar-top :focus-visible { outline-offset: -2px; }
+.sidebar-header { display: flex; align-items: center; gap: 4px; }
+.sidebar-brand { min-width: 0; flex: 1; height: 42px; display: flex; align-items: center; gap: 11px; padding: 0 8px; }
+.sidebar-brand strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; letter-spacing: -.03em; }
 .brand-mark, .welcome-mark { display: block; object-fit: cover; }
-.brand-mark { width: 32px; height: 32px; border-radius: 10px; }
+.brand-mark { flex: none; width: 32px; height: 32px; border-radius: 10px; }
 .sidebar-nav { display: grid; gap: 4px; margin-top: 16px; }
 .sidebar-item { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 11px; padding: 0 11px; color: inherit; background: transparent; border: 0; border-radius: 10px; font-size: 14px; font-weight: 550; text-align: left; }
 .sidebar-item.is-active, .sidebar-item:hover { background: var(--soft); }
 .sidebar-item svg { width: 19px; height: 19px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.sidebar-server { display: flex; align-items: center; gap: 10px; padding: 9px 8px; }
+.sidebar-toggle { flex: none; width: 40px; justify-content: center; padding: 0; color: var(--muted); cursor: pointer; }
+.sidebar-toggle[aria-expanded="false"] .sidebar-chevron { transform: translateX(29px) scaleX(-1); }
+#sidebar-shade { position: fixed; inset: 0; z-index: 9; padding: 0; background: rgb(0 0 0 / .3); border: 0; }
+.sidebar-server { position: relative; display: grid; grid-template: "logo title" auto "logo info" auto / 30px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 9px 8px; }
 .sidebar-server img { width: 30px; height: 30px; border-radius: 50%; }
-.sidebar-server div, .sidebar-server strong, .sidebar-server span { min-width: 0; display: block; }
-.sidebar-server strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.server-mark { grid-area: logo; }
+.server-title { grid-area: title; min-width: 0; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+#server-info { grid-area: info; justify-self: start; display: flex; align-items: center; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: help; }
+.compact-server-mark { display: none; }
+/* A tooltip above the server footer, pointing at its icon; it shows only on hover, keyboard focus or a tap. */
+.server-popover { position: absolute; z-index: 1; bottom: calc(100% + 2px); left: 0; width: max-content; max-width: min(15rem, calc(100vw - 24px)); padding: 9px 11px; color: #ffffff; background: #232b37; border-radius: 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 3px 10px rgb(0 0 0 / .15); }
+.server-popover::after { position: absolute; bottom: -4px; left: 16px; width: 8px; height: 8px; content: ""; background: inherit; transform: rotate(45deg); }
+#server-notice { margin: 0; }
+@media (pointer: coarse) { #server-info { min-height: 44px; } }
 .connection { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--muted); font-size: 11px; }
 .connection::before { width: 6px; height: 6px; content: ""; border-radius: 50%; background: currentColor; }
 .secondary {
@@ -89,10 +105,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .primary:hover { opacity: .86; }
 .form-error { min-height: 18px; margin: -5px 0 !important; color: #c52c20 !important; font-size: 13px; }
 
-.conversation { width: calc(100% - 257px); min-height: 100vh; margin-left: 257px; padding: 80px 24px max(150px, var(--composer-clearance, 0px)); }
+.conversation { width: calc(100% - var(--content-left)); min-height: 100vh; margin-left: var(--content-left); padding: 80px 24px max(150px, var(--composer-clearance, 0px)); }
 /* The top leaves room for the empty-timeline guide above the centered
    composer, so the brand does not move when the guide appears. */
-.welcome { position: fixed; inset: calc(50% - 265px) 0 auto 257px; display: grid; justify-items: center; pointer-events: none; }
+.welcome { position: fixed; inset: calc(50% - 265px) 0 auto var(--content-left); display: grid; justify-items: center; pointer-events: none; }
 .welcome-guide { display: grid; justify-items: center; gap: 14px; margin-top: 14px; padding: 0 20px; text-align: center; }
 .welcome-guide p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
 .welcome-connect { pointer-events: auto; }
@@ -164,7 +180,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 
 .composer-shell {
   position: fixed;
-  inset: auto 0 0 257px;
+  inset: auto 0 0 var(--content-left);
   z-index: 8;
   padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
   background: linear-gradient(to top, var(--base) 64%, transparent);
@@ -201,6 +217,8 @@ textarea:disabled { color: var(--faint); }
 .file-chip.is-image button { position: absolute; top: -7px; right: -7px; color: inherit; background: var(--raised); border: 1px solid var(--border); opacity: 1; transform: scale(.8); transition: transform .12s ease; }
 .file-chip.is-image:hover button, .file-chip.is-image:focus-within button { transform: scale(1); }
 .footnote { min-height: 15px; margin: 7px auto 0; color: var(--faint); text-align: center; font-size: 11px; }
+/* Nothing to report: keep the line's space, so the composer does not move when a status appears. */
+.footnote:empty { visibility: hidden; }
 .footnote.error { color: #c52c20; }
 
 .attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: 248px; padding: 7px; color: inherit; background: var(--raised); background: color-mix(in srgb, var(--raised) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
@@ -212,7 +230,7 @@ textarea:disabled { color: var(--faint); }
 .attachment-menu strong { font-size: 14px; }
 .attachment-menu small { margin-top: 2px; color: var(--muted); font-size: 11px; }
 
-.devices-page { width: calc(100% - 257px); min-height: 100vh; margin-left: 257px; padding: 72px 24px 96px; }
+.devices-page { width: calc(100% - var(--content-left)); min-height: 100vh; margin-left: var(--content-left); padding: 72px 24px 96px; }
 .devices-content { width: min(760px, 100%); margin: 0 auto; }
 .devices-head { margin-bottom: 36px; }
 .devices-head h1, .devices-head p, .devices-section h2 { margin: 0; }
@@ -250,7 +268,7 @@ textarea:disabled { color: var(--faint); }
 .access-settings output { min-height: 18px; }
 
 @media (min-width: 641px) {
-  .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto 257px; background: transparent; }
+  .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto var(--content-left); background: transparent; }
   .welcome:not([hidden]) ~ .composer-shell .footnote { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
 }
 
@@ -274,30 +292,49 @@ textarea:disabled { color: var(--faint); }
   .form-error, .footnote.error, .connect-copy .connect-note.error { color: #ff7167 !important; }
 }
 
+/* The icon rail: the toggle takes the brand's place, labels stay as accessible names. */
+.compact-sidebar .sidebar { width: 56px; padding: 10px 7px; }
+.compact-sidebar .sidebar-top { margin: 0; padding: 2px 0; }
+.compact-sidebar .sidebar-brand { display: none; }
+.compact-sidebar .sidebar-toggle { width: 100%; height: 42px; }
+.compact-sidebar :is(.sidebar-item span, #connection) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+.compact-sidebar .sidebar-item { justify-content: center; padding: 0; }
+.compact-sidebar .sidebar-server { grid-template: "logo" auto / minmax(0, 1fr); justify-items: center; padding: 8px 0; }
+.compact-sidebar :is(.server-mark, .server-title) { display: none; }
+.compact-sidebar .compact-server-mark { display: block; }
+.compact-sidebar #server-info { grid-area: logo; width: 100%; height: 42px; justify-content: center; }
+.compact-sidebar .server-popover { grid-area: logo; bottom: calc(100% + 6px); }
+
 @media (max-width: 640px) {
-  .sidebar { width: 56px; padding: 10px 7px; }
-  .sidebar-brand { padding: 0 5px; }
-  .sidebar-brand strong, .sidebar-item span, .sidebar-server div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-  .sidebar-item { justify-content: center; padding: 0; }
-  .sidebar-server { justify-content: center; padding: 8px 0; }
-  .conversation { width: calc(100% - 56px); margin-left: 56px; padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
-  .devices-page { width: calc(100% - 56px); margin-left: 56px; padding: 40px 16px 64px; }
+  /* Expanding the rail overlays the page instead of squeezing a 320px chat. */
+  body { --content-left: 56px; }
+  .sidebar { max-width: calc(100vw - 32px); }
+  .conversation { padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
+  .devices-page { padding: 40px 16px 64px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }
   .access-settings { margin-top: 28px; padding: 18px; }
   .connect-device { grid-template-columns: minmax(0, 1fr); margin-bottom: 28px; padding: 18px; }
   .connect-qr { justify-self: center; width: min(220px, 100%); }
   .access-settings .secondary { justify-self: stretch; }
-  .welcome { inset: calc(50% - 170px) 0 auto 56px; }
+  .welcome { inset: calc(50% - 170px) 0 auto var(--content-left); }
   .welcome-mark { width: 44px; height: 44px; border-radius: 14px; }
   .welcome h1 { font-size: 32px; }
   .messages { gap: 24px; }
   .message-body { max-width: 94%; }
-  .composer-shell { left: 56px; padding: 9px 8px calc(9px + env(safe-area-inset-bottom)); }
+  .composer-shell { padding: 9px 8px calc(9px + env(safe-area-inset-bottom)); }
   .composer { padding: 8px; }
   .attach, .send { width: 42px; height: 42px; }
   textarea { min-height: 42px; padding-top: 10px; }
   .footnote { margin-top: 5px; }
+}
+
+@media (max-height: 360px) {
+  /* One vertical scroller keeps even the server footer reachable in landscape. */
+  .sidebar { display: block; overflow: hidden auto; scrollbar-width: thin; }
+  .sidebar-top { overflow: visible; }
+  .server-popover { position: fixed; inset: 6px 6px auto auto; }
+  .server-popover::after { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

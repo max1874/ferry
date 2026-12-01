@@ -13,10 +13,15 @@
   </head>
   <body>
     <aside class="sidebar" id="sidebar" aria-label="Ferry navigation" hidden>
-      <div>
-        <div class="sidebar-brand" aria-label="Ferry">
-        <img class="brand-mark" src="/ferry-icon-64.png" alt="">
-          <strong>Ferry</strong>
+      <div class="sidebar-top">
+        <div class="sidebar-header">
+          <div class="sidebar-brand" aria-label="Ferry">
+            <img class="brand-mark" src="/ferry-icon-64.png" alt="">
+            <strong>Ferry</strong>
+          </div>
+          <button class="sidebar-item sidebar-toggle" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path><path class="sidebar-chevron" d="m16 9-3 3 3 3"></path></svg>
+          </button>
         </div>
         <nav class="sidebar-nav">
           <button class="sidebar-item is-active" id="timeline-button" type="button" aria-current="page">
@@ -30,10 +35,18 @@
         </nav>
       </div>
       <div class="sidebar-server">
-        <img src="/ferry-icon-64.png" alt="">
-        <div><strong>Ferry Server</strong><span class="connection" id="connection">Connecting</span></div>
+        <img class="server-mark" src="/ferry-icon-64.png" alt="">
+        <strong class="server-title">Ferry Server</strong>
+        <button id="server-info" type="button" aria-describedby="server-notice">
+          <img class="compact-server-mark" src="/ferry-icon-64.png" alt="">
+          <span class="connection" id="connection">Connecting</span>
+        </button>
+        <div class="server-popover" hidden>
+          <p id="server-notice" role="tooltip">Your data stays on this Ferry server.</p>
+        </div>
       </div>
     </aside>
+    <button id="sidebar-shade" type="button" tabindex="-1" aria-label="Close sidebar" hidden></button>
 
     <section class="access" id="access" hidden>
       <form class="access-card" id="access-form">
@@ -103,7 +116,7 @@
             <button class="send" id="send" type="submit" aria-label="Send" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 12 6-6 6 6M12 18V6"></path></svg></button>
           </div>
         </form>
-        <p class="footnote" id="status">Your data stays on this Ferry server.</p>
+        <p class="footnote" id="status"></p>
       </footer>
     </main>
 

@@ -128,6 +128,8 @@ To recall several messages at once, choose **Select messages** (**Select** on An
 
 Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft, and messages arriving from other devices don't pull you away in the meantime. This is in the current source of the Web app and the native apps, not yet in a published release or app.
 
+The button beside **Ferry** at the top of the Web sidebar folds it into a column of icons and opens it again. On a desktop your browser remembers the choice; on a phone-width screen the full sidebar opens over the chat until you pick something or tap outside it. To see where your data is kept, hover over, focus or tap **Local** at the bottom of the sidebar (the server icon when folded). This is in the current source of the Web app, not yet in a published release.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

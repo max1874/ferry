@@ -1,0 +1,294 @@
+// Run: go build -o /tmp/ferry-test ./cmd/ferry && FERRY_BIN=/tmp/ferry-test node --test --test-concurrency=1 scripts/web-sidebar.test.cjs
+// Requires an installed Playwright-compatible Chromium driver and its browser
+// (FERRY_BROWSER_DRIVER and FERRY_CHROMIUM override them). No live Ferry data is used.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { createServer } = require('node:net');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
+
+const NOTICE = 'Your data stays on this Ferry server.';
+
+async function startFixture(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
+  let browser, server, stopped;
+  t.after(async () => {
+    try { await browser?.close(); } finally {
+      try { if (server?.pid) { server.kill(); await stopped; } }
+      finally { await rm(dir, { recursive: true, force: true }); }
+    }
+  });
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const address = `127.0.0.1:${probe.address().port}`;
+  await new Promise(resolve => probe.close(resolve));
+  const url = `http://${address}`;
+  server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {stdio: 'inherit'});
+  await once(server, 'spawn');
+  stopped = once(server, 'exit');
+  for (let attempt = 0; ; attempt++) {
+    if (server.exitCode !== null) throw new Error('Test server exited');
+    try { if ((await fetch(`${url}/api/v1/access`)).ok) break; } catch { /* starting */ }
+    if (attempt > 100) throw new Error('Test server did not start');
+    await delay(50);
+  }
+  browser = await chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM});
+  const errors = [];
+  async function open(context) {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(url);
+    await page.locator('#composer').waitFor();
+    return page;
+  }
+  async function join(contextOptions = {}) {
+    const context = await browser.newContext({viewport: {width: 1280, height: 840}, ...contextOptions});
+    return open(context);
+  }
+  return { join, open, errors };
+}
+
+// One request per message, through the same API the composer uses.
+async function seed(page, count) {
+  await page.evaluate(async count => {
+    const headers = {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`, 'Content-Type': 'application/json'};
+    for (let i = 1; i <= count; i++) {
+      const response = await fetch('/api/v1/messages/text', {method: 'POST', headers, body: JSON.stringify({text: `Note ${i}`})});
+      if (!response.ok) throw new Error(`Seed message ${i}: ${response.status}`);
+    }
+  }, count);
+}
+
+// The toggle names the action it performs and states whether the sidebar is expanded.
+// `width` is the expected sidebar width, or null for the narrow overlay.
+async function sidebarState(page, expanded, width = expanded ? 257 : 56) {
+  const name = expanded ? 'Collapse sidebar' : 'Expand sidebar';
+  const button = page.getByRole('button', {name, exact: true, expanded});
+  await button.waitFor();
+  assert.equal(await button.getAttribute('id'), 'sidebar-toggle');
+  await page.waitForFunction(width => {
+    const w = document.querySelector('#sidebar').getBoundingClientRect().width;
+    return width === null ? w > 56 && w < innerWidth : w === width;
+  }, width, {timeout: 5000});
+  const rail = page.locator('#sidebar');
+  // Destinations keep their names in both layouts; only the labels are visually hidden.
+  for (const label of ['Timeline', 'Devices']) assert.ok(await rail.getByRole('button', {name: label, exact: true}).isVisible());
+  assert.equal(await rail.locator('.sidebar-brand').isVisible(), expanded, 'The toggle takes the brand row in the rail');
+  assert.equal(await rail.getByText('Ferry Server', {exact: true}).isVisible(), expanded);
+  const toggle = await button.boundingBox(), timeline = await rail.locator('#timeline-button').boundingBox();
+  assert.ok(toggle.y + toggle.height <= timeline.y, 'The toggle sits above the destinations');
+}
+
+async function contentLeft(page) {
+  return page.evaluate(() => ({
+    conversation: document.querySelector('#conversation').getBoundingClientRect().left,
+    composer: document.querySelector('#composer-shell').getBoundingClientRect().left,
+  }));
+}
+
+async function visibleNotice(page) {
+  const note = page.getByRole('tooltip');
+  await note.waitFor();
+  assert.equal(await note.getAttribute('id'), 'server-notice');
+  assert.equal(await note.innerText(), NOTICE);
+  assert.ok((await page.locator('#server-info').getAttribute('aria-describedby')).split(/\s+/).includes('server-notice'));
+  assert.ok(await note.evaluate(el => {
+    const b = el.getBoundingClientRect();
+    return b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight &&
+      el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  }), 'The notice must be readable, not clipped by the rail or covered');
+}
+
+test('desktop sidebar collapses to an icon rail, is remembered, and the narrow overlay leaves that choice alone', async t => {
+  const {join, open, errors} = await startFixture(t);
+  const page = await join();
+  const toggle = page.locator('#sidebar-toggle'), shade = page.locator('#sidebar-shade');
+  async function desktop(expanded) {
+    await sidebarState(page, expanded);
+    assert.deepEqual(await contentLeft(page), expanded ? {conversation: 257, composer: 257} : {conversation: 56, composer: 56});
+    assert.ok(!await shade.isVisible());
+  }
+  await desktop(true);
+  await page.locator('#text').fill('Unsent draft');
+  await toggle.press('Enter'); await desktop(false);
+  assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
+  assert.ok(await toggle.evaluate(el => el === document.activeElement), 'Focus stays on the toggle');
+  // The current view survives the change, and Devices also starts after the rail.
+  await page.getByRole('button', {name: 'Devices', exact: true}).click();
+  await page.locator('#devices-page').waitFor();
+  await toggle.click(); await sidebarState(page, true);
+  assert.equal((await page.locator('#devices-page').boundingBox()).x, 257);
+  await toggle.click(); await sidebarState(page, false);
+  assert.equal((await page.locator('#devices-page').boundingBox()).x, 56);
+  await page.getByRole('button', {name: 'Timeline', exact: true}).click();
+  await page.reload(); await page.locator('#composer').waitFor(); await desktop(false);
+  // Another tab of the same browser follows the saved choice.
+  const other = await open(page.context());
+  await sidebarState(other, false);
+  await page.locator('#sidebar-toggle').click(); await desktop(true);
+  await sidebarState(other, true);
+  await page.locator('#sidebar-toggle').click(); await desktop(false);
+  await sidebarState(other, false);
+  // A temporary narrow overlay must not replace the saved desktop choice.
+  await page.setViewportSize({width: 640, height: 812}); await sidebarState(page, false);
+  await toggle.click(); await sidebarState(page, true, null);
+  assert.deepEqual(await contentLeft(page), {conversation: 56, composer: 56}, 'The overlay covers the chat, it does not push it');
+  assert.ok(await shade.isVisible());
+  await page.setViewportSize({width: 641, height: 812}); await desktop(false);
+  await toggle.click(); await desktop(true);
+  await page.reload(); await page.locator('#composer').waitFor(); await desktop(true);
+  assert.deepEqual(errors, []);
+});
+
+test('the privacy notice moves from the composer to Local and its compact icon', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join();
+  const info = page.locator('#server-info'), local = info.getByText('Local', {exact: true});
+  const label = page.getByText('Ferry Server', {exact: true}), note = page.locator('#server-notice');
+  const status = page.locator('#status');
+  await local.waitFor();
+  // Nothing covers the page at rest, and the empty timeline has no notice card under the composer.
+  assert.ok(!await note.isVisible());
+  assert.equal(await status.innerText(), '');
+  assert.ok(!await status.isVisible());
+  assert.ok(!(await page.locator('#conversation').innerText()).includes(NOTICE));
+  await label.hover({position: {x: 5, y: 5}}); assert.ok(!await note.isVisible(), 'The notice belongs to Local, not the server name');
+  await local.hover(); await visibleNotice(page);
+  assert.ok((await note.boundingBox()).y + (await note.boundingBox()).height <= (await label.boundingBox()).y,
+    'The notice opens above the server footer without covering its name');
+  await page.locator('#sidebar-toggle').hover(); await note.waitFor({state: 'hidden'});
+  await local.hover(); await visibleNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});
+  // A click keeps it open after the pointer leaves; a second click or a press elsewhere closes it.
+  await info.click(); await visibleNotice(page);
+  await page.mouse.move(700, 400); await visibleNotice(page);
+  await info.click(); await note.waitFor({state: 'hidden'});
+  await info.click(); await visibleNotice(page);
+  await page.mouse.click(700, 400); await note.waitFor({state: 'hidden'});
+  // Keyboard focus shows it, and Escape closes it without leaving Local.
+  await page.locator('#device-button').focus(); await page.keyboard.press('Tab');
+  assert.ok(await info.evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
+  await visibleNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});
+  assert.ok(await info.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Shift+Tab'); assert.ok(!await note.isVisible());
+  // The rail shows the server icon instead of Local, with the same notice.
+  await page.locator('#sidebar-toggle').click(); await sidebarState(page, false);
+  assert.ok((await local.boundingBox()).width <= 1, 'Local stays only as the accessible name');
+  assert.equal(await info.getAttribute('aria-describedby'), 'server-notice');
+  await info.locator('img:visible').hover(); await visibleNotice(page);
+  await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});
+  // The line under the composer still reports what is happening, such as a failed send.
+  await page.route('**/api/v1/messages/text', route => route.fulfill({
+    status: 500, contentType: 'application/json',
+    body: JSON.stringify({error: {code: 'internal_error', message: 'Could not save the message.'}}),
+  }));
+  await page.locator('#text').fill('Will fail');
+  await page.locator('#send').click();
+  await status.filter({hasText: 'Could not save the message.'}).waitFor();
+  assert.ok(await status.isVisible());
+  assert.ok(await status.evaluate(el => el.classList.contains('error')));
+  assert.deepEqual(errors, []);
+});
+
+test('the narrow overlay covers the timeline without moving it, the draft or the selection', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join({viewport: {width: 640, height: 650}, hasTouch: true, isMobile: true});
+  const toggle = page.locator('#sidebar-toggle'), shade = page.locator('#sidebar-shade');
+  await sidebarState(page, false); // A fresh load at the inclusive breakpoint.
+  await page.setViewportSize({width: 320, height: 650}); await sidebarState(page, false);
+  await page.locator('#server-info img:visible').tap(); await visibleNotice(page);
+  await page.locator('#messages').tap({position: {x: 10, y: 10}, force: true});
+  await page.locator('#server-notice').waitFor({state: 'hidden'});
+
+  await seed(page, 40);
+  await page.locator('#messages article.message').filter({hasText: 'Note 40'}).waitFor();
+  await page.locator('#text').fill('Unsent crossing');
+  await page.locator('#select-messages').tap();
+  const checked = page.locator('#messages article.message').filter({hasText: 'Note 39'}).locator('.recall-choice');
+  await checked.check();
+  await page.evaluate(() => window.scrollTo({top: 240, behavior: 'instant'}));
+  const position = () => page.locator('#conversation').evaluate(el => {
+    const {left, width} = el.getBoundingClientRect(); return {left, width, y: scrollY};
+  });
+  const initial = await position();
+  assert.equal(initial.y, 240);
+  async function drawer(expanded) {
+    await sidebarState(page, expanded, expanded ? null : 56);
+    assert.equal(await shade.isVisible(), expanded);
+    assert.deepEqual(await position(), initial, 'The overlay must not push or scroll the timeline');
+    assert.equal(await page.locator('#text').inputValue(), 'Unsent crossing');
+    assert.ok(await checked.isChecked());
+    assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
+  }
+  await toggle.tap(); await drawer(true);
+  assert.ok((await page.locator('#sidebar').boundingBox()).width <= 320 - 32, 'Part of the page stays visible beside the overlay');
+  await toggle.tap(); await drawer(false);
+  await toggle.tap(); await drawer(true);
+  await page.keyboard.press('Escape'); await drawer(false);
+  assert.ok(await toggle.evaluate(el => el === document.activeElement), 'Escape returns focus to the toggle');
+  await toggle.tap(); await drawer(true);
+  const shadeBox = await shade.boundingBox(); // The center of the full-width shade is behind the overlay at 320px.
+  await shade.tap({position: {x: shadeBox.width - 3, y: shadeBox.height / 2}}); await drawer(false);
+  // Tabbing back to the page closes it too: it is a disclosure, not a focus trap.
+  await toggle.tap(); await drawer(true);
+  await page.locator('#text').focus(); await drawer(false);
+  // Choosing a destination closes it and opens that destination.
+  await toggle.tap(); await drawer(true);
+  await page.locator('#device-button').tap();
+  await page.locator('#devices-page').waitFor();
+  await sidebarState(page, false); assert.ok(!await shade.isVisible());
+  await page.locator('#timeline-button').tap();
+  assert.equal(await page.locator('#text').inputValue(), 'Unsent crossing');
+  assert.deepEqual(errors, []);
+});
+
+test('the 320px rail has no horizontal overflow and short screens keep every sidebar control reachable', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join();
+  for (const [height, expanded] of [[650, false], [650, true], [250, false], [250, true]]) {
+    await page.setViewportSize({width: 320, height});
+    await page.waitForFunction(h => innerWidth === 320 && innerHeight === h, height);
+    await sidebarState(page, false);
+    if (expanded) await page.locator('#sidebar-toggle').click();
+    await sidebarState(page, expanded, expanded ? null : 56);
+    const overflow = await page.evaluate(() => {
+      const rail = document.querySelector('#sidebar'), rr = rail.getBoundingClientRect();
+      const bad = [];
+      function check(el, left, right, measureScroll = true) {
+        const b = el.getBoundingClientRect();
+        if (b.width <= 0 || b.left < left - 0.5 || b.right > right + 0.5 || (measureScroll && el.scrollWidth > el.clientWidth))
+          bad.push({element: el.id || el.className || el.tagName, left: b.left, right: b.right, scroll: el.scrollWidth, client: el.clientWidth});
+      }
+      for (const el of document.querySelectorAll('html, body, #conversation, #composer-shell')) check(el, 0, document.documentElement.clientWidth);
+      // The viewport alone can pass with overflow-x hidden; the rail's own scrollers must not pan or clip.
+      for (const el of rail.querySelectorAll('.sidebar-top, .sidebar-nav, .sidebar-server')) check(el, rr.left, rr.right);
+      for (const el of rail.querySelectorAll('button:not([hidden]), .sidebar-nav svg')) check(el, rr.left, rr.right, false);
+      return bad;
+    });
+    assert.deepEqual(overflow, [], `${expanded ? 'overlay' : 'rail'} overflow at 320×${height}`);
+    if (height !== 250) {
+      if (expanded) await page.keyboard.press('Escape');
+      continue;
+    }
+    // Every control is reachable by Tab, in visual order, and is not covered once focused.
+    await page.locator('#sidebar-toggle').focus();
+    for (const id of ['sidebar-toggle', 'timeline-button', 'device-button', 'server-info']) {
+      if (id !== 'sidebar-toggle') await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id}`);
+      await page.waitForFunction(id => {
+        const el = document.activeElement, b = el.getBoundingClientRect();
+        return el.id === id && el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+      }, id, {timeout: 3000});
+    }
+    await visibleNotice(page);
+    await page.keyboard.press('Escape'); await page.locator('#server-notice').waitFor({state: 'hidden'});
+    if (expanded) { await page.keyboard.press('Escape'); await sidebarState(page, false); }
+  }
+  assert.deepEqual(errors, []);
+});
