@@ -22,6 +22,8 @@ struct TimelineView: View {
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
     @State private var awayFromNewest = false
+    @State private var readerScrolling = false
+    @State private var previousCount = 0
     @State private var confirmingRecall = false
     @State private var dropTargeted = false
 
@@ -65,14 +67,27 @@ struct TimelineView: View {
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
                                         viewportHeight: geometry.visibleRect.height)
-                } action: { _, away in awayFromNewest = away }
-                .onChange(of: model.messages.count) { oldCount, newCount in
-                    // `awayFromNewest` still describes the reader's place before the new rows.
-                    // A message arriving while the user is selecting must not scroll the rows away.
+                } action: { _, away in
+                    if readerScrolling || model.recallSelection != nil { awayFromNewest = away }
+                }
+                .onScrollPhaseChange { _, phase, context in
+                    let moving = phase == .interacting || phase == .decelerating
+                    if readerScrolling && !moving {
+                        let geometry = context.geometry
+                        awayFromNewest = JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                                             viewportHeight: geometry.visibleRect.height)
+                    }
+                    readerScrolling = moving
+                }
+                // Content growth also changes the bottom gap. Only the reader can pause following.
+                .task(id: model.recallSelection == nil ? model.messages.count : nil) {
+                    let oldCount = previousCount, newCount = model.messages.count
+                    previousCount = newCount
                     guard model.recallSelection == nil,
-                          JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest,
+                          JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest || readerScrolling,
                                                newestIsMine: model.messages.last?.isCurrentDevice == true),
                           let id = model.messages.last?.id else { return }
+                    awayFromNewest = false
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
                     withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
                 }
@@ -146,6 +161,7 @@ struct TimelineView: View {
     @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
         if awayFromNewest, let last = model.messages.last {
             Button("Jump to latest message", systemImage: "arrow.down") {
+                awayFromNewest = false
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
             .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
