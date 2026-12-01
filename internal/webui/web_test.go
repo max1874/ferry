@@ -115,7 +115,8 @@ func TestAuthenticatedGrokGeometryOwnsThePageShell(t *testing.T) {
 	for _, contract := range []string{
 		`.sidebar {`,
 		`width: 257px;`,
-		`.conversation { width: calc(100% - 257px);`,
+		`--content-left: 257px;`,
+		`.conversation { width: calc(100% - var(--content-left));`,
 		`.messages { width: min(704px, 100%);`,
 		`.composer { width: min(752px, 100%); min-height: 60px;`,
 		`border-radius: 999px;`,
@@ -170,7 +171,7 @@ func TestDevicesSidebarItemNavigatesMainContentInsteadOfOpeningDialog(t *testing
 	stylesheet := httptest.NewRecorder()
 	handler.ServeHTTP(stylesheet, httptest.NewRequest(http.MethodGet, "/app.css", nil))
 	css := stylesheet.Body.String()
-	for _, contract := range []string{`.devices-page { width: calc(100% - 257px);`, `.devices-content { width: min(760px, 100%);`, `.devices-page { width: calc(100% - 56px);`} {
+	for _, contract := range []string{`.devices-page { width: calc(100% - var(--content-left));`, `.devices-content { width: min(760px, 100%);`, `--content-left: 56px;`} {
 		if !strings.Contains(css, contract) {
 			t.Errorf("stylesheet does not contain Devices page contract %q", contract)
 		}
