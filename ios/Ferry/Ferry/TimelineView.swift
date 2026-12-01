@@ -76,9 +76,9 @@ struct TimelineView: View {
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
                     withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
                 }
-                .safeAreaInset(edge: .bottom) {
-                    composer.overlay(alignment: .topTrailing) { jumpArrow(proxy) }
-                }
+                // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
+                .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
+                .safeAreaInset(edge: .bottom) { composer }
             }
             .navigationTitle("FerryDrop")
             .toolbar {
@@ -149,8 +149,7 @@ struct TimelineView: View {
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
             .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-            .padding(.trailing, 16)
-            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .padding(.trailing, 16).padding(.bottom, 8)
             .accessibilityIdentifier("jump-to-latest")
         }
     }
