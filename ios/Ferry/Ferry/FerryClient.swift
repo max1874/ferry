@@ -64,6 +64,8 @@ struct FerryClient: FerryServicing {
             data = pasted
         case .file(let url):
             data = try await read(url)
+        case .dropped(let copy):
+            data = try await read(copy.url)
         }
         try Task.checkCancellation()
         let boundary = "Ferry-\(UUID().uuidString)"

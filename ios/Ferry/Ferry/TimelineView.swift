@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -17,9 +18,12 @@ enum JumpToLatest {
 struct TimelineView: View {
     @Bindable var model: AppModel
     @State private var importingFile = false
+    @State private var pickingPhotos = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
     @State private var awayFromNewest = false
     @State private var confirmingRecall = false
+    @State private var dropTargeted = false
 
     var body: some View {
         NavigationStack {
@@ -49,6 +53,15 @@ struct TimelineView: View {
                 // closing the keyboard; dragging or tapping the timeline closes it.
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+                // Dropped files join the queue; only Send publishes them.
+                .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in model.drop(providers) }
+                .overlay(alignment: .top) {
+                    if dropTargeted && model.recallSelection == nil && model.canAddFiles {
+                        Label("Drop files to queue them", systemImage: "plus.circle")
+                            .padding().background(.regularMaterial, in: .capsule).padding(.top, 12)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
                                         viewportHeight: geometry.visibleRect.height)
@@ -80,7 +93,7 @@ struct TimelineView: View {
                             composerFocused = false
                             model.startRecallSelection()
                         }
-                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty)
+                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
                         .accessibilityIdentifier("select-messages")
                     }
                 }
@@ -108,13 +121,24 @@ struct TimelineView: View {
                 Text("Copies, downloads and backups outside Ferry will remain.")
             }
         }
-        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $importingFile, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
-                if let url = urls.first { model.selectFile(url) }
+                model.selectFiles(urls)
             case .failure(let error):
                 model.fileImportFailed(error)
             }
+        }
+        // The picker runs outside the app and hands over only what the user chose, in the order chosen.
+        // It stops at the room left in the queue. With no room left the menu is disabled, so the count is never below one.
+        // Compatible encoding hands over JPEG and H.264 instead of HEIC and HEVC, which Chrome and Firefox cannot preview.
+        .photosPicker(isPresented: $pickingPhotos, selection: $pickedPhotos,
+                      maxSelectionCount: max(1, model.queueRoom), selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible)
+        .onChange(of: pickedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            pickedPhotos = []
+            model.addPhotos(items)
         }
     }
 
@@ -152,23 +176,19 @@ struct TimelineView: View {
                 Button("Change Server", systemImage: "network") { model.disconnect() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
-            if let file = model.selectedFile {
+            if model.preparingFiles {
                 HStack {
-                    Label(file.name, systemImage: file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
-                    Spacer()
-                    Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(.secondary)
-                    Button("Remove", systemImage: "xmark.circle.fill") { model.clearSelectedFile() }.labelStyle(.iconOnly)
+                    Label("Preparing files…", systemImage: "hourglass").foregroundStyle(.secondary)
+                    Button("Stop preparing") { model.stopPreparing() }.accessibilityIdentifier("stop-preparing")
                 }
-                .font(.footnote).padding(.horizontal, 14).padding(.vertical, 9)
-                .glassEffect(.regular, in: .capsule).accessibilityIdentifier("selected-file")
+                .font(.footnote)
             }
+            if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 10) {
-                    Button("Attach file", systemImage: "plus") { importingFile = true }
-                        .labelStyle(.iconOnly).buttonStyle(.glass).controlSize(.large)
-                        .accessibilityIdentifier("attach-file")
+                    attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
-                                 isEnabled: model.selectedFile == nil,
+                                 isEnabled: model.files.isEmpty,
                                  onPasteImage: { model.pasteImage($0) })
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
@@ -180,6 +200,53 @@ struct TimelineView: View {
         .frame(maxWidth: 760)
         .padding(.horizontal, 12).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Photos and Files, each into the same queue. Only Send publishes them.
+    private var attachMenu: some View {
+        Menu {
+            Button("Photos", systemImage: "photo.on.rectangle") {
+                composerFocused = false
+                pickingPhotos = true
+            }
+            Button("Files", systemImage: "doc") { importingFile = true }
+        } label: {
+            Label("Attach file", systemImage: "plus").labelStyle(.iconOnly)
+        }
+        .buttonStyle(.glass).controlSize(.large)
+        .disabled(!model.canAddFiles)
+        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files. Only Send shares them.")
+        .accessibilityIdentifier("attach-file")
+    }
+
+    /// The files waiting for Send, in upload order, each with its own remove button.
+    private var sendQueue: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(model.isSending ? "Sending…" : model.files.count == 1 ? "1 file ready to send" : "\(model.files.count) files ready to send")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                if !model.isSending {
+                    Button("Clear queue") { model.clearFiles() }.font(.caption).disabled(model.preparingFiles)
+                }
+            }
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(model.files) { file in
+                        HStack {
+                            Label(file.name, systemImage: file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
+                            Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(.secondary)
+                            Button("Remove \(file.name)", systemImage: "xmark.circle.fill") { model.removeFile(file.id) }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.isSending)
+                        }
+                        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
+                        .glassEffect(.regular, in: .capsule).accessibilityIdentifier("selected-file")
+                    }
+                }
+            }
+            if !model.draft.isEmpty { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
+        }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("send-queue")
     }
 
     private func recallQuestion(_ count: Int) -> String {

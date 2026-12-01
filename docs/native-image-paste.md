@@ -19,6 +19,7 @@
 - iOS: the message field is a `UITextView` (`MessageInput.swift`). `paste(_:)` takes the first image off the pasteboard; PNG, JPEG, GIF and WebP keep their bytes, anything else (HEIC, TIFF) is re-encoded as PNG when it has alpha and JPEG otherwise. The bytes live in the selection (`SelectedFile.Contents.pasted`) because no file owns them. The pasteboard is read only inside the user's own Paste command, so iOS shows no paste prompt and Ferry still never reads the clipboard on its own.
 - Android: the field is the `TextFieldState` `OutlinedTextField` with `contentReceiver`. The first content URI of an image clip goes to `FerryViewModel.pasteContent`, which reads its bytes at once (`ContentStore.snapshot`): the system revokes the app's read grant on a clipboard URI as soon as anything else is copied, so the bytes cannot wait for Send. Text that arrives together with an image is dropped, as on the Web. The field owns its text and reports edits to the model; the model writes back only to empty it after a send or a session reset.
 - Both platforms reuse the existing single attachment slot, size limit (64 MB), remove control and file upload.
+- **Observed (current source)**: that slot has since become a queue of files; a pasted image joins it like a picked file. On iOS the **+** menu fills the same queue from **Photos** (several photos and videos) or **Files** (several files). See the [product core](product-core.md#product-principles).
 
 ## Pitfalls met during verification
 

@@ -92,15 +92,20 @@ struct APIErrorEnvelope: Decodable, Sendable {
     let error: Detail
 }
 
-struct SelectedFile: Equatable, Sendable {
+struct SelectedFile: Identifiable, Equatable, Sendable {
     nonisolated static let maximumBytes: Int64 = 64 << 20
+
+    /// Each queue entry is its own, even for the same file picked twice.
+    let id = UUID()
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released
-    /// with it.
+    /// with it. A dropped file, like a photo or video picked in Photos, exists
+    /// only while the system delivers it, so Ferry sends a private copy of it.
     enum Contents: Equatable, Sendable {
         case file(URL)
         case pasted(Data)
+        case dropped(DroppedFile)
     }
 
     let contents: Contents
@@ -122,6 +127,13 @@ struct SelectedFile: Equatable, Sendable {
         self.name = name
         size = Int64(data.count)
         self.mediaType = mediaType
+    }
+
+    nonisolated init(dropped copy: DroppedFile, size: Int64) {
+        contents = .dropped(copy)
+        name = copy.url.lastPathComponent
+        self.size = size
+        mediaType = UTType(filenameExtension: copy.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }
 
     nonisolated var url: URL? {

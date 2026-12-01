@@ -2,6 +2,8 @@ package com.max1874.ferry
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.nio.channels.ClosedChannelException
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -15,10 +17,14 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FerryViewModelTest {
+    @get:Rule val temp = TemporaryFolder()
+
     @Test fun staleJoinCannotReconnectAfterAddressChanges() = runTest {
         val pending = CompletableDeferred<AccessClaim>()
         val service = FakeService().apply { joinResult = { pending.await() } }
@@ -127,21 +133,243 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
-    @Test fun laterFileSelectionWinsEvenWhenTheFirstLookupFinishesLast() = runTest {
-        val first = CompletableDeferred<SelectedContent>()
-        val second = CompletableDeferred<SelectedContent>()
-        val content = DeferredContentStore(mapOf("first" to first, "second" to second))
-        val model = model(FakeService(), this, content)
-        model.selectContent("first")
-        model.selectContent("second")
+    @Test fun pickerAddsValidItemsInOrderAndReportsOversizeAndDirectoryWithoutDiscardingDraft() = runTest {
+        val content = object : ContentStore by MemoryContentStore() {
+            override suspend fun describe(uri: String) = SelectedContent(uri, uri,
+                if (uri == "dir") "inode/directory" else "text/plain", if (uri == "big") FerryJson.MAX_FILE_BYTES + 1 else null)
+        }
+        val model = connectedComposer(content)
+        model.updateDraft("keep me")
+        model.pick("old")
         runCurrent()
+        model.pick("a", "dir", "big", "b")
+        runCurrent()
+        model.pick() // Canceled picker.
+        assertEquals(listOf("old", "a", "b"), model.state.value.files.map { it.file.uri })
+        assertTrue(model.state.value.sendError!!.contains("big:"))
+        assertTrue(model.state.value.sendError!!.contains("dir:"))
+        assertEquals("keep me", model.state.value.draft)
+        model.pick(*Array(MAX_QUEUED_FILES) { "over-cap" })
+        assertTrue(model.state.value.sendError!!.contains("No files added"))
+        assertEquals(3, model.state.value.files.size)
+        val staleTicket = model.beginFilePick()
+        model.disconnect()
+        model.connect()
+        runCurrent()
+        model.finishFilePick(staleTicket, listOf("stale"))
+        runCurrent()
+        assertTrue(model.state.value.files.isEmpty())
+        model.disconnect()
+    }
 
-        second.complete(SelectedContent("second", "second.txt", "text/plain", 2))
+    @Test fun multiDropUsesOneGrantAndRetriesOnlyUnacknowledgedQueueEntries() = runTest {
+        var releases = 0
+        var opens = 0
+        val content = object : ContentStore by MemoryContentStore() {
+            override suspend fun describe(uri: String) = SelectedContent(uri, "sample.txt", "text/plain", null)
+            override suspend fun openForDrop(uri: String): ByteArrayInputStream {
+                assertEquals(0, releases)
+                opens++
+                return uri.byteInputStream()
+            }
+        }
+        val uploads = mutableListOf<String>()
+        val service = FakeService().apply {
+            joinResult = { AccessClaim(device(), "token") }
+            sendFileResult = { file ->
+                uploads += file.open(content).bufferedReader().use { it.readText() }
+                if (uploads.size == 2) throw FerryProtocolException("offline")
+                textMessage(uploads.size)
+            }
+        }
+        val model = model(service, this, content)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
         runCurrent()
-        first.complete(SelectedContent("first", "first.txt", "text/plain", 1))
+        model.updateDraft("keep my draft")
+        val uris = listOf("content://documents/1", "content://documents/2", "content://documents/3")
+        assertTrue(model.dropContent(uris, temp.root) { Closeable { releases++ } })
+        assertTrue(!model.dropContent(uris, temp.root) { error("must not acquire another grant") })
+        model.send() // Preparing is not ready to send, even with a draft.
         runCurrent()
+        assertEquals(1, releases)
+        assertEquals(3, opens)
+        assertTrue(uploads.isEmpty())
+        val staged = model.state.value.files.map { it.file }
+        assertEquals(uris, staged.map { it.uri })
+        assertTrue(staged.all { it.bytes == null })
+        model.send()
+        runCurrent()
+        assertEquals(staged.drop(1), model.state.value.files.map { it.file })
+        assertEquals("offline", model.state.value.files.first().error)
+        assertTrue(model.state.value.sendError!!.contains("1 of 3 sent"))
+        assertTrue(runCatching { staged.first().open(content) }.exceptionOrNull() is ClosedChannelException)
+        model.send()
+        runCurrent()
+        assertEquals(listOf(uris[0], uris[1], uris[1], uris[2]), uploads)
+        assertEquals(3, opens)
+        assertEquals(3, model.state.value.messages.size)
+        assertEquals("keep my draft", model.state.value.draft)
+        assertTrue(model.state.value.files.isEmpty())
+        assertTrue(staged.all { runCatching { it.open(content) }.exceptionOrNull() is ClosedChannelException })
+        model.disconnect()
+    }
 
-        assertEquals("second", model.state.value.selectedFile?.uri)
+    @Test fun interruptedPreparationReleasesGrantImmediatelyAndCannotReplaceTheNextSelection() = runTest {
+        val late = CompletableDeferred<SelectedContent>()
+        val uri = "content://documents/1"
+        val prefix = "content://documents/already-ready"
+        val content = DeferredContentStore(mapOf(uri to late, prefix to CompletableDeferred(SelectedContent(prefix, "ready", "text/plain", 0))))
+        val model = model(FakeService().apply { joinResult = { AccessClaim(device(), "token") } }, this, content)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        var releases = 0
+        assertTrue(model.dropContent(listOf(prefix, uri), temp.root) { Closeable { releases++ } })
+        runCurrent()
+        model.cancelPendingDrop() // Activity stopped while the provider was still being queried.
+        assertEquals(1, releases)
+        assertTrue(!model.state.value.preparingFile)
+        assertEquals(prefix, model.state.value.files.single().file.uri)
+        assertTrue(!model.dropContent(listOf(uri), temp.root) { null })
+        assertTrue(model.state.value.sendError!!.contains("permission"))
+        model.pick(uri)
+        assertTrue(!model.dropContent(listOf(uri), temp.root) { error("picker lookup owns the slot") })
+        late.complete(SelectedContent(uri, "picked.txt", "text/plain", 0))
+        runCurrent()
+        assertEquals(listOf("ready", "picked.txt"), model.state.value.files.map { it.file.name })
+        assertEquals(1, releases)
+        model.disconnect()
+    }
+
+    @Test fun removingOrDisconnectingClosesTheReadyDiskSnapshot() = runTest {
+        val content = MemoryContentStore()
+        val model = model(FakeService().apply { joinResult = { AccessClaim(device(), "token") } }, this, content)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        for (disconnect in listOf(false, true)) {
+            assertTrue(model.dropContent(listOf("content://documents/1", "content://documents/1"), temp.root) { Closeable {} })
+            runCurrent()
+            val (first, second) = model.state.value.files
+            model.removeFile(first.id)
+            assertTrue(runCatching { first.file.open(content) }.exceptionOrNull() is ClosedChannelException)
+            assertEquals(second, model.state.value.files.single())
+            second.file.open(content).use { assertEquals(-1, it.read()) }
+            if (disconnect) model.disconnect() else model.clearFiles()
+            assertTrue(model.state.value.files.isEmpty())
+            assertTrue(runCatching { second.file.open(content) }.exceptionOrNull() is ClosedChannelException)
+        }
+    }
+
+    @Test fun mixedSourcesAndStopKeepTheUnattemptedSuffixForExplicitSend() = runTest {
+        val inFlight = CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        val service = FakeService().apply {
+            sendFileResult = { file ->
+                sent += file.uri
+                if (file.uri == "b") inFlight.await()
+                textMessage(sent.size)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.pick("a", "b")
+        runCurrent()
+        var releases = 0
+        assertTrue(model.dropContent(listOf("c", null, "d"), temp.root) { Closeable { releases++ } })
+        runCurrent()
+        assertEquals(1, releases)
+        assertTrue(model.state.value.sendError!!.contains("Item 2"))
+        assertEquals(listOf("a", "b", "c", "d"), model.state.value.files.map { it.file.uri })
+        model.send()
+        model.send()
+        runCurrent()
+        model.stopUploads()
+        model.clearFiles() // Cannot close the in-flight snapshot.
+        assertTrue(model.state.value.stoppingUploads)
+        inFlight.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("a", "b"), sent)
+        assertEquals(listOf("c", "d"), model.state.value.files.map { it.file.uri })
+        assertTrue(!model.state.value.isSending)
+        model.send()
+        runCurrent()
+        assertEquals(listOf("a", "b", "c", "d"), sent)
+        assertTrue(model.state.value.files.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun leavingTheForegroundStopsTheQueueAfterTheUploadInFlight() = runTest {
+        val inFlight = CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        val service = FakeService().apply {
+            sendFileResult = { file ->
+                sent += file.uri
+                if (file.uri == "a") inFlight.await()
+                textMessage(sent.size)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.pick("a", "b")
+        runCurrent()
+        model.send()
+        runCurrent()
+        model.setActive(false)
+        inFlight.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("a"), sent)
+        assertEquals(listOf("b"), model.state.value.files.map { it.file.uri })
+        assertTrue(model.state.value.sendError!!.contains("1 file(s) still queued"))
+        model.disconnect()
+    }
+
+    @Test fun revokedDuringUploadClosesEverySnapshotAndDoesNotSendLaterEntries() = runTest {
+        val sent = mutableListOf<String>()
+        val content = MemoryContentStore()
+        val service = FakeService().apply {
+            sendFileResult = { file ->
+                sent += file.uri
+                if (file.uri == "b") throw FerryApiException(401, "invalid_token", "expired")
+                textMessage(sent.size)
+            }
+        }
+        val model = connectedComposer(content, service)
+        model.dropContent(listOf("a", "b", "c"), temp.root) { Closeable {} }
+        runCurrent()
+        val files = model.state.value.files
+        model.send()
+        runCurrent()
+        assertEquals(listOf("a", "b"), sent)
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+        assertTrue(model.state.value.files.isEmpty())
+        assertTrue(!model.state.value.isSending)
+        assertTrue(model.state.value.statusMessage!!.contains("unsent file queue was cleared"))
+        assertTrue(files.all { runCatching { it.file.open(content) }.exceptionOrNull() is ClosedChannelException })
+    }
+
+    @Test fun lateUploadResponseCannotDequeueOrAppendInAnotherSession() = runTest {
+        lateinit var late: Continuation<FerryMessage>
+        val sent = mutableListOf<String>()
+        val service = FakeService().apply { sendFileResult = { file ->
+            sent += file.uri
+            suspendCoroutine { late = it }
+        } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.pick("old1", "old2")
+        runCurrent()
+        model.send()
+        runCurrent()
+        model.disconnect()
+        model.connect()
+        runCurrent()
+        model.pick("new")
+        runCurrent()
+        late.resume(textMessage(1))
+        runCurrent()
+        assertEquals(listOf("old1"), sent)
+        assertTrue(model.state.value.messages.isEmpty())
+        assertEquals("new", model.state.value.files.single().file.uri)
+        model.disconnect()
     }
 
     @Test fun storedSessionRetriesAfterATemporaryFailure() = runTest {
@@ -441,6 +669,17 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
+
+    private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
+        service.joinResult = { AccessClaim(device(), "token") }
+        return model(service, this, content).also {
+            it.updateServerAddress("http://10.0.0.2:42817")
+            it.connect()
+            runCurrent()
+        }
+    }
+
     private fun TestScope.connectedTimeline(service: FakeService, vararg rows: FerryMessage): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
         service.messagesResult = { after, retraction ->
@@ -482,6 +721,7 @@ class FerryViewModelTest {
         var joinResult: suspend () -> AccessClaim = { error("unexpected join") }
         var sessionResult: suspend () -> FerryDevice = { error("unexpected session") }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
+        var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
@@ -502,7 +742,7 @@ class FerryViewModelTest {
             retractResult(id)
         }
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
-        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent): FerryMessage = error("unexpected")
+        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent) = sendFileResult(file)
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {

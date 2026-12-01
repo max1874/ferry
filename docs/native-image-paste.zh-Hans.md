@@ -19,6 +19,7 @@
 - iOS：消息框改为 `UITextView`（`MessageInput.swift`）。`paste(_:)` 从剪贴板取第一张图片；PNG、JPEG、GIF、WebP 保留原字节，其他格式（HEIC、TIFF）有透明通道时重新编码为 PNG，否则为 JPEG。字节放在选择项里（`SelectedFile.Contents.pasted`），因为没有文件承载它们。只在用户自己的「粘贴」命令里读取剪贴板，因此 iOS 不会弹出粘贴提示，Ferry 也仍然不会主动读取剪贴板。
 - Android：输入框改为带 `contentReceiver` 的 `TextFieldState` 版 `OutlinedTextField`。图片剪贴内容的第一个 content URI 交给 `FerryViewModel.pasteContent`，它立刻读出字节（`ContentStore.snapshot`）：只要再复制任何东西，系统就会收回应用对剪贴板 URI 的读取授权，所以字节不能等到发送时再读。和图片一起到来的文字会被丢弃，与 Web 一致。输入框拥有自己的文字并把编辑同步给 model；model 只在发送成功或会话重置后写回，用来清空它。
 - 两个平台都沿用现有的单附件位、64 MB 上限、移除按钮和文件上传。
+- **Observed（当前源码）**：这个附件位后来变成了文件队列；粘贴的图片会像选中的文件一样加入队列。在 iOS 上，**+** 菜单通过 **Photos**（多张照片和多个视频）或 **Files**（多个文件）加入同一个队列。见[产品核心](product-core.zh-Hans.md#产品原则)。
 
 ## 验证中遇到的坑
 

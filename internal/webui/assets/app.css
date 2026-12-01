@@ -190,6 +190,8 @@ body.compact-sidebar { --content-left: 56px; }
 #jump-to-bottom:hover { background: var(--soft); }
 .composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
 .composer.has-attachment { border-radius: 32px; }
+#composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
+#attachment-queue { display: flex; flex-wrap: wrap; align-items: center; max-height: min(192px, 30vh); overflow-y: auto; margin: 0; padding: 6px 3px 0; list-style: none; }
 .composer:focus-within { border-color: var(--focus-border); }
 .composer-row { display: flex; align-items: center; gap: 8px; }
 .attachment-picker { position: relative; flex: 0 0 auto; }
@@ -207,16 +209,18 @@ textarea:disabled { color: var(--faint); }
 .file-chip { position: relative; width: fit-content; max-width: calc(100% - 8px); height: 40px; margin: 3px 4px 8px; padding: 0 6px 0 10px; display: flex; align-items: center; gap: 8px; color: inherit; background: var(--soft); border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 .file-kind-icon { width: 20px; height: 24px; display: grid; place-items: center; flex: 0 0 auto; color: var(--muted); }
 .file-kind-icon svg, .file-chip button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.file-chip #file-name { max-width: min(250px, calc(100vw - 190px)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip .file-name { max-width: min(250px, calc(100vw - 190px)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip button { width: 24px; height: 24px; padding: 4px; display: grid; place-items: center; flex: 0 0 auto; color: var(--muted); background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
 .file-chip button:hover, .file-chip button:focus-visible { color: inherit; background: var(--hover); outline: none; }
 .file-preview { display: none; width: auto; height: auto; max-width: 220px; max-height: 96px; object-fit: contain; border-radius: 10px; }
-.file-chip.is-image { width: fit-content; height: auto; min-height: 40px; padding: 3px; gap: 0; }
-.file-chip.is-image .file-kind-icon, .file-chip.is-image #file-name { display: none; }
+.file-chip.is-image { width: fit-content; height: auto; min-height: 40px; padding: 3px; flex-direction: column; gap: 0; }
+.file-chip.is-image .file-kind-icon { display: none; }
+.file-chip.is-image .file-name { padding: 2px 5px; }
 .file-chip.is-image .file-preview { display: block; }
 .file-chip.is-image button { position: absolute; top: -7px; right: -7px; color: inherit; background: var(--raised); border: 1px solid var(--border); opacity: 1; transform: scale(.8); transition: transform .12s ease; }
 .file-chip.is-image:hover button, .file-chip.is-image:focus-within button { transform: scale(1); }
-.footnote { min-height: 15px; margin: 7px auto 0; color: var(--faint); text-align: center; font-size: 11px; }
+.file-chip button:disabled { opacity: .5; cursor: default; }
+.footnote { min-height: 15px; margin: 7px auto 0; color: var(--faint); text-align: center; overflow-wrap: anywhere; font-size: 11px; }
 /* Nothing to report: keep the line's space, so the composer does not move when a status appears. */
 .footnote:empty { visibility: hidden; }
 .footnote.error { color: #c52c20; }

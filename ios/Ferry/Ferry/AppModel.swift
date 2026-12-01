@@ -44,7 +44,12 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
     private(set) var messages: [MessagePayload] = []
-    private(set) var selectedFile: SelectedFile?
+    /// Files waiting for Send, in the order one Send uploads them. Only a
+    /// confirmed upload leaves the queue.
+    private(set) var files: [SelectedFile] = []
+    var selectedFile: SelectedFile? { files.first }
+    /// Dropped or picked items are still being copied into the queue.
+    var preparingFiles: Bool { prepareTask != nil }
     private(set) var statusMessage: String?
     private(set) var sendError: String?
     private(set) var credentialWarning: String?
@@ -69,10 +74,11 @@ final class AppModel {
     private var loadingImages: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
+    private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
-    private var fileRevision: UInt64 = 0
     private var isActive = true
     private static let serverKey = "ferry.server.origin"
+    static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
          defaults: UserDefaults = .standard) {
@@ -84,8 +90,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        !isSending && (selectedFile != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+
+    /// How many more files the queue takes; the Photos picker stops a selection there.
+    var queueRoom: Int { Self.queueLimit - files.count }
+
+    var canAddFiles: Bool { !preparingFiles && queueRoom > 0 }
 
     func start() async {
         guard phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -124,20 +135,18 @@ final class AppModel {
         } catch { handle(error, generation: current) }
     }
 
+    /// Sends the text draft, or else every queued file in order, each confirmed
+    /// before the next starts. A failure keeps that file and the rest queued,
+    /// so a retry never resends a file the server already confirmed. Files
+    /// queued meanwhile wait for the next Send.
     func send() async {
         guard let endpoint, let token, canSend else { return }
         let current = generation
-        let sentFile = selectedFile
+        let sending = files.map(\.id)
         let sentDraft = draft
         let sentDraftRevision = draftRevision
-        let sentFileRevision = fileRevision
         isSending = true
         sendError = nil
-        let task = Task { [client] in
-            if let file = sentFile { return try await client.sendFile(endpoint: endpoint, token: token, file: file) }
-            return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft)
-        }
-        sendTask = task
         defer {
             if current == generation {
                 sendTask = nil
@@ -145,13 +154,24 @@ final class AppModel {
             }
         }
         do {
-            let message = try await task.value
-            guard current == generation else { return }
-            append(message)
-            if sentFile != nil {
-                if sentFileRevision == fileRevision { setSelectedFile(nil) }
-            } else if sentDraftRevision == draftRevision {
-                draft = ""
+            if sending.isEmpty {
+                let task = Task { [client] in try await client.sendText(endpoint: endpoint, token: token, text: sentDraft) }
+                sendTask = task
+                let message = try await task.value
+                guard current == generation else { return }
+                append(message)
+                if sentDraftRevision == draftRevision { draft = "" }
+            } else {
+                for id in sending {
+                    guard current == generation, !Task.isCancelled else { return }
+                    guard let file = files.first(where: { $0.id == id }) else { continue }
+                    let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file) }
+                    sendTask = task
+                    let message = try await task.value
+                    guard current == generation else { return }
+                    append(message)
+                    files.removeAll { $0.id == id }
+                }
             }
         } catch is CancellationError {
             return
@@ -162,8 +182,15 @@ final class AppModel {
             if error as? FerryClient.ClientError == .unauthorized {
                 handle(error, generation: current)
             } else {
-                sendError = error.localizedDescription
-                if error is URLError || error as? FerryClient.ClientError == .invalidResponse { phase = .offline }
+                // A lost connection leaves unknown whether the server stored the file.
+                let uncertain = error is URLError || error as? FerryClient.ClientError == .invalidResponse
+                if !sending.isEmpty, let remaining = files.first {
+                    sendError = "Could not confirm \(remaining.name): \(error.localizedDescription)" +
+                        (uncertain ? " Check the timeline before retrying." : "")
+                } else {
+                    sendError = error.localizedDescription
+                }
+                if uncertain { phase = .offline }
             }
         }
     }
@@ -188,7 +215,7 @@ final class AppModel {
     }
 
     func startRecallSelection() {
-        guard recallSelection == nil, !messages.isEmpty, retracting.isEmpty else { return }
+        guard recallSelection == nil, !messages.isEmpty, retracting.isEmpty, !isSending else { return }
         recallSelection = RecallSelection()
     }
 
@@ -269,31 +296,104 @@ final class AppModel {
         }
     }
 
+    /// Room for `count` more files. A refusal adds none of them.
+    func canQueue(_ count: Int) -> Bool {
+        guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
+        guard count > 0, count <= queueRoom else {
+            sendError = "Queue up to \(Self.queueLimit) files. No files added."
+            return false
+        }
+        return true
+    }
+
+    /// Picked files join the queue in the picker's order; nothing is sent until Send.
+    func selectFiles(_ urls: [URL]) {
+        guard !urls.isEmpty, canQueue(urls.count) else { return }
+        var failures: [String] = []
+        for url in urls {
+            sendError = nil
+            selectFile(url)
+            if let sendError { failures.append("\(url.lastPathComponent): \(sendError)") }
+        }
+        sendError = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
+
     func selectFile(_ url: URL) {
+        guard canQueue(1) else { return }
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey])
             let size = Int64(values.fileSize ?? 0)
             guard size <= SelectedFile.maximumBytes else { throw FerryClient.ClientError.rejected("Files must be 64 MB or smaller.") }
-            setSelectedFile(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
+            files.append(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
             sendError = nil
         } catch { sendError = error.localizedDescription }
     }
 
-    /// An image pasted into the message field takes the same single attachment
-    /// slot as a picked file, so sending, removing and the size limit stay one
-    /// path.
+    /// An image pasted into the message field joins the same queue as a picked
+    /// file, so sending, removing and the size limit stay one path.
     func pasteImage(_ image: PastedImage) {
+        guard canQueue(1) else { return }
         guard Int64(image.data.count) <= SelectedFile.maximumBytes else {
             sendError = "Files must be 64 MB or smaller."
             return
         }
-        setSelectedFile(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
+        files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
         sendError = nil
     }
 
-    func clearSelectedFile() { if selectedFile != nil { setSelectedFile(nil) } }
+    /// Files dropped on the timeline are copied in drop order, then queued.
+    /// Returns whether the drop was accepted; nothing is sent until Send.
+    func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard currentDevice != nil, recallSelection == nil else { return false }
+        return prepareFiles(count: providers.count) { index in try await DropIntake.load(providers[index]) }
+    }
+
+    /// Copies `count` dropped or picked items into the queue one at a time, so
+    /// they join in the order given however long each copy takes. Returns
+    /// whether the batch was accepted. An item that fails is reported by its
+    /// position and the rest still join.
+    func prepareFiles(count: Int, load: @escaping @MainActor (Int) async throws -> SelectedFile) -> Bool {
+        guard canQueue(count) else { return false }
+        let current = generation
+        sendError = nil
+        prepareTask = Task {
+            var failures: [String] = []
+            for index in 0..<count {
+                do {
+                    try Task.checkCancellation()
+                    let file = try await load(index)
+                    // A copy finishing after a disconnect or a new session is discarded with its file.
+                    guard current == generation else { return }
+                    try Task.checkCancellation()
+                    files.append(file)
+                } catch {
+                    guard current == generation else { return }
+                    if Task.isCancelled { break }
+                    failures.append("Item \(index + 1): \(error.localizedDescription)")
+                }
+            }
+            guard current == generation else { return }
+            prepareTask = nil
+            var report: [String] = failures.isEmpty ? [] : ["Not queued:"] + failures
+            if Task.isCancelled { report.append("Preparation stopped. Files already queued were kept.") }
+            if !report.isEmpty { sendError = report.joined(separator: "\n") }
+        }
+        return true
+    }
+
+    /// Stops after the item being copied. What already joined the queue stays.
+    func stopPreparing() { prepareTask?.cancel() }
+
+    func removeFile(_ id: SelectedFile.ID) { files.removeAll { $0.id == id } }
+
+    func clearSelectedFile() { if let first = files.first { removeFile(first.id) } }
+
+    func clearFiles() {
+        guard !isSending else { return }
+        files = []
+    }
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
 
@@ -319,6 +419,11 @@ final class AppModel {
         } else {
             pollTask?.cancel()
             pollTask = nil
+            // Ferry does not transfer in the background. The upload in flight may still
+            // have arrived, so it stays queued with the rest.
+            if isSending && !files.isEmpty {
+                sendError = "Send interrupted. Check the timeline before retrying the remaining files."
+            }
             sendTask?.cancel()
             if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
@@ -371,6 +476,8 @@ final class AppModel {
         pollTask = nil
         sendTask?.cancel()
         sendTask = nil
+        prepareTask?.cancel()
+        prepareTask = nil
         generation = UUID()
         self.endpoint = endpoint
         self.token = token
@@ -385,7 +492,7 @@ final class AppModel {
         recallSelection = nil
         draft = ""
         isSending = false
-        setSelectedFile(nil)
+        files = []
         sendError = nil
         credentialWarning = nil
         return generation
@@ -441,11 +548,6 @@ final class AppModel {
         guard !retracted.contains(message.id), !messages.contains(where: { $0.id == message.id }) else { return }
         messages.append(message)
         messages.sort { $0.sequence < $1.sequence }
-    }
-
-    private func setSelectedFile(_ file: SelectedFile?) {
-        fileRevision &+= 1
-        selectedFile = file
     }
 
     private func handle(_ error: Error, generation current: UUID) {

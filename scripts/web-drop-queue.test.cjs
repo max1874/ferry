@@ -1,0 +1,198 @@
+// Run: go build -o /tmp/ferry-test ./cmd/ferry && FERRY_BIN=/tmp/ferry-test node --test --test-concurrency=1 scripts/web-drop-queue.test.cjs
+// Requires an installed Playwright-compatible Chromium driver and its browser
+// (FERRY_BROWSER_DRIVER and FERRY_CHROMIUM override them). No live Ferry data is used.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { createServer } = require('node:net');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
+
+async function startFixture(t) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
+  let browser, server, stopped;
+  t.after(async () => {
+    try { await browser?.close(); } finally {
+      try { if (server?.pid) { server.kill(); await stopped; } }
+      finally { await rm(dir, { recursive: true, force: true }); }
+    }
+  });
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const address = `127.0.0.1:${probe.address().port}`;
+  await new Promise(resolve => probe.close(resolve));
+  const url = `http://${address}`;
+  server = spawn(path.resolve(process.env.FERRY_BIN || './ferry-test'), ['-listen', address, '-data-dir', dir], {stdio: 'inherit'});
+  await once(server, 'spawn');
+  stopped = once(server, 'exit');
+  for (let attempt = 0; ; attempt++) {
+    if (server.exitCode !== null) throw new Error('Test server exited');
+    try { if ((await fetch(`${url}/api/v1/access`)).ok) break; } catch { /* starting */ }
+    if (attempt > 100) throw new Error('Test server did not start');
+    await delay(50);
+  }
+  browser = await chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM});
+  const errors = [];
+  async function join() {
+    const context = await browser.newContext({viewport: {width: 1280, height: 840}, acceptDownloads: true});
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(url);
+    await page.locator('#composer').waitFor();
+    return page;
+  }
+  return { page: await join(), peer: await join(), errors };
+}
+
+// A synthetic drag carries real File objects, as a drop from the desktop does.
+// Returns whether the page handled the drop (and so kept the browser from opening the file).
+async function dropFiles(page, files, target = '#conversation') {
+  return page.locator(target).evaluate((element, items) => {
+    const dataTransfer = new DataTransfer();
+    for (const {name, text, size} of items) {
+      dataTransfer.items.add(new File([size === undefined ? text ?? name : new ArrayBuffer(size)], name, {type: 'text/plain'}));
+    }
+    let handled = false;
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      const event = new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer});
+      element.dispatchEvent(event);
+      if (type === 'drop') handled = event.defaultPrevented;
+    }
+    return handled;
+  }, files);
+}
+
+const text = (name, contents = name) => ({name, mimeType: 'text/plain', buffer: Buffer.from(contents)});
+const row = (page, value) => page.locator('article.message').filter({hasText: value});
+const queued = page => page.locator('#attachment-queue .file-name');
+
+test('a dropped file waits for Send and arrives with its bytes', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
+  assert.equal(await dropFiles(page, [file]), true);
+  await queued(page).filter({hasText: file.name}).waitFor();
+  assert.equal(await page.locator('#text').isDisabled(), true);
+  await page.locator('#attachment-queue .remove-file').click();
+  assert.equal(await queued(page).count(), 0);
+  assert.equal(await page.locator('#send').isDisabled(), true);
+  assert.equal(await page.locator('#text').isEnabled(), true);
+
+  // Outside the chat a file drop is swallowed, never staged or opened by the browser.
+  await page.locator('#device-button').click();
+  assert.equal(await dropFiles(page, [file], '#devices-page'), true);
+  await page.locator('#timeline-button').click();
+  assert.equal(await queued(page).count(), 0);
+
+  await dropFiles(page, [file]);
+  await delay(500);
+  assert.equal(await peer.locator('article.message').count(), 0, 'nothing is sent before Send');
+  await page.locator('#send').click();
+  await row(peer, file.name).waitFor();
+  const download = peer.waitForEvent('download');
+  await row(peer, file.name).getByRole('button', {name: /drop\.txt/}).click();
+  const saved = await download;
+  assert.equal(saved.suggestedFilename(), file.name);
+  assert.equal(await readFile(await saved.path(), 'utf8'), file.text);
+  assert.equal(await queued(page).count(), 0);
+
+  // Only a file Send locks the composer: after Enter on text, the field keeps focus for the next message.
+  await page.locator('#text').click();
+  await page.keyboard.type('next note');
+  await page.keyboard.press('Enter');
+  await row(peer, 'next note').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'text');
+  assert.deepEqual(errors, []);
+});
+
+test('picks and drops queue in order; a failed upload stays queued with the rest for retry', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const attempts = [];
+  let release;
+  const firstBlocked = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/messages/file', async route => {
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), {headers: {'content-type': request.headers()['content-type']}}).formData();
+    attempts.push(await form.get('file').text());
+    if (attempts.length === 1) await firstBlocked;
+    if (attempts.length === 2) return route.fulfill({status: 503, json: {error: {code: 'unavailable', message: 'Disk busy'}}});
+    return route.continue();
+  });
+
+  // A drop never replaces a text draft; a picked file joins the queue and keeps it.
+  await page.locator('#text').fill('unsent text draft');
+  await dropFiles(page, [{name: 'no.txt'}]);
+  assert.equal(await queued(page).count(), 0);
+  assert.match(await page.locator('#status').innerText(), /Send or clear your text draft before dropping files/);
+  await page.locator('#file').setInputFiles([text('dup.txt', 'removed'), text('dup.txt', 'kept')]);
+  await page.locator('#photo').setInputFiles([text('2.txt'), text('3.txt')]);
+  assert.equal(await dropFiles(page, [{name: '4.txt'}, {name: '5.txt'}]), true);
+  // The 64 MiB limit is inclusive; a file over it is refused before it joins the queue.
+  await dropFiles(page, [{name: 'limit.bin', size: 64 * 1024 * 1024}, {name: 'over.bin', size: 64 * 1024 * 1024 + 1}]);
+  assert.match(await page.locator('#status').innerText(), /“over\.bin” is too large\. Files must be 64 MB or smaller\./);
+  assert.deepEqual(await queued(page).allTextContents(), ['dup.txt', 'dup.txt', '2.txt', '3.txt', '4.txt', '5.txt', 'limit.bin']);
+  await page.getByRole('button', {name: 'Remove limit.bin'}).click();
+  await page.getByRole('button', {name: 'Remove dup.txt'}).first().click();
+  assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
+  assert.deepEqual(attempts, [], 'nothing is uploaded before Send');
+
+  const started = page.waitForRequest('**/api/v1/messages/file');
+  await page.locator('#send').click();
+  await started;
+  await page.locator('#status').filter({hasText: 'Sending 1 of 5: dup.txt…'}).waitFor();
+  assert.equal(await page.locator('#attachment-queue .remove-file').first().isDisabled(), true);
+  assert.equal(await page.locator('#send').isDisabled(), true);
+  // Nothing joins a Send in progress, and a second submit does not start another.
+  await dropFiles(page, [{name: 'late.txt'}]);
+  await page.locator('#composer').evaluate(form => form.requestSubmit());
+  assert.equal(await queued(page).count(), 5);
+
+  release();
+  await page.locator('#status').filter({hasText: 'Sent 1 of 5; 4 still queued. Stopped on “2.txt”: Disk busy'}).waitFor();
+  assert.equal(await page.locator('#status').evaluate(element => element.classList.contains('error')), true);
+  // The confirmed file shows at once, without waiting for the next poll.
+  await row(page, 'dup.txt').waitFor({timeout: 1000});
+  assert.deepEqual(attempts, ['kept', '2.txt']);
+  assert.deepEqual(await queued(page).allTextContents(), ['2.txt', '3.txt', '4.txt', '5.txt']);
+
+  await page.locator('#send').click();
+  await page.locator('#status').filter({hasText: 'Sent 4 files.'}).waitFor();
+  assert.deepEqual(attempts, ['kept', '2.txt', '2.txt', '3.txt', '4.txt', '5.txt']);
+  assert.equal(await queued(page).count(), 0);
+  assert.equal(await page.locator('#text').inputValue(), 'unsent text draft');
+  assert.equal(await page.locator('#text').isEnabled(), true);
+  await row(peer, '5.txt').waitFor();
+  assert.deepEqual(await peer.locator('.file-title').allTextContents(), ['dup.txt', '2.txt', '3.txt', '4.txt', '5.txt']);
+  assert.deepEqual(errors, []);
+});
+
+test('losing the session clears the queue, and a late upload cannot change the next one', async t => {
+  const {page, errors} = await startFixture(t);
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  let uploads = 0;
+  await page.route('**/api/v1/messages/file', async route => {
+    uploads++;
+    await blocked;
+    try { await route.continue(); } catch { /* the page already aborted it */ }
+  });
+  await dropFiles(page, [{name: 'old-first.txt'}, {name: 'old-second.txt'}]);
+  const started = page.waitForRequest('**/api/v1/messages/file');
+  await page.locator('#send').click();
+  await started;
+  await page.route('**/api/v1/messages?*', route => route.fulfill({status: 401, json: {error: {code: 'unauthorized', message: 'revoked'}}}), {times: 1});
+  await page.getByText('This device is no longer connected.').waitFor();
+  assert.equal(await page.locator('#attachment-queue .file-chip').count(), 0);
+  await page.getByRole('button', {name: 'Enter Ferry'}).click();
+  await page.locator('#composer').waitFor();
+  await dropFiles(page, [{name: 'new-draft.txt'}]);
+  release();
+  await delay(500);
+  assert.deepEqual(await queued(page).allTextContents(), ['new-draft.txt']);
+  assert.equal(await page.locator('#send').isEnabled(), true);
+  assert.equal(uploads, 1);
+  assert.deepEqual(errors, []);
+});

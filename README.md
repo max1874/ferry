@@ -130,6 +130,8 @@ Scrolled up to read older messages? The ↓ above the composer takes you back to
 
 The button beside **Ferry** at the top of the Web sidebar folds it into a column of icons and opens it again. On a desktop your browser remembers the choice; on a phone-width screen the full sidebar opens over the chat until you pick something or tap outside it. To see where your data is kept, hover over, focus or tap **Local** at the bottom of the sidebar (the server icon when folded). This is in the current source of the Web app, not yet in a published release.
 
+To send several files, pick them together or drop them onto the chat. In the iOS app, **+** offers **Photos**, for several photos and videos in the order you tap them, and **Files**. They wait above the message field until you press Send, then arrive in order, one message per file. If one fails, it stays queued with the rest, and the next Send continues from it without repeating what already arrived. This is in the current source of the Web app and the native apps, not yet in a published release or app.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.
