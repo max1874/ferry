@@ -58,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +88,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -112,15 +115,16 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 } else if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
                     SetupScreen(state, model)
                 } else {
-                    TimelineScreen(
+                    key(state.serverAddress, state.currentDevice?.id) { TimelineScreen(
                         state = state,
                         model = model,
                         dropTargetVisible = dropTargetVisible,
                         onPickPhoto = { pickers.launch(PickKind.Photos) },
                         onPickFile = { pickers.launch(PickKind.Files) },
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
-                    )
+                    ) }
                 }
+                if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
             }
@@ -129,7 +133,15 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
 }
 
 @Composable
-private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
+private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: ServerChangePanel? = null) {
+    val connecting = change?.connecting ?: (state.phase == ConnectionPhase.CONNECTING)
+    var confirmChange by remember { mutableStateOf(false) }
+    if (confirmChange && change != null) AlertDialog(
+        onDismissRequest = { confirmChange = false }, title = { Text("Change server?") },
+        text = { Text("When the new server confirms the connection, the current draft and queued files will be cleared.") },
+        confirmButton = { TextButton({ confirmChange = false; model.confirmServerChange() }) { Text("Change") } },
+        dismissButton = { TextButton({ confirmChange = false }) { Text("Cancel") } },
+    )
     Column(
         modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
@@ -142,8 +154,9 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
         Text("Your clipboard and files, across your own devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(28.dp))
         OutlinedTextField(
-            value = state.serverAddress,
-            onValueChange = model::updateServerAddress,
+            value = change?.address ?: state.serverAddress,
+            onValueChange = if (change == null) model::updateServerAddress else model::updateChangeServerAddress,
+            enabled = change == null || !connecting,
             label = { Text("Server address") },
             placeholder = { Text("http://10.0.0.2:42817") },
             singleLine = true,
@@ -151,23 +164,25 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
-            value = state.deviceName,
-            onValueChange = model::updateDeviceName,
+            value = change?.deviceName ?: state.deviceName,
+            onValueChange = if (change == null) model::updateDeviceName else model::updateChangeDeviceName,
+            enabled = change == null || !connecting,
             label = { Text("Device name") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
-            value = state.password,
-            onValueChange = model::updatePassword,
+            value = change?.password ?: state.password,
+            onValueChange = if (change == null) model::updatePassword else model::updateChangePassword,
+            enabled = change == null || !connecting,
             label = { Text("Password (if enabled)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
         )
-        if (state.serverAddress.trim().startsWith("http://")) {
+        if ((change?.address ?: state.serverAddress).trim().startsWith("http://")) {
             Text(
                 "Unencrypted HTTP — use only on your trusted local network.",
                 style = MaterialTheme.typography.bodySmall,
@@ -175,20 +190,37 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
                 modifier = Modifier.padding(top = 10.dp),
             )
         }
-        state.statusMessage?.let { ErrorText(it) }
+        (if (change == null) state.statusMessage else change.error)?.let { ErrorText(it) }
         Spacer(Modifier.height(18.dp))
         Button(
-            onClick = model::connect,
-            enabled = state.phase != ConnectionPhase.CONNECTING,
+            onClick = {
+                if (change == null) model.connect()
+                else if (state.draft.isNotBlank() || state.files.isNotEmpty()) confirmChange = true
+                else model.confirmServerChange()
+            },
+            enabled = !connecting,
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
-            if (state.phase == ConnectionPhase.CONNECTING) {
+            if (connecting) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
             }
             Text("Connect")
         }
-        TextButton(model::openSettings, enabled = state.phase != ConnectionPhase.CONNECTING) { Text("Settings") }
+        if (change != null) TextButton(model::cancelServerChange) { Text("Cancel") }
+        else TextButton(model::openSettings, enabled = !connecting) { Text("Settings") }
+    }
+}
+
+@Composable
+private fun ServerChangeDialog(state: FerryUiState, model: FerryViewModel) {
+    val change = state.serverChange ?: return
+    Dialog(onDismissRequest = model::cancelServerChange,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
+        Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
+            SetupScreen(state, model, change)
+        }
     }
 }
 
@@ -221,15 +253,8 @@ private fun TimelineScreen(
             ReadingPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward)) }
     }
     val batch = state.bulkRecall
-    var confirmDisconnect by remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    if (confirmDisconnect) AlertDialog(
-        onDismissRequest = { confirmDisconnect = false }, title = { Text("Change server?") },
-        text = { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") },
-        confirmButton = { TextButton(onClick = { confirmDisconnect = false; model.disconnect() }) { Text("Change") } },
-        dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
-    )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
@@ -270,7 +295,7 @@ private fun TimelineScreen(
         )
     }
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
-        NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } }, changeServer = { if (state.files.isNotEmpty() || state.preparingFile) confirmDisconnect = true else model.disconnect() })
+        NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } })
     }) {
     Column(Modifier.fillMaxSize().imePadding()) {
         // One minimum height for both bars, so the list does not move when selection starts.

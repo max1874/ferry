@@ -232,7 +232,7 @@ struct TimelineView: View {
         switch choice {
         case .devices: path.append(.devices)
         case .settings: path.append(.settings)
-        case .changeServer: model.disconnect()
+        case .changeServer: model.beginServerChange()
         }
     }
 
@@ -268,7 +268,7 @@ struct TimelineView: View {
                 recallSummary(selection)
             }
             if model.phase == .offline {
-                Button("Change Server", systemImage: "network") { model.disconnect() }
+                Button("Change Server", systemImage: "network") { model.beginServerChange() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
             if model.preparingFiles {

@@ -21,7 +21,7 @@ private val serverIconPaths = listOf("M4 5h16v6H4z", "M4 13h16v6H4z", "M8 8h.01"
 
 /** The source navigation container with the destinations available in this feature series. */
 @Composable
-internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit, changeServer: () -> Unit) {
+internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit) {
     ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
@@ -33,7 +33,7 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
                 icon = { StrokeIcon(settingsIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Change server") }, selected = false,
-                onClick = { close(); changeServer() },
+                onClick = { if (state.canChangeServer) { close(); model.beginServerChange() } },
                 icon = { StrokeIcon(serverIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
         }

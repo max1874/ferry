@@ -38,6 +38,22 @@ final class AppModel {
             }
         }
     }
+    private(set) var changingServer = false
+    private(set) var serverChangeConnecting = false
+    private(set) var serverChangeError: String?
+    var newServerAddress = "" {
+        didSet {
+            guard newServerAddress != oldValue else { return }
+            newAccessPassword = ""
+            if changingServer { retireServerChange(); serverChangeError = nil }
+        }
+    }
+    var newDeviceName = ""
+    var newAccessPassword = ""
+    var serverChangeID: UUID { serverChangeTicket }
+    private var serverChangeTicket = UUID()
+    private var serverChangeTask: Task<AccessClaim, Error>?
+
     var deviceName: String
     var accessPassword = ""
     var draft = "" { didSet { draftRevision &+= 1 } }
@@ -471,6 +487,55 @@ final class AppModel {
         }
     }
 
+    /// The current session and its unsent work stay untouched until another server confirms a join.
+    func beginServerChange() {
+        guard isActive, !localLock.locked, !changingServer, !isSending, !preparingFiles,
+              recallSelection?.isBusy != true, currentDevice != nil else { return }
+        newServerAddress = serverAddress; newDeviceName = deviceName; newAccessPassword = ""
+        serverChangeError = nil; changingServer = true
+    }
+
+    private func retireServerChange() {
+        serverChangeTicket = UUID()
+        serverChangeTask?.cancel(); serverChangeTask = nil; serverChangeConnecting = false
+    }
+
+    func cancelServerChange() {
+        retireServerChange()
+        changingServer = false; newAccessPassword = ""; serverChangeError = nil
+    }
+
+    func confirmServerChange(expected: UUID? = nil) async {
+        guard expected == nil || expected == serverChangeTicket else { return }
+        guard changingServer, isActive, !localLock.locked, !serverChangeConnecting else { return }
+        let target: ServerEndpoint
+        do { target = try ServerEndpoint(newServerAddress) }
+        catch { serverChangeError = error.localizedDescription; return }
+        let password = newAccessPassword, name = newDeviceName, previous = endpoint?.origin
+        let current = generation, ticket = UUID()
+        serverChangeTicket = ticket; serverChangeConnecting = true; serverChangeError = nil
+        let task = Task { [client] in try await client.join(endpoint: target, password: password, name: name) }
+        serverChangeTask = task
+        defer { if serverChangeTicket == ticket { serverChangeTask = nil; serverChangeConnecting = false } }
+        do {
+            let claim = try await task.value
+            guard ticket == serverChangeTicket, current == generation, changingServer, isActive, !localLock.locked else { return }
+            // Only the acknowledged replacement retires the original session and draft.
+            let next = resetSession(endpoint: target, token: claim.token)
+            currentDevice = claim.device; deviceName = name; serverAddress = target.origin
+            defaults.set(target.origin, forKey: Self.serverKey)
+            do {
+                try credentials.save(token: claim.token, for: target.origin)
+                if let previous, previous != target.origin { try credentials.removeToken(for: previous) }
+            } catch { credentialWarning = error.localizedDescription }
+            accessPassword = ""; statusMessage = nil; phase = .connecting
+            await authenticate(generation: next)
+        } catch {
+            guard ticket == serverChangeTicket, current == generation, changingServer, !Task.isCancelled else { return }
+            serverChangeError = error.localizedDescription
+        }
+    }
+
     func disconnect() {
         guard let endpoint else { phase = .setup; return }
         let removalError: String?
@@ -510,10 +575,11 @@ final class AppModel {
 
     /// A transient inactive scene (such as a system picker) only shields the switcher.
     /// An actual background transition closes the local gate.
-    func didBackground() { if localLock.enabled { lockNow() } }
+    func didBackground() { cancelServerChange(); if localLock.enabled { lockNow() } }
 
     func lockNow() {
         guard localLock.enabled else { return }
+        cancelServerChange()
         localLock.close()
         lastStorage = nil
         pollTask?.cancel(); pollTask = nil
@@ -714,6 +780,7 @@ final class AppModel {
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
         lastStorage = nil; storageNotBefore = nil
+        cancelServerChange()
         pollTask?.cancel()
         pollTask = nil
         sendTask?.cancel()

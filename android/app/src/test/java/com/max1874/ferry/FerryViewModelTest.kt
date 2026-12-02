@@ -1034,6 +1034,64 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun changeServerKeepsTheOldSessionUntilSuccessAndRejectsLateClaims() = runTest {
+        val old = "http://10.0.0.2:42817"
+        val target = "http://10.0.0.3:42817"
+        val credentials = MemoryCredentials()
+        val settings = MemorySettings()
+        val service = FakeService().apply { joinResult = { AccessClaim(device(), "original") } }
+        val model = FerryViewModel(service, credentials, settings, MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler))
+        model.updateServerAddress(old)
+        model.connect()
+        runCurrent()
+        model.updateDraft("keep draft")
+        model.pick("queued")
+        runCurrent()
+        val position = ReadingPosition(3, 24, false)
+        model.rememberReadingPosition(device().id, old, position)
+        lateinit var late: Continuation<AccessClaim>
+        service.joinResult = { suspendCoroutine { late = it } }
+        model.beginServerChange()
+        model.updateChangeServerAddress(target)
+        model.confirmServerChange()
+        runCurrent()
+        assertEquals(old, model.state.value.serverAddress)
+        assertEquals("original", credentials.values[old])
+        model.cancelServerChange()
+        late.resume(AccessClaim(device().copy(name = "Abandoned"), "abandoned"))
+        runCurrent()
+        assertEquals(old, model.state.value.serverAddress)
+        assertEquals("keep draft", model.state.value.draft)
+        assertEquals(listOf("queued"), model.state.value.files.map { it.file.uri })
+        assertEquals(position, model.readingPosition)
+        assertNull(credentials.values[target])
+        service.joinResult = { throw FerryApiException(401, "invalid_password", "Wrong password") }
+        model.beginServerChange()
+        model.updateChangeServerAddress(target)
+        model.confirmServerChange()
+        runCurrent()
+        assertEquals("Wrong password", model.state.value.serverChange?.error)
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        assertEquals("original", credentials.values[old])
+        model.cancelServerChange()
+        service.joinResult = { AccessClaim(device().copy(name = "New device"), "replacement") }
+        model.beginServerChange()
+        model.updateChangeServerAddress(target)
+        model.confirmServerChange()
+        runCurrent()
+        assertNull(model.state.value.serverChange)
+        assertEquals(target, settings.origin)
+        assertEquals("replacement", credentials.values[target])
+        assertNull(credentials.values[old])
+        assertEquals("", model.state.value.draft)
+        assertTrue(model.state.value.files.isEmpty())
+        assertNull(model.readingPosition)
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals(4, service.joins) // Session reads can fail and retry without repeating the confirmed join.
+        model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -1123,7 +1181,8 @@ class FerryViewModelTest {
         }
         val retractCalls = mutableListOf<String>()
         var retractResult: suspend (String) -> Unit = { error("unexpected recall") }
-        override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String) = joinResult()
+        var joins = 0
+        override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim { joins++; return joinResult() }
         override suspend fun session(endpoint: ServerEndpoint, token: String) = sessionResult()
         override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage {
             messageCursors += after
