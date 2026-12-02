@@ -249,9 +249,9 @@ internal object JumpToLatest {
     fun away(lastVisibleIndex: Int?, itemCount: Int): Boolean =
         itemCount > 0 && lastVisibleIndex != null && lastVisibleIndex < itemCount - 1
 
-    /** New messages pull the list down on first load, for this device's own send, or while the arrow is hidden. */
-    fun follows(previousCount: Int, count: Int, away: Boolean, newestIsMine: Boolean): Boolean =
-        count > previousCount && (previousCount == 0 || !away || newestIsMine)
+    /** Sender identity never overrides a reader who has left the bottom. */
+    fun follows(previousCount: Int, count: Int, atBottom: Boolean): Boolean =
+        count > previousCount && (previousCount == 0 || atBottom)
 }
 
 @Composable
@@ -277,12 +277,15 @@ private fun TimelineScreen(
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
     }
+    val atBottom by remember(listState) {
+        derivedStateOf { !listState.canScrollForward && !listState.isScrollInProgress }
+    }
     // Decided against the layout from before the new rows; the request applies in the
     // measure that adds them, instead of animating after they were placed out of view.
     // A message arriving while the user is selecting must not scroll the rows away.
     val count = state.messages.size
     val follow = batch == null &&
-        JumpToLatest.follows(previousCount, count, awayFromNewest, state.messages.lastOrNull()?.isCurrentDevice == true)
+        JumpToLatest.follows(previousCount, count, atBottom)
     SideEffect {
         previousCount = count
         if (follow) listState.requestScrollToItem(count - 1)

@@ -126,7 +126,7 @@ Choose **Delete** on a message in the current source (**Recall** in published cl
 
 To delete several messages at once, choose **Select messages** (**Select** on Android), pick the messages and confirm once. **Stop** lets the request already sent finish and starts no further one. Failed and unsent items stay selected for **Retry**; successful deletions are not repeated. This is in the current source, not yet in a published release or app. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
 
-Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft, and messages arriving from other devices don't pull you away in the meantime. This is in the current source of the Web app and the native apps, not yet in a published release or app.
+Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft. New messages, including your own text or file sends, preserve your reading position until you return to the bottom. This is in the current source of the Web app and the native apps, not yet in a published release or app.
 
 The button beside **Ferry** at the top of the Web sidebar folds it into a column of icons and opens it again. On a desktop your browser remembers the choice; on a phone-width screen the full sidebar opens over the chat until you pick something or tap outside it. To see where your data is kept, hover over, focus or tap **Local** at the bottom of the sidebar (the server icon when folded). This is in the current source of the Web app, not yet in a published release.
 

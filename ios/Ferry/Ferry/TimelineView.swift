@@ -9,9 +9,18 @@ enum JumpToLatest {
         bottomGap > max(120, viewportHeight / 3)
     }
 
-    /// New messages scroll the chat on first load, for this device's own send, or while the arrow is hidden.
-    nonisolated static func follows(previousCount: Int, count: Int, away: Bool, newestIsMine: Bool) -> Bool {
-        count > previousCount && (previousCount == 0 || !away || newestIsMine)
+    nonisolated struct Position: Equatable {
+        let atBottom: Bool
+        let away: Bool
+        init(bottomGap: CGFloat, viewportHeight: CGFloat) {
+            atBottom = bottomGap <= 2
+            away = JumpToLatest.isAway(bottomGap: bottomGap, viewportHeight: viewportHeight)
+        }
+    }
+
+    /// Sender identity never overrides a reader who has left the bottom.
+    nonisolated static func follows(previousCount: Int, count: Int, atBottom: Bool) -> Bool {
+        count > previousCount && (previousCount == 0 || atBottom)
     }
 }
 
@@ -23,6 +32,7 @@ struct TimelineView: View {
     @State private var composerFocused = false
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
+    @State private var followingNewest = true
     @State private var previousCount = 0
     @State private var confirmingRecall = false
     @State private var dropTargeted = false
@@ -64,18 +74,23 @@ struct TimelineView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                        viewportHeight: geometry.visibleRect.height)
-                } action: { _, away in
-                    if readerScrolling || model.recallSelection != nil { awayFromNewest = away }
+                .onScrollGeometryChange(for: JumpToLatest.Position.self) { geometry in
+                    JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                          viewportHeight: geometry.visibleRect.height)
+                } action: { _, position in
+                    if readerScrolling || model.recallSelection != nil {
+                        awayFromNewest = position.away
+                        followingNewest = position.atBottom
+                    }
                 }
                 .onScrollPhaseChange { _, phase, context in
-                    let moving = phase == .interacting || phase == .decelerating
+                    let moving = phase == .tracking || phase == .interacting || phase == .decelerating
                     if readerScrolling && !moving {
                         let geometry = context.geometry
-                        awayFromNewest = JumpToLatest.isAway(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                        let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
                                                              viewportHeight: geometry.visibleRect.height)
+                        awayFromNewest = position.away
+                        followingNewest = position.atBottom
                     }
                     readerScrolling = moving
                 }
@@ -84,8 +99,8 @@ struct TimelineView: View {
                     let oldCount = previousCount, newCount = model.messages.count
                     previousCount = newCount
                     guard model.recallSelection == nil,
-                          JumpToLatest.follows(previousCount: oldCount, count: newCount, away: awayFromNewest || readerScrolling,
-                                               newestIsMine: model.messages.last?.isCurrentDevice == true),
+                          JumpToLatest.follows(previousCount: oldCount, count: newCount,
+                                               atBottom: followingNewest && !readerScrolling),
                           let id = model.messages.last?.id else { return }
                     awayFromNewest = false
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
@@ -161,6 +176,7 @@ struct TimelineView: View {
     @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
         if awayFromNewest, let last = model.messages.last {
             Button("Jump to latest message", systemImage: "arrow.down") {
+                followingNewest = true
                 awayFromNewest = false
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }
