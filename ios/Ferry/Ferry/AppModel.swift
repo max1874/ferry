@@ -211,7 +211,7 @@ final class AppModel {
         } catch {
             guard current == generation else { return }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
-            else { sendError = "Could not recall message: \(error.localizedDescription)" }
+            else { sendError = "Could not delete message: \(error.localizedDescription)" }
         }
     }
 

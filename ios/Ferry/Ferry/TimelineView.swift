@@ -118,7 +118,7 @@ struct TimelineView: View {
                             ProgressView()
                         } else {
                             let count = selection.ids.count
-                            let title: LocalizedStringKey = selection.attempted == 0 ? "Recall \(count)" : "Retry \(count)"
+                            let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
                             Button(title, role: .destructive) { confirmingRecall = true }
                                 .disabled(count == 0).accessibilityIdentifier("recall-selected")
                         }
@@ -130,7 +130,7 @@ struct TimelineView: View {
             }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {
-                Button("Recall", role: .destructive) { Task { await model.recallSelected() } }
+                Button("Delete", role: .destructive) { Task { await model.recallSelected() } }
                 Button("Cancel", role: .cancel) { }
             } message: {
                 Text("Copies, downloads and backups outside Ferry will remain.")
@@ -265,7 +265,7 @@ struct TimelineView: View {
     }
 
     private func recallQuestion(_ count: Int) -> String {
-        "Recall \(count) selected \(count == 1 ? "message" : "messages") from all devices?"
+        "Delete \(count) selected \(count == 1 ? "message" : "messages") from all devices?"
     }
 
     /// Counts come from the batch that ran, so a partial result never reads as
@@ -275,8 +275,8 @@ struct TimelineView: View {
         let failed = selection.failures.count
         let unattempted = selection.ids.count - failed
         var summary = selection.isBusy
-            ? "Recalling… \(recalled) of \(selection.attempted) recalled."
-            : "Recalled \(recalled) of \(selection.attempted)."
+            ? "Deleting… \(recalled) of \(selection.attempted) deleted."
+            : "Deleted \(recalled) of \(selection.attempted)."
         if failed > 0 { summary += " \(failed) failed." }
         if selection.phase == .stopping {
             summary += " Stopping after the current request."

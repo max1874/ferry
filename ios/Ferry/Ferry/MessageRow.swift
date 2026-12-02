@@ -26,7 +26,7 @@ struct MessageRow: View {
 
     private var recallFailure: String? {
         guard let reason = selection?.failures[message.id] else { return nil }
-        return "Recall failed: \(reason)"
+        return "Delete failed: \(reason)"
     }
 
     private var selectionLabel: String {
@@ -113,8 +113,8 @@ struct MessageRow: View {
                     .accessibilityIdentifier("select-message")
             }
         }
-        .confirmationDialog("Recall this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
-            Button("Recall", role: .destructive) { Task { await recall() } }
+        .confirmationDialog("Delete this message from all devices?", isPresented: $confirmingRecall, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await recall() } }
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("Copies and downloads already saved will remain.")
@@ -138,7 +138,7 @@ struct MessageRow: View {
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityIdentifier("copy-message")
             }
-            Button { confirmingRecall = true } label: { actionLabel(recalling ? "Recalling…" : "Recall", "trash") }
+            Button { confirmingRecall = true } label: { actionLabel(recalling ? "Deleting…" : "Delete", "trash") }
                 .disabled(recalling)
                 .accessibilityIdentifier("recall-message")
         }

@@ -396,7 +396,7 @@ class FerryViewModel(
             } catch (error: Exception) {
                 if (current == generation) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                    else mutableState.update { it.copy(sendError = "Could not recall message: ${readable(error)}") }
+                    else mutableState.update { it.copy(sendError = "Could not delete message: ${readable(error)}") }
                 }
             } finally {
                 if (current == generation) mutableState.update { it.copy(recalling = it.recalling - message.id) }
