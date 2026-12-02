@@ -18,12 +18,13 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
   t.after(() => assert.deepEqual(errors, []));
   const feed = { messages: ['a', 'b', 'c'].map(message), retracted_ids: [], next_cursor: 3 };
   const requests = [];
+  const connection = {status: 200};
   await page.route('http://localhost/**', async route => {
     const req = route.request();
     const name = new URL(req.url()).pathname;
     if (name === '/api/v1/access') return route.fulfill({json: { password_required: false }});
     if (name === '/api/v1/access/join') return route.fulfill({json: { token: 'test', device: { id: '1', name: 'PC' } }});
-    if (name === '/api/v1/messages') return route.fulfill({json: feed});
+    if (name === '/api/v1/messages') return route.fulfill({status: connection.status, json: feed});
     if (req.method() === 'DELETE' && name.startsWith('/api/v1/messages/')) {
       const id = name.split('/').pop();
       requests.push(id);
@@ -35,7 +36,7 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
   });
   await page.goto('http://localhost/');
   await row(page, 'c').waitFor();
-  return { page, feed, requests };
+  return { page, feed, requests, connection };
 }
 
 for (const width of [1280, 320]) test(`selection adds the checkbox on the sender's side without moving the bubbles at ${width}px`, async t => {
@@ -130,10 +131,18 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   await cancelled;
   assert.equal(await page.getByRole('checkbox', {checked: true}).count(), 3);
   assert.deepEqual(requests, []);
+  await recall.click();
+  const dialog = page.locator('#app-confirm-dialog');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state: 'hidden'});
+  assert.equal(await page.getByRole('checkbox', {checked: true}).count(), 3, 'Escape cancels the prompt, not the selection');
+  assert.ok(await recall.evaluate(el => el === document.activeElement));
+  assert.deepEqual(requests, []);
 
   const confirmation = decideConfirmation(page);
   await recall.click();
-  assert.match(await confirmation, /3 selected messages from all devices/);
+  assert.match(await confirmation, /^Delete 3 selected messages from all devices/);
   assert.equal(await recall.isDisabled(), true);
   // While the first DELETE is pending a peer recalls c and sends d. Neither
   // event should transfer the confirmed selection to a different row.
@@ -233,4 +242,83 @@ test('a revoked device stops the confirmed queue', async t => {
   await confirmation;
   await page.getByText('This device is no longer connected.').waitFor();
   assert.deepEqual(requests, ['a']);
+});
+
+test('single-message confirmation starts on Cancel, restores focus and sends only after acceptance', async t => {
+  const {page, requests} = await fixture(t, id => ({json: {retracted_id: id}}), {width: 320});
+  const recall = row(page, 'a').getByRole('button', {name: 'Recall', exact: true});
+  const dialog = page.getByRole('alertdialog', {name: 'Delete message?', exact: true});
+  await page.locator('#text').fill('keep my draft');
+  await recall.click();
+  await dialog.waitFor();
+  assert.ok(await dialog.getByRole('button', {name: 'Cancel', exact: true}).evaluate(el => el === document.activeElement));
+  assert.ok(await dialog.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  }), 'the confirmation remains usable on a narrow viewport');
+  await page.keyboard.press('Enter'); // The default action is Cancel.
+  await dialog.waitFor({state: 'hidden'});
+  assert.deepEqual(requests, []);
+  assert.ok(await recall.evaluate(el => el === document.activeElement));
+  await recall.click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state: 'hidden'});
+  assert.deepEqual(requests, []);
+  assert.ok(await recall.evaluate(el => el === document.activeElement));
+  assert.equal(await page.locator('#text').inputValue(), 'keep my draft');
+
+  const confirmation = decideConfirmation(page);
+  await recall.click();
+  await confirmation;
+  await row(page, 'a').waitFor({state: 'detached'});
+  assert.deepEqual(requests, ['a']);
+  assert.equal(await row(page, 'b').count(), 1);
+});
+
+test('a pending batch cannot authorize changed targets or a later visit to the timeline', async t => {
+  const {page, feed, requests} = await fixture(t, id => ({json: {retracted_id: id}}));
+  const recall = page.locator('#recall-selected'), dialog = page.getByRole('alertdialog', {name: 'Delete selected messages?', exact: true});
+  await page.locator('#select-messages').click();
+  for (const id of ['a', 'b']) await row(page, id).getByRole('checkbox').check();
+  await recall.click();
+  await dialog.waitFor();
+  assert.match(await dialog.locator('#app-confirm-message').innerText(), /^Delete 2 selected messages/);
+  // Polling still runs while the prompt is open. A peer recall changes the reviewed set.
+  feed.retracted_ids = ['a'];
+  feed.messages = [message('d')];
+  await row(page, 'd').waitFor();
+  await dialog.locator('#app-confirm-accept').click();
+  await dialog.waitFor({state: 'hidden'});
+  assert.deepEqual(requests, []);
+  assert.equal(await row(page, 'b').getByRole('checkbox').isChecked(), true);
+  assert.equal(await row(page, 'd').getByRole('checkbox').isChecked(), false);
+
+  await recall.click();
+  await dialog.waitFor();
+  // A destination changed elsewhere in the app must invalidate the pending decision.
+  await page.locator('#device-button').evaluate(el => el.click());
+  await page.locator('#devices-page').waitFor();
+  await dialog.waitFor({state: 'hidden'});
+  await page.locator('#app-confirm-accept').evaluate(el => el.click());
+  await page.locator('#timeline-button').click();
+  assert.deepEqual(requests, []);
+  await page.locator('#select-messages').click();
+  await row(page, 'b').getByRole('checkbox').check();
+  const fresh = decideConfirmation(page);
+  await recall.click();
+  assert.match(await fresh, /1 selected message/);
+  await row(page, 'b').waitFor({state: 'detached'});
+  assert.deepEqual(requests, ['b']);
+});
+
+test('session loss dismisses a pending decision without sending a DELETE', async t => {
+  const {page, requests, connection} = await fixture(t);
+  await row(page, 'a').getByRole('button', {name: 'Recall', exact: true}).click();
+  await page.locator('#app-confirm-dialog').waitFor();
+  connection.status = 401;
+  await page.getByText('This device is no longer connected.').waitFor();
+  await page.locator('#app-confirm-dialog').waitFor({state: 'hidden'});
+  await page.locator('#app-confirm-accept').evaluate(el => el.click());
+  assert.deepEqual(requests, []);
 });

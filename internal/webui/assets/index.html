@@ -9,6 +9,7 @@
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
     <link rel="stylesheet" href="/app.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
+    <script src="/confirmation.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -160,5 +161,13 @@
         </section>
       </div>
     </main>
+    <dialog class="app-confirm" id="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">
+      <h2 id="app-confirm-title"></h2>
+      <p id="app-confirm-message"></p>
+      <div class="dialog-buttons">
+        <button class="secondary" id="app-confirm-cancel" type="button" autofocus>Cancel</button>
+        <button class="secondary" id="app-confirm-accept" type="button"></button>
+      </div>
+    </dialog>
   </body>
 </html>
