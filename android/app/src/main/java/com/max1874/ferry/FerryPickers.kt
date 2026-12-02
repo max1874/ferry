@@ -1,0 +1,45 @@
+package com.max1874.ferry
+
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+
+internal enum class PickKind { Photos, Files, HeaderPhoto, Save }
+internal data class DownloadSelection(val id: String, val file: FerryFile)
+internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val download: DownloadSelection? = null)
+
+/** Registrations survive removal of the private composition. Request contents live only in the ViewModel. */
+internal class FerryPickers(activity: ComponentActivity, private val model: FerryViewModel) {
+    private val photos = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_QUEUED_FILES)) {
+        model.pickerResult(PickKind.Photos, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
+    }
+    private val files = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        model.pickerResult(PickKind.Files, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
+    }
+    private val photo = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        model.pickerResult(PickKind.HeaderPhoto, listOfNotNull(it?.takeIf { it.scheme == "content" }?.toString()))
+    }
+    private val save = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.pickerResult(PickKind.Save, listOfNotNull(it.data?.data?.takeIf { uri ->
+            it.resultCode == Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
+    }
+
+    fun launch(kind: PickKind, download: DownloadSelection? = null) {
+        if (!model.startPicker(kind, download)) return
+        try {
+            when (kind) {
+                PickKind.Photos -> photos.launch(PickVisualMediaRequest.Builder()
+                    .setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo).setOrderedSelection(true).build())
+                PickKind.Files -> files.launch(arrayOf("*/*"))
+                PickKind.HeaderPhoto -> photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                PickKind.Save -> save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = download!!.file.mediaType.ifBlank { "application/octet-stream" }
+                    putExtra(Intent.EXTRA_TITLE, download.file.name)
+                })
+            }
+        } catch (error: Exception) { model.pickerFailed(error.message ?: "Could not open the system picker.") }
+    }
+}

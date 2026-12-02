@@ -61,7 +61,8 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
     }
     // Keep the timeline composed underneath so returning preserves its reading position and draft.
     Dialog(onDismissRequest = model::closeSettings,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = if (state.lockConfigured) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -73,6 +74,8 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                     DeviceSettings(state, model, onPickPhoto)
                     SettingsGroup("Access & integrations", null) {
                         SettingsSectionTitle("Authentication")
+                        LocalPasswordSettings(state, model)
+                        HorizontalDivider()
                         Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                         Text(state.serverAddress, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("New devices use this password to join the server. Devices already connected stay connected.")

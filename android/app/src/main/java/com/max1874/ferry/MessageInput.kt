@@ -73,7 +73,7 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
         val image = if (!clip.description.hasMimeType("image/*")) null
             else (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri?.takeIf { uri -> uri.scheme == "content" } }
         if (received(source, image != null) == Received.Platform) return false
-        if (!isEnabled) return true
+        if (!isEnabled || model.state.value.locked) return true
         if (image != null) {
             val type = (0 until clip.description.mimeTypeCount).map(clip.description::getMimeType)
                 .firstOrNull { it.startsWith("image/") && '*' !in it }
@@ -112,7 +112,7 @@ internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: 
     val colors = MaterialTheme.colorScheme
     val focus by rememberUpdatedState(onFocus)
     AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
-        it.isEnabled = state.files.isEmpty()
+        it.isEnabled = !state.locked && state.files.isEmpty()
         it.hint = "Message Ferry"
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())
         // Native editing updates the model synchronously. Only programmatic draft resets write back.

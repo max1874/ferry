@@ -67,6 +67,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Xalalau, 2026-12-02)**: an explicit Paste over 64 KiB can ask before queuing a .txt, queue directly or remain ordinary paste. It preserves the existing draft and never sends before Send ([Settings](settings.md#long-text-pasted-as-a-file)).
 
+- **Decided (Xalalau, 2026-12-02)**: an optional local password gates a client separately from the server join password. Native apps protect app-switcher snapshots while configured; Android also blocks screenshots. iOS locks on background and discards its active reply/edit draft ([Local app lock](settings.md#local-app-lock)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, presence, read receipts and "typing" indicators.

@@ -694,6 +694,66 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun localLockPreservesTheDraftAndPickerButWaitsForSharedPasswordWrites() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        val service = FakeService().apply { accessResult = { if (it == null) false else write.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("keep this draft")
+        model.pick("queued")
+        runCurrent()
+        model.openSettings()
+        runCurrent()
+        model.changeLock("", "local secret")
+        runCurrent()
+        assertTrue(model.state.value.lockConfigured)
+        assertTrue(!model.state.value.locked)
+        assertTrue(protectsScreen(model.state.value)) // Also protected while the app is unlocked.
+        model.setSharedPassword("shared secret")
+        runCurrent()
+        model.closeSettings()
+        assertTrue(model.startPicker(PickKind.Files, null))
+        model.setActive(false)
+        model.pickerResult(PickKind.Files, listOf("picked while locked"))
+        model.setActive(true)
+        model.updateDraft("stale field callback")
+        model.send()
+        runCurrent()
+        assertTrue(model.state.value.locked)
+        assertEquals("keep this draft", model.state.value.draft)
+        assertEquals(listOf("queued"), model.state.value.files.map { it.file.uri })
+        model.unlock("wrong")
+        runCurrent()
+        assertTrue(model.state.value.locked)
+        model.unlock("local secret")
+        runCurrent()
+        assertTrue(!model.state.value.locked)
+        assertEquals(listOf("queued", "picked while locked"), model.state.value.files.map { it.file.uri })
+        assertEquals("keep this draft", model.state.value.draft)
+        model.openSettings()
+        runCurrent()
+        assertEquals(listOf(null, "shared secret"), service.accessCalls)
+        assertTrue(model.state.value.access!!.busy)
+        write.complete(true)
+        runCurrent()
+        assertEquals(listOf(null, "shared secret", null), service.accessCalls)
+        model.disconnect()
+    }
+
+    @Test fun unreadableLocalLockDoesNotRestoreTheServerSession() = runTest {
+        val service = FakeService().apply { sessionResult = { error("must not contact the server") } }
+        val prefs = MemorySettings("http://10.0.0.2:42817", lockRecord = "damaged")
+        val creds = MemoryCredentials().apply { values["http://10.0.0.2:42817"] = "token" }
+        val model = FerryViewModel(service, creds, prefs, MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler))
+        model.start()
+        assertTrue(model.state.value.locked)
+        model.unlock("anything")
+        runCurrent()
+        assertTrue(model.state.value.locked)
+        assertTrue(model.state.value.lockError != null)
+        assertEquals("damaged", prefs.lockRecord)
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+    }
+
     @Test fun onlyExplicitLongPasteOffersAFileAndNeverSendsOrReplacesTheDraft() = runTest {
         val model = connectedComposer(MemoryContentStore())
         val pasted = "é".repeat(32 * 1024 + 1)
@@ -1026,7 +1086,11 @@ class FerryViewModelTest {
         override var origin: String? = null,
         override var deviceName: String? = null,
         override var display: DisplayOptions = DisplayOptions(),
-    ) : SettingsStore
+        var lockRecord: String? = null,
+    ) : SettingsStore {
+        override fun read() = lockRecord
+        override fun replace(record: String?) { lockRecord = record }
+    }
 
     private class MemoryContentStore : ContentStore {
         val deleted = mutableListOf<String>()

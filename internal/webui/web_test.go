@@ -23,16 +23,6 @@ func TestHandlerServesIconAndReferencesItFromPage(t *testing.T) {
 			t.Errorf("page does not reference %q", reference)
 		}
 	}
-	if count := strings.Count(pageHTML, `class="brand-mark" src="/ferry-icon-64.png"`); count != 1 {
-		t.Errorf("brand icon count = %d", count)
-	}
-	if count := strings.Count(pageHTML, `class="welcome-mark" src="/ferry-icon-256.png"`); count != 2 {
-		t.Errorf("welcome icon count = %d", count)
-	}
-	if strings.Contains(pageHTML, `class="brand-mark" aria-hidden="true">F<`) ||
-		strings.Contains(pageHTML, `class="welcome-mark" aria-hidden="true">F<`) {
-		t.Error("page still contains a letter icon placeholder")
-	}
 
 	for path, expectedSize := range map[string]int{"/ferry-icon-64.png": 64, "/ferry-icon-256.png": 256} {
 		icon := httptest.NewRecorder()

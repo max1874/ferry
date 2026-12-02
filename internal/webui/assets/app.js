@@ -67,7 +67,7 @@ let cursor = 0;
 let retractionCursor = 0;
 const retracted = new Set();
 let loading = null;
-let sessionLoading = false;
+let sessionLoading = null;
 let currentDevice = null;
 let deviceToken = readStoredToken();
 let authGeneration = 0;
@@ -184,7 +184,7 @@ function invalidateConfirmation() {
 }
 
 function confirmationIsCurrent(visit, generation) {
-  return visit === confirmationVisit && generation === authGeneration &&
+  return localGate.open && visit === confirmationVisit && generation === authGeneration &&
     currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) &&
     !authController.signal.aborted && !document.hidden &&
     activeView === "timeline" && !conversationElement.hidden;
@@ -223,7 +223,7 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!currentDevice || sendProgress || !files.length) return;
+  if (!localGate.open || document.hidden || !currentDevice || sendProgress || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -383,6 +383,9 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  localGate.clearPasswords();
+  accessPasswordInput.value = "";
+  accessForm.querySelector("button[type=submit]").disabled = false;
   invalidateConfirmation();
   accessSettings.close();
   fileLimitSettings.disconnect();
@@ -412,7 +415,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
     resizeComposer();
     updateComposer();
   }
-  accessElement.hidden = false;
+  accessElement.hidden = !localGate.open;
   sidebar.hidden = true;
   sidebarLayout.reset();
   passwordField.hidden = !passwordRequired;
@@ -431,6 +434,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (!localGate.open) return;
   if (view !== activeView) invalidateConfirmation();
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
@@ -454,16 +458,19 @@ function selectView(view) {
     void accessSettings.open();
     void fileLimitSettings.load();
     void profiles.open();
+    localGate.settings();
   } else {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
     fileLimitSettings.clear();
     profiles.close();
+    localGate.clearPasswords();
   }
   updateJumpToBottom();
 }
 
 function showApp(device, maxFileBytes, headers) {
+  if (!localGate.open || document.hidden) return;
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
@@ -485,15 +492,17 @@ function showApp(device, maxFileBytes, headers) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
-  selectView(activeView);
+  if (activeView === "devices") void openDevices();
+  else selectView(activeView);
   updateComposer();
   renderStatus();
 }
 
 function authenticatedFetch(resource, options = {}) {
+  if (!localGate.open) throw new DOMException("Ferry is locked.", "AbortError");
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  return fetch(resource, { ...options, headers });
+  return fetch(resource, { ...options, headers, signal: options.signal || authController.signal });
 }
 
 function setStatus(message, error = false) {
@@ -557,6 +566,7 @@ function formatSize(bytes) {
 }
 
 function renderMessage(message) {
+  if (!localGate.open || document.hidden) return;
   if (rendered.has(message.id) || retracted.has(message.id)) return;
   rendered.add(message.id);
   messageData.set(message.id, message);
@@ -898,7 +908,7 @@ function imageAttachment(message) {
 // an answer has to be queued again or it stays a loading placeholder for good.
 async function loadMessageImage(figure) {
   const message = pendingImages.get(figure);
-  if (!message || retracted.has(message.id)) return;
+  if (!localGate.open || document.hidden || !figure.isConnected || !message || retracted.has(message.id)) return;
   const generation = authGeneration;
   const authSignal = authController.signal;
   const request = new AbortController();
@@ -945,7 +955,7 @@ async function loadMessageImage(figure) {
 }
 
 function retryMessageImage(figure) {
-  if (figure.isConnected) imageObserver.observe(figure);
+  if (localGate.open && !document.hidden && figure.isConnected) imageObserver.observe(figure);
 }
 
 // The bubble tightened its padding for an image; a card needs it back.
@@ -955,6 +965,7 @@ function fallBackToFileCard(figure, message) {
 }
 
 function openViewer(source, message) {
+  if (!localGate.open || document.hidden) return;
   const overlay = document.createElement("div");
   overlay.className = "viewer";
   overlay.dataset.messageId = message.id;
@@ -987,7 +998,7 @@ function openViewer(source, message) {
 
 // Local profile inspection only. It never joins a message gallery.
 function openProfileViewer(source, name, trigger) {
-  if (!currentDevice || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
+  if (!localGate.open || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
   const overlay = document.createElement("dialog");
   overlay.className = 'viewer profile-viewer';
   overlay.setAttribute("aria-label", name);
@@ -1001,11 +1012,11 @@ function openProfileViewer(source, name, trigger) {
   const dismiss = () => {
     overlay.close();
     overlay.remove();
-    if (currentDevice && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
+    if (localGate.open && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
   };
   overlay.addEventListener('click', dismiss);
   overlay.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
-  document.body.append(overlay);
+  document.querySelector('#app-shell').append(overlay);
   overlay.showModal();
 }
 
@@ -1085,6 +1096,7 @@ async function responseError(response) {
 // short-lived link that needs no Bearer header, and the browser navigates to
 // it, so its own downloader (or the system browser it hands off to) saves it.
 async function downloadMessageFile(message) {
+  if (!localGate.open || document.hidden) return;
   const generation = authGeneration;
   activityStatus = "Downloading…";
   sendError = "";
@@ -1152,7 +1164,7 @@ function readerTravelled() {
 }
 
 function loadMessages() {
-  if (loading || !currentDevice) return loading;
+  if (!localGate.open || document.hidden || loading || !currentDevice) return loading;
   const pending = readMessages().finally(() => { if (loading === pending) loading = null; });
   loading = pending;
   return pending;
@@ -1232,14 +1244,14 @@ async function sendFile(file) {
 }
 
 async function loadSession() {
-  if (sessionLoading) return;
+  if (!localGate.open || document.hidden || sessionLoading === authGeneration) return;
   if (!deviceToken) {
     await beginAccess();
     return;
   }
   const generation = authGeneration;
   const token = deviceToken;
-  sessionLoading = true;
+  sessionLoading = generation;
   try {
     const response = await authenticatedFetch("/api/v1/session", { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration || token !== deviceToken) return;
@@ -1257,15 +1269,18 @@ async function loadSession() {
     showAccess(error.message, false);
     connectionElement.textContent = "Offline";
   } finally {
-    sessionLoading = false;
+    if (sessionLoading === generation) sessionLoading = null;
   }
 }
 
 async function beginAccess() {
+  if (!localGate.open || document.hidden) return;
+  const signal = authController.signal;
   try {
-    const response = await fetch("/api/v1/access", { cache: "no-store" });
+    const response = await fetch("/api/v1/access", { cache: "no-store", signal });
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
+    if (signal.aborted || !localGate.open) return;
     if (payload.password_required) {
       showAccess("", true, true);
     } else {
@@ -1274,16 +1289,18 @@ async function beginAccess() {
       } catch (error) {
         // The setting can change after the public status read. Never leave a
         // credential-less browser at a dead end with its password field hidden.
-        showJoinFailure(error);
+        if (!signal.aborted) showJoinFailure(error);
       }
     }
   } catch (error) {
+    if (signal.aborted || !localGate.open) return;
     showAccess(error.message, false);
     connectionElement.textContent = "Offline";
   }
 }
 
 function showJoinFailure(error) {
+  if (!localGate.open || document.hidden || error.name === "AbortError") return;
   const passwordRequired = error.code === "invalid_password";
   const keepPasswordField = passwordRequired || !passwordField.hidden;
   showAccess(error.message, true, keepPasswordField);
@@ -1291,14 +1308,17 @@ function showJoinFailure(error) {
 }
 
 async function joinAccess(password) {
+  if (!localGate.open || document.hidden) return;
+  const signal = authController.signal;
   if (!storageWritable()) throw new Error("Browser storage is unavailable. Enable site storage before connecting this device.");
   const response = await fetch("/api/v1/access/join", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Ferry-Device-Kind": localDeviceKind },
-    body: JSON.stringify({ device_name: deviceNameInput.value, password }),
+    body: JSON.stringify({ device_name: deviceNameInput.value, password }), signal,
   });
   if (!response.ok) throw await responseError(response);
   const payload = await response.json();
+  if (signal.aborted || !localGate.open) return;
   accessPasswordInput.value = "";
   resetTimeline();
   deviceToken = payload.token;
@@ -1323,6 +1343,7 @@ async function joinAccess(password) {
 }
 
 function pollServer() {
+  if (!localGate.open || document.hidden) return;
   if (currentDevice) {
     loadMessages();
   } else if (deviceToken) {
@@ -1335,12 +1356,13 @@ accessForm.addEventListener("submit", async (event) => {
   const submit = accessForm.querySelector("button[type=submit]");
   submit.disabled = true;
   accessError.textContent = "";
+  const generation = authGeneration;
   try {
     await joinAccess(accessPasswordInput.value);
   } catch (error) {
-    showJoinFailure(error);
+    if (generation === authGeneration) showJoinFailure(error);
   } finally {
-    submit.disabled = false;
+    if (generation === authGeneration) submit.disabled = false;
   }
 });
 
@@ -1411,13 +1433,13 @@ async function loadDevices() {
 const accessSettings = createAccessSettings({
   writeSignal: () => authController.signal,
   form: document.querySelector("#shared-access-settings"), request: authenticatedFetch,
-  session: () => currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
-  active: () => activeView === "settings" && !settingsPage.hidden,
+  session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
+  active: () => localGate.open && activeView === "settings" && !settingsPage.hidden,
   lostSession: () => showAccess("This device is no longer connected."), readError,
 });
 const fileLimitSettings = createFileLimitSettings({
   form: document.querySelector("#file-limit-settings"), request: authenticatedFetch,
-  active: () => currentDevice && activeView === "settings" && !settingsPage.hidden,
+  active: () => currentDevice && localGate.open && activeView === "settings" && !settingsPage.hidden,
   session: () => authGeneration, writeSignal: () => authController.signal,
   lostSession: () => showAccess("This device is no longer connected."),
   applied: bytes => { serverFileLimit = bytes; },
@@ -1425,8 +1447,8 @@ const fileLimitSettings = createFileLimitSettings({
 const profiles = createProfileSettings({
   writeSignal: () => authController.signal,
   form: document.querySelector("#profile-settings"), request: authenticatedFetch,
-  session: () => currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
-  device: () => currentDevice, active: () => activeView === "settings" && !settingsPage.hidden,
+  session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
+  device: () => currentDevice, active: () => localGate.open && activeView === "settings" && !settingsPage.hidden,
   capable: () => supportsProfiles, lostSession: () => showAccess("This device is no longer connected."), readError,
   changed: values => {
     Object.assign(currentDevice, values);
@@ -1462,7 +1484,7 @@ for (const link of settingsPage.querySelectorAll(".settings-index a")) link.addE
   heading.scrollIntoView({block: "start"});
 });
 document.querySelector('#profile-button').addEventListener('click', () => {
-  if (!currentDevice) return;
+  if (!localGate.open || !currentDevice) return;
   if (settingsPage.hidden) selectView('settings');
   if (settingsPage.hidden) return;
   document.querySelector('#profile-title').focus();
@@ -1472,6 +1494,7 @@ deviceButton.addEventListener("click", openDevices);
 welcomeConnectButton.addEventListener("click", openDevices);
 
 async function openDevices() {
+  if (!localGate.open || document.hidden || !currentDevice) return;
   selectView("devices");
   devicesStatus.textContent = "";
   const generation = authGeneration;
@@ -1553,7 +1576,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!currentDevice || sendProgress || sendingText || (!total && !text.trim())) return;
+  if (!localGate.open || document.hidden || !currentDevice || sendProgress || sendingText || (!total && !text.trim())) return;
   // Sample before status, queue or draft changes resize the page. If an earlier
   // Send is still waiting to appear, keep its place and confirmed rows too.
   const place = {
@@ -1785,8 +1808,30 @@ jumpToBottom.addEventListener("click", () => {
   updateJumpToBottom();
 });
 
+// The gate owns network activity. Keeping the draft and queue is safe only as
+// an interface convenience: no encryption or device-token revocation occurs.
+let pollTimer;
+const localGate = createLocalGate({
+  onOpen() {
+    if (!storageError) deviceToken = readStoredToken();
+    renderConnectSection();
+    void loadSession();
+    window.clearInterval(pollTimer);
+    pollTimer = window.setInterval(pollServer, 1500);
+  },
+  onClose() {
+    window.clearInterval(pollTimer);
+    const interrupted = Boolean(sendProgress || sendingText);
+    showAccess("", false); // Abort work and invalidate callbacks; keep the unsent draft.
+    if (interrupted) sendError = "A send was interrupted. Check the timeline before sending the remaining draft or files again.";
+    document.querySelectorAll(".viewer").forEach(viewer => viewer.dispatchEvent(new Event("click")));
+    resetTimeline();
+    loading = null;
+    releasePreview(); previewChip = null;
+    deviceList.replaceChildren();
+    currentDeviceElement.textContent = "";
+  },
+});
 updateComposer();
 resizeComposer();
-renderConnectSection();
-loadSession();
-window.setInterval(pollServer, 1500);
+localGate.check();

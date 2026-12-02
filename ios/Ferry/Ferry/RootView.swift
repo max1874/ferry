@@ -8,7 +8,8 @@ struct RootView: View {
         ZStack {
             LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
                            startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
-            if model.phase == .setup || model.phase == .connecting {
+            if model.localLock.locked { UnlockView(model: model) }
+            else if model.phase == .setup || model.phase == .connecting {
                 NavigationStack {
                     AccessView(model: model)
                         .toolbar {
@@ -21,7 +22,11 @@ struct RootView: View {
             }
             else { TimelineView(model: model) }
         }
+        .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
         .preferredColorScheme(prefs.theme.scheme)
+        .onChange(of: model.localLock.locked) { _, locked in
+            if !locked { Task { await model.resumeAfterUnlock() } }
+        }
         .task { await model.start() }
     }
 }

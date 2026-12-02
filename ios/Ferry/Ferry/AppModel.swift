@@ -70,6 +70,7 @@ final class AppModel {
     /// `nil` outside selection mode.
     private(set) var recallSelection: RecallSelection?
 
+    let localLock: LocalLock
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let defaults: UserDefaults
@@ -103,12 +104,13 @@ final class AppModel {
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
+        localLock = LocalLock(defaults: defaults)
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
     }
 
     var canSend: Bool {
-        sessionConfirmed && !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
@@ -117,7 +119,7 @@ final class AppModel {
     var canAddFiles: Bool { !preparingFiles && queueRoom > 0 }
 
     func start() async {
-        guard phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
+        guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
         do {
             guard let stored = try credentials.token(for: endpoint.origin) else { return }
             let current = resetSession(endpoint: endpoint, token: stored)
@@ -129,6 +131,7 @@ final class AppModel {
     }
 
     func connect() async {
+        guard isActive, !localLock.locked else { return }
         let current: UUID
         let endpoint: ServerEndpoint
         do {
@@ -214,7 +217,7 @@ final class AppModel {
     }
 
     func retract(_ message: MessagePayload) async {
-        guard recallSelection == nil, !retracting.contains(message.id), let endpoint, let token else { return }
+        guard isActive, !localLock.locked, recallSelection == nil, !retracting.contains(message.id), let endpoint, let token else { return }
         let current = generation
         retracting.insert(message.id)
         sendError = nil
@@ -233,7 +236,7 @@ final class AppModel {
     }
 
     func startRecallSelection() {
-        guard recallSelection == nil, !messages.isEmpty, retracting.isEmpty, !isSending else { return }
+        guard isActive, !localLock.locked, recallSelection == nil, !messages.isEmpty, retracting.isEmpty, !isSending else { return }
         recallSelection = RecallSelection()
     }
 
@@ -316,6 +319,7 @@ final class AppModel {
 
     /// Room for `count` more files. A refusal adds none of them.
     func canQueue(_ count: Int) -> Bool {
+        guard isActive, !localLock.locked else { return false }
         guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
         guard count > 0, count <= queueRoom else {
             sendError = "Queue up to \(Self.queueLimit) files. No files added."
@@ -430,14 +434,14 @@ final class AppModel {
     /// Server access settings belong to the session that opened Settings.
     func sharedAccess(password: String?) async throws -> Bool {
         try Task.checkCancellation()
-        guard isActive, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
         let current = generation
         do {
             // A submitted write belongs to this session, even when its view disappears.
             // A later read waits for it to settle; neither cancellation nor reopening replays it.
             if let pending = accessWrite {
                 _ = await pending.task.result
-                guard current == generation, isActive else { throw CancellationError() }
+                guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
                 try Task.checkCancellation()
                 if accessWrite?.id == pending.id { accessWrite = nil }
             }
@@ -453,11 +457,11 @@ final class AppModel {
             } else {
                 policy = try await client.accessPolicy(endpoint: endpoint, token: token, password: nil)
             }
-            guard current == generation, isActive else { throw CancellationError() }
+            guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
             try Task.checkCancellation()
             return policy.password_required
         } catch {
-            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             throw error
         }
@@ -479,7 +483,8 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
-        if active {
+        localLock.setActive(active)
+        if active && !localLock.locked {
             if token != nil && phase != .setup { startPolling() }
             else { Task { await start() } }
         } else {
@@ -499,12 +504,35 @@ final class AppModel {
         }
     }
 
+    /// A transient inactive scene (such as a system picker) only shields the switcher.
+    /// An actual background transition closes the local gate.
+    func didBackground() { if localLock.enabled { lockNow() } }
+
+    func lockNow() {
+        guard localLock.enabled else { return }
+        localLock.close()
+        pollTask?.cancel(); pollTask = nil
+        sendTask?.cancel(); prepareTask?.cancel()
+        downloadTasks.values.forEach { $0.cancel() }
+        previewTasks.values.forEach { $0.cancel() }
+        senderPhotoTasks.values.forEach { $0.cancel() }
+        images = [:]; senderPhotos = [:]; accessPassword = ""
+        if recallSelection?.isBusy == true { cancelRecallSelection() }
+        else { recallSelection = nil }
+    }
+
+    func resumeAfterUnlock() async {
+        guard isActive, !localLock.locked else { return }
+        if token != nil { await authenticate(generation: generation) }
+        else { await start() }
+    }
+
     /// Fetches an image attachment once. The row asks on appear; a message that
     /// already has an entry -- decoded or failed -- is never fetched again, and
     /// a response that outlives its session is discarded rather than written
     /// into the timeline that replaced it.
     func loadImage(for message: MessagePayload) async {
-        guard let file = message.file, file.canPreview, isActive else { return }
+        guard let file = message.file, file.canPreview, isActive, !localLock.locked else { return }
         guard images[message.id] == nil, !loadingImages.contains(message.id) else { return }
         guard let endpoint, let token else { return }
         let current = generation
@@ -516,27 +544,27 @@ final class AppModel {
             let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             guard data.count <= FileInfo.previewLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
             let decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600)
-            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
             images[message.id] = decoded.map { UIImage(cgImage: $0) }
         } catch {
-            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
             images[message.id] = UIImage?.none
         }
     }
 
     /// A disk-backed download remains alive only while the native exporter owns it.
     func fileDownload(for message: MessagePayload) async -> TransferFile? {
-        guard isActive, let file = message.file, let endpoint, let token else { return nil }
+        guard isActive, !localLock.locked, let file = message.file, let endpoint, let token else { return nil }
         let current = generation, ticket = UUID()
         let task = Task { [client] in try await client.download(endpoint: endpoint, token: token, file: file) }
         downloadTasks[ticket] = task
         defer { if current == generation { downloadTasks[ticket] = nil } }
         do {
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return nil }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, messageStates[message.id] != .retracted else { return nil }
             return result
         } catch {
-            guard current == generation, isActive, !Task.isCancelled else { return nil }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return nil }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             else { sendError = error.localizedDescription }
             return nil
@@ -544,7 +572,7 @@ final class AppModel {
     }
 
     func shareProfile(photo: Bool = true, name: Bool = true) {
-        guard currentDevice != nil, isActive else { return }
+        guard currentDevice != nil, isActive, !localLock.locked else { return }
         profilePhotoDirty = profilePhotoDirty || (photo && supportsSenderPhotos)
         profileNameDirty = profileNameDirty || (name && supportsSenderNames)
         guard profilePhotoDirty || profileNameDirty else { return }
@@ -557,7 +585,7 @@ final class AppModel {
                     if profileNameDirty || profilePhotoDirty { shareProfile(photo: false, name: false) }
                 }
             }
-            while current == generation, isActive, !Task.isCancelled, let device = currentDevice,
+            while current == generation, isActive, !localLock.locked, !Task.isCancelled, let device = currentDevice,
                   profileNameDirty || profilePhotoDirty {
                 let name = profileNameDirty, photo = profilePhotoDirty
                 profileNameDirty = false; profilePhotoDirty = false
@@ -573,7 +601,7 @@ final class AppModel {
                     guard current == generation else { return }
                     profileShareIssue = nil
                 } catch {
-                    guard current == generation, isActive, !Task.isCancelled else { return }
+                    guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
                     profileShareIssue = "Saved on this device, but the server profile was not updated: \(error.localizedDescription)"
                 }
             }
@@ -586,7 +614,7 @@ final class AppModel {
     }
 
     func loadSenderPhoto(for message: MessagePayload) async {
-        guard isActive, supportsSenderPhotos, let id = message.senderID, let revision = message.senderPhoto,
+        guard isActive, !localLock.locked, supportsSenderPhotos, let id = message.senderID, let revision = message.senderPhoto,
               let endpoint, let token else { return }
         let key = id + ":" + revision, current = generation
         guard senderPhotos[key] == nil, senderPhotoTasks[key] == nil else { return }
@@ -596,10 +624,10 @@ final class AppModel {
         do {
             let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
             let image = await ImageSample.decodeInBackground(data, maxPixel: 96)
-            guard current == generation, isActive, !Task.isCancelled else { return }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
             senderPhotos[key] = image.map { UIImage(cgImage: $0) }
         } catch {
-            guard current == generation, isActive, !Task.isCancelled else { return }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
             senderPhotos[key] = UIImage?.none
         }
     }
@@ -632,14 +660,14 @@ final class AppModel {
 
     private func foreground<T: Sendable>(_ request: @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
         try Task.checkCancellation()
-        guard isActive, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
         let current = generation
         do {
             let result = try await request(client, endpoint, token)
-            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
             return result
         } catch {
-            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             throw error
         }
@@ -680,10 +708,10 @@ final class AppModel {
     }
 
     private func authenticate(generation current: UUID) async {
-        guard let endpoint, let token else { return }
+        guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return }
         do {
             let info = try await client.sessionInfo(endpoint: endpoint, token: token)
-            guard current == generation else { return }
+            guard current == generation, isActive, !localLock.locked else { return }
             sessionConfirmed = true
             currentDevice = info.device
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
@@ -705,7 +733,7 @@ final class AppModel {
     }
 
     private func startPolling() {
-        guard isActive, pollTask == nil, token != nil else { return }
+        guard isActive, !localLock.locked, pollTask == nil, token != nil else { return }
         let current = generation
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -724,10 +752,10 @@ final class AppModel {
 
     @discardableResult
     private func refreshMessages(generation current: UUID) async -> Bool {
-        guard current == generation, let endpoint, let token else { return false }
+        guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         do {
             let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor)
-            guard current == generation, !Task.isCancelled else { return false }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
             let more = page.hasMore(after: cursor, afterRetraction: retractionCursor)
             page.retractedIDs.forEach(removeMessage)
             append(page.messages)
