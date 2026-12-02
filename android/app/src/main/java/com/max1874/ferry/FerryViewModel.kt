@@ -62,6 +62,7 @@ data class FerryUiState(
     val features: ServerFeatures = ServerFeatures(),
     val settingsMessage: String? = null,
     val photoBusy: Boolean = false,
+    val photoDraft: PhotoDraft? = null,
     val profileBusy: Boolean = false,
     val profileError: String? = null,
     val senderPhotos: Map<String, Bitmap?> = emptyMap(),
@@ -684,17 +685,14 @@ class FerryViewModel(
         val current = generation
         val request = ++photoRevision
         photoJob?.cancel()
-        mutableState.update { it.copy(photoBusy = true, settingsMessage = null) }
+        mutableState.update { it.copy(photoBusy = true, photoDraft = null, settingsMessage = null) }
         photoJob = scope.launch {
             try {
                 val photo = withContext(ioDispatcher) {
-                    contentStore.open(uri).use { input ->
-                        val source = headerPhotoSource(input)
-                        try { centeredHeaderPhoto(source) } finally { source.recycle() }
-                    }
+                    contentStore.open(uri).use(::headerPhotoSource)
                 }
                 if (current == generation && request == photoRevision && mutableState.value.access != null) {
-                    updateDisplay(mutableState.value.display.copy(photo = photo, photoConfigured = true))
+                    mutableState.update { it.copy(photoDraft = PhotoDraft(photo)) }
                 }
             } catch (_: CancellationException) {
                 return@launch
@@ -706,11 +704,45 @@ class FerryViewModel(
         }
     }
 
+    /** Only Save commits the framed photo; all cancellation paths keep the previous profile. */
+    internal fun savePhotoDraft(frame: PhotoFrame) {
+        val state = mutableState.value
+        val draft = state.photoDraft ?: return
+        if (!active || state.locked || state.photoBusy || state.access == null) return
+        val current = generation
+        val request = ++photoRevision
+        mutableState.update { it.copy(photoBusy = true) }
+        photoJob = scope.launch {
+            try {
+                val photo = withContext(ioDispatcher) { framedHeaderPhoto(draft.image, frame) }
+                if (current != generation || request != photoRevision || mutableState.value.access == null) return@launch
+                val display = mutableState.value.display.copy(photo = photo, photoConfigured = true)
+                settings.display = display
+                mutableState.update { it.copy(display = display, photoDraft = null, settingsMessage = null) }
+                shareProfile()
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (current == generation && request == photoRevision) mutableState.update {
+                    it.copy(photoDraft = draft.copy(error = "Photo not saved. ${readable(error)}"))
+                }
+            } finally {
+                if (current == generation && request == photoRevision) mutableState.update { it.copy(photoBusy = false) }
+            }
+        }
+    }
+
+    fun discardPhotoDraft() {
+        photoRevision++
+        photoJob?.cancel(); photoJob = null
+        mutableState.update { it.copy(photoDraft = null, photoBusy = false) }
+    }
+
     fun removeHeaderPhoto() {
         if (!active || mutableState.value.locked) return
         photoRevision++
         photoJob?.cancel(); photoTicket = null
-        mutableState.update { it.copy(photoBusy = false) }
+        mutableState.update { it.copy(photoBusy = false, photoDraft = null) }
         updateDisplay(mutableState.value.display.copy(photo = null, photoConfigured = true))
     }
 
@@ -824,7 +856,7 @@ class FerryViewModel(
         mutableState.update { it.copy(lockBusy = false, lockError = null) }
         photoRevision++
         photoJob?.cancel(); photoJob = null; photoTicket = null
-        mutableState.update { it.copy(photoBusy = false) }
+        mutableState.update { it.copy(photoBusy = false, photoDraft = null) }
         // A submitted write belongs to the session; closing the screen does not undo it.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
@@ -1005,7 +1037,7 @@ class FerryViewModel(
         mutableState.update { state -> state.copy(locked = state.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
-            photoBusy = false, isSending = false, stoppingUploads = false, downloadingMessageId = null,
+            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, downloadingMessageId = null,
             phase = if (state.currentDevice == null && token == null) ConnectionPhase.SETUP else state.phase,
             sendError = if (state.isSending) "Send interrupted. Check the timeline before retrying." else state.sendError) }
     }

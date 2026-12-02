@@ -6,6 +6,9 @@ struct SettingsView: View {
     var prefs = LocalPreferences()
     @State private var aliasDraft = ""
     @State private var pickingPhoto = false
+    @State private var photoSession: UUID?
+    @State private var photoDraft: PhotoDraft?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var photoError: String?
 
     var body: some View {
@@ -16,7 +19,7 @@ struct SettingsView: View {
                 TextField("Display name", text: Binding(get: { aliasDraft }, set: { aliasDraft = LocalPreferences.boundedName($0) }))
                 Button("Save display name") { prefs.alias = aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines); model.shareProfile(photo: false) }
                     .disabled(aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines) == prefs.alias)
-                Button("Choose profile photo from Files") { pickingPhoto = true }
+                Button("Choose profile photo from Files") { photoSession = model.sessionID; pickingPhoto = true }
                 if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data(); model.shareProfile(name: false) } }
                 if let photoError { Text(photoError).foregroundStyle(.red) }
                 if let issue = model.profileShareIssue {
@@ -93,11 +96,24 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .onAppear { aliasDraft = prefs.alias }
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
+            guard photoSession == model.sessionID, !model.localLock.locked else { return }
             do {
-                prefs.photo = try ImageSample.profilePhoto(ImageSample.profilePhotoSource(result.get()))
-                photoError = nil; model.shareProfile(name: false)
+                photoDraft = PhotoDraft(image: try ImageSample.profilePhotoSource(result.get()))
+                photoError = nil
             } catch { photoError = "Photo not saved. \(error.localizedDescription)" }
         }
+        .sheet(item: $photoDraft) { draft in
+            PhotoEditorView(draft: draft, save: { photo in
+                if photoSession == model.sessionID, !model.localLock.locked {
+                    prefs.photo = photo; photoError = nil; model.shareProfile(name: false)
+                }
+                photoDraft = nil
+            }, cancel: { photoDraft = nil })
+            .interactiveDismissDisabled()
+        }
+        .onChange(of: model.sessionID) { photoDraft = nil; photoSession = nil; pickingPhoto = false }
+        .onChange(of: model.localLock.locked) { _, locked in if locked { photoDraft = nil; photoSession = nil; pickingPhoto = false } }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { photoDraft = nil; photoSession = nil; pickingPhoto = false } }
     }
 }
 

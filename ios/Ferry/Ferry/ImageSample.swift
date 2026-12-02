@@ -53,16 +53,24 @@ nonisolated enum ImageSample {
         return image
     }
 
-    @MainActor static func profilePhoto(_ image: CGImage) throws -> Data {
-        let side = CGFloat(profileSide), format = UIGraphicsImageRendererFormat()
+    /// Render the editor's square like the Web's canvas into the stored photo: a small re-encode (128 × 128 JPEG at
+    /// 0.85, at most 64 KiB), as before the editor existed.
+    @MainActor static func framedProfilePhoto(_ image: CGImage, frame: PhotoFrame) throws -> Data {
+        let crop = PhotoCrop(width: image.width, height: image.height), framed = crop.clamped(frame)
+        let side = CGFloat(profileSide), scale = Double(profileSide) / crop.side(framed)
+        let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let source = UIImage(cgImage: image)
-        let factor = side / min(source.size.width, source.size.height)
-        let width = source.size.width * factor, height = source.size.height * factor
-        let data = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.85) { _ in
-            source.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.85) { context in
+            let canvas = context.cgContext
+            canvas.interpolationQuality = .high
+            canvas.translateBy(x: side / 2, y: side / 2)
+            canvas.rotate(by: CGFloat(framed.degrees * .pi / 180))
+            canvas.scaleBy(x: scale, y: scale)
+            canvas.translateBy(x: -framed.cx, y: -framed.cy)
+            source.draw(at: .zero)
         }
-        guard data.count <= 64 << 10 else { throw TransferIssue("Choose a smaller profile photo.") }
-        return data
+        guard photo.count <= 64 << 10 else { throw FerryClient.ClientError.rejected("The framed photo is too large to store.") }
+        return photo
     }
 }

@@ -69,6 +69,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Xalalau, 2026-12-02)**: an optional local password gates a client separately from the server join password. Native apps protect app-switcher snapshots while configured; Android also blocks screenshots. iOS locks on background and discards its active reply/edit draft ([Local app lock](settings.md#local-app-lock)).
 
+- **Decided (Xalalau, 2026-12-02)**: profile photo framing supports move, zoom, rotation and reset before Save. Cancel changes no shared profile, and only the small resulting raster is published ([Photo framing](settings.md#profile-photo-framing)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, presence, read receipts and "typing" indicators.

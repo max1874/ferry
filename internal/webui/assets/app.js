@@ -389,6 +389,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   invalidateConfirmation();
   accessSettings.close();
   fileLimitSettings.disconnect();
+  photoCrop.discard();
   profiles.reset();
   supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
@@ -463,6 +464,7 @@ function selectView(view) {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
     fileLimitSettings.clear();
+    photoCrop.discard();
     profiles.close();
     localGate.clearPasswords();
   }
@@ -471,6 +473,7 @@ function selectView(view) {
 
 function showApp(device, maxFileBytes, headers) {
   if (!localGate.open || document.hidden) return;
+  photoCrop.discard();
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
@@ -1445,6 +1448,7 @@ const fileLimitSettings = createFileLimitSettings({
   applied: bytes => { serverFileLimit = bytes; },
 });
 const profiles = createProfileSettings({
+  invalidateCrop: () => photoCrop.discard(),
   writeSignal: () => authController.signal,
   form: document.querySelector("#profile-settings"), request: authenticatedFetch,
   session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
@@ -1463,6 +1467,8 @@ const profiles = createProfileSettings({
     }
   },
 });
+const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
+document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); });
 browserSettings.bind(id => {
   if (id === "images") for (const message of messageData.values()) {
     if (message.kind !== "file") continue;
@@ -1780,6 +1786,7 @@ window.addEventListener("storage", (event) => {
     invalidateConfirmation();
     accessSettings.close();
     fileLimitSettings.clear();
+    photoCrop.discard();
     profiles.close();
   }
 });

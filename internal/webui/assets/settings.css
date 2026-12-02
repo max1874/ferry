@@ -27,3 +27,29 @@
 #app-confirm-accept.non-destructive { color: var(--on-contrast); background: var(--contrast); border-color: var(--contrast); }
 .access-settings .settings-check { display: flex; align-items: center; gap: 10px; }
 .access-settings .settings-check input { width: 18px; min-height: 18px; flex: none; accent-color: var(--contrast); }
+
+#photo-editor { width: min(24rem, calc(100% - 24px)); max-width: none; max-height: calc(100% - 24px); overflow: auto; overscroll-behavior: contain; padding: 16px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; }
+#photo-editor::backdrop { background: rgb(0 0 0 / .55); }
+#photo-editor h2 { margin: 0; font-size: 19px; letter-spacing: -.02em; }
+#photo-editor p { margin: 6px 0 12px; color: var(--muted); font-size: 14px; line-height: 1.4; }
+#photo-editor p:empty { display: none; }
+#crop-stage { position: relative; width: min(100%, 44vh); margin-inline: auto; overflow: hidden; border-radius: 10px; background: var(--soft); touch-action: none; user-select: none; cursor: grab; }
+#crop-stage:active { cursor: grabbing; }
+#crop-stage:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+#crop-preview { display: block; width: 100%; height: auto; }
+/* The middle 128px of the 192px canvas is the complete saved raster. Round
+   only its display mask, just like the avatar; the viewer keeps all four corners. */
+.crop-frame { position: absolute; inset: calc(100% / 6); border-radius: var(--profile-radius); outline: 1px solid white; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .54); pointer-events: none; }
+.crop-tools { display: grid; grid-template-columns: auto minmax(0,1fr) 5ch; gap: 0 10px; align-items: center; margin-top: 8px; font-size: 14px; }
+.crop-tools span { text-align: end; color: var(--muted); font-variant-numeric: tabular-nums; }
+.crop-tools input { min-width: 0; min-height: 44px; margin: 0; accent-color: var(--contrast); }
+.crop-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.crop-pair { display: flex; gap: 4px; }
+.crop-pair:last-child { margin-inline-start: auto; }
+#photo-editor button { min-height: 44px; padding-inline: 10px; font-size: 14px; touch-action: manipulation; }
+#photo-editor button:disabled { opacity: .5; cursor: default; }
+@media (max-height: 420px) and (min-width: 540px) {
+  #photo-editor[open] { display: grid; width: min(40rem, calc(100% - 24px)); grid-template-columns: minmax(0, .75fr) minmax(0, 1fr); column-gap: 16px; }
+  #crop-stage { grid-column: 1; grid-row: 1 / span 5; align-self: center; width: min(100%, 76vh); }
+  #photo-editor > :not(#crop-stage) { grid-column: 2; }
+}

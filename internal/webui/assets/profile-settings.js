@@ -1,6 +1,6 @@
 // The browser owns its profile; the server holds a copy for the other devices.
 // A fresh installation reads an existing server profile without replacing it.
-function createProfileSettings({form, request, session, device, active, capable, lostSession, readError, changed, writeSignal, invalidateCrop = () => {}}) {
+function createProfileSettings({form, request, session, device, active, capable, lostSession, readError, changed, writeSignal, invalidateCrop}) {
   const name = form.querySelector('#profile-name'), preview = form.querySelector('#profile-preview');
   const choose = form.querySelector('#choose-profile-photo'), remove = form.querySelector('#remove-profile-photo');
   const retry = form.querySelector('#retry-profile'), status = form.querySelector('#profile-status');
@@ -10,7 +10,6 @@ function createProfileSettings({form, request, session, device, active, capable,
   const local = {name: '', photo: ''}, known = {name: false, photo: false}, versions = {name: 0, photo: 0};
   const images = new Map(), iconVersions = new WeakMap();
   const pngPrefix = 'data:image/png;base64,';
-  let pickSerial = 0;
   let generation = 0, connected = null, ready = false, sharing = Promise.resolve(), queued = null, pending = null;
   let sharingError = false, fallbackPhoto = '', failedPhoto = '';
   const path = id => `/api/v1/devices/${id}`;
@@ -219,7 +218,7 @@ function createProfileSettings({form, request, session, device, active, capable,
     render();
     return promise;
   }
-  function close() { pickSerial++; document.querySelector('.profile-viewer')?.click(); }
+  function close() { document.querySelector('.profile-viewer')?.click(); }
   function connect() {
     if (!session()) return;
     if (!ready || connected !== session()) {
@@ -228,22 +227,10 @@ function createProfileSettings({form, request, session, device, active, capable,
     }
     return share();
   }
-  choose.addEventListener('click', () => { if (!choose.disabled) form.querySelector('#profile-photo').click(); });
-  form.querySelector('#profile-photo').addEventListener('change', async event => {
-    const file = event.target.files[0]; event.target.value = '';
-    if (!file || choose.disabled) return;
-    const selected = ++pickSerial, context = {generation, session: session()};
-    try {
-      const data = await prepareProfilePhoto(file);
-      if (current(context) && active() && selected === pickSerial) saveLocal('photo', data);
-    } catch (error) {
-      if (current(context) && active() && selected === pickSerial) status.textContent = error.message;
-    }
-  });
   name.addEventListener('input', () => saveLocal('name', name.value));
   name.addEventListener('change', () => saveLocal('name', name.value.trim()));
   form.addEventListener('submit', event => event.preventDefault());
-  remove.addEventListener('click', () => { if (!remove.disabled) { pickSerial++; saveLocal('photo', ''); } });
+  remove.addEventListener('click', () => { if (!remove.disabled) saveLocal('photo', ''); });
   retry.addEventListener('click', () => { void share(); });
   for (const image of [sidebarPhoto, preview]) image.addEventListener('error', () => {
     const photo = shownPhoto();
@@ -257,7 +244,7 @@ function createProfileSettings({form, request, session, device, active, capable,
     if (!ready || !session() || event.storageArea !== localStorage) return;
     const parts = Object.keys(keys).filter(part => event.key === null || event.key === keys[part]);
     if (!parts.length) return;
-    pickSerial++; invalidateCrop();
+    invalidateCrop();
     const loaded = readLocal(parts, true);
     if (loaded.length) void share(loaded);
   });
@@ -275,19 +262,4 @@ function createProfileSettings({form, request, session, device, active, capable,
       local.name = local.photo = ''; known.name = known.photo = false;
       status.textContent = ''; paint();
     }};
-}
-
-async function prepareProfilePhoto(file) {
-  if (file.size > 2 * 1024 * 1024) throw new Error('Choose a JPEG or PNG image up to 2 MiB.');
-  const bytes = new Uint8Array(await file.arrayBuffer()), header = rasterHeader(bytes);
-  if (!header || !header.width || !header.height || header.width * header.height > 16 * 1024 * 1024) {
-    throw new Error('Choose a JPEG or PNG image up to 16 megapixels.');
-  }
-  const bitmap = await createImageBitmap(new Blob([bytes], {type: header.type}));
-  try {
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128;
-    const side = Math.min(bitmap.width, bitmap.height);
-    canvas.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 128, 128);
-    return canvas.toDataURL('image/png');
-  } finally { bitmap.close(); }
 }

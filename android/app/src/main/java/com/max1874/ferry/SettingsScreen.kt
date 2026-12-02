@@ -123,6 +123,7 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                 }
             }
         }
+        state.photoDraft?.let { PhotoEditorDialog(it, model, state.photoBusy) }
         if (access.confirmingRemoval) AlertDialog(
             onDismissRequest = model::cancelSharedPasswordRemoval,
             title = { Text("Remove shared access password?") },
