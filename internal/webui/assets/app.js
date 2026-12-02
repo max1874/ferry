@@ -66,7 +66,7 @@ const IMAGE_LOAD_TIMEOUT_MS = 60000;
 let cursor = 0;
 let retractionCursor = 0;
 const retracted = new Set();
-let loading = false;
+let loading = null;
 let sessionLoading = false;
 let currentDevice = null;
 let deviceToken = readStoredToken();
@@ -365,6 +365,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
+  sendPlace = lastScroll = null;
   currentDevice = null;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -422,6 +423,7 @@ function showApp(device) {
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
+  sendPlace = lastScroll = null;
   currentDevice = device;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -990,10 +992,41 @@ function updateJumpToBottom() {
   jumpToBottom.hidden = conversationElement.hidden || !rendered.size || nearChatBottom();
 }
 
-async function loadMessages() {
-  if (loading || !currentDevice) return;
-  const generation = authGeneration;
-  loading = true;
+// A Send changes the composer's height. Keep the place it was chosen from
+// until its rows are read; clearing a draft is not the reader scrolling down.
+let sendPlace = null, lastScroll = null;
+let readSerial = 0, completeRead = 0;
+const scrollPlace = () => ({y: window.scrollY, extent: document.documentElement.scrollHeight, viewport: window.innerHeight});
+
+function followsNewest() {
+  return activeView === "timeline" && !selectingMessages &&
+    (sendPlace ? sendPlace.atEnd : nearChatBottom());
+}
+
+function releaseSendPlace() {
+  // A successful POST is not yet a timeline read. Failed/stale polls and pages
+  // before the confirmed rows must not turn a shorter draft into reader travel.
+  if (sendPlace && !sendPlace.sending && completeRead >= sendPlace.afterRead &&
+      Array.from(sendPlace.pending).every(id => rendered.has(id) || retracted.has(id))) sendPlace = null;
+}
+
+function readerTravelled() {
+  const old = lastScroll, now = lastScroll = scrollPlace();
+  if (!sendPlace || !old || now.viewport !== old.viewport) return;
+  // A shorter page clamps upward, and a taller page can anchor downward.
+  // Travel in the other direction belongs to the reader, who takes control.
+  if (sendPlace.atEnd ? now.y < old.y && now.extent >= old.extent : now.y > old.y && now.extent <= old.extent) sendPlace = null;
+}
+
+function loadMessages() {
+  if (loading || !currentDevice) return loading;
+  const pending = readMessages().finally(() => { if (loading === pending) loading = null; });
+  loading = pending;
+  return pending;
+}
+
+async function readMessages() {
+  const generation = authGeneration, read = ++readSerial;
   try {
     const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
@@ -1004,29 +1037,36 @@ async function loadMessages() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration) return;
-    // Measured when the messages arrive: a reader who scrolled up meanwhile stays put.
-    const nearBottom = nearChatBottom();
+    // Sending and receiving obey the same rule, including travel during a Send.
+    const follow = followsNewest();
     for (const id of payload.retracted_ids || []) removeMessage(id);
     for (const message of payload.messages) renderMessage(message);
     cursor = payload.next_cursor;
     retractionCursor = payload.next_retraction_cursor || 0;
+    if (payload.messages.length < 200) completeRead = read;
     welcomeGuide.hidden = false;
     connectionElement.textContent = "Local";
     connectionError = "";
     renderStatus();
     // Animate a single arrival. Opening the chat or catching up lands on the newest
     // message at once, so the arrow does not show during a long animated scroll.
-    if (nearBottom && !selectingMessages && payload.messages.length > 0) {
+    if (follow && payload.messages.length > 0) {
       window.scrollTo({ top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "auto" });
     }
+    releaseSendPlace();
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     connectionElement.textContent = "Offline";
     connectionError = error.message;
     renderStatus();
-  } finally {
-    loading = false;
   }
+}
+
+function rememberSent(place, message) {
+  if (typeof message.id === "string" && message.id) place.pending.add(message.id);
+  // Without an ID, wait for a fresh read to reach the end of the feed. A poll
+  // already in flight, a failed read or a full intermediate page is not enough.
+  else place.afterRead = Math.max(place.afterRead, readSerial + 1);
 }
 
 async function sendText(text) {
@@ -1040,7 +1080,8 @@ async function sendText(text) {
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
-  return true;
+  // A successful status confirms the send even if its receipt is unreadable.
+  return {id: (await response.json().catch(() => null))?.id};
 }
 
 async function sendFile(file) {
@@ -1051,7 +1092,8 @@ async function sendFile(file) {
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
-  return true;
+  // A successful status confirms the send even if its receipt is unreadable.
+  return {id: (await response.json().catch(() => null))?.id};
 }
 
 async function loadSession() {
@@ -1335,6 +1377,25 @@ composer.addEventListener("submit", async (event) => {
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
   if (!currentDevice || sendProgress || sendingText || (!total && !text.trim())) return;
+  // Sample before status, queue or draft changes resize the page. If an earlier
+  // Send is still waiting to appear, keep its place and confirmed rows too.
+  const place = {
+    atEnd: sendPlace?.atEnd ?? nearChatBottom(),
+    pending: new Set(sendPlace?.pending),
+    afterRead: sendPlace?.afterRead ?? 0,
+    sending: true,
+  };
+  sendPlace = place;
+  lastScroll = scrollPlace();
+  try {
+    await sendOrdinary(total, text, place);
+  } finally {
+    place.sending = false;
+    if (sendPlace === place) releaseSendPlace();
+  }
+});
+
+async function sendOrdinary(total, text, place) {
   const generation = authGeneration;
   attachmentError = sendError = sendResult = "";
   if (total) {
@@ -1356,13 +1417,17 @@ composer.addEventListener("submit", async (event) => {
         const file = queuedFiles.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
         renderStatus();
-        if (!await sendFile(file) || generation !== authGeneration) return;
+        const message = await sendFile(file);
+        if (!message || generation !== authGeneration) return;
+        rememberSent(place, message);
         chip.remove();
         confirmed++;
       }
       if (total > 1) sendResult = `Sent ${total} files.`;
     } else {
-      if (!await sendText(text) || generation !== authGeneration) return;
+      const message = await sendText(text);
+      if (!message || generation !== authGeneration) return;
+      rememberSent(place, message);
       if (textInput.value === text) textInput.value = "";
       resizeComposer();
     }
@@ -1388,11 +1453,11 @@ composer.addEventListener("submit", async (event) => {
       renderStatus();
     }
   }
-  await loadMessages();
-  if (generation === authGeneration && activeView === "timeline" && !sendProgress) {
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-  }
-});
+  // A poll already in flight may have read before the POST was confirmed.
+  // Wait for it, then read the sent rows while the sampled place still applies.
+  if (loading) await loading;
+  if (generation === authGeneration) await loadMessages();
+}
 
 textInput.addEventListener("input", () => {
   if (attachmentError || sendResult) setAttachmentError("");
@@ -1483,7 +1548,7 @@ attachmentQueue.addEventListener("click", event => {
   (next?.querySelector(".remove-file") || textInput).focus();
 });
 window.addEventListener("resize", resizeComposer);
-window.addEventListener("scroll", updateJumpToBottom, { passive: true });
+window.addEventListener("scroll", () => { readerTravelled(); updateJumpToBottom(); }, { passive: true });
 window.addEventListener("resize", updateJumpToBottom);
 const chatLayout = new ResizeObserver((entries) => {
   // Keep the last message above even a multiline draft or attachment preview.
@@ -1494,6 +1559,7 @@ const chatLayout = new ResizeObserver((entries) => {
     conversationElement.style.setProperty("--composer-clearance", `${composerShell.offsetHeight + 8}px`);
     if (atEnd && root.scrollHeight > oldHeight) window.scrollTo({ top: root.scrollHeight, behavior: "auto" });
   }
+  lastScroll = scrollPlace(); // Layout changed, not the reader's intent.
   updateJumpToBottom();
 });
 chatLayout.observe(messagesElement);

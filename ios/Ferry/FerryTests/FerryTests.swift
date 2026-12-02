@@ -712,12 +712,15 @@ final class FerryTests: XCTestCase {
         XCTAssertTrue(JumpToLatest.isAway(bottomGap: 121, viewportHeight: 240))
     }
 
-    func testNewMessagesFollowOnlyWhileTheJumpArrowIsHidden() {
-        XCTAssertTrue(JumpToLatest.follows(previousCount: 0, count: 40, away: true, newestIsMine: false), "first load")
-        XCTAssertTrue(JumpToLatest.follows(previousCount: 40, count: 41, away: false, newestIsMine: false), "reader at the end")
-        XCTAssertFalse(JumpToLatest.follows(previousCount: 40, count: 41, away: true, newestIsMine: false), "reader away")
-        XCTAssertTrue(JumpToLatest.follows(previousCount: 40, count: 41, away: true, newestIsMine: true), "own send")
-        XCTAssertFalse(JumpToLatest.follows(previousCount: 41, count: 40, away: false, newestIsMine: false), "recall")
+    func testAllNewMessagesFollowOnlyFromTheBottom() {
+        XCTAssertTrue(JumpToLatest.follows(previousCount: 0, count: 40, atBottom: false), "first load")
+        XCTAssertTrue(JumpToLatest.follows(previousCount: 40, count: 41, atBottom: true), "reader at the end")
+        XCTAssertFalse(JumpToLatest.follows(previousCount: 40, count: 41, atBottom: false), "own sends and peer arrivals preserve reading position")
+        XCTAssertFalse(JumpToLatest.follows(previousCount: 41, count: 40, atBottom: true), "recall")
+        let near = JumpToLatest.Position(bottomGap: 40, viewportHeight: 780)
+        XCTAssertFalse(near.atBottom, "Following stops before the arrow needs to appear")
+        XCTAssertFalse(near.away)
+        XCTAssertTrue(JumpToLatest.Position(bottomGap: 2, viewportHeight: 780).atBottom)
     }
 
     func testRecallSelectionCountsTogglesAndCancelRecallsNothing() async throws {

@@ -13,12 +13,11 @@ class JumpToLatestTest {
         assertTrue("reading old history", JumpToLatest.away(lastVisibleIndex = 3, itemCount = 12))
     }
 
-    @Test fun newMessagesFollowOnlyWhileTheArrowIsHidden() {
-        assertTrue("first load", JumpToLatest.follows(previousCount = 0, count = 40, away = true, newestIsMine = false))
-        assertTrue("reader at the end", JumpToLatest.follows(previousCount = 40, count = 41, away = false, newestIsMine = false))
-        assertFalse("reader away from the end", JumpToLatest.follows(previousCount = 40, count = 41, away = true, newestIsMine = false))
-        assertTrue("this device's own send", JumpToLatest.follows(previousCount = 40, count = 41, away = true, newestIsMine = true))
-        assertFalse("a recall", JumpToLatest.follows(previousCount = 41, count = 40, away = false, newestIsMine = false))
-        assertFalse("no change", JumpToLatest.follows(previousCount = 40, count = 40, away = false, newestIsMine = true))
+    @Test fun allNewMessagesFollowOnlyFromTheBottom() {
+        assertTrue("first load", JumpToLatest.follows(previousCount = 0, count = 40, atBottom = false))
+        assertTrue("reader at the end", JumpToLatest.follows(previousCount = 40, count = 41, atBottom = true))
+        assertFalse("own sends and peer arrivals preserve reading position", JumpToLatest.follows(previousCount = 40, count = 41, atBottom = false))
+        assertFalse("a recall", JumpToLatest.follows(previousCount = 41, count = 40, atBottom = true))
+        assertFalse("no change", JumpToLatest.follows(previousCount = 40, count = 40, atBottom = true))
     }
 }

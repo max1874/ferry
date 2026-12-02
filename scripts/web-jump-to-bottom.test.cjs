@@ -78,6 +78,21 @@ function waitForScrollToSettle(page) {
   }));
 }
 
+async function readUpFromEnd(page, cdp, touch, jump) {
+  // Stay within the old 140px auto-follow band, but outside the 48px end zone.
+  if (touch) {
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 210, y: 200}]});
+    try {
+      for (const y of [220, 240, 260, 280, 300]) await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 210, y}]});
+      await jump.waitFor({timeout: 5000});
+    } finally { await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); }
+    await waitForScrollToSettle(page);
+  } else {
+    await page.mouse.move(850, 200); await page.mouse.wheel(0, -100);
+  }
+  await jump.waitFor({timeout: 5000});
+}
+
 test('Jump to bottom stays hidden in an empty chat', async t => {
   const {join, errors} = await startFixture(t);
   const page = await join();
@@ -104,20 +119,7 @@ for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch
   const draft = 'Trip checklist\nTickets\nPassport\nCharger\nAdapter\nWater\nLunch\nRaincoat';
   const update = 'Peer added the train times', latest = rows.last().filter({hasText: update});
   const cdp = await page.context().newCDPSession(page);
-  async function readUp() {
-    // Stay within the old 140px auto-follow band, but outside the 48px end zone.
-    if (touch) {
-      await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 210, y: 200}]});
-      try {
-        for (const y of [220, 240, 260, 280, 300]) await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 210, y}]});
-        await jump.waitFor({timeout: 5000});
-      } finally { await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}); }
-      await waitForScrollToSettle(page);
-    } else {
-      await page.mouse.move(850, 200); await page.mouse.wheel(0, -100);
-    }
-    await jump.waitFor({timeout: 5000});
-  }
+  const readUp = () => readUpFromEnd(page, cdp, touch, jump);
   async function atEnd() {
     await page.waitForFunction(() => {
       const el = document.scrollingElement;
@@ -182,5 +184,172 @@ for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch
   const away = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight - scrollY > 48);
   assert.equal(await control.isVisible(), away, 'Returning to the timeline must refresh the arrow');
   assert.deepEqual(requests, [], 'Jumping must not send or read anything; ordinary live polls are allowed');
+  assert.deepEqual(errors, []);
+});
+
+// Own text and file sends follow the same reading-position rule as peer arrivals.
+for (const touch of [false, true]) test(`Own send follows only from the newest message: ${touch ? 'narrow touch' : 'desktop'} reader`, async t => {
+  const contextOptions = touch ? {viewport:{width:390,height:780}, isMobile:true, hasTouch:true} : {};
+  const {join, errors} = await startFixture(t);
+  const peer = await join();
+  await seed(peer, 40);
+  const page = await join(contextOptions);
+  const jump = page.locator('#jump-to-bottom'), rows = page.locator('#messages article.message'), field = page.locator('#text');
+  const send = page.locator('#send'), press = control => touch ? control.tap() : control.click();
+  const cdp = await page.context().newCDPSession(page);
+  const gap = () => page.evaluate(() => { const el = document.scrollingElement; return el.scrollHeight - el.clientHeight - el.scrollTop; });
+  const extent = () => page.evaluate(() => document.scrollingElement.scrollHeight);
+  const tall = label => `${label}\nTickets\nPassport\nCharger\nAdapter\nWater\nLunch\nRaincoat`;
+  const sent = label => rows.filter({hasText:label});
+  async function atEnd() {
+    await page.waitForFunction(() => {
+      const el = document.scrollingElement;
+      return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    });
+    await jump.waitFor({state:'hidden'});
+  }
+  // The same older row, measured before and after: the reader's place, not a scroll offset.
+  async function place() {
+    const anchor = await rows.evaluateAll(els => {
+      const row = els.find(el => el.getBoundingClientRect().top >= 100);
+      return {id:row.dataset.messageId, y:row.getBoundingClientRect().top};
+    });
+    return async why => {
+      // Allow a mistaken smooth follow to finish before measuring.
+      await page.waitForResponse(r => new URL(r.url()).searchParams.has('after'));
+      await waitForScrollToSettle(page);
+      const y = (await page.locator(`#messages article[data-message-id="${anchor.id}"]`).boundingBox()).y;
+      assert.ok(Math.abs(y - anchor.y) <= 2, `${why}: the reader moved by ${y - anchor.y}px`);
+      assert.ok(await jump.isVisible(), `${why}: the arrow is the way back`);
+      assert.ok(await gap() > 48, `${why}: the reader is at the end`);
+    };
+  }
+  // Hold matching requests until released; settle every held route before removing the handler.
+  async function gate(match) {
+    let open;
+    const opened = new Promise(resolve => { open = resolve; }), routes = new Set();
+    const hold = route => { const done = opened.then(() => route.continue()).catch(() => {}); routes.add(done); return done; };
+    await page.route(match, hold);
+    return async () => { open(); await Promise.all(routes); await page.unroute(match, hold); };
+  }
+  // Hold a response that predates the send, then fail the fresh read. The next
+  // successful poll still needs the place sampled before the composer shrank.
+  async function stalePoll() {
+    let ready, open, failed, held, first = true;
+    const arrived = new Promise(resolve => { ready = resolve; });
+    const opened = new Promise(resolve => { open = resolve; });
+    const failure = new Promise(resolve => { failed = resolve; });
+    const match = url => url.pathname.endsWith('/messages') && url.searchParams.has('after');
+    const handler = route => {
+      if (!first) return route.fulfill({status:503, json:{error:{message:'Timeline refresh interrupted'}}}).then(failed);
+      first = false;
+      held = (async () => {
+        const response = await route.fetch();
+        ready();
+        await opened;
+        await route.fulfill({response});
+      })();
+      return held;
+    };
+    await page.route(match, handler);
+    await arrived;
+    return async () => {
+      open(); await held; await failure;
+      await page.getByText('Timeline refresh interrupted', {exact:true}).waitFor();
+      await page.unroute(match, handler);
+    };
+  }
+  // Preserve the real 201 while losing its receipt body: it must never put
+  // confirmed text or a confirmed file back in the composer for duplicate retry.
+  async function unreadableReceipt(pattern) {
+    await page.route(pattern, async route => {
+      const response = await route.fetch();
+      await route.fulfill({response, body:'{'});
+    }, {times:1});
+  }
+  // Hold this device's POST so the reader can move while the Send is in flight.
+  async function held(pattern, act) {
+    const release = await gate(pattern);
+    try {
+      const asked = page.waitForRequest(pattern);
+      await press(send); await asked;
+      await act();
+    } finally { await release(); }
+  }
+
+  await page.bringToFront();
+  await rows.nth(39).waitFor({state:'attached'});
+  await atEnd();
+
+  // A tall draft makes the page taller; sending it gives that height back. A reader who is away
+  // from the end by less than that ends up inside the end zone without having moved.
+  const rest = await extent();
+  await field.fill(tall('Away with a tall draft'));
+  await page.waitForFunction(old => document.scrollingElement.scrollHeight > old, rest);
+  await atEnd();
+  const shrink = await extent() - rest;
+  assert.ok(shrink > 48, `The draft must outgrow the end zone (${shrink}px)`);
+  await page.evaluate(up => window.scrollBy({top:-up, behavior:'instant'}), shrink + 24);
+  await jump.waitFor();
+  let kept = await place();
+  // Keep the row back until the composer has given that height up: by then only the place
+  // sampled at Send tells this reader from one who is at the end.
+  const rowsArrive = await stalePoll();
+  if (!touch) await unreadableReceipt('**/api/v1/messages/text');
+  try {
+    await press(send);
+    await page.waitForFunction(old => document.querySelector('#text').value === '' && document.scrollingElement.scrollHeight <= old + 1, rest);
+    assert.ok(await gap() <= 48, 'The cleared draft must leave this reader inside the end zone');
+  } finally { await rowsArrive(); }
+  await sent('Away with a tall draft').waitFor({state:'attached'});
+  await kept('A confirmed send after an interrupted timeline read');
+
+  await press(jump); await atEnd();
+  await field.fill(tall('From the end with a tall draft'));
+  await atEnd();
+  await press(send);
+  await sent('From the end with a tall draft').waitFor({state:'attached'});
+  await atEnd();
+  const last = await sent('From the end with a tall draft').boundingBox(), composer = await page.locator('#composer-shell').boundingBox();
+  assert.ok(last.y >= 0 && last.y + last.height <= composer.y, 'A send from the end must show its message above the composer');
+
+  // Inside the end zone, where no arrow shows, is the end too.
+  await page.evaluate(() => window.scrollBy({top:-30, behavior:'instant'}));
+  assert.ok(await jump.isHidden());
+  await field.fill('From the end zone'); await press(send);
+  await sent('From the end zone').waitFor({state:'attached'});
+  await atEnd();
+
+  // Several files are one Send: each row lands by where the reader was when they chose it.
+  const txt = name => ({name, mimeType:'text/plain', buffer:Buffer.from(name)});
+  await page.locator('#file').setInputFiles([txt('end-one.txt'), txt('end-two.txt'), txt('end-three.txt')]);
+  await atEnd();
+  await press(send);
+  await page.locator('#messages').getByText('end-three.txt').first().waitFor({state:'attached'});
+  await page.locator('#attachment-queue').waitFor({state:'hidden'});
+  await atEnd();
+  await readUpFromEnd(page, cdp, touch, jump);
+  await page.locator('#file').setInputFiles([txt('away-one.txt'), txt('away-two.txt'), txt('away-three.txt')]);
+  kept = await place();
+  await unreadableReceipt('**/api/v1/messages/file');
+  await press(send);
+  await page.locator('#messages').getByText('away-three.txt').first().waitFor({state:'attached'});
+  await page.locator('#attachment-queue').waitFor({state:'hidden'});
+  await kept('A file queue sent from older messages');
+
+  // The reader's own travel while the Send is in flight counts; the place sampled at Send does not outlive it.
+  await press(jump); await atEnd();
+  await field.fill('Left the end while sending');
+  await held('**/api/v1/messages/text', async () => {
+    await readUpFromEnd(page, cdp, touch, jump);
+    kept = await place();
+  });
+  await sent('Left the end while sending').waitFor({state:'attached'});
+  await kept('A reader who left the end during the send');
+
+  await field.fill('Returned to the end while sending');
+  await held('**/api/v1/messages/text', async () => { await press(jump); await atEnd(); });
+  await sent('Returned to the end while sending').waitFor({state:'attached'});
+  await atEnd();
   assert.deepEqual(errors, []);
 });
