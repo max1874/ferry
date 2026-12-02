@@ -35,7 +35,7 @@ iOS uses a native confirmation dialog with a destructive Recall and Cancel, foll
 
 ## Recalling several messages (current source)
 
-Requested with product core action 4; not in v1.0.5 or the published native apps.
+Requested with product core action 4; shipped in Ferry v1.0.6 (Web), Android 1.0.2 (4) and iOS FerryDrop 1.0.2.
 
 **Contract.** Selection is a client feature built on the same per-message `DELETE` as single-message deletion. There is no batch endpoint and no server or wire change, so it works with any server that supports message deletion and has the same upgrade boundary. One confirmation covers the batch; the client then deletes the confirmed items one at a time, with at most one request in flight.
 
