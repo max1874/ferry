@@ -170,6 +170,8 @@ func (s *Store) initialize(ctx context.Context) error {
 		"PRAGMA busy_timeout = 5000",
 		schema,
 		fileLimitSchema,
+		deviceNamesSchema,
+		devicePhotosSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -391,21 +393,25 @@ func (s *Store) AuthenticateDevice(ctx context.Context, tokenHash [32]byte) (Dev
 	return device, err
 }
 
-func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
+func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, name, kind, created_at FROM devices ORDER BY created_at, id
+        SELECT d.id, d.name, d.kind, d.created_at,
+        COALESCE(p.revision, ''), COALESCE(n.name, '')
+        FROM devices d LEFT JOIN device_photos p ON p.device_id = d.id
+        LEFT JOIN device_names n ON n.device_id = d.id ORDER BY d.created_at, d.id
     `)
 	if err != nil {
 		return nil, fmt.Errorf("query devices: %w", err)
 	}
 	defer rows.Close()
-	devices := make([]Device, 0)
+	devices := make([]ListedDevice, 0)
 	for rows.Next() {
-		device, err := scanDevice(rows)
+		var photo, name string
+		device, err := scanDevice(profileRow{rows, &photo, &name})
 		if err != nil {
 			return nil, err
 		}
-		devices = append(devices, device)
+		devices = append(devices, ListedDevice{Device: device, Photo: photo, DisplayName: name})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate devices: %w", err)
@@ -674,8 +680,8 @@ const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_dev
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT `+messageColumns+`
-        FROM messages
+        SELECT `+modernMessageColumns+`
+        FROM messages m
         WHERE sequence > ?
         ORDER BY sequence ASC
         LIMIT ?
@@ -688,7 +694,7 @@ func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Mes
 	messages := make([]Message, 0)
 	nextCursor := after
 	for rows.Next() {
-		message, _, err := scanMessage(rows)
+		message, _, err := scanModernMessage(rows)
 		if err != nil {
 			return nil, after, err
 		}

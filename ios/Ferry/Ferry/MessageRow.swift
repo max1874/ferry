@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 struct MessageRow: View {
     let message: MessagePayload
     @Environment(\.scenePhase) private var scenePhase
+    var prefs = LocalPreferences()
     let image: UIImage??
+    let senderPhoto: UIImage?
+    let loadSenderPhoto: () async -> Void
     let loadImage: () async -> Void
     let loadFile: () async -> TransferFile?
     let recalling: Bool
@@ -16,6 +19,7 @@ struct MessageRow: View {
     @State private var confirmingRecall = false
     @State private var copied = false
     @State private var viewing = false
+    @State private var previewRequested = false
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
@@ -39,7 +43,8 @@ struct MessageRow: View {
     /// fractions, which the ISO 8601 parser rejects, and minutes are enough.
     private var meta: String {
         let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
-        return [message.senderName, date?.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: " · ")
+        let alias = mine && !prefs.alias.isEmpty ? prefs.alias : message.senderDisplayName
+        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: " · ")
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit
@@ -49,6 +54,8 @@ struct MessageRow: View {
             // The checkbox takes room only while selecting, after the time; the line keeps
             // its height, so bubbles do not move when selection starts.
             HStack(spacing: 6) {
+                if mine && !prefs.photo.isEmpty { LocalProfileAvatar(photo: prefs.photo, size: 20) }
+                else if let senderPhoto { Image(uiImage: senderPhoto).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(Circle()) }
                 Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let selected {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
@@ -60,17 +67,20 @@ struct MessageRow: View {
             Group {
                 if let text = message.text {
                     if mine {
-                        Text(text).textSelection(.enabled)
+                        Text(text).font(prefs.textSize.font).textSelection(.enabled)
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
                             .accessibilityIdentifier("message-text")
                     } else {
-                        Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(text).font(prefs.textSize.font).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("message-text")
                     }
                 } else if isImage, let file = message.file {
                     // No entry yet means the fetch is still running; an entry
                     // holding nil means it failed, and the file card stays.
+                    if !prefs.autoImages && !previewRequested {
+                        FileCard(file: file, load: loadFile, preview: { previewRequested = true })
+                    } else {
                     switch image {
                     case .some(.some(let decoded)):
                         Image(uiImage: decoded).resizable().scaledToFit()
@@ -86,6 +96,7 @@ struct MessageRow: View {
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
                             .task(id: scenePhase) { if scenePhase == .active { await loadImage() } }
+                    }
                     }
                 } else if let file = message.file {
                     FileCard(file: file, load: loadFile)
@@ -120,6 +131,10 @@ struct MessageRow: View {
         } message: {
             Text("Copies and downloads already saved will remain.")
         }
+        .task(id: scenePhase == .active ? message.senderPhoto : nil) {
+            if scenePhase == .active { await loadSenderPhoto() }
+        }
+        .onChange(of: prefs.autoImages) { previewRequested = false }
         .accessibilityElement(children: .contain)
         .fullScreenCover(isPresented: $viewing) {
             if case .some(.some(let decoded)) = image {
@@ -168,10 +183,17 @@ struct MessageRow: View {
 private struct FileCard: View {
     let file: FileInfo
     let load: () async -> TransferFile?
+    var preview: (() -> Void)? = nil
 
     var body: some View {
+        if let preview {
+            Button(action: preview) { card }.buttonStyle(.plain).accessibilityHint("Preview image")
+        } else { card }
+    }
+
+    private var card: some View {
         HStack(spacing: 12) {
-            Image(systemName: "doc.fill").foregroundStyle(.cyan)
+            Image(systemName: preview == nil ? "doc.fill" : "photo").foregroundStyle(.cyan)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.body.weight(.medium)).lineLimit(1)
                     .accessibilityIdentifier("message-file-name")
@@ -179,7 +201,7 @@ private struct FileCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            SaveControl(name: file.name, load: load)
+            if preview == nil { SaveControl(name: file.name, load: load) }
         }
         .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
     }

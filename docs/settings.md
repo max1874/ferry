@@ -24,3 +24,15 @@ Reads and confirmation prompts belong to the current screen and session. Leaving
 - Lose a read or a write response: show an actionable error, never a false success or automatic duplicate write.
 - Leave or replace the session during a request or confirmation: the old work must not update the new screen or authorize another session's action.
 - On Web, Settings remains reachable with keyboard and the compact sidebar, including a 320 px viewport. Existing Delete/Stop/Retry behavior is unchanged.
+
+## Local preferences and shared profile
+
+**Decided (Xalalau, 2026-12-02)**: theme, text size, spacing and automatic/tap-to-preview image choices belong to the current browser or native installation. Web also chooses Enter or Ctrl/Command+Enter to send; Shift+Enter inserts a line. Changing these values never changes another device or sends preferences to the server. Web tabs in the same browser follow their shared local preference keys. Failed persistence is visible.
+
+Profile name and photo are saved locally and explicitly shared as the current device's identity when the server supports it. A blank shared display name restores the device name. The original device name and stored message sender remain intact. Photos are resized before sharing; removing a profile photo returns to the device icon. A new installation must not erase an existing server profile without a user action. On an unsupported server, Web and native clients keep local profile editing available and state that the name and photo are not being shared.
+
+The Web name field saves locally as the user types, without a separate Save name button. Saving a photo crop also stores the result locally; the sidebar name/photo and profile preview update immediately. A failed sync keeps that local choice and offers an explicit retry. A delayed response must not replace a newer edit or update another session.
+
+This step keeps links as addresses and makes no preview requests. Link-preview choices arrive with the later renderer, with previews off by default and a clear notice that enabling them contacts linked sites. Sender-run grouping is also a later feature; profiles use the existing message metadata here.
+
+Acceptance: change presentation preferences on one client and confirm another is unchanged; reload and confirm persistence. Change a profile and read a message on another modern client; its display name/photo must be shared while the original legacy feed fields stay unchanged. In Web, type a name, save a photo and verify the sidebar and reload retain both; failed or unsupported sync must leave local editing usable with an explicit notice. Switch image preference without clearing the draft, selection or timeline. Remove a name/photo and verify the fallback. Failed or stale profile writes must not show a successful sync or overwrite a newer edit or another session.

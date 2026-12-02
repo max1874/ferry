@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -109,13 +110,21 @@ class FerryViewModelTest {
     }
 
     @Test fun localSendDoesNotAdvanceTheServerPollCursor() = runTest {
+        val device = device().copy(displayName = "Known name", photo = "0123456789abcdef")
+        var sent: FerryMessage.Text? = null
         val service = FakeService().apply {
-            joinResult = { AccessClaim(device(), "token") }
+            joinResult = { AccessClaim(device, "token") }
+            sessionInfoResult = { SessionInfo(device) }
             sendTextResult = {
                 FerryMessage.Text(
                     "00000000000000000000000000000003", 3, "Pixel", DeviceKind.ANDROID,
-                    "2026-08-30T10:00:03Z", it,
-                )
+                    "2026-08-30T10:00:03Z", it, isCurrentDevice = true,
+                ).also { message -> sent = message }
+            }
+            messagesResult = { after, retraction ->
+                val rows = sent?.takeIf { it.sequence > after }?.copy(text = "same-version poll must not replace text",
+                    profile = SenderProfile(device.id, "fedcba9876543210", "Current server name"))?.let(::listOf) ?: emptyList()
+                MessagesPage(rows, rows.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
             }
         }
         val model = model(service, this)
@@ -126,10 +135,14 @@ class FerryViewModelTest {
         model.updateDraft("mine")
         model.send()
         runCurrent()
+        assertEquals(SenderProfile(device.id, device.photo, device.displayName), model.state.value.messages.single().profile)
         advanceTimeBy(2_000)
         runCurrent()
 
         assertEquals(0, service.messageCursors.last())
+        val displayed = model.state.value.messages.single() as FerryMessage.Text
+        assertEquals("mine", displayed.text)
+        assertEquals(SenderProfile(device.id, "fedcba9876543210", "Current server name"), displayed.profile)
         model.disconnect()
     }
 
@@ -461,7 +474,7 @@ class FerryViewModelTest {
     // so a real decode cannot be proven here. These cover what does not depend on
     // it: the fetch is attempted once, the result is recorded either way, and a
     // response that outlives its session is dropped.
-    @Test fun aFailedImageFetchIsRecordedSoTheRowStopsRetrying() = runTest {
+    @Test fun aManualImagePreviewWorksWithAutomaticPreviewsOffAndDoesNotRetryFailure() = runTest {
         val service = FakeService().apply {
             joinResult = { AccessClaim(device(), "token") }
             attachmentResult = { throw FerryProtocolException("no bytes") }
@@ -471,13 +484,19 @@ class FerryViewModelTest {
         model.connect()
         runCurrent()
 
+        model.openSettings()
+        model.updateDisplay(model.state.value.display.copy(automaticImages = false))
+        model.closeSettings()
         model.loadImage(imageMessage())
+        runCurrent()
+        assertEquals(0, service.attachmentCalls)
+        model.loadImage(imageMessage(), explicitlyRequested = true)
         runCurrent()
         assertEquals(1, service.attachmentCalls)
         assertTrue(model.state.value.images.containsKey("m1"))
         assertNull(model.state.value.images["m1"])
 
-        model.loadImage(imageMessage())
+        model.loadImage(imageMessage(), explicitlyRequested = true)
         runCurrent()
         assertEquals(1, service.attachmentCalls)
         model.disconnect()
@@ -675,6 +694,60 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun localPreferencesPersistAndProfileChangesAreSerializedToTheLatestName() = runTest {
+        val first = CompletableDeferred<Unit>()
+        var remoteName: String? = "Existing profile"
+        val service = FakeService().apply {
+            joinResult = { AccessClaim(device(), "token") }
+            accessResult = { false }
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(senderNames = true)) }
+            profileResult = { id -> assertEquals(device().id, id); device().copy(displayName = remoteName) }
+            nameResult = { name -> if (name == "First") first.await(); remoteName = name; name }
+            removeNameResult = { remoteName = null }
+        }
+        val prefs = MemorySettings(display = DisplayOptions(theme = ThemeChoice.Dark))
+        val model = FerryViewModel(service, MemoryCredentials(), prefs, MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler))
+        model.openSettings()
+        assertNotNull(model.state.value.access)
+        model.updateDisplay(model.state.value.display.copy(size = MessageSize.Large))
+        runCurrent()
+        assertEquals(MessageSize.Large, prefs.display.size)
+        assertTrue(service.accessCalls.isEmpty())
+        model.closeSettings()
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        assertTrue(service.nameWrites.isEmpty()) // No local profile must not erase an existing server profile.
+        assertEquals("Existing profile", remoteName)
+        model.openSettings()
+        runCurrent()
+        model.updateDisplay(model.state.value.display.copy(alias = "First", aliasConfigured = true))
+        runCurrent()
+        model.updateDisplay(model.state.value.display.copy(alias = "Latest"))
+        model.closeSettings()
+        runCurrent()
+        assertEquals(listOf("First"), service.nameWrites)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("First", "Latest"), service.nameWrites)
+        assertEquals("Latest", remoteName)
+        assertEquals("Latest", prefs.display.alias)
+        model.retryProfile()
+        runCurrent()
+        assertEquals(listOf("First", "Latest"), service.nameWrites)
+        model.openSettings()
+        runCurrent()
+        model.updateDisplay(model.state.value.display.copy(alias = ""))
+        runCurrent()
+        assertEquals(listOf("First", "Latest", ""), service.nameWrites)
+        assertNull(remoteName)
+        assertNull(model.state.value.currentDevice?.displayName)
+        assertEquals("", prefs.display.alias)
+        model.disconnect()
+        assertEquals(prefs.display, model.state.value.display)
+        assertEquals(ThemeChoice.Dark, model.state.value.display.theme)
+    }
+
     @Test fun fileLimitConflictsReadTheNewValueAndWritesSurviveClosingSettings() = runTest {
         var stored = 1024L
         val saves = mutableListOf<Pair<Long, Long>>()
@@ -857,6 +930,18 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var sessionInfoResult: (suspend () -> SessionInfo)? = null
+        override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String) = sessionInfoResult?.invoke() ?: SessionInfo(sessionResult())
+        val nameWrites = mutableListOf<String>()
+        var nameResult: suspend (String) -> String = { it }
+        var removeNameResult: suspend () -> Unit = { }
+        var profileResult: suspend (String) -> FerryDevice = { error("unexpected profile read") }
+        override suspend fun deviceProfile(endpoint: ServerEndpoint, token: String, id: String) = profileResult(id)
+        override suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String { nameWrites += name; return nameResult(name) }
+        override suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String) { nameWrites += ""; removeNameResult() }
+        override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = throw FerryApiException(404, "not_found", "no photo")
+        override suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String = error("unexpected photo")
+        override suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String) = Unit
         var fileLimitResult: suspend () -> Long = { FerryFileLimit.DEFAULT_BYTES }
         var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
         override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()
@@ -914,6 +999,7 @@ class FerryViewModelTest {
     private class MemorySettings(
         override var origin: String? = null,
         override var deviceName: String? = null,
+        override var display: DisplayOptions = DisplayOptions(),
     ) : SettingsStore
 
     private class MemoryContentStore : ContentStore {

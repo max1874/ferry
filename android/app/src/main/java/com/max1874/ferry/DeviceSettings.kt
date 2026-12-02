@@ -1,0 +1,126 @@
+package com.max1874.ferry
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit) {
+    val display = state.display
+    var alias by remember(display.alias) { mutableStateOf(display.alias) }
+    SettingsGroup("Profile & appearance", "This device") {
+        SettingsSectionTitle("Local profile")
+        Text("The name and photo are shown to the other devices on this server. Device names stay as they are.", style = MaterialTheme.typography.bodySmall)
+        if (state.currentDevice != null && !state.features.senderNames && !state.features.senderPhotos) {
+            Text("Profile sharing is unavailable on this server. Your name and photo are saved only on this device.", style = MaterialTheme.typography.bodySmall)
+        } else if (state.currentDevice != null && !state.features.senderNames) {
+            Text("Name sharing is unavailable on this server. Your name is saved only on this device.", style = MaterialTheme.typography.bodySmall)
+        } else if (state.currentDevice != null && !state.features.senderPhotos) {
+            Text("Photo sharing is unavailable on this server. Your photo is saved only on this device.", style = MaterialTheme.typography.bodySmall)
+        }
+        LocalProfileAvatar(display.photo, 96.dp)
+        OutlinedTextField(alias, { alias = it }, label = { Text("Display name") }, singleLine = true,
+            placeholder = { Text(state.currentDevice?.name ?: "FerryDrop") },
+            isError = !validProfileName(alias.trim()), modifier = Modifier.fillMaxWidth())
+        if (!validProfileName(alias.trim())) Text("Use at most 64 UTF-8 bytes without control characters.", color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = { model.updateDisplay(display.copy(alias = alias.trim(), aliasConfigured = true)) },
+            enabled = validProfileName(alias.trim()) && (alias.trim() != display.alias || !display.aliasConfigured)) { Text("Save name") }
+        Text("Leave the name empty to use the joined device name.", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onPickPhoto, enabled = !state.photoBusy) { Text(if (state.photoBusy) "Preparing…" else "Choose photo") }
+            if (display.photo != null || state.currentDevice?.photo != null) OutlinedButton(onClick = model::removeHeaderPhoto) { Text("Remove photo") }
+        }
+        Text("A raster photo under 8 MiB. A small copy is kept on this device and shared with this server.", style = MaterialTheme.typography.bodySmall)
+        if (state.profileBusy) Text("Updating shared profile…")
+        if (state.profileError != null) {
+            Text(state.profileError, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = model::retryProfile) { Text("Retry profile") }
+        }
+        HorizontalDivider()
+        SettingsSectionTitle("Appearance")
+        SettingsChoice("Theme", display.theme, ThemeChoice.entries) { model.updateDisplay(display.copy(theme = it)) }
+        SettingsChoice("Message text size", display.size, MessageSize.entries) { model.updateDisplay(display.copy(size = it)) }
+        SettingsChoice("Timeline spacing", display.spacing, Spacing.entries) { model.updateDisplay(display.copy(spacing = it)) }
+        Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
+        AppearancePreview(display)
+    }
+    SettingsGroup("Timeline & sending", "This device") {
+        SettingsSectionTitle("Timeline content")
+        SettingsChoice("Inline images", display.automaticImages, listOf(true, false),
+            labelFor = { if (it) "Preview automatically" else "Tap to preview" }) {
+            model.updateDisplay(display.copy(automaticImages = it))
+        }
+        Text("Images over 8 MiB remain downloads. Links are shown as addresses; link previews are not available in this version.",
+            style = MaterialTheme.typography.bodySmall)
+
+    }
+}
+
+@Composable
+private fun CheckOption(label: String, selected: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, role = Role.Checkbox, onValueChange = set),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Checkbox(selected, onCheckedChange = null)
+        Text(label)
+    }
+}
+
+@Composable
+private fun AppearancePreview(display: DisplayOptions) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("Appearance preview", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("The ferry leaves at noon.", fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+            Spacer(Modifier.height(display.spacing.gap.dp))
+            Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+                Text("I’ll bring the map.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun <T> SettingsChoice(label: String, selected: T, choices: List<T>, enabled: Boolean = true,
+    labelFor: (T) -> String = { it.toString() }, choose: (T) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Box {
+            OutlinedButton(onClick = { menu = true }, enabled = enabled) { Text(labelFor(selected)) }
+            DropdownMenu(menu && enabled, { menu = false }) {
+                choices.forEach { value -> DropdownMenuItem({ Text(labelFor(value)) }, { menu = false; choose(value) }) }
+            }
+        }
+    }
+}

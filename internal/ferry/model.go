@@ -55,16 +55,19 @@ type FileInfo struct {
 }
 
 type Message struct {
-	ID              string     `json:"id"`
-	Sequence        int64      `json:"sequence"`
-	Kind            Kind       `json:"kind"`
-	SenderName      string     `json:"sender_name"`
-	SenderKind      DeviceKind `json:"sender_kind"`
-	SenderDeviceID  string     `json:"-"`
-	IsCurrentDevice bool       `json:"is_current_device"`
-	CreatedAt       string     `json:"created_at"`
-	Text            *string    `json:"text,omitempty"`
-	File            *FileInfo  `json:"file,omitempty"`
+	SenderID          string     `json:"sender_id,omitempty"`
+	SenderPhoto       string     `json:"sender_photo,omitempty"`
+	SenderDisplayName string     `json:"sender_display_name,omitempty"`
+	ID                string     `json:"id"`
+	Sequence          int64      `json:"sequence"`
+	Kind              Kind       `json:"kind"`
+	SenderName        string     `json:"sender_name"`
+	SenderKind        DeviceKind `json:"sender_kind"`
+	SenderDeviceID    string     `json:"-"`
+	IsCurrentDevice   bool       `json:"is_current_device"`
+	CreatedAt         string     `json:"created_at"`
+	Text              *string    `json:"text,omitempty"`
+	File              *FileInfo  `json:"file,omitempty"`
 }
 
 type Device struct {
@@ -121,15 +124,19 @@ func newID() (string, error) {
 }
 
 func normalizeSenderName(value string) (string, error) {
+	return normalizeNameField("sender_name", value)
+}
+
+func normalizeNameField(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", fmt.Errorf("%w: sender_name is required", ErrInvalid)
+		return "", fmt.Errorf("%w: %s is required", ErrInvalid, field)
 	}
 	if len(value) > MaxSenderBytes {
-		return "", fmt.Errorf("%w: sender_name exceeds %d UTF-8 bytes", ErrTooLarge, MaxSenderBytes)
+		return "", fmt.Errorf("%w: %s exceeds %d UTF-8 bytes", ErrTooLarge, field, MaxSenderBytes)
 	}
 	if !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
-		return "", fmt.Errorf("%w: sender_name contains invalid characters", ErrInvalid)
+		return "", fmt.Errorf("%w: %s contains invalid characters", ErrInvalid, field)
 	}
 	return value, nil
 }

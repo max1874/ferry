@@ -18,6 +18,12 @@ interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
+    suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto
+    suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String
+    suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String)
+    suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String
+    suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String)
+    suspend fun deviceProfile(endpoint: ServerEndpoint, token: String, id: String): FerryDevice
     suspend fun fileLimit(endpoint: ServerEndpoint, token: String): Long
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
@@ -45,8 +51,65 @@ class FerryClient(
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice = sessionInfo(endpoint, token).device
 
     override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
-        val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token)
-        return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body))
+        var features = ServerFeatures()
+        val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token, responseHeaders = { connection ->
+            features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1")
+        })
+        return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features)
+    }
+
+    override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        val connection = configured(endpoint.url("/api/v1/devices/$id/photo"), "GET", token)
+        connection.setRequestProperty("Accept", "image/jpeg, image/png, image/webp")
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+            val type = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
+            if (type !in setOf("image/jpeg", "image/png", "image/webp")) throw FerryProtocolException("Ferry Server returned an invalid photo.")
+            DevicePhoto(readBounded(connection.inputStream, 256 * 1024), FerryJson.photoRevision(connection.getHeaderField("ETag")))
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String {
+        FerryJson.requireId(id)
+        require(png.size in 1..256 * 1024)
+        return FerryJson.photoRevisionBody(jsonRequest(endpoint.url("/api/v1/devices/$id/photo"), "PUT", token, png,
+            headers = mapOf("Content-Type" to "image/png")))
+    }
+
+    override suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}/photo")
+
+    override suspend fun setDisplayName(endpoint: ServerEndpoint, token: String, id: String, name: String): String {
+        FerryJson.requireId(id)
+        require(name.isNotBlank() && validProfileName(name))
+        return FerryJson.displayNameBody(jsonRequest(endpoint.url("/api/v1/devices/$id/name"), "PUT", token,
+            org.json.JSONObject().put("name", name).toString().toByteArray(Charsets.UTF_8)))
+    }
+
+    override suspend fun removeDisplayName(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}/name")
+
+    override suspend fun deviceProfile(endpoint: ServerEndpoint, token: String, id: String): FerryDevice {
+        FerryJson.requireId(id)
+        return FerryJson.deviceProfile(jsonRequest(endpoint.url("/api/v1/devices"), "GET", token), id)
+    }
+
+    private suspend fun deleteNoContent(endpoint: ServerEndpoint, token: String, path: String) = withContext(dispatcher) {
+        val connection = configured(endpoint.url(path), "DELETE", token)
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 204) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
     }
 
     override suspend fun fileLimit(endpoint: ServerEndpoint, token: String): Long =
@@ -198,6 +261,7 @@ class FerryClient(
         token: String?,
         body: ByteArray? = null,
         headers: Map<String, String> = emptyMap(),
+        responseHeaders: ((HttpURLConnection) -> Unit)? = null,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
         val cancellation = disconnectOnCancellation(connection)
@@ -205,11 +269,11 @@ class FerryClient(
         try {
             if (body != null) {
                 connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
+                if ("Content-Type" !in headers) connection.setRequestProperty("Content-Type", "application/json")
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
-            readJsonResponse(connection)
+            readJsonResponse(connection).also { responseHeaders?.invoke(connection) }
         } finally {
             cancellation?.dispose()
             connection.disconnect()

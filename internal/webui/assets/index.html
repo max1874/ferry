@@ -16,16 +16,19 @@
     <script src="/file-limit.js" defer></script>
     <script src="/file-limit-settings.js" defer></script>
     <script src="/access-settings.js" defer></script>
+    <script src="/raster-header.js" defer></script>
+    <script src="/preferences.js" defer></script>
+    <script src="/profile-settings.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
     <aside class="sidebar" id="sidebar" aria-label="Ferry navigation" hidden>
       <div class="sidebar-top">
         <div class="sidebar-header">
-          <div class="sidebar-brand" aria-label="Ferry">
-            <img class="brand-mark" src="/ferry-icon-64.png" alt="">
-            <strong>Ferry</strong>
-          </div>
+          <button class="sidebar-brand" id="profile-button" type="button" aria-label="Open local profile settings" title="Ferry — Open local profile settings">
+            <img class="brand-mark" id="sidebar-photo" src="/ferry-icon-64.png" alt="">
+            <strong id="sidebar-name">Ferry</strong>
+          </button>
           <button class="sidebar-item sidebar-toggle" id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path><path class="sidebar-chevron" d="m16 9-3 3 3 3"></path></svg>
           </button>
@@ -172,9 +175,68 @@
         <header class="settings-head">
           <div><p class="settings-eyebrow">Ferry preferences</p><h1 id="settings-title" tabindex="-1">Settings</h1></div>
           <nav class="settings-index" aria-label="On this page">
+            <a href="#settings-personal" aria-label="Profile &amp; appearance">Profile</a>
+            <a href="#settings-timeline" aria-label="Timeline &amp; sending">Timeline</a>
             <a href="#settings-access" aria-label="Access &amp; integrations">Access</a>
           </nav>
         </header>
+        <section class="settings-group" aria-labelledby="settings-personal">
+          <header class="settings-group-head"><h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2><span>This browser</span></header>
+          <form class="access-settings settings-split" id="profile-settings" aria-labelledby="profile-title">
+            <div class="panel-copy">
+              <h3 id="profile-title" tabindex="-1">Local profile</h3>
+              <p>The name and photo are shown to the other devices on this server. Device names stay as they are.</p>
+              <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
+                <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon" width="96" height="96">
+              </button>
+            </div>
+            <div class="settings-fields">
+              <label>Display name<input id="profile-name" maxlength="64" placeholder="Ferry" autocomplete="off" disabled></label>
+              <div class="panel-copy">
+                <div class="settings-buttons">
+                  <button class="secondary" id="choose-profile-photo" type="button" aria-describedby="profile-photo-hint" disabled>Choose photo</button>
+                  <input id="profile-photo" type="file" accept="image/png,image/jpeg" aria-labelledby="choose-profile-photo" hidden>
+                  <button class="secondary" id="remove-profile-photo" type="button" disabled>Remove photo</button>
+                </div>
+                <p id="profile-photo-hint">PNG or JPEG, up to 2 MiB.</p>
+              </div>
+              <output id="profile-status" role="status"></output>
+              <button class="secondary" id="retry-profile" type="button" hidden>Retry profile sync</button>
+            </div>
+          </form>
+          <section class="access-settings settings-split settings-with-preview" id="device-preferences" aria-labelledby="appearance-title">
+            <h3 id="appearance-title">Appearance</h3>
+            <div class="settings-fields">
+              <label class="settings-choice">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+              <label class="settings-choice">Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
+              <label class="settings-choice">Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+              <p>Interface language: English</p>
+            </div>
+            <figure class="appearance-preview" aria-labelledby="appearance-preview-label">
+              <figcaption id="appearance-preview-label">Preview</figcaption>
+              <div class="appearance-samples"><span>Meet at the ferry?</span><span>See you at the pier.</span></div>
+            </figure>
+          </section>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-timeline">
+          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2><span>This browser</span></header>
+          <section class="access-settings settings-split" aria-labelledby="display-title">
+            <h3 id="display-title">Timeline content</h3>
+            <div class="settings-fields">
+              <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
+              <p id="images-hint">Images over 8 MiB are download-only.</p>
+            </div>
+          </section>
+          <section class="access-settings settings-split" aria-labelledby="composer-title">
+            <h3 id="composer-title">Writing and sending</h3>
+            <div class="settings-fields">
+              <div class="panel-copy">
+                <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
+                <p id="keyboard-hint">Shift+Enter always adds a line.</p>
+              </div>
+            </div>
+          </section>
+        </section>
         <section class="settings-group" aria-labelledby="settings-access">
           <header class="settings-group-head"><h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2></header>
           <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
@@ -217,6 +279,7 @@
             </form>
           </section>
         </section>
+        <p class="preferences-notice" id="preferences-status" role="status"></p>
       </div>
     </main>
     <dialog class="app-confirm" id="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">

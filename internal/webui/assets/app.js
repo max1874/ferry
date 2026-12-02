@@ -94,6 +94,9 @@ let recallingSelection = false;
 // Kept after a partial attempt so its remaining selection offers Retry.
 let recallAttempt = null;
 const rendered = new Set();
+const messageData = new Map();
+const preferences = browserSettings.values;
+let supportsProfiles = false;
 
 const DEVICE_ICON_PATHS = Object.freeze({
   iphone: ["M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"],
@@ -193,6 +196,7 @@ function resetTimeline() {
   retractionCursor = 0;
   retracted.clear();
   rendered.clear();
+  messageData.clear();
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
   messageImages.clear();
   imageObserver.disconnect();
@@ -382,6 +386,8 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   invalidateConfirmation();
   accessSettings.close();
   fileLimitSettings.disconnect();
+  profiles.reset();
+  supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
   authController.abort();
   authController = new AbortController();
@@ -447,21 +453,26 @@ function selectView(view) {
     settingsButton.setAttribute("aria-current", "page");
     void accessSettings.open();
     void fileLimitSettings.load();
+    void profiles.open();
   } else {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
     fileLimitSettings.clear();
+    profiles.close();
   }
   updateJumpToBottom();
 }
 
-function showApp(device, maxFileBytes) {
+function showApp(device, maxFileBytes, headers) {
+  profiles.reset();
+  supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
+  void profiles.connect();
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -548,6 +559,7 @@ function formatSize(bytes) {
 function renderMessage(message) {
   if (rendered.has(message.id) || retracted.has(message.id)) return;
   rendered.add(message.id);
+  messageData.set(message.id, message);
   welcome.hidden = true;
 
   const article = document.createElement("article");
@@ -565,7 +577,7 @@ function renderMessage(message) {
   sourceIcon.setAttribute("aria-hidden", "true");
   const sender = document.createElement("span");
   sender.className = "sender";
-  sender.textContent = message.sender_name;
+  sender.textContent = message.sender_display_name || message.sender_name;
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
@@ -581,13 +593,7 @@ function renderMessage(message) {
     body.append(text);
     actions.append(copyControl(text));
   } else if (message.kind === "file") {
-    if (isImageFile(message.file) && message.file.size > 0 && message.file.size <= MAX_IMAGE_PREVIEW_BYTES) {
-      // A class rather than :has(), which this stylesheet does not rely on.
-      body.classList.add("has-image");
-      body.append(imageAttachment(message));
-    } else {
-      body.append(fileCard(message));
-    }
+    displayFile(body, message);
   } else {
     return;
   }
@@ -605,11 +611,13 @@ function renderMessage(message) {
   actions.append(retractControl(message));
   article.append(head, body, actions);
   messagesElement.append(article);
+  profiles.decorate(message, sourceIcon, sender);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
 function removeMessage(id) {
   retracted.add(id);
+  messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
   const restoreFocus = article?.contains(document.activeElement);
   for (const figure of article?.querySelectorAll("figure") || []) imageObserver.unobserve(figure);
@@ -849,6 +857,26 @@ function fileCard(message) {
   return link;
 }
 
+function displayFile(body, message) {
+  for (const figure of body.querySelectorAll("figure")) { imageObserver.unobserve(figure); pendingImages.delete(figure); }
+  const previous = messageImages.get(message.id);
+  if (previous) {
+    document.querySelector(`.viewer[data-message-id="${message.id}"]`)?.dispatchEvent(new Event("click"));
+    URL.revokeObjectURL(previous); messageImages.delete(message.id);
+  }
+  body.classList.remove("has-image");
+  body.replaceChildren();
+  const eligible = isImageFile(message.file) && message.file.size > 0 && message.file.size <= MAX_IMAGE_PREVIEW_BYTES;
+  function preview() { body.classList.add("has-image"); body.replaceChildren(imageAttachment(message)); }
+  if (eligible && preferences.images === "auto") return preview();
+  body.append(fileCard(message));
+  if (eligible) {
+    const button = document.createElement("button");
+    button.className = "secondary preview-image"; button.type = "button"; button.textContent = "Preview image";
+    button.addEventListener("click", preview); body.append(button);
+  }
+}
+
 // The bytes need the device token, so an <img src> pointing at the Server would
 // come back 401. Every image is fetched, turned into an object URL and revoked
 // when the timeline resets. The preview is what a browser can display: the
@@ -955,6 +983,30 @@ function openViewer(source, message) {
   overlay.addEventListener("click", dismiss);
   document.addEventListener("keydown", dismiss);
   document.body.append(overlay);
+}
+
+// Local profile inspection only. It never joins a message gallery.
+function openProfileViewer(source, name, trigger) {
+  if (!currentDevice || !trigger.isConnected || trigger.closest('[hidden]') || document.querySelector('.viewer')) return;
+  const overlay = document.createElement("dialog");
+  overlay.className = 'viewer profile-viewer';
+  overlay.setAttribute("aria-label", name);
+  const image = document.createElement("img");
+  image.src = source;
+  image.alt = name;
+  overlay.append(image);
+  const close = document.createElement('button');
+  close.className = 'viewer-action'; close.type = 'button'; close.textContent = 'Close';
+  overlay.append(close);
+  const dismiss = () => {
+    overlay.close();
+    overlay.remove();
+    if (currentDevice && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
+  };
+  overlay.addEventListener('click', dismiss);
+  overlay.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+  document.body.append(overlay);
+  overlay.showModal();
 }
 
 function actionButton(label, paths) {
@@ -1198,7 +1250,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(payload.device, payload.max_file_bytes);
+    showApp(payload.device, payload.max_file_bytes, response.headers);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1260,7 +1312,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(joined.device, joined.max_file_bytes);
+    showApp(joined.device, joined.max_file_bytes, session.headers);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1310,7 +1362,12 @@ async function loadDevices() {
     const copy = document.createElement("div");
     const name = document.createElement("div");
     name.className = "device-name";
-    name.textContent = device.name;
+    if (device.display_name) {
+      const person = document.createElement("span"), connection = document.createElement("span");
+      person.className = "device-display-name"; person.textContent = device.display_name;
+      connection.className = "device-connection-name"; connection.textContent = device.name;
+      name.replaceChildren(person, " ", connection);
+    } else name.textContent = device.name;
     const meta = document.createElement("div");
     meta.className = "device-meta";
     meta.textContent = device.id === currentDevice.id ? "This device" : `Connected ${new Date(device.created_at).toLocaleDateString()}`;
@@ -1365,6 +1422,33 @@ const fileLimitSettings = createFileLimitSettings({
   lostSession: () => showAccess("This device is no longer connected."),
   applied: bytes => { serverFileLimit = bytes; },
 });
+const profiles = createProfileSettings({
+  writeSignal: () => authController.signal,
+  form: document.querySelector("#profile-settings"), request: authenticatedFetch,
+  session: () => currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
+  device: () => currentDevice, active: () => activeView === "settings" && !settingsPage.hidden,
+  capable: () => supportsProfiles, lostSession: () => showAccess("This device is no longer connected."), readError,
+  changed: values => {
+    Object.assign(currentDevice, values);
+    for (const message of messageData.values()) {
+      if (message.sender_id !== currentDevice.id && !message.is_current_device) continue;
+      message.sender_id = currentDevice.id;
+      if (Object.hasOwn(values, "display_name")) message.sender_display_name = values.display_name;
+      if (Object.hasOwn(values, "photo")) message.sender_photo = values.photo;
+      const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
+      const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
+      if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+    }
+  },
+});
+browserSettings.bind(id => {
+  if (id === "images") for (const message of messageData.values()) {
+    if (message.kind !== "file") continue;
+    const body = messagesElement.querySelector(`[data-message-id="${message.id}"] .message-body`);
+    if (body) displayFile(body, message);
+  }
+  resizeComposer();
+});
 timelineButton.addEventListener("click", () => selectView("timeline"));
 settingsButton.addEventListener("click", event => {
   selectView("settings");
@@ -1376,6 +1460,13 @@ for (const link of settingsPage.querySelectorAll(".settings-index a")) link.addE
   const heading = document.getElementById(link.hash.slice(1));
   heading.focus({preventScroll: true});
   heading.scrollIntoView({block: "start"});
+});
+document.querySelector('#profile-button').addEventListener('click', () => {
+  if (!currentDevice) return;
+  if (settingsPage.hidden) selectView('settings');
+  if (settingsPage.hidden) return;
+  document.querySelector('#profile-title').focus();
+  document.querySelector('#profile-settings').scrollIntoView({block: 'nearest'});
 });
 deviceButton.addEventListener("click", openDevices);
 welcomeConnectButton.addEventListener("click", openDevices);
@@ -1559,7 +1650,8 @@ textInput.addEventListener("paste", (event) => {
 });
 
 textInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing &&
+      (preferences["enter-mode"] === "enter" || event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     if (!sendButton.disabled) composer.requestSubmit();
   }
@@ -1638,6 +1730,7 @@ window.addEventListener("storage", (event) => {
     invalidateConfirmation();
     accessSettings.close();
     fileLimitSettings.clear();
+    profiles.close();
   }
 });
 window.addEventListener("resize", resizeComposer);

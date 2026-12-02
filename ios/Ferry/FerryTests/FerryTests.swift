@@ -98,6 +98,26 @@ final class FerryTests: XCTestCase {
         }
     }
 
+    func testSessionProfileCapabilitiesAreOptionalAndDoNotReplaceDeviceIdentity() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        for supported in [false, true] {
+            URLStub.handler = { request in
+                let headers = supported ? ["X-Ferry-Sender-Names": "1", "X-Ferry-Sender-Photos": "1"] : [:]
+                let data = Data(#"{"device":{"id":"0123456789abcdef0123456789abcdef","name":"iPhone","created_at":"2026-08-30T00:00:00Z"},"max_file_bytes":536870912}"#.utf8)
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: headers)!, data)
+            }
+            let result = try await client.sessionInfo(endpoint: ServerEndpoint("http://127.0.0.1:8080"), token: "token")
+            XCTAssertEqual(result.device.name, "iPhone")
+            XCTAssertEqual(result.senderNames, supported)
+            XCTAssertEqual(result.senderPhotos, supported)
+        }
+        let payload: [String: Any] = ["id": "message", "sequence": 1, "kind": "text", "sender_name": "Phone", "created_at": "2026-08-30T00:00:00Z", "text": "hello",
+            "sender_id": "0123456789abcdef0123456789abcdef", "sender_photo": "0123456789abcdef"]
+        let message = try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertEqual(message.senderID, "0123456789abcdef0123456789abcdef")
+        XCTAssertEqual(message.senderPhoto, "0123456789abcdef")
+    }
+
     func testSharedAccessReadAndExplicitChangesUseTheCurrentSession() async throws {
         let service = AccessSettingsService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -113,6 +133,27 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(service.passwords, [nil, "new shared password", ""])
         XCTAssertEqual(service.tokens, ["token", "token", "token"])
         XCTAssertEqual(model.phase, .connected)
+    }
+
+    func testOwnSendRetainsKnownProfileAndTheFeedRefreshesMetadataWithoutAnEdit() async throws {
+        let service = ProfileReceiptService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        model.draft = "mine"
+        await model.send()
+        let receipt = try XCTUnwrap(model.messages.last)
+        XCTAssertEqual(receipt.senderID, service.identity.id)
+        XCTAssertEqual(receipt.senderDisplayName, "Known name")
+        XCTAssertEqual(receipt.senderPhoto, "0123456789abcdef")
+
+        service.rows = [try service.message(sequence: 2, text: "same-version poll must not replace text",
+            name: "Current server name", photo: "fedcba9876543210")]
+        model.setActive(false); model.setActive(true)
+        await waitUntil { model.messages.last?.senderPhoto == "fedcba9876543210" }
+        XCTAssertEqual(model.messages.last?.text, "mine")
+        XCTAssertEqual(model.messages.last?.senderDisplayName, "Current server name")
+        XCTAssertEqual(model.messages.last?.senderPhoto, "fedcba9876543210")
     }
 
     func testReopenedAccessSettingsWaitForTheSubmittedWriteWithoutReplayingIt() async throws {
@@ -1095,6 +1136,10 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws { throw FerryClient.ClientError.invalidResponse }
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws { throw FerryClient.ClientError.invalidResponse }
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data { throw FerryClient.ClientError.invalidResponse }
+
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
         SessionPayload(device: try await currentDevice(endpoint: endpoint, token: token))
     }
@@ -1143,6 +1188,33 @@ private class BaseService: FerryServicing {
     // only exists as an extension default cannot be overridden.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
+    }
+}
+
+@MainActor
+private final class ProfileReceiptService: BaseService {
+    let identity = Device(id: "0123456789abcdef0123456789abcdef", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
+    var rows: [MessagePayload] = []
+    override init() {
+        super.init()
+        rows = [try! message(sequence: 1, text: "earlier", name: "Known name", photo: "0123456789abcdef")]
+    }
+    override func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
+        AccessClaim(device: identity, token: "token")
+    }
+    override func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { identity }
+    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+        let page = rows.filter { $0.sequence > after }
+        return MessagesPage(messages: page, nextCursor: page.last?.sequence ?? after)
+    }
+    override func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
+        try message(sequence: 2, text: text)
+    }
+    func message(sequence: Int64, text: String, name: String? = nil, photo: String? = nil) throws -> MessagePayload {
+        var row: [String: Any] = ["id": "m\(sequence)", "sequence": sequence, "kind": "text", "text": text,
+            "sender_name": identity.name, "created_at": identity.createdAt, "is_current_device": true]
+        if let name { row["sender_id"] = identity.id; row["sender_display_name"] = name; row["sender_photo"] = photo }
+        return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
     }
 }
 

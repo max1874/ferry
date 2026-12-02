@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Bindable var model: AppModel
+    var prefs = LocalPreferences()
 
     var body: some View {
         ZStack {
@@ -20,6 +21,7 @@ struct RootView: View {
             }
             else { TimelineView(model: model) }
         }
+        .preferredColorScheme(prefs.theme.scheme)
         .task { await model.start() }
     }
 }

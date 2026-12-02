@@ -49,7 +49,7 @@ data class AccessPanel(
 )
 
 @Composable
-fun SettingsScreen(state: FerryUiState, model: FerryViewModel) {
+fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit) {
     val access = state.access ?: return
     val autofill = LocalAutofillManager.current
     var password by remember(state.serverAddress, state.currentDevice?.id) { mutableStateOf("") }
@@ -68,7 +68,9 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel) {
                     Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                     TextButton(onClick = model::closeSettings) { Text("Done") }
                 }
+                state.settingsMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                    DeviceSettings(state, model, onPickPhoto)
                     SettingsGroup("Access & integrations", null) {
                         SettingsSectionTitle("Authentication")
                         Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)

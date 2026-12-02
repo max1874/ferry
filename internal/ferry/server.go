@@ -69,6 +69,11 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
+	api.HandleFunc("PUT /api/v1/devices/{device_id}/name", s.putDeviceName)
+	api.HandleFunc("DELETE /api/v1/devices/{device_id}/name", s.deleteDeviceName)
+	api.HandleFunc("PUT /api/v1/devices/{device_id}/photo", s.putDevicePhoto)
+	api.HandleFunc("GET /api/v1/devices/{device_id}/photo", s.getDevicePhoto)
+	api.HandleFunc("DELETE /api/v1/devices/{device_id}/photo", s.deleteDevicePhoto)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
 	api.HandleFunc("GET /api/v1/settings/file-limit", s.fileLimitSettings)
@@ -270,6 +275,8 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Sender-Names", "1")
+	w.Header().Set("X-Ferry-Sender-Photos", "1")
 	limit, err := s.store.maxFileBytes(r.Context())
 	if err != nil {
 		s.internalError(w, err)
@@ -294,6 +301,8 @@ func (s *server) accessStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Sender-Names", "1")
+	w.Header().Set("X-Ferry-Sender-Photos", "1")
 	if !hasMediaType(r.Header.Get("Content-Type"), "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		return
@@ -415,7 +424,7 @@ func (s *server) listDevices(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]Device{"devices": devices})
+	writeJSON(w, http.StatusOK, map[string][]ListedDevice{"devices": devices})
 }
 
 func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {
