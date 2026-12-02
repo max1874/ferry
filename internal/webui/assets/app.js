@@ -88,6 +88,7 @@ let sendProgress = "";
 let sendingText = false;
 let sendResult = "";
 let activeView = "timeline";
+let confirmationVisit = 0;
 let selectingMessages = false;
 let recallingSelection = false;
 const rendered = new Set();
@@ -172,7 +173,20 @@ function storeToken(token) {
   }
 }
 
+function invalidateConfirmation() {
+  confirmationVisit += 1;
+  cancelConfirmation();
+}
+
+function confirmationIsCurrent(visit, generation) {
+  return visit === confirmationVisit && generation === authGeneration &&
+    currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) &&
+    !authController.signal.aborted && !document.hidden &&
+    activeView === "timeline" && !conversationElement.hidden;
+}
+
 function resetTimeline() {
+  invalidateConfirmation();
   cursor = 0;
   retractionCursor = 0;
   retracted.clear();
@@ -350,7 +364,7 @@ function createSidebar() {
     if (document.hidden) hideNotice();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
     if (!notice.hidden) hideNotice();
     else if (drawer) closeDrawer();
     else return;
@@ -362,6 +376,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  invalidateConfirmation();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -401,6 +416,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (view !== activeView) invalidateConfirmation();
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
   const connected = Boolean(currentDevice);
@@ -419,6 +435,7 @@ function selectView(view) {
 }
 
 function showApp(device) {
+  invalidateConfirmation();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -601,8 +618,15 @@ async function recallMessage(id) {
 function retractControl(message) {
   const button = actionButton("Recall", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
-    if (selectingMessages || !window.confirm("Recall this message from all devices? Copies and downloads already saved will remain.")) return;
-    const generation = authGeneration;
+    const visit = confirmationVisit, generation = authGeneration;
+    const isCurrent = () => confirmationIsCurrent(visit, generation) &&
+      button.isConnected && !button.disabled && !selectingMessages &&
+      rendered.has(message.id) && !retracted.has(message.id);
+    if (!isCurrent() || await requestConfirmation({
+      title: "Delete message?",
+      message: "Delete this message from all devices? Copies and downloads already saved will remain.",
+      action: "Delete message", returnFocus: button, isCurrent,
+    }) !== true || !isCurrent()) return;
     button.disabled = true;
     setRecallResult();
     setActionLabel(button, "Recalling…");
@@ -676,7 +700,7 @@ cancelSelectionButton.addEventListener("click", cancelMessageSelection);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || event.defaultPrevented || !selectingMessages || recallingSelection) return;
   if (event.target !== document.body && !conversationElement.contains(event.target)) return;
-  if (composerShell.contains(event.target) || !attachmentMenu.hidden) return;
+  if (composerShell.contains(event.target) || !attachmentMenu.hidden || document.querySelector("dialog[open]")) return;
   event.preventDefault();
   cancelMessageSelection();
 });
@@ -699,12 +723,22 @@ messagesElement.addEventListener("change", (event) => {
 
 recallSelectedButton.addEventListener("click", async () => {
   if (!selectingMessages || recallingSelection) return;
-  // Freeze IDs, not row positions: polling can add or remove rows between DELETEs.
-  const ids = Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
+  // Freeze IDs before opening the dialog: polling continues during the decision.
+  const selectedIDs = () => Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
+  const ids = selectedIDs();
   if (!ids.length) return;
+  const visit = confirmationVisit, generation = authGeneration;
+  const isCurrent = () => {
+    const selected = new Set(selectedIDs());
+    return confirmationIsCurrent(visit, generation) && selectingMessages && !recallingSelection &&
+      ids.length === selected.size && ids.every(id => selected.has(id) && rendered.has(id));
+  };
   const scope = `${ids.length} selected ${ids.length === 1 ? "message" : "messages"}`;
-  if (!window.confirm(`Recall ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`)) return;
-  const generation = authGeneration;
+  if (!isCurrent() || await requestConfirmation({
+    title: "Delete selected messages?",
+    message: `Delete ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`,
+    action: "Delete selected", returnFocus: recallSelectedButton, isCurrent,
+  }) !== true || !isCurrent()) return;
   recallingSelection = true;
   for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = true;
   setRecallResult();
@@ -1467,7 +1501,7 @@ document.addEventListener("click", (event) => {
   if (!attachmentMenu.hidden && !attachmentPicker.contains(event.target)) setAttachmentMenuOpen(false);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !attachmentMenu.hidden) {
+  if (event.key === "Escape" && !attachmentMenu.hidden && !document.querySelector("dialog[open]")) {
     setAttachmentMenuOpen(false);
     attachButton.focus();
   }
@@ -1481,6 +1515,9 @@ attachmentQueue.addEventListener("click", event => {
   setAttachmentError("");
   updateComposer();
   (next?.querySelector(".remove-file") || textInput).focus();
+});
+window.addEventListener("storage", (event) => {
+  if ((event.key === "ferry_device_token" || event.key === null) && deviceToken !== readStoredToken()) invalidateConfirmation();
 });
 window.addEventListener("resize", resizeComposer);
 window.addEventListener("scroll", updateJumpToBottom, { passive: true });

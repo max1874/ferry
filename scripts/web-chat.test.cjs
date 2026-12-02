@@ -8,6 +8,7 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
+const { decideConfirmation } = require('../internal/webui/confirmation-test.cjs');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
@@ -67,11 +68,13 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   for (const text of ['remove this text', 'remove-this-file.txt']) {
     await row(page, text).getByRole('checkbox').check();
   }
-  page.once('dialog', dialog => dialog.dismiss());
+  const cancelled = decideConfirmation(page, false);
   await page.locator('#recall-selected').click();
+  await cancelled;
   assert.equal(await page.locator('article.message').count(), 3);
-  page.once('dialog', dialog => dialog.accept());
+  const confirmation = decideConfirmation(page);
   await page.locator('#recall-selected').click();
+  await confirmation;
   for (const client of [page, peer]) {
     for (const text of ['remove this text', 'remove-this-file.txt']) {
       await row(client, text).waitFor({state: 'detached'});
