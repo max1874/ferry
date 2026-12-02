@@ -98,6 +98,23 @@ class FerryClientTest {
         }
     }
 
+    @Test fun serverStorageIsAnAuthenticatedBoundedIntegerMeasurement() = runBlocking {
+        val connection = FakeConnection(200, """{"available_bytes":5368709120,"total_bytes":10737418240}""".toByteArray(), "application/json")
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            assertEquals("/api/v1/server/storage", url.path)
+            connection
+        })
+        assertEquals(ServerStorage(5L shl 30, 10L shl 30), client.serverStorage(ServerEndpoint.parse("http://10.0.0.2:42817"), "token"))
+        assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+        for ((free, total) in listOf("0" to "0", "-1" to "1", "2" to "1", "0.5" to "1", "\"0\"" to "1")) {
+            assertTrue(runCatching { FerryJson.serverStorage("""{"available_bytes":$free,"total_bytes":$total}""".toByteArray()) }
+                .exceptionOrNull() is FerryProtocolException)
+        }
+        assertEquals(0.0, ServerStorage(100, 100).usedPercent, 0.0)
+        val prefs = DisplayOptions(showStorageIndicator = false, storageStyle = StorageStyle.Segments)
+        assertEquals(prefs, DisplayOptions.decode(prefs.encode()))
+    }
+
     @Test fun profilePhotosUseTheRasterBodyAndAuthenticatedDeviceRoute() = runBlocking {
         val revision = "0123456789abcdef"
         val connection = FakeConnection(200, """{"photo":"$revision"}""".toByteArray(), "application/json")

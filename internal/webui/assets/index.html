@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/app.css">
     <link rel="stylesheet" href="/settings.css">
     <link rel="stylesheet" href="/settings-layout.css">
+    <link rel="stylesheet" href="/server-storage.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/confirmation.js" defer></script>
     <script src="/preview-bytes.js" defer></script>
@@ -21,6 +22,7 @@
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/server-storage.js" defer></script>
     <script src="/device-presence.js" defer></script>
     <script src="/photo-crop.js" defer></script>
     <script src="/app.js" defer></script>
@@ -71,10 +73,16 @@
         <strong class="server-title">Ferry Server</strong>
         <button id="server-info" type="button" aria-describedby="server-notice">
           <img class="compact-server-mark" src="/ferry-icon-64.png" alt="">
-          <span class="connection" id="connection">Connecting</span>
+          <span class="connection" id="connection">Connecting</span><span class="sr-only" id="server-info-kind" hidden> — server privacy and storage</span>
+        </button>
+        <button id="storage-meter" type="button" aria-label="Server storage" aria-describedby="storage-details" hidden>
+          <svg class="storage-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19"></circle><circle class="storage-arc" cx="22" cy="22" r="19" pathLength="100"></circle></svg>
+          <span class="storage-line" aria-hidden="true"><i></i></span>
+          <span class="storage-segments" aria-hidden="true"></span>
         </button>
         <div class="server-popover" hidden>
-          <p id="server-notice" role="tooltip">Your data stays on this Ferry server.</p>
+          <div id="storage-details" hidden><strong>Storage unavailable</strong><small>Server storage</small></div>
+          <p id="server-notice" role="tooltip" hidden>Your data stays on this Ferry server.</p>
         </div>
       </div>
       </div>
@@ -226,6 +234,8 @@
               <label class="settings-choice">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
               <label class="settings-choice">Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
               <label class="settings-choice">Timeline spacing<select id="density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+              <div class="settings-checks"><label><input id="storage-enabled" type="checkbox" checked>Show storage indicator</label></div>
+              <label class="settings-choice">Indicator style<select id="storage-style"><option value="ring">Ring (default)</option><option value="line">Continuous line</option><option value="segments">Segments</option></select></label>
               <p>Interface language: English</p>
             </div>
             <figure class="appearance-preview" aria-labelledby="appearance-preview-label">

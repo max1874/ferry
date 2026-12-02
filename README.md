@@ -136,6 +136,8 @@ In the current source, transfers stream through disk and Settings offers a per-f
 
 Devices in the current source also shows each device's last authenticated contact with the server, in local time. **Last seen unavailable** means the server has no timestamp to show; it is not an online/offline indicator. See [Device last seen](docs/device-presence.md).
 
+The current Web source shows server storage in the sidebar, using a ring by default. Hover, focus or tap it for available and total space. Settings can switch to a line or segments, or hide the indicator and stop its checks. The reading covers the attachment volume, including other files on it. See [Server storage indicator](docs/server-storage.md).
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

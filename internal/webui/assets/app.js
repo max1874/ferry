@@ -275,26 +275,22 @@ function setAttachmentMenuOpen(open) {
 function createSidebar() {
   const toggle = document.querySelector("#sidebar-toggle");
   const shade = document.querySelector("#sidebar-shade");
-  const info = document.querySelector("#server-info");
-  const notice = sidebar.querySelector(".server-popover");
+  const footer = createServerFooter(sidebar, {
+    preferences: browserSettings.values,
+    session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
+    online: () => currentDevice && localGate.open && !sidebar.hidden,
+    request: authenticatedFetch,
+  });
   const narrow = window.matchMedia("(max-width: 640px)");
   const key = "ferry.sidebar.collapsed";
   let collapsed = false;
   let drawer = false;
-  let pinned = false;
   try {
     collapsed = localStorage.getItem(key) === "true";
   } catch {
     // Without storage the choice lasts for this tab only.
   }
 
-  function showNotice() {
-    notice.hidden = false;
-  }
-  function hideNotice() {
-    pinned = false;
-    notice.hidden = true;
-  }
   function render() {
     const compact = narrow.matches ? !drawer : collapsed;
     document.body.classList.toggle("compact-sidebar", compact);
@@ -303,7 +299,7 @@ function createSidebar() {
     toggle.setAttribute("aria-expanded", String(!compact));
     toggle.setAttribute("aria-label", action);
     toggle.title = action;
-    hideNotice();
+    footer.layout(compact);
   }
   function reset() {
     drawer = false;
@@ -344,50 +340,22 @@ function createSidebar() {
     if (drawer && event.target !== shade && !sidebar.contains(event.target)) reset();
   });
 
-  // The privacy notice shows while Local (the server icon in the rail) is
-  // hovered or focused by keyboard, or after a tap, and never covers the page at rest.
-  info.addEventListener("pointerenter", (event) => {
-    if (event.pointerType !== "touch") showNotice();
-  });
-  for (const element of [info, notice]) {
-    element.addEventListener("pointerleave", (event) => {
-      if (pinned || info.matches(":focus-visible")) return;
-      if (info.contains(event.relatedTarget) || notice.contains(event.relatedTarget)) return;
-      hideNotice();
-    });
-  }
-  info.addEventListener("focus", () => {
-    if (info.matches(":focus-visible")) showNotice();
-  });
-  info.addEventListener("blur", hideNotice);
-  info.addEventListener("click", () => {
-    if (pinned) {
-      hideNotice();
-    } else {
-      showNotice();
-      pinned = true;
-    }
-  });
-  document.addEventListener("pointerdown", (event) => {
-    if (!info.contains(event.target) && !notice.contains(event.target)) hideNotice();
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) hideNotice();
-  });
+  // Footer disclosures keep the existing Escape-before-drawer behavior.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
-    if (!notice.hidden) hideNotice();
+    if (footer.dismiss()) { /* The first Escape closes the footer. */ }
     else if (drawer) closeDrawer();
     else return;
     event.preventDefault();
   });
 
   render();
-  return { reset };
+  return { reset, footer };
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   stopDeviceReads();
+  sidebarLayout.footer.clear();
   localGate.clearPasswords();
   accessPasswordInput.value = "";
   accessForm.querySelector("button[type=submit]").disabled = false;
@@ -480,6 +448,7 @@ function selectView(view) {
 function showApp(device, maxFileBytes, headers) {
   if (!localGate.open || document.hidden) return;
   stopDeviceReads();
+  sidebarLayout.footer.clear();
   photoCrop.discard();
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
@@ -506,6 +475,7 @@ function showApp(device, maxFileBytes, headers) {
   else selectView(activeView);
   updateComposer();
   renderStatus();
+  void sidebarLayout.footer.poll();
 }
 
 function authenticatedFetch(resource, options = {}) {
@@ -1356,6 +1326,7 @@ function pollServer() {
   if (!localGate.open || document.hidden) return;
   if (currentDevice) {
     loadMessages();
+    void sidebarLayout.footer.poll();
   } else if (deviceToken) {
     loadSession();
   }
@@ -1540,6 +1511,7 @@ const profiles = createProfileSettings({
 const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); });
 browserSettings.bind(id => {
+  if (id === "storage-enabled" || id === "storage-style") sidebarLayout.footer.appearance();
   if (id === "images") for (const message of messageData.values()) {
     if (message.kind !== "file") continue;
     const body = messagesElement.querySelector(`[data-message-id="${message.id}"] .message-body`);
@@ -1854,6 +1826,7 @@ attachmentQueue.addEventListener("click", event => {
 window.addEventListener("storage", (event) => {
   if ((event.key === "ferry_device_token" || event.key === null) && deviceToken !== readStoredToken()) {
     invalidateConfirmation();
+    sidebarLayout.footer.clear();
     accessSettings.close();
     fileLimitSettings.clear();
     photoCrop.discard();

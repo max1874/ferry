@@ -2,7 +2,7 @@
 // profile controls separately; none of these preferences are sent to the Server.
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
-  const defaults = {theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask'};
+  const defaults = {theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask', 'storage-enabled': true, 'storage-style': 'ring'};
   const values = {...defaults};
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let changed = () => {};
@@ -16,6 +16,7 @@ const browserSettings = (() => {
     if (typeof value === 'boolean') control(id).checked = value;
     else control(id).value = value;
     if (id === 'offer-long-paste') control('long-paste').disabled = !value;
+    if (id === 'storage-enabled') control('storage-style').disabled = !value;
     if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
     if (id === 'text-size') document.documentElement.dataset.textSize = value;
     if (id === 'density') document.documentElement.dataset.density = value;

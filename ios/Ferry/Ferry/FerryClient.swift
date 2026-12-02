@@ -7,6 +7,7 @@ protocol FerryServicing {
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice]
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
@@ -108,6 +109,13 @@ struct FerryClient: FerryServicing {
         if http.statusCode == 401 { throw ClientError.unauthorized }
         guard http.statusCode == 200 else { throw TransferIssue("Devices are unavailable on this server.") }
         return try DeviceJSON.list(data)
+    }
+
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage {
+        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/server/storage"), token: token)
+        request.timeoutInterval = 10
+        let file = try await ForegroundHTTP.fetch(request, session: session, name: "storage", limit: 4096, timeout: 10)
+        return try withExtendedLifetime(file) { try JSONDecoder().decode(ServerStorage.self, from: Data(contentsOf: file.url)) }
     }
 
     /// nil reads the policy; an explicitly empty password removes the shared join barrier.

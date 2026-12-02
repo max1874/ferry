@@ -160,8 +160,8 @@ test('the privacy notice moves from the composer to Local and its compact icon',
   assert.ok(!(await page.locator('#conversation').innerText()).includes(NOTICE));
   await label.hover({position: {x: 5, y: 5}}); assert.ok(!await note.isVisible(), 'The notice belongs to Local, not the server name');
   await local.hover(); await visibleNotice(page);
-  assert.ok((await note.boundingBox()).y + (await note.boundingBox()).height <= (await label.boundingBox()).y,
-    'The notice opens above the server footer without covering its name');
+  assert.ok((await note.boundingBox()).y + (await note.boundingBox()).height <= (await local.boundingBox()).y,
+    'The notice opens above its Local trigger without covering it');
   await page.locator('#sidebar-toggle').hover(); await note.waitFor({state: 'hidden'});
   await local.hover(); await visibleNotice(page);
   await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});

@@ -172,7 +172,7 @@ nonisolated enum ForegroundHTTP {
     }
 
     @concurrent static func fetch(_ request: URLRequest, session: URLSession, name: String,
-                                  limit: Int64, expected: Int64? = nil) async throws -> TransferFile {
+                                  limit: Int64, expected: Int64? = nil, timeout: TimeInterval? = nil) async throws -> TransferFile {
         if let expected, !(0...limit).contains(expected) { throw TransferIO.tooLarge }
         try Task.checkCancellation()
         let file = try TransferFile(name: name)
@@ -180,6 +180,7 @@ nonisolated enum ForegroundHTTP {
         let sink = try DownloadSink(output: file.create(), limit: limit, expected: expected, completion: completion)
         let config = session.configuration
         guard config.identifier == nil else { throw TransferIssue("Only foreground transfers are supported.") }
+        if let timeout { config.timeoutIntervalForResource = timeout }
         config.urlCache = nil; config.urlCredentialStorage = nil; config.httpCookieStorage = nil
         let transport = URLSession(configuration: config, delegate: sink, delegateQueue: nil)
         defer { transport.invalidateAndCancel() }

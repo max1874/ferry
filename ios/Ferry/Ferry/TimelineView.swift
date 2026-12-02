@@ -25,6 +25,7 @@ enum JumpToLatest {
 }
 
 struct TimelineView: View {
+    private enum Destination: Hashable { case devices, settings }
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
     @State private var importingFile = false
@@ -42,6 +43,9 @@ struct TimelineView: View {
     @State private var pasteSession: UUID?
     @State private var pasteDraft: String?
     @State private var decidingPaste = false
+    @State private var path: [Destination] = []
+    @State private var showingMenu = false
+    @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
         if prefs.askBeforeQueue {
@@ -58,7 +62,7 @@ struct TimelineView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
@@ -140,12 +144,9 @@ struct TimelineView: View {
                         }
                         .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
                     } else {
-                        Button("Select messages", systemImage: "checklist") {
-                            composerFocused = false
-                            model.startRecallSelection()
-                        }
-                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
-                        .accessibilityIdentifier("select-messages")
+                        Button("Open menu", systemImage: "line.3.horizontal") {
+                            composerFocused = false; clearPendingPaste(); showingMenu = true
+                        }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -159,19 +160,23 @@ struct TimelineView: View {
                                 .disabled(count == 0).accessibilityIdentifier("recall-selected")
                         }
                     } else {
-                        HStack(spacing: 6) {
-                            LocalProfileAvatar(photo: prefs.photo, size: 24)
-                            Text(prefs.alias.isEmpty ? (model.currentDevice?.name ?? "Device") : prefs.alias)
+                        Button("Select messages", systemImage: "checklist") {
+                            composerFocused = false
+                            model.startRecallSelection()
                         }
-                        .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
+                        .accessibilityIdentifier("select-messages")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if model.recallSelection == nil {
-                        NavigationLink("Settings", systemImage: "gearshape") { SettingsView(model: model) }
-                            .labelStyle(.iconOnly).accessibilityIdentifier("open-settings")
-                    }
+            }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .devices: DevicesView(model: model)
+                case .settings: SettingsView(model: model)
                 }
+            }
+            .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
+                NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {
@@ -187,7 +192,9 @@ struct TimelineView: View {
             .onChange(of: model.draft) { if pendingPaste != nil { clearPendingPaste() } }
             .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
             .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }
-            .onChange(of: scenePhase) { _, phase in if phase == .background { clearPendingPaste() } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { clearPendingPaste(); menuChoice = nil; showingMenu = false }
+            }
             .onDisappear { clearPendingPaste() }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {
@@ -215,6 +222,17 @@ struct TimelineView: View {
             guard !items.isEmpty else { return }
             pickedPhotos = []
             model.addPhotos(items)
+        }
+    }
+
+    private func applyMenuChoice() {
+        guard let choice = menuChoice else { return }
+        menuChoice = nil
+        guard scenePhase == .active, !model.localLock.locked else { return }
+        switch choice {
+        case .devices: path.append(.devices)
+        case .settings: path.append(.settings)
+        case .changeServer: model.disconnect()
         }
     }
 
