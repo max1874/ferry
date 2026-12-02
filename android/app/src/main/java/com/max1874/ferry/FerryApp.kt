@@ -277,8 +277,11 @@ private fun TimelineScreen(
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
     }
-    val atBottom by remember(listState) {
-        derivedStateOf { !listState.canScrollForward && !listState.isScrollInProgress }
+    // Read when the reader's own scroll ends, so a row that grows after it was placed
+    // (an image loading) does not count as leaving the bottom.
+    var atBottom by remember(listState) { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { if (!it) atBottom = !listState.canScrollForward }
     }
     // Decided against the layout from before the new rows; the request applies in the
     // measure that adds them, instead of animating after they were placed out of view.
@@ -360,7 +363,7 @@ private fun TimelineScreen(
             }
             // Return to the newest message without sending the draft.
             if (awayFromNewest) SmallFloatingActionButton(
-                onClick = { listState.requestScrollToItem(state.messages.lastIndex) },
+                onClick = { atBottom = true; listState.requestScrollToItem(state.messages.lastIndex) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,
