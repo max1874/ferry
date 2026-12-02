@@ -122,9 +122,9 @@ You need one computer that stays on, with Docker and Docker Compose v2, on a 64-
 
 Any joined browser can turn on the shared password in **Devices → Access password**. It gates only new devices; joined devices stay joined until revoked.
 
-Choose **Recall** on a message and confirm to remove it from the server and updated devices. Any joined device can recall any message without a time limit; existing copies, downloads and backups remain outside recall.
+Choose **Delete** on a message in the current source (**Recall** in published clients) and confirm to remove it from the server and updated devices. Any joined device can delete any message without a time limit; existing copies, downloads and backups remain outside deletion.
 
-To recall several messages at once, choose **Select messages** (**Select** on Android), pick the messages and confirm once. Any that fail stay selected with the reason, ready to retry; the others are gone. This is in the current source, not yet in a published release or app. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
+To delete several messages at once, choose **Select messages** (**Select** on Android), pick the messages and confirm once. **Stop** lets the request already sent finish and starts no further one. Failed and unsent items stay selected for **Retry**; successful deletions are not repeated. This is in the current source, not yet in a published release or app. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
 
 Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft. New messages, including your own text or file sends, preserve your reading position until you return to the bottom. This is in the current source of the Web app and the native apps, not yet in a published release or app.
 

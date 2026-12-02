@@ -152,7 +152,7 @@ func TestDevicesSidebarItemNavigatesMainContentInsteadOfOpeningDialog(t *testing
 			t.Errorf("page does not contain Devices navigation contract %q", contract)
 		}
 	}
-	if strings.Contains(html, `<dialog`) || strings.Contains(html, `id="close-devices"`) {
+	if strings.Contains(html, `id="close-devices"`) {
 		t.Error("Devices remains implemented as a disconnected modal surface")
 	}
 
