@@ -5,6 +5,7 @@ import org.json.JSONObject
 enum class ThemeChoice { System, Light, Dark }
 enum class MessageSize(val sp: Int) { Small(14), Standard(16), Large(20) }
 enum class Spacing(val gap: Int) { Comfortable(20), Compact(8) }
+enum class PasteChoice { Ask, Queue }
 
 data class DisplayOptions(
     val alias: String = "",
@@ -16,11 +17,14 @@ data class DisplayOptions(
     // An installation without local profile preferences must not erase a profile already on the server.
     val aliasConfigured: Boolean = false,
     val photoConfigured: Boolean = false,
+    val offerTextFile: Boolean = true,
+    val paste: PasteChoice = PasteChoice.Ask,
 ) {
     val profileConfigured: Boolean get() = aliasConfigured || photoConfigured
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name).put("autoImages", automaticImages)
-        .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured).toString()
+        .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured)
+        .put("offerTextFile", offerTextFile).put("paste", paste.name).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, fallback: T): T =
@@ -31,7 +35,8 @@ data class DisplayOptions(
             val photo = (opt("photo") as? String)?.takeIf { it.length in 1..MAX_PHOTO_ENCODING }
             DisplayOptions(alias, photo, option("theme", ThemeChoice.System), option("size", MessageSize.Standard),
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
-                optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null))
+                optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
+                optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask))
         }
     }
 }

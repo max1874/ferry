@@ -230,6 +230,11 @@
           <section class="access-settings settings-split" aria-labelledby="composer-title">
             <h3 id="composer-title">Writing and sending</h3>
             <div class="settings-fields">
+              <div class="settings-checks"><label><input id="offer-long-paste" type="checkbox" checked>Offer .txt for long pasted text</label></div>
+              <div class="panel-copy">
+                <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>
+                <p id="paste-hint">Pasting never sends.</p>
+              </div>
               <div class="panel-copy">
                 <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
                 <p id="keyboard-hint">Shift+Enter always adds a line.</p>

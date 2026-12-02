@@ -31,6 +31,8 @@ const {requestConfirmation, cancelConfirmation} = (() => {
       title.textContent = options.title;
       message.textContent = options.message;
       accept.textContent = options.action;
+      cancel.textContent = options.cancelLabel || 'Cancel';
+      accept.classList.toggle('non-destructive', options.destructive === false);
       return new Promise(resolve => {
         pending = {resolve, returnFocus: options.returnFocus, isCurrent: options.isCurrent};
         dialog.showModal();

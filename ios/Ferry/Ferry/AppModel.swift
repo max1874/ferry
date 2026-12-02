@@ -361,6 +361,16 @@ final class AppModel {
         sendError = nil
     }
 
+    /// A paste only queues an opaque UTF-8 file; Send still owns publication and the text draft is unchanged.
+    func queueTextFile(_ text: String) {
+        guard canQueue(1) else { return }
+        let size = Int64(text.utf8.count), limit = min(maxFileBytes, TransferIO.pasteLimit)
+        guard size <= limit else { sendError = TransferIO.overLimit("Pasted text", limit: limit).localizedDescription; return }
+        let name = "paste-\(UUID().uuidString.prefix(8).lowercased()).txt"
+        files.append(SelectedFile(pasted: Data(text.utf8), name: name, mediaType: "text/plain"))
+        sendError = nil
+    }
+
     /// Files dropped on the timeline are copied in drop order, then queued.
     /// Returns whether the drop was accepted; nothing is sent until Send.
     func drop(_ providers: [NSItemProvider]) -> Bool {

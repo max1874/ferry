@@ -60,6 +60,16 @@ struct SettingsView: View {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads. Links are shown as addresses.") }
             Section {
+                Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)
+                if prefs.offerTextFile {
+                    Picker("Pasted text over 64 KiB", selection: prefs.$askBeforeQueue) {
+                        Text("Ask before queuing a .txt").tag(true)
+                        Text("Queue a .txt directly").tag(false)
+                    }
+                }
+            } header: { Text("Writing and sending") }
+            footer: { Text("Pasting never sends. Choosing a file keeps the existing draft.") }
+            Section {
                 AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
                     else { Text("Connect to a server to manage access.").font(.footnote) }

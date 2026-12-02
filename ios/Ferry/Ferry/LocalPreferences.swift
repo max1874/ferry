@@ -11,6 +11,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.text") var textSize: TextSize = .standard
     @AppStorage("ferry.display.compact") var compact = false
     @AppStorage("ferry.display.autoImages") var autoImages = true
+    @AppStorage("ferry.paste.offer") var offerTextFile = true
+    @AppStorage("ferry.paste.ask") var askBeforeQueue = true
     var timelineSpacing: CGFloat { compact ? 10 : 22 }
 
     enum Theme: String { case system, light, dark

@@ -528,6 +528,23 @@ final class FerryTests: XCTestCase {
         }
     }
 
+    func testLongPasteQueuesExactUTF8BytesWithoutSendingOrReplacingTheDraft() async throws {
+        let service = QueueSendingService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let pasted = String(repeating: "é\n", count: 22_000)
+        model.draft = "existing draft"
+        model.queueTextFile(pasted)
+        let file = try XCTUnwrap(model.selectedFile)
+        guard case .pasted(let bytes) = file.contents else { return XCTFail("Expected pasted UTF-8 bytes") }
+        XCTAssertEqual(bytes, Data(pasted.utf8))
+        XCTAssertEqual(file.mediaType, "text/plain")
+        XCTAssertTrue(file.name.hasSuffix(".txt"))
+        XCTAssertEqual(model.draft, "existing draft")
+        XCTAssertTrue(service.sent.isEmpty)
+    }
+
     func testQueuedFilesUploadInOrderAndKeepTheTextDraft() async throws {
         let service = QueueSendingService()
         let model = makeModel(client: service, credentials: MemoryCredentials())

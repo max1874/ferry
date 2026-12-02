@@ -694,6 +694,32 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun onlyExplicitLongPasteOffersAFileAndNeverSendsOrReplacesTheDraft() = runTest {
+        val model = connectedComposer(MemoryContentStore())
+        val pasted = "é".repeat(32 * 1024 + 1)
+        assertTrue(!exceedsMessageLimit("é".repeat(32 * 1024)))
+        model.updateDraft(pasted)
+        assertNull(model.state.value.pasteOffer)
+        model.send()
+        runCurrent()
+        assertEquals(pasted, model.state.value.draft)
+        assertTrue(model.state.value.sendError!!.contains("64 KiB"))
+        model.updateDraft("keep this draft")
+        assertTrue(model.longPaste(pasted))
+        model.finishPaste(false)
+        assertTrue(model.state.value.files.isEmpty())
+        model.longPaste(pasted)
+        model.finishPaste(true)
+        val queued = model.state.value.files.single().file
+        assertEquals("Pasted text.txt", queued.name)
+        assertEquals(pasted, queued.bytes!!.toString(Charsets.UTF_8))
+        assertEquals("keep this draft", model.state.value.draft)
+        assertTrue(!model.state.value.isSending)
+        model.disconnect()
+        model.finishPaste(true)
+        assertTrue(model.state.value.files.isEmpty())
+    }
+
     @Test fun localPreferencesPersistAndProfileChangesAreSerializedToTheLatestName() = runTest {
         val first = CompletableDeferred<Unit>()
         var remoteName: String? = "Existing profile"

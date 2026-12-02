@@ -7,13 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.ReceiveContentListener
-import androidx.compose.foundation.content.TransferableContent
-import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
@@ -40,9 +34,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -617,7 +608,7 @@ private fun CopyableText(value: String, modifier: Modifier, textSize: Int) {
 
 // The clipboard is written only from this button. Android 12 and newer show
 // the user a toast whenever an app reads the clipboard, so Ferry never reads
-// it; putting a message on the clipboard needs no permission and no prompt.
+// it here; the message editor reads it only for an explicit Paste command.
 @Composable
 private fun CopyButton(value: String, enabled: Boolean = true) {
     val clipboard = LocalClipboardManager.current
@@ -634,38 +625,15 @@ private fun CopyButton(value: String, enabled: Boolean = true) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    // The value-based text field never offers Paste for an image, so this field
-    // owns its text and reports each edit to the model. The model writes back
-    // only to empty it, after a send or a session reset.
-    val draftField = rememberTextFieldState(state.draft)
-    LaunchedEffect(draftField) {
-        snapshotFlow { draftField.text.toString() }.collect { if (it != model.state.value.draft) model.updateDraft(it) }
-    }
-    LaunchedEffect(state.draft) {
-        if (state.draft.isEmpty() && model.state.value.draft.isEmpty() && draftField.text.isNotEmpty()) draftField.clearText()
-    }
-    // A pasted or keyboard-inserted image joins the queue, as a picked photo would; text that
-    // came with it is dropped, as on the Web. Paste keeps one bounded in-memory image, so it is
-    // accepted only into an empty queue. TimelineDropHost handles platform drops before they
-    // reach this receiver.
-    val imageReceiver = remember(model) {
-        object : ReceiveContentListener {
-            override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
-                if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
-                if (model.state.value.files.isNotEmpty() || !model.state.value.canAddFiles) return transferableContent
-                val clip = transferableContent.clipEntry.clipData
-                val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return transferableContent
-                val declared = (0 until clip.description.mimeTypeCount).map(clip.description::getMimeType)
-                    .firstOrNull { it.startsWith("image/") && !it.contains('*') }
-                model.pasteContent(uri.toString(), declared)
-                return null
-            }
-        }
-    }
+    if (state.pasteOffer != null) AlertDialog(
+        onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
+        text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Your existing draft stays.") },
+        confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
+        dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Cancel") } },
+    )
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
         state.statusMessage?.let {
@@ -711,13 +679,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                OutlinedTextField(
-                    state = draftField,
-                    placeholder = { Text("Message Ferry") },
-                    enabled = state.files.isEmpty(),
-                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
-                    modifier = Modifier.weight(1f).contentReceiver(imageReceiver),
-                )
+                MessageInput(state, model, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 val retry = state.files.firstOrNull()?.error != null && !state.isSending
                 Button(

@@ -46,6 +46,7 @@ data class FerryUiState(
     val deviceName: String,
     val password: String = "",
     val draft: String = "",
+    val pasteOffer: String? = null,
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
     val access: AccessPanel? = null,
@@ -236,12 +237,40 @@ class FerryViewModel(
      * accepted only into an empty queue. A provider that reports no type falls back to the one
      * the clip declared, so the image is still previewed instead of arriving as bytes.
      */
-    fun pasteContent(uri: String, declaredType: String? = null) {
-        if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) return
+    fun pasteContent(uri: String, declaredType: String? = null, lease: Closeable? = null) {
+        if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) { lease?.close(); return }
         prepare(listOf(uri)) {
-            val file = contentStore.snapshot(it)
+            val file = lease.use { _ -> contentStore.snapshot(it) }
             if (declaredType != null && !file.mediaType.startsWith("image/")) file.copy(mediaType = declaredType) else file
         }
+    }
+
+    /** Only explicit Paste calls this; ordinary typing and IME edits keep their text draft. */
+    fun longPaste(text: String): Boolean {
+        if (!active) return true
+        if (!mutableState.value.display.offerTextFile || !exceedsMessageLimit(text)) return false
+        if (!canPrepare(1)) return true
+        if (mutableState.value.display.paste == PasteChoice.Queue) queueText(text)
+        else mutableState.update { it.copy(pasteOffer = text) }
+        return true
+    }
+
+    fun finishPaste(queue: Boolean) {
+        val text = mutableState.value.pasteOffer ?: return
+        mutableState.update { it.copy(pasteOffer = null) }
+        if (queue && active && canPrepare(1)) queueText(text)
+    }
+
+    private fun queueText(text: String) {
+        val name = "Pasted text.txt"
+        val limit = mutableState.value.maxFileBytes
+        if (text.length.toLong() > limit) { rejectDrop(fileTooLargeMessage(name, limit)); return }
+        val bytes = try { text.toByteArray(Charsets.UTF_8) } catch (_: OutOfMemoryError) {
+            rejectDrop("Not enough memory for this paste. Attach a file instead."); return
+        }
+        if (bytes.size.toLong() > limit) { rejectDrop(fileTooLargeMessage(name, limit)); return }
+        val file = SelectedContent("", name, "text/plain", bytes.size.toLong(), bytes)
+        mutableState.update { it.copy(files = it.files + QueuedFile(++nextFileId, file), sendError = null) }
     }
 
     fun rejectDrop(reason: String): Boolean {
@@ -364,6 +393,9 @@ class FerryViewModel(
         val credential = token ?: return
         val snapshot = mutableState.value
         if (!snapshot.canSend) return
+        if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
+            rejectDrop("Text exceeds 64 KiB. Shorten it or attach a .txt file. Your draft was kept."); return
+        }
         val current = generation
         val sentDraftRevision = draftRevision
         mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null) }
@@ -949,6 +981,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            finishPaste(false)
             cancelSharedPasswordRemoval()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
@@ -984,6 +1017,7 @@ class FerryViewModel(
 
     private fun invalidateSession() {
         generation++
+        mutableState.update { it.copy(pasteOffer = null) }
         imageJobs.values.toList().forEach { it.cancel() }
         imageJobs.clear()
         // A non-cooperative old provider must not hold the next session's preview queue.

@@ -65,6 +65,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
 - **Recommended**: privacy comes before a sense of magic; any future automatic synchronisation must be switched on explicitly and explain its boundaries.
 
+- **Decided (Xalalau, 2026-12-02)**: an explicit Paste over 64 KiB can ask before queuing a .txt, queue directly or remain ordinary paste. It preserves the existing draft and never sends before Send ([Settings](settings.md#long-text-pasted-as-a-file)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, presence, read receipts and "typing" indicators.

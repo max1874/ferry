@@ -1642,14 +1642,41 @@ textInput.addEventListener("input", () => {
   resizeComposer();
 });
 
-textInput.addEventListener("paste", (event) => {
+textInput.addEventListener("paste", async (event) => {
+  if (event.defaultPrevented || !event.cancelable) return;
+  const visit = confirmationVisit, generation = authGeneration;
+  const live = () => confirmationIsCurrent(visit, generation) && !sendProgress && !textInput.disabled && !textInput.readOnly;
+  if (!live()) { event.preventDefault(); return; }
   const image = pastedImage(event);
-  if (!image) return;
+  if (image) { event.preventDefault(); stageAttachments([image]); return; }
+  if (!preferences["offer-long-paste"]) return;
+  const text = event.clipboardData?.getData("text/plain");
+  if (!text || new Blob([text]).size <= 65536) return;
+  // Read only the data carried by this explicit Paste; never re-read the clipboard.
   event.preventDefault();
-  stageAttachments([image]);
+  if (preferences["long-paste"] === "ask") {
+    const {value, selectionStart: start, selectionEnd: end, selectionDirection: direction} = textInput;
+    const accepted = await requestConfirmation({
+      title: "Queue pasted text as a file?",
+      message: "This keeps long text in a .txt attachment. Nothing is sent until you choose Send.",
+      action: "Queue .txt file", cancelLabel: "Keep as text", destructive: false, returnFocus: textInput,
+      isCurrent: () => live() && textInput.value === value && textInput.selectionStart === start && textInput.selectionEnd === end,
+    });
+    if ((accepted !== true && accepted !== false) || !live() || document.activeElement !== textInput ||
+        attachmentQueue.childElementCount || textInput.value !== value || !preferences["offer-long-paste"] || preferences["long-paste"] !== "ask") return;
+    textInput.setSelectionRange(start, end, direction);
+    if (!accepted) {
+      textInput.setRangeText(text.replace(/\r\n?/g, "\n"), start, end, "end");
+      textInput.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertFromPaste", data: text}));
+      return;
+    }
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  stageAttachments([new File([text], `Pasted-${stamp}.txt`, {type: "text/plain;charset=utf-8"})]);
 });
 
 textInput.addEventListener("keydown", (event) => {
+  if (document.querySelector("dialog[open]")) return;
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing &&
       (preferences["enter-mode"] === "enter" || event.ctrlKey || event.metaKey)) {
     event.preventDefault();
