@@ -91,6 +91,8 @@ let activeView = "timeline";
 let confirmationVisit = 0;
 let selectingMessages = false;
 let recallingSelection = false;
+// Kept after a partial attempt so its remaining selection offers Retry.
+let recallAttempt = null;
 const rendered = new Set();
 
 const DEVICE_ICON_PATHS = Object.freeze({
@@ -616,7 +618,7 @@ async function recallMessage(id) {
 }
 
 function retractControl(message) {
-  const button = actionButton("Recall", ACTION_ICON_PATHS.recall);
+  const button = actionButton("Delete", ACTION_ICON_PATHS.recall);
   button.addEventListener("click", async () => {
     const visit = confirmationVisit, generation = authGeneration;
     const isCurrent = () => confirmationIsCurrent(visit, generation) &&
@@ -629,7 +631,7 @@ function retractControl(message) {
     }) !== true || !isCurrent()) return;
     button.disabled = true;
     setRecallResult();
-    setActionLabel(button, "Recalling…");
+    setActionLabel(button, "Deleting…");
     renderRecallToolbar();
     try {
       await recallMessage(message.id);
@@ -638,11 +640,11 @@ function retractControl(message) {
       renderStatus();
     } catch (error) {
       if (generation !== authGeneration || error.name === "AbortError") return;
-      sendError = `Could not recall message: ${error.message}`;
+      sendError = `Could not delete message: ${error.message}`;
       renderStatus();
     } finally {
       button.disabled = false;
-      setActionLabel(button, "Recall");
+      setActionLabel(button, "Delete");
       renderRecallToolbar();
     }
   });
@@ -667,14 +669,17 @@ function renderRecallToolbar() {
   if (!selectingMessages) return;
   const count = checkedMessages().length;
   selectionCount.textContent = `${count} selected`;
-  cancelSelectionButton.disabled = recallingSelection;
+  const stopping = recallingSelection && recallAttempt.stopping;
+  cancelSelectionButton.disabled = stopping;
+  cancelSelectionButton.textContent = stopping ? "Stopping…" : recallingSelection ? "Stop" : "Cancel";
   recallSelectedButton.disabled = recallingSelection || !count;
-  recallSelectedButton.textContent = recallingSelection ? "Recalling…" : "Recall";
+  recallSelectedButton.textContent = recallingSelection ? "Deleting…" : recallAttempt ? "Retry" : "Delete";
 }
 
 function resetMessageSelection() {
   selectingMessages = false;
   recallingSelection = false;
+  recallAttempt = null;
   for (const choice of messagesElement.querySelectorAll(".recall-choice:checked, .recall-choice:disabled")) {
     choice.checked = choice.disabled = false;
   }
@@ -690,6 +695,13 @@ selectMessagesButton.addEventListener("click", () => {
   cancelSelectionButton.focus();
 });
 function cancelMessageSelection() {
+  if (recallingSelection) {
+    // The DELETE in flight may have committed; let it resolve and stop before the next one.
+    recallAttempt.stopping = true;
+    setRecallResult("Stopping after the current request.");
+    renderRecallToolbar();
+    return;
+  }
   resetMessageSelection();
   selectMessagesButton.focus({ preventScroll: true });
 }
@@ -717,6 +729,7 @@ messagesElement.addEventListener("click", (event) => {
 messagesElement.addEventListener("change", (event) => {
   if (!event.target.matches(".recall-choice")) return;
   event.target.closest(".message").querySelector(".recall-failure")?.remove();
+  recallAttempt = null;
   setRecallResult();
   renderRecallToolbar();
 });
@@ -739,12 +752,18 @@ recallSelectedButton.addEventListener("click", async () => {
     message: `Delete ${scope} from all devices? Copies, downloads and backups outside Ferry will remain.`,
     action: "Delete selected", returnFocus: recallSelectedButton, isCurrent,
   }) !== true || !isCurrent()) return;
+  const attempt = { stopping: false };
+  recallAttempt = attempt;
   recallingSelection = true;
+  const requested = new Set();
+  for (const failure of messagesElement.querySelectorAll(".recall-failure")) failure.remove();
   for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = true;
   setRecallResult();
   renderRecallToolbar();
   for (const id of ids) {
+    if (attempt.stopping) break;
     if (!rendered.has(id)) continue;
+    requested.add(id);
     try {
       await recallMessage(id);
     } catch (error) {
@@ -753,7 +772,7 @@ recallSelectedButton.addEventListener("click", async () => {
       if (row) {
         const failure = row.querySelector(".recall-failure") || document.createElement("span");
         failure.className = "recall-failure";
-        failure.textContent = `Recall failed: ${error.message}`;
+        failure.textContent = `Delete failed: ${error.message}`;
         // Directly under the content; the hidden action row keeps its place below.
         row.querySelector(".message-body").after(failure);
       }
@@ -762,17 +781,19 @@ recallSelectedButton.addEventListener("click", async () => {
   }
   // A poll may already have removed a failed row. Only remaining checked
   // rows still need attention; retry never includes successes or new arrivals.
-  const failed = checkedMessages().length;
+  const remaining = Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
+  const failed = remaining.filter(id => requested.has(id)).length;
+  const unsent = remaining.length - failed;
   recallingSelection = false;
-  if (failed) {
+  if (remaining.length) {
     for (const choice of messagesElement.querySelectorAll(".recall-choice")) choice.disabled = false;
   } else {
     resetMessageSelection();
   }
-  setRecallResult(`Recalled ${ids.length - failed} of ${ids.length}.${failed ? ` ${failed} failed.` : ""}`, failed > 0);
+  setRecallResult(`Deleted ${ids.length - remaining.length} of ${ids.length}.${failed ? ` ${failed} failed.` : ""}${unsent ? ` ${unsent} not sent.` : ""}`, failed > 0);
   renderRecallToolbar();
   if (activeView === "timeline" && document.activeElement === document.body) {
-    const next = failed ? recallSelectedButton : (rendered.size ? selectMessagesButton : textInput);
+    const next = remaining.length ? recallSelectedButton : (rendered.size ? selectMessagesButton : textInput);
     next.focus({ preventScroll: true });
   }
 });

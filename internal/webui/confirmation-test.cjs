@@ -1,3 +1,4 @@
+// Start before the initiating action, then await the returned decision receipt.
 async function decideConfirmation(page, accept = true) {
   const dialog = page.locator('#app-confirm-dialog');
   await dialog.waitFor({state: 'visible'});
