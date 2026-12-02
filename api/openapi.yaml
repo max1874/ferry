@@ -290,9 +290,12 @@ paths:
         app's limit, are left out before limit applies, so a page never fails to decode
         and a run of them cannot end a sync early; retractions are not filtered. New
         message fields and larger files reach newer clients only when after_edit is
-        present. That opt-in returns ModernMessagePage. Edit capability fields are
-        absent until text editing is implemented. Cursors echo their request value
-        when their page is empty.
+        present. That opt-in returns ModernMessagePage with independent message,
+        retraction and edit cursors. Edits include only the latest version of each
+        changed text message; deleted messages and pending deletion intents are
+        excluded before the edit page limit applies. All cursors echo their request
+        value when their page is empty. Continue until all three pages are shorter
+        than limit.
       parameters:
         - name: after
           in: query
@@ -340,6 +343,37 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/text:
+    put:
+      description: Any connected device may edit a text message. The expected version prevents overwriting another edit. Identity, original sender, creation time and message sequence stay unchanged. An unfinished deletion already makes the message unavailable for editing.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, expected_edit_sequence]
+              properties:
+                text: { type: string, minLength: 1, description: Must contain a non-whitespace character and be at most 65536 UTF-8 bytes. }
+                expected_edit_sequence: { type: integer, format: int64, minimum: 0, description: The currently displayed edit_sequence, or 0 before the first edit. }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Updated text and edit metadata.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModernTextMessage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { description: Another edit changed the expected version (edit_conflict). }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/text:
     post:
       requestBody:
@@ -570,7 +604,7 @@ components:
       additionalProperties: false
     ModernMessagePage:
       type: object
-      required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
+      required: [messages, next_cursor, retracted_ids, next_retraction_cursor, edited_messages, next_edit_cursor]
       properties:
         messages:
           type: array
@@ -580,6 +614,10 @@ components:
           type: array
           items: { type: string, pattern: '^[0-9a-f]{32}$' }
         next_retraction_cursor: { type: integer, minimum: 0 }
+        edited_messages:
+          type: array
+          items: { $ref: "#/components/schemas/ModernMessage" }
+        next_edit_cursor: { type: integer, format: int64, minimum: 0 }
       additionalProperties: false
     ModernFileInfo:
       type: object
@@ -620,6 +658,8 @@ components:
         sender_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Sending device identity when known. }
         sender_display_name: { type: string, description: Current shared profile name; sender_name stays the original connection name. }
         sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
+        edit_sequence: { type: integer, format: int64, minimum: 1, description: Global sequence of the latest edit; omitted before the first edit. }
+        edited_by: { type: string, description: Connection name of the device that made the latest edit. }
         text: { type: string }
       additionalProperties: false
     ModernMessage:

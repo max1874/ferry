@@ -13,6 +13,7 @@ struct MessageRow: View {
     let loadFile: () async -> TransferFile?
     let recalling: Bool
     let recall: () async -> Void
+    let edit: (() -> Void)?
     /// `nil` outside selection mode.
     let selection: AppModel.RecallSelection?
     let toggleSelection: () -> Void
@@ -44,7 +45,7 @@ struct MessageRow: View {
     private var meta: String {
         let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
         let alias = mine && !prefs.alias.isEmpty ? prefs.alias : message.senderDisplayName
-        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: " · ")
+        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened), message.editSequence > 0 ? (message.editedBy.map { "Edited by \($0)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit
@@ -153,6 +154,9 @@ struct MessageRow: View {
                 Button { copy(text) } label: { actionLabel(copied ? "Copied" : "Copy", copied ? "checkmark" : "square.on.square") }
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityIdentifier("copy-message")
+                if let edit {
+                    Button(action: edit) { actionLabel("Edit text", "pencil") }.accessibilityIdentifier("edit-message")
+                }
             }
             Button { confirmingRecall = true } label: { actionLabel(recalling ? "Deleting…" : "Delete", "trash") }
                 .disabled(recalling)

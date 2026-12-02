@@ -123,7 +123,20 @@
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
         </button>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
-          <template id="attachment-template">
+          <template id="message-editor-template">
+      <form class="message-editor" aria-label="Edit posted text">
+        <label>Edit message<textarea class="edit-text" rows="4" aria-label="Edited text" spellcheck="true"></textarea></label>
+        <div class="edit-latest" hidden><strong>Latest posted text</strong><p></p></div>
+        <p class="edit-status" role="status"></p>
+        <div class="edit-buttons">
+          <button class="secondary edit-rebase" type="button" hidden>Use this version</button>
+          <button class="secondary edit-save" type="submit">Save</button>
+          <button class="secondary edit-cancel" type="button">Cancel</button>
+        </div>
+      </form>
+    </template>
+
+    <template id="attachment-template">
             <li class="file-chip">
               <img class="file-preview" alt="">
               <span class="file-kind-icon" aria-hidden="true">

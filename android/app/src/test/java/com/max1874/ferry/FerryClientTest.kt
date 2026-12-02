@@ -11,6 +11,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,6 +114,34 @@ class FerryClientTest {
         assertEquals(0.0, ServerStorage(100, 100).usedPercent, 0.0)
         val prefs = DisplayOptions(showStorageIndicator = false, storageStyle = StorageStyle.Segments)
         assertEquals(prefs, DisplayOptions.decode(prefs.encode()))
+    }
+
+    @Test fun textEditsSendTheReviewedVersionAndRejectAnUnconfirmedResponse() = runBlocking {
+        fun response(text: String, version: Any): JSONObject = JSONObject().put("id", id).put("sequence", 1)
+            .put("sender_name", "Browser").put("sender_kind", "browser").put("created_at", "2026-08-30T10:00:00Z")
+            .put("kind", "text").put("text", text).put("edit_sequence", version).put("edited_by", "Pixel")
+        val connection = FakeConnection(200, response("updated", 3).toString().toByteArray(), "application/json")
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            assertEquals("/api/v1/messages/$id/text", url.path)
+            connection
+        })
+        val updated = client.editText(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", id, "updated", 2)
+        assertEquals("Edited by Pixel", updated.editLabel)
+        assertEquals("PUT", connection.requestMethod)
+        assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+        val body = JSONObject(connection.sent.toString(Charsets.UTF_8))
+        assertEquals(setOf("text", "expected_edit_sequence"), body.keys().asSequence().toSet())
+        assertEquals(2L, body.getLong("expected_edit_sequence"))
+        for ((text, version) in listOf("updated" to 2, "wrong" to 3, "updated" to "3")) {
+            val bad = FakeConnection(200, response(text, version).toString().toByteArray(), "application/json")
+            val badClient = FerryClient(MemoryContentStore(), openConnection = { bad })
+            assertTrue(runCatching { badClient.editText(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", id, "updated", 2) }
+                .exceptionOrNull() is FerryProtocolException)
+        }
+        for (text in listOf("\u00a0", "\ud800", "é".repeat(MAX_TEXT_BYTES / 2) + "x")) {
+            assertTrue(MessageEdit(id, 0, text).validation != null)
+        }
+        assertEquals(null, MessageEdit(id, 0, "é".repeat(MAX_TEXT_BYTES / 2)).validation)
     }
 
     @Test fun profilePhotosUseTheRasterBodyAndAuthenticatedDeviceRoute() = runBlocking {
@@ -236,25 +265,22 @@ class FerryClientTest {
         assertEquals(413, (error as FerryApiException).status)
     }
 
-    @Test fun boundsAFullPageOfMaximallyEscapedText() {
-        val connection = FakeConnection(
-            200,
-            """{"messages":[],"next_cursor":0}""".toByteArray(),
-            "application/json",
-        )
+    @Test fun boundsFullCreationAndEditPagesOfMaximallyEscapedText() {
+        fun row(index: Int) = JSONObject().put("id", (index + 1).toString(16).padStart(32, '0')).put("sequence", index + 1)
+            .put("sender_name", "Pixel").put("sender_kind", "android").put("created_at", "2026-08-30T10:00:00Z")
+            .put("kind", "text").put("text", "\u0000".repeat(MAX_TEXT_BYTES))
+        val body = JSONObject().put("messages", JSONArray((0 until FerryJson.MESSAGE_PAGE_LIMIT).map(::row)))
+            .put("next_cursor", 2).put("edited_messages", JSONArray((0 until FerryJson.MESSAGE_PAGE_LIMIT).map { row(it).put("edit_sequence", it + 1) }))
+            .put("next_edit_cursor", 2).toString().toByteArray()
+        val connection = FakeConnection(200, body, "application/json")
         var requestedUrl = ""
-        val client = FerryClient(MemoryContentStore(), openConnection = {
-            requestedUrl = it.toString()
-            connection
-        })
-
-        val page = runBlocking {
-            client.messages(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", 0)
-        }
-
+        val client = FerryClient(MemoryContentStore(), openConnection = { requestedUrl = it.toString(); connection })
+        val page = runBlocking { client.messages(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", 0) }
         assertTrue(requestedUrl.endsWith("after=0&after_retraction=0&after_edit=0&limit=2"))
-        assertTrue(FerryJson.MESSAGE_PAGE_LIMIT * (64 shl 10) * 6 < FerryJson.MAX_JSON_BYTES)
-        assertTrue(page.messages.isEmpty())
+        assertEquals(FerryJson.MESSAGE_PAGE_LIMIT, page.messages.size)
+        assertEquals(FerryJson.MESSAGE_PAGE_LIMIT, page.editedMessages.size)
+        assertTrue(page.editedMessages.all { it.text.length == MAX_TEXT_BYTES })
+        assertTrue(body.size < FerryJson.MAX_JSON_BYTES)
     }
 
     @Test fun cancellationDisconnectsBlockingNetworkIo() = runBlocking {

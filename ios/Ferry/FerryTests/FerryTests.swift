@@ -84,11 +84,46 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(credentials.token, "token")
     }
 
+    func testEditUpdatesTheExistingRowAndAnOlderReadCannotUndoIt() async throws {
+        let service = try EditingService(originalText: "original"), model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let original = try XCTUnwrap(model.messages.first)
+        try await model.editText(original, text: "corrected")
+        XCTAssertEqual(model.messages.count, 1)
+        XCTAssertEqual(model.messages.first?.text, "corrected")
+        // Reauthentication reads an older payload while preserving the loaded timeline.
+        await model.resumeAfterUnlock()
+        XCTAssertEqual(model.messages.count, 1)
+        XCTAssertEqual(model.messages.first?.text, "corrected")
+        XCTAssertEqual(model.messages.first?.senderName, original.senderName)
+    }
+
+    func testDeletionWinsOverAnEditReceiptThatWasAlreadyInFlight() async throws {
+        let service = try EditingService(originalText: "original"), model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let original = try XCTUnwrap(model.messages.first)
+        service.hold = true
+        let edit = Task { try await model.editText(original, text: "corrected") }
+        await waitUntil { service.pending != nil }
+        await model.retract(original)
+        service.finish()
+        do { try await edit.value; XCTFail("A deleted message must stay deleted") } catch {}
+        XCTAssertTrue(model.messages.isEmpty)
+    }
+
     func testMessageDecoderRejectsUnknownAndMismatchedKinds() throws {
         XCTAssertThrowsError(try decodeMessage(kind: "video", text: "hello", file: "null"))
         XCTAssertThrowsError(try decodeMessage(kind: "text", text: "hello", file: fileJSON))
         XCTAssertThrowsError(try decodeMessage(kind: "file", text: "hello", file: fileJSON))
         XCTAssertEqual(try decodeMessage(kind: "text", text: "hello", file: "null").text, "hello")
+        let legacy = Data(#"{"messages":[],"next_cursor":0}"#.utf8)
+        let modern = Data(#"{"messages":[],"next_cursor":0,"edited_messages":[],"next_edit_cursor":0}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(MessagesPage.self, from: legacy).supportsEdits)
+        XCTAssertTrue(try JSONDecoder().decode(MessagesPage.self, from: modern).supportsEdits)
+        let invalid = Data(#"{"messages":[],"next_cursor":0,"next_edit_cursor":-1}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(MessagesPage.self, from: invalid))
     }
 
     func testClientBuildsAuthenticatedRequestAndMapsUnauthorized() async throws {
@@ -1222,6 +1257,11 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload { throw FerryClient.ClientError.invalidResponse }
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload? {
+        try await messages(endpoint: endpoint, token: token, after: sequence - 1, afterRetraction: 0, afterEdit: 0).messages.first { $0.sequence == sequence }
+    }
+
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage { throw FerryClient.ClientError.invalidResponse }
 
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] { throw FerryClient.ClientError.invalidResponse }
@@ -1261,9 +1301,10 @@ private class BaseService: FerryServicing {
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage { throw FerryClient.ClientError.invalidResponse }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)
     }
+    func retract(endpoint: ServerEndpoint, token: String, id: String) async throws { throw FerryClient.ClientError.invalidResponse }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload { fatalError() }
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
@@ -1275,11 +1316,37 @@ private class BaseService: FerryServicing {
         defer { try? output.close() }; try output.write(contentsOf: data)
         return owned
     }
+    func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload { throw FerryClient.ClientError.invalidResponse }
     // Declared here, not inherited from the protocol extension: a member that
     // only exists as an extension default cannot be overridden.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
     }
+}
+
+@MainActor
+private final class EditingService: BaseService {
+    let original: MessagePayload
+    let corrected: MessagePayload
+    var hold = false
+    var pending: CheckedContinuation<MessagePayload, Error>?
+    init(originalText: String) throws {
+        func row(_ text: String, edit: Int64) throws -> MessagePayload {
+            let value: [String: Any] = ["id": "m1", "sequence": 1, "kind": "text", "sender_name": "Original phone",
+                "created_at": "2026-08-30T00:00:00Z", "text": text, "edit_sequence": edit, "edited_by": "Editor phone"]
+            return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: value))
+        }
+        original = try row(originalText, edit: 0); corrected = try row("corrected", edit: 1)
+    }
+    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
+        MessagesPage(messages: [original], nextCursor: 1, supportsEdits: true)
+    }
+    override func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload {
+        if hold { return try await withCheckedThrowingContinuation { pending = $0 } }
+        return corrected
+    }
+    override func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {}
+    func finish() { pending?.resume(returning: corrected); pending = nil }
 }
 
 @MainActor
@@ -1305,7 +1372,7 @@ private final class ProfileReceiptService: BaseService {
         AccessClaim(device: identity, token: "token")
     }
     override func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { identity }
-    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         let page = rows.filter { $0.sequence > after }
         return MessagesPage(messages: page, nextCursor: page.last?.sequence ?? after)
     }
@@ -1419,7 +1486,7 @@ private final class RecallService: FerryServicing {
         AccessClaim(device: device, token: "token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         nextPage ?? MessagesPage(messages: timeline.filter { $0.sequence > after },
                                  nextCursor: max(after, timeline.last?.sequence ?? 0), retractedIDs: recalledElsewhere)
     }
@@ -1461,7 +1528,7 @@ private final class ScriptedService: FerryServicing {
         return AccessClaim(device: device, token: "token-\(joinCount)")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         messageCalls += 1
         if messageCalls == 2 { throw FerryClient.ClientError.unauthorized }
         return MessagesPage(messages: [], nextCursor: after)
@@ -1488,7 +1555,7 @@ private final class DelayedJoinService: FerryServicing {
         continuation = nil
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
@@ -1515,7 +1582,7 @@ private final class DelayedAuthenticationService: FerryServicing {
         continuation?.resume(returning: oldDevice)
         continuation = nil
     }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
@@ -1529,7 +1596,7 @@ private final class CancellablePollingService: FerryServicing {
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         calls += 1
         if calls == 1 { return MessagesPage(messages: [], nextCursor: after) }
         isPolling = true
@@ -1546,7 +1613,7 @@ private final class FileSendingService: FerryServicing {
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage { MessagesPage(messages: [], nextCursor: after) }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage { MessagesPage(messages: [], nextCursor: after) }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
         let data = Data("""
@@ -1592,7 +1659,7 @@ private final class QueueSendingService: FerryServicing {
     private let device = Device(id: "ios", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage { MessagesPage(messages: [], nextCursor: after) }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage { MessagesPage(messages: [], nextCursor: after) }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
         sent.append(file.name)
@@ -1617,7 +1684,7 @@ private final class FailedSendService: FerryServicing {
         AccessClaim(device: device, token: "token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         messageCalls += 1
         return MessagesPage(messages: [], nextCursor: after)
     }
@@ -1638,7 +1705,7 @@ private final class DelayedSendService: FerryServicing {
         AccessClaim(device: device, token: "token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
@@ -1682,7 +1749,7 @@ private final class RevokingDuringSendService: FerryServicing {
 
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim { AccessClaim(device: device, token: "old-token") }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         messageCalls += 1
         if messageCalls == 1 { return MessagesPage(messages: [], nextCursor: after) }
         return try await withCheckedThrowingContinuation { continuation in

@@ -33,6 +33,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     private(set) var senderID: String?
     private(set) var senderDisplayName: String?
     private(set) var senderPhoto: String?
+    let editSequence: Int64
+    let editedBy: String?
     let text: String?
     let file: FileInfo?
 
@@ -42,6 +44,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
         case senderID = "sender_id", senderDisplayName = "sender_display_name", senderPhoto = "sender_photo"
+        case editSequence = "edit_sequence", editedBy = "edited_by"
     }
 
     init(from decoder: Decoder) throws {
@@ -55,6 +58,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         senderID = (try? values.decode(String.self, forKey: .senderID)).flatMap { ProfileIdentity.validID($0) ? $0 : nil }
         senderDisplayName = try? values.decode(String.self, forKey: .senderDisplayName)
         senderPhoto = (try? values.decode(String.self, forKey: .senderPhoto)).flatMap { ProfileIdentity.validPhoto($0) ? $0 : nil }
+        editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
+        editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
+        guard editSequence >= 0 else { throw DecodingError.dataCorruptedError(forKey: .editSequence, in: values, debugDescription: "Negative edit sequence") }
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
@@ -62,6 +68,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Profile metadata is independent of the immutable message body and its edit version.
     func withSenderProfile(id: String, name: String?, photo: String?) -> Self {
         var message = self
         message.senderID = id
@@ -102,10 +109,14 @@ struct MessagesPage: Decodable, Sendable {
     let nextCursor: Int64
     let retractedIDs: [String]
     let nextRetractionCursor: Int64
+    let edits: [MessagePayload]
+    let nextEditCursor: Int64
+    let supportsEdits: Bool
 
-    func hasMore(after: Int64, afterRetraction: Int64) -> Bool {
+    func hasMore(after: Int64, afterRetraction: Int64, afterEdit: Int64 = 0) -> Bool {
         (messages.count == Self.limit && nextCursor > after) ||
-        (retractedIDs.count == Self.limit && nextRetractionCursor > afterRetraction)
+        (retractedIDs.count == Self.limit && nextRetractionCursor > afterRetraction) ||
+        (edits.count == Self.limit && nextEditCursor > afterEdit)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -113,13 +124,15 @@ struct MessagesPage: Decodable, Sendable {
         case nextCursor = "next_cursor"
         case retractedIDs = "retracted_ids"
         case nextRetractionCursor = "next_retraction_cursor"
+        case edits = "edited_messages", nextEditCursor = "next_edit_cursor"
     }
 
-    init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0) {
+    init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0, edits: [MessagePayload] = [], nextEditCursor: Int64 = 0, supportsEdits: Bool = false) {
         self.messages = messages
         self.nextCursor = nextCursor
         self.retractedIDs = retractedIDs
         self.nextRetractionCursor = nextRetractionCursor
+        self.edits = edits; self.nextEditCursor = nextEditCursor; self.supportsEdits = supportsEdits
     }
 
     init(from decoder: Decoder) throws {
@@ -128,6 +141,13 @@ struct MessagesPage: Decodable, Sendable {
         nextCursor = try values.decode(Int64.self, forKey: .nextCursor)
         retractedIDs = try values.decodeIfPresent([String].self, forKey: .retractedIDs) ?? []
         nextRetractionCursor = try values.decodeIfPresent(Int64.self, forKey: .nextRetractionCursor) ?? 0
+        edits = try values.decodeIfPresent([MessagePayload].self, forKey: .edits) ?? []
+        let announced = try values.decodeIfPresent(Int64.self, forKey: .nextEditCursor)
+        guard announced.map({ $0 >= 0 }) ?? true else {
+            throw DecodingError.dataCorruptedError(forKey: .nextEditCursor, in: values, debugDescription: "Negative edit cursor")
+        }
+        supportsEdits = announced != nil
+        nextEditCursor = announced ?? 0
     }
 }
 

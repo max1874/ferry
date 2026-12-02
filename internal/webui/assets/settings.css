@@ -15,8 +15,8 @@
 [data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
 .file-title { font-size: 15px; }
 .device-connection-name { color: var(--muted); font-weight: 400; }
-:root[data-text-size="small"] :is(.message-text, .file-title) { font-size: 13px; }
-:root[data-text-size="large"] :is(.message-text, .file-title) { font-size: 19px; }
+:root[data-text-size="small"] :is(.message-text, .file-title, .edit-text) { font-size: 13px; }
+:root[data-text-size="large"] :is(.message-text, .file-title, .edit-text) { font-size: 19px; }
 :root[data-density="compact"] .messages { gap: 6px; }
 :root[data-density="compact"] .message-body:not(.has-image) { padding: 5px 12px; }
 .profile-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -53,3 +53,19 @@
   #crop-stage { grid-column: 1; grid-row: 1 / span 5; align-self: center; width: min(100%, 76vh); }
   #photo-editor > :not(#crop-stage) { grid-column: 2; }
 }
+
+.edited-by { color: var(--muted); font-size: 10px; }
+.message-editor { width: min(32rem, 100%); min-width: 0; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; font-size: 14px; }
+.message-editor label { display: grid; gap: 6px; }
+.message-editor textarea { width: 100%; box-sizing: border-box; min-height: 5em; max-height: 50vh; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; font-size: 15px; line-height: 1.5; }
+.message-editor textarea:focus-visible { outline: 2px solid var(--focus-border); }
+.message-editor p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.edit-latest { max-height: 200px; overflow: auto; padding: 10px; background: var(--soft); border-radius: 10px; }
+.edit-latest p { margin: 6px 0 0; }
+.edit-status { margin: 0; color: var(--muted); }
+.edit-status:empty { display: none; }
+.edit-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.edit-buttons button { max-width: 100%; }
+.edit-buttons button:disabled { opacity: .55; cursor: default; }
+.edit-recovery { margin-block: 12px; }
+.is-editing .edit-action { visibility: hidden; }

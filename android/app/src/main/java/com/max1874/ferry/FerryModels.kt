@@ -55,7 +55,11 @@ sealed interface FerryMessage {
         val text: String,
         override val isCurrentDevice: Boolean = false,
         override val profile: SenderProfile? = null,
-    ) : FerryMessage
+        val editSequence: Long = 0,
+        val editedBy: String? = null,
+    ) : FerryMessage {
+        val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
+    }
 
     data class File(
         override val id: String,
@@ -72,7 +76,8 @@ sealed interface FerryMessage {
 data class AccessClaim(val device: FerryDevice, val token: String)
 data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures())
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
-                        val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0)
+                        val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
+                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long? = null)
 
 class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
@@ -153,7 +158,23 @@ object FerryJson {
         }
         val retractionCursor = root.optLong("next_retraction_cursor", 0)
         if (retractionCursor < 0) throw FerryProtocolException("Invalid retraction cursor")
-        MessagesPage(messages, cursor, ids, retractionCursor)
+        val hasEdits = root.has("next_edit_cursor")
+        if (root.has("edited_messages") != hasEdits) throw FerryProtocolException("Incomplete edit stream")
+        val edits = if (hasEdits) root.getJSONArray("edited_messages") else JSONArray()
+        if (edits.length() > MESSAGE_PAGE_LIMIT) throw FerryProtocolException("Oversized edit page")
+        val edited = buildList {
+            for (index in 0 until edits.length()) {
+                val message = message(edits.getJSONObject(index))
+                if (message !is FerryMessage.Text || message.editSequence <= 0) throw FerryProtocolException("Invalid edited message")
+                add(message)
+            }
+        }
+        val editCursor = if (hasEdits) integer(root, "next_edit_cursor") else null
+        if (editCursor != null && (editCursor < 0 || editCursor < (edited.lastOrNull()?.editSequence ?: 0L) ||
+                edited.zipWithNext().any { (a, b) -> a.editSequence >= b.editSequence })) {
+            throw FerryProtocolException("Invalid edit cursor or ordering")
+        }
+        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor)
     }
 
     fun message(bytes: ByteArray): FerryMessage = decode(bytes, ::message)
@@ -171,6 +192,9 @@ object FerryJson {
         .put("device_name", deviceName)
         .put("password", password)
         .toString().toByteArray(Charsets.UTF_8)
+
+    fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
+        .put("expected_edit_sequence", expected).toString().toByteArray(Charsets.UTF_8)
 
     fun textBody(text: String): ByteArray = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
 
@@ -226,7 +250,10 @@ object FerryJson {
         return when (requiredString(value, "kind")) {
             "text" -> {
                 if (!hasText || hasFile) throw FerryProtocolException("Text message payload does not match kind")
-                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, senderProfile(value))
+                val version = if (value.has("edit_sequence")) integer(value, "edit_sequence") else 0L
+                if (version < 0) throw FerryProtocolException("Invalid edit version")
+                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
+                    senderProfile(value), version, optionalName(value, "edited_by"))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -243,6 +270,12 @@ object FerryJson {
             }
             else -> throw FerryProtocolException("Unknown message kind")
         }
+    }
+
+    private fun integer(value: JSONObject, key: String): Long = when (val raw = value.get(key)) {
+        is Long -> raw
+        is Int -> raw.toLong()
+        else -> throw FerryProtocolException("Invalid $key")
     }
 
     private fun requiredString(value: JSONObject, key: String): String {

@@ -65,6 +65,9 @@ const IMAGE_LOAD_TIMEOUT_MS = 60000;
 
 let cursor = 0;
 let retractionCursor = 0;
+let editCursor = 0;
+let supportsEdit = false;
+let editor = null;
 const retracted = new Set();
 let loading = null;
 let sessionLoading = null;
@@ -115,6 +118,7 @@ const DEVICE_ICON_PATHS = Object.freeze({
 const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
+  edit: ["M16 3l5 5", "M4 16L16 4a2.1 2.1 0 0 1 3 3L7 19l-4 1z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
 
@@ -195,6 +199,9 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  closeEditor();
+  editCursor = 0;
+  supportsEdit = false;
   invalidateConfirmation();
   cursor = 0;
   retractionCursor = 0;
@@ -354,6 +361,8 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  closeEditor();
+  supportsEdit = false;
   stopDeviceReads();
   sidebarLayout.footer.clear();
   localGate.clearPasswords();
@@ -410,6 +419,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 function selectView(view) {
   if (!localGate.open) return;
   if (view !== activeView) invalidateConfirmation();
+  if (view !== "timeline") closeEditor();
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
   const connected = Boolean(currentDevice);
@@ -547,7 +557,8 @@ function formatSize(bytes) {
 
 function renderMessage(message) {
   if (!localGate.open || document.hidden) return;
-  if (rendered.has(message.id) || retracted.has(message.id)) return;
+  if (retracted.has(message.id)) return;
+  if (rendered.has(message.id)) { receiveEdit(message); return; }
   rendered.add(message.id);
   messageData.set(message.id, message);
   welcome.hidden = true;
@@ -581,7 +592,10 @@ function renderMessage(message) {
     text.className = "message-text";
     text.textContent = message.text;
     body.append(text);
-    actions.append(copyControl(text));
+    const edited = document.createElement("span");
+    edited.className = "edited-by";
+    time.before(edited);
+    actions.append(editControl(message, article), copyControl(text));
   } else if (message.kind === "file") {
     displayFile(body, message);
   } else {
@@ -602,10 +616,12 @@ function renderMessage(message) {
   article.append(head, body, actions);
   messagesElement.append(article);
   profiles.decorate(message, sourceIcon, sender);
+  if (message.kind === "text") paintEditedText(article, message);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
 function removeMessage(id) {
+  recoverDeletedEdit(id);
   retracted.add(id);
   messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
@@ -620,12 +636,199 @@ function removeMessage(id) {
   }
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
-  welcome.hidden = rendered.size !== 0;
+  welcome.hidden = rendered.size !== 0 || Boolean(editor);
   if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
   else renderRecallToolbar();
   // A focused row can vanish, for example when another device recalls it.
   if (restoreFocus && activeView === "timeline") {
     (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({ preventScroll: true });
+  }
+}
+
+function editVersion(message) {
+  return Number.isSafeInteger(message.edit_sequence) && message.edit_sequence > 0 ? message.edit_sequence : 0;
+}
+
+function paintEditedText(article, message) {
+  article.querySelector('.message-text').textContent = message.text;
+  article.querySelector('.recall-choice')?.setAttribute('aria-label', `Select message from ${message.sender_name}: ${message.text.slice(0, 80)}`);
+  const marker = article.querySelector('.edited-by');
+  marker.hidden = !editVersion(message);
+  marker.textContent = marker.hidden ? '' : 'Edited';
+  marker.title = !marker.hidden && message.edited_by ? `Edited by ${message.edited_by}` : '';
+  if (marker.title) {
+    const detail = document.createElement('span');
+    detail.className = 'sr-only';
+    detail.textContent = ` by ${message.edited_by}`;
+    marker.append(detail);
+  }
+}
+
+function receiveEdit(version) {
+  if (!version || retracted.has(version.id)) return;
+  const message = messageData.get(version.id);
+  if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
+  // Keep the row's object identity: its actions and profile decoration still
+  // refer to it. Only the mutable text and edit metadata change.
+  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ''});
+  const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
+  if (article) paintEditedText(article, message);
+  if (editor?.message === message) refreshEditor();
+}
+
+function editScrollPlace() {
+  if (activeView !== 'timeline') return null;
+  const anchor = Array.from(messagesElement.children).find(row => row.getBoundingClientRect().bottom > 0);
+  return {follow: followsNewest(), anchor, top: anchor?.getBoundingClientRect().top};
+}
+
+function restoreEditPlace(place, changed) {
+  if (!changed || !place || activeView !== 'timeline') return;
+  if (place.follow) window.scrollTo({top: document.body.scrollHeight, behavior: 'auto'});
+  else if (place.anchor?.isConnected) window.scrollBy(0, place.anchor.getBoundingClientRect().top - place.top);
+}
+
+function editControl(message, article) {
+  const button = actionButton('Edit', ACTION_ICON_PATHS.edit);
+  button.classList.add('edit-action');
+  button.hidden = !supportsEdit;
+  button.addEventListener('click', () => openEditor(message, article));
+  return button;
+}
+
+function openEditor(message, article) {
+  if (!localGate.open || document.hidden || activeView !== 'timeline' || editor || !currentDevice || !supportsEdit || selectingMessages || messageData.get(message.id) !== message) return;
+  const form = document.querySelector('#message-editor-template').content.firstElementChild.cloneNode(true);
+  const input = form.querySelector('textarea');
+  const e = editor = {message, article, form, input, base: editVersion(message), generation: authGeneration,
+    request: null, conflict: false, deleted: false, note: '', save: form.querySelector('.edit-save'), cancel: form.querySelector('.edit-cancel'),
+    rebase: form.querySelector('.edit-rebase'), status: form.querySelector('.edit-status'), latest: form.querySelector('.edit-latest')};
+  input.value = message.text;
+  e.cancel.addEventListener('click', () => { if (editor === e && !e.request) closeEditor(true); });
+  form.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && !e.request && editor === e) { event.preventDefault(); closeEditor(true); }
+  });
+  e.rebase.addEventListener('click', () => {
+    if (editor !== e || e.request || e.deleted || editVersion(message) <= e.base) return;
+    // Review is a separate action. It preserves the draft and never publishes;
+    // Save must still compare against the exact version acknowledged here.
+    e.base = editVersion(message);
+    e.conflict = false;
+    e.note = 'Your draft is unchanged. Choose Save to publish it against this version.';
+    refreshEditor();
+    input.focus({preventScroll: true});
+  });
+  input.addEventListener('input', () => { e.note = ''; refreshEditor(); });
+  form.addEventListener('submit', event => { event.preventDefault(); void saveEdit(e); });
+  article.append(form);
+  messagesElement.classList.add('is-editing');
+  renderRecallToolbar();
+  refreshEditor();
+  input.focus({preventScroll: true});
+}
+
+function refreshEditor() {
+  const e = editor;
+  if (!e || e.deleted) return;
+  const newer = editVersion(e.message) > e.base;
+  const busy = Boolean(e.request);
+  const tooLarge = new TextEncoder().encode(e.input.value).byteLength > 65536;
+  e.input.readOnly = busy;
+  e.cancel.disabled = busy;
+  e.save.disabled = busy || !supportsEdit || newer || e.conflict || tooLarge || !e.input.value.trim() || e.input.value === e.message.text;
+  e.rebase.hidden = !supportsEdit || !newer || busy;
+  e.latest.hidden = !newer || busy;
+  const posted = e.latest.querySelector('p');
+  if (newer && posted.textContent !== e.message.text) posted.textContent = e.message.text;
+  e.status.textContent = busy ? 'Saving…' : !supportsEdit ? 'This server does not support editing.' :
+    newer ? 'The posted text changed. Review the latest version before saving your draft.' :
+    e.conflict ? 'The posted text changed. Waiting for the latest version; your draft is unchanged.' :
+    tooLarge ? 'Text is limited to 64 KiB. Shorten this edit before saving.' : e.note;
+}
+
+function closeEditor(restoreFocus = false) {
+  const e = editor;
+  if (!e) return;
+  editor = null;
+  e.request?.abort();
+  const hadFocus = e.form.contains(document.activeElement) || document.activeElement === document.body;
+  e.form.remove();
+  messagesElement.classList.remove('is-editing');
+  welcome.hidden = rendered.size !== 0;
+  renderRecallToolbar();
+  if (restoreFocus && hadFocus && activeView === 'timeline') {
+    (e.article.querySelector('.edit-action')?.isConnected ? e.article.querySelector('.edit-action') : textInput).focus({preventScroll: true});
+  }
+}
+
+function recoverDeletedEdit(id) {
+  const e = editor;
+  if (!e || e.deleted || e.message.id !== id) return;
+  const hadFocus = e.form.contains(document.activeElement);
+  e.deleted = true;
+  e.request?.abort(); e.request = null;
+  e.input.readOnly = true;
+  e.save.hidden = e.rebase.hidden = e.latest.hidden = true;
+  e.cancel.disabled = false; e.cancel.textContent = 'Close';
+  e.status.textContent = 'This message was deleted. Copy your draft before closing it.';
+  const copy = document.createElement('button');
+  copy.type = 'button'; copy.className = 'secondary'; copy.textContent = 'Copy draft';
+  copy.addEventListener('click', () => {
+    if (copyToClipboard(e.input.value)) copy.textContent = 'Copied';
+    else { e.input.focus(); e.input.select(); copy.textContent = 'Text selected; use your copy shortcut'; }
+  });
+  e.cancel.before(copy);
+  e.form.classList.add('edit-recovery');
+  // Keep both drafts: recovering an edited row must never replace a different
+  // unsent composer draft or queue a file without the user's choice.
+  messagesElement.before(e.form);
+  if (hadFocus) e.input.focus({preventScroll: true});
+}
+
+async function saveEdit(e) {
+  const {message} = e;
+  const current = () => e === editor && !e.deleted && localGate.open && !document.hidden && e.generation === authGeneration && messageData.get(message.id) === message;
+  if (!current() || e.request || !supportsEdit || e.conflict || editVersion(message) !== e.base ||
+      !e.input.value.trim() || e.input.value === message.text || new TextEncoder().encode(e.input.value).byteLength > 65536) return;
+  e.request = new AbortController();
+  const request = e.request;
+  const timer = setTimeout(() => request.abort(), 30000);
+  refreshEditor();
+  try {
+    const response = await authenticatedFetch(`/api/v1/messages/${message.id}/text`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, signal: request.signal,
+      body: JSON.stringify({text: e.input.value, expected_edit_sequence: e.base}),
+    });
+    if (!current()) return;
+    if (response.status === 401) { showAccess('This device is no longer connected.'); return; }
+    if (!response.ok) {
+      const error = await responseError(response);
+      if (!current()) return;
+      if (response.status === 409 && error.code === 'edit_conflict') {
+        e.conflict = true;
+        void loadMessages();
+        return;
+      }
+      // An older server can return 404 for the route itself. Only the feed's
+      // retraction stream confirms deletion; keep the draft on any other error.
+      throw error;
+    }
+    const saved = await response.json();
+    if (!current()) return;
+    if (saved.id !== message.id || saved.kind !== 'text' || typeof saved.text !== 'string' || editVersion(saved) <= e.base) {
+      throw new Error('The server did not confirm a new version');
+    }
+    const place = editScrollPlace();
+    receiveEdit(saved);
+    // A poll can already hold a newer version than this successful response.
+    // Do not overwrite it or dismiss the user's draft in that case.
+    if (editVersion(message) === editVersion(saved)) closeEditor(true);
+    restoreEditPlace(place, true);
+  } catch (error) {
+    if (current()) e.note = `Could not confirm the edit: ${error.name === 'AbortError' ? 'request interrupted; check the posted text before trying again.' : error.message}`;
+  } finally {
+    clearTimeout(timer);
+    if (current()) { e.request = null; refreshEditor(); }
   }
 }
 
@@ -685,7 +888,7 @@ function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
-  selectMessagesButton.disabled = Boolean(messagesElement.querySelector(".message-action:disabled"));
+  selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   if (!selectingMessages) return;
   const count = checkedMessages().length;
@@ -710,6 +913,7 @@ function resetMessageSelection() {
 }
 
 selectMessagesButton.addEventListener("click", () => {
+  if (editor) return;
   selectingMessages = true;
   setRecallResult();
   renderRecallToolbar();
@@ -1153,7 +1357,7 @@ function loadMessages() {
 async function readMessages() {
   const generation = authGeneration, read = ++readSerial;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=0&limit=200`, { cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -1164,8 +1368,15 @@ async function readMessages() {
     if (generation !== authGeneration) return;
     // Sending and receiving obey the same rule, including travel during a Send.
     const follow = followsNewest();
+    const place = editScrollPlace();
+    supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0 && Array.isArray(payload.edited_messages);
+    for (const button of messagesElement.querySelectorAll('.edit-action')) button.hidden = !supportsEdit;
     for (const id of payload.retracted_ids || []) removeMessage(id);
     for (const message of payload.messages) renderMessage(message);
+    const edits = supportsEdit ? payload.edited_messages : [];
+    for (const message of edits) receiveEdit(message);
+    if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
+    refreshEditor();
     cursor = payload.next_cursor;
     retractionCursor = payload.next_retraction_cursor || 0;
     if (payload.messages.length < 200) completeRead = read;
@@ -1178,6 +1389,7 @@ async function readMessages() {
     if (follow && payload.messages.length > 0) {
       window.scrollTo({ top: document.body.scrollHeight, behavior: payload.messages.length === 1 ? "smooth" : "auto" });
     }
+    if (!payload.messages.length || !follow) restoreEditPlace(place, edits.length > 0);
     releaseSendPlace();
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;

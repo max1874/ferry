@@ -15,7 +15,9 @@ protocol FerryServicing {
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
+    func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload?
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
@@ -124,9 +126,23 @@ struct FerryClient: FerryServicing {
                        body: try password.map { try JSONSerialization.data(withJSONObject: ["password": $0]) })
     }
 
-    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0) async throws -> MessagesPage {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0, afterEdit: Int64 = 0) async throws -> MessagesPage {
         try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
-                       query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(MessagesPage.limit)), URLQueryItem(name: "after_retraction", value: String(afterRetraction)), URLQueryItem(name: "after_edit", value: "0")])
+                       query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(MessagesPage.limit)), URLQueryItem(name: "after_retraction", value: String(afterRetraction)), URLQueryItem(name: "after_edit", value: String(afterEdit))])
+    }
+
+    func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload {
+        guard ProfileIdentity.validID(original.id), original.kind == .text else { throw ClientError.invalidResponse }
+        return try await json(endpoint: endpoint, path: "/api/v1/messages/\(original.id)/text", method: "PUT", token: token,
+                       body: try JSONSerialization.data(withJSONObject: ["text": text, "expected_edit_sequence": original.editSequence]), structuredError: true)
+    }
+
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload? {
+        guard sequence > 0 else { throw ClientError.invalidResponse }
+        let page: MessagesPage = try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
+            query: [URLQueryItem(name: "after", value: String(max(0, sequence - 1))), URLQueryItem(name: "limit", value: "1"),
+                    URLQueryItem(name: "after_retraction", value: "0"), URLQueryItem(name: "after_edit", value: "0")])
+        return page.messages.first { $0.sequence == sequence }
     }
 
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {

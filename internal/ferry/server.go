@@ -64,6 +64,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
+	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}/preview", s.previewFile)
@@ -475,12 +476,13 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	// Opt in explicitly: released clients keep the closed 64 MiB projection.
 	editValues, modern := r.URL.Query()["after_edit"]
+	var afterEdit int64
 	if modern {
 		if len(editValues) != 1 || editValues[0] == "" {
 			writeError(w, http.StatusBadRequest, "invalid_request", "after_edit must be one non-negative integer")
 			return
 		}
-		_, err = parseNonNegativeInt64(editValues[0], 0)
+		afterEdit, err = parseNonNegativeInt64(editValues[0], 0)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "after_edit must be one non-negative integer")
 			return
@@ -513,6 +515,18 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		"next_cursor":            nextCursor,
 		"retracted_ids":          retractedIDs,
 		"next_retraction_cursor": nextRetractionCursor,
+	}
+	if modern {
+		edits, nextEditCursor, err := s.store.ListEdits(r.Context(), afterEdit, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		for i := range edits {
+			edits[i].IsCurrentDevice = edits[i].SenderDeviceID == currentDevice(r).ID
+		}
+		page["edited_messages"] = edits
+		page["next_edit_cursor"] = nextEditCursor
 	}
 	writeJSON(w, http.StatusOK, page)
 }
@@ -745,7 +759,10 @@ func decodeAccessSettingsRequest(source io.Reader) (accessSettingsRequest, error
 func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) error) error {
 	decoder := json.NewDecoder(source)
 	opening, err := decoder.Token()
-	if err != nil || opening != json.Delim('{') {
+	if err != nil {
+		return err
+	}
+	if opening != json.Delim('{') {
 		return fmt.Errorf("request must be a JSON object")
 	}
 	seen := make(map[string]bool, len(fields))
@@ -768,7 +785,10 @@ func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) 
 		}
 	}
 	closing, err := decoder.Token()
-	if err != nil || closing != json.Delim('}') || len(seen) != len(fields) {
+	if err != nil {
+		return err
+	}
+	if closing != json.Delim('}') || len(seen) != len(fields) {
 		return fmt.Errorf("request does not contain the exact required fields")
 	}
 	var extra any

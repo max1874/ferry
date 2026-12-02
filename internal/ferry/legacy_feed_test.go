@@ -184,13 +184,15 @@ func TestModernFeedOptInIncludesLargeFilesAndValidatesCursor(t *testing.T) {
 	large := legacyFeedFile(t, store, owner.Device, legacyMaxFileBytes+1)
 	w := authenticatedRequest(t, h, http.MethodGet, "/api/v1/messages?after_edit=7&limit=1", "", owner.Token)
 	assertStatus(t, w, http.StatusOK)
-	assertJSONKeys(t, w.Body.Bytes(), "modern page", []string{"messages", "next_cursor", "retracted_ids", "next_retraction_cursor"})
+	assertJSONKeys(t, w.Body.Bytes(), "modern page", []string{"messages", "next_cursor", "retracted_ids", "next_retraction_cursor", "edited_messages", "next_edit_cursor"})
 	var page struct {
 		Messages []Message `json:"messages"`
 		Next     int64     `json:"next_cursor"`
+		Edits    []Message `json:"edited_messages"`
+		NextEdit int64     `json:"next_edit_cursor"`
 	}
 	decodeResponse(t, w, &page)
-	if len(page.Messages) != 1 || page.Messages[0].ID != large.ID || !page.Messages[0].IsCurrentDevice || page.Next != large.Sequence {
+	if len(page.Messages) != 1 || page.Messages[0].ID != large.ID || !page.Messages[0].IsCurrentDevice || page.Next != large.Sequence || page.Edits == nil || len(page.Edits) != 0 || page.NextEdit != 7 {
 		t.Fatalf("modern page = %s", w.Body)
 	}
 	for _, query := range []string{"after_edit=", "after_edit=-1", "after_edit=no", "after_edit=0&after_edit=1", "after_edit=9223372036854775808"} {

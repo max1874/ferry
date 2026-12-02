@@ -24,6 +24,7 @@ const (
 
 var (
 	ErrInvalid      = errors.New("invalid input")
+	ErrEditConflict = errors.New("edit conflict")
 	ErrTooLarge     = errors.New("input too large")
 	ErrNotFound     = errors.New("not found")
 	ErrUnauthorized = errors.New("unauthorized")
@@ -55,6 +56,8 @@ type FileInfo struct {
 }
 
 type Message struct {
+	EditSequence      int64      `json:"edit_sequence,omitempty"`
+	EditedBy          string     `json:"edited_by,omitempty"`
 	SenderID          string     `json:"sender_id,omitempty"`
 	SenderPhoto       string     `json:"sender_photo,omitempty"`
 	SenderDisplayName string     `json:"sender_display_name,omitempty"`
