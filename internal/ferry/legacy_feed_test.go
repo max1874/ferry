@@ -12,8 +12,7 @@ import (
 )
 
 // Grow a one-byte upload sparsely so the row and the blob both have the
-// advertised size without writing MiBs for each fixture. Today's Server
-// never stores a file over 64 MiB; this stands in for a later one that does.
+// advertised size without writing MiBs for each fixture.
 func legacyFeedFile(t *testing.T, store *Store, sender Device, size int64) Message {
 	t.Helper()
 	message, err := store.CreateFileForDevice(t.Context(), sender, "attachment.bin", "application/octet-stream", strings.NewReader("F"))
@@ -176,5 +175,25 @@ func TestLegacyFeedIsIndependentOfPageBoundaries(t *testing.T) {
 				t.Fatalf("after %d limit %d: got %v at %d, want %v at %d", cursor, limit, got, next, want, wantNext)
 			}
 		}
+	}
+}
+
+func TestModernFeedOptInIncludesLargeFilesAndValidatesCursor(t *testing.T) {
+	h, store := newRawTestApp(t, false)
+	owner := joinTestDevice(t, h, "Owner")
+	large := legacyFeedFile(t, store, owner.Device, legacyMaxFileBytes+1)
+	w := authenticatedRequest(t, h, http.MethodGet, "/api/v1/messages?after_edit=7&limit=1", "", owner.Token)
+	assertStatus(t, w, http.StatusOK)
+	assertJSONKeys(t, w.Body.Bytes(), "modern page", []string{"messages", "next_cursor", "retracted_ids", "next_retraction_cursor"})
+	var page struct {
+		Messages []Message `json:"messages"`
+		Next     int64     `json:"next_cursor"`
+	}
+	decodeResponse(t, w, &page)
+	if len(page.Messages) != 1 || page.Messages[0].ID != large.ID || !page.Messages[0].IsCurrentDevice || page.Next != large.Sequence {
+		t.Fatalf("modern page = %s", w.Body)
+	}
+	for _, query := range []string{"after_edit=", "after_edit=-1", "after_edit=no", "after_edit=0&after_edit=1", "after_edit=9223372036854775808"} {
+		assertStatus(t, authenticatedRequest(t, h, http.MethodGet, "/api/v1/messages?"+query, "", owner.Token), http.StatusBadRequest)
 	}
 }

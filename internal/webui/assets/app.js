@@ -204,10 +204,11 @@ function resetTimeline() {
 }
 
 // The Server's per-file limit; a file over it is refused before it joins the queue.
-const MAX_FILE_BYTES = 64 * 1024 * 1024;
+let serverFileLimit = FerryFileLimit.defaultBytes;
+const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 function fileSizeError(file) {
-  return file.size > MAX_FILE_BYTES ? `“${file.name}” is too large. Files must be 64 MB or smaller.` : "";
+  return file.size > serverFileLimit ? `“${file.name}” is too large. The limit on this server is ${FileLimitFormat.format(serverFileLimit)} per file.` : "";
 }
 
 function setAttachmentError(message) {
@@ -380,6 +381,8 @@ function createSidebar() {
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   invalidateConfirmation();
   accessSettings.close();
+  fileLimitSettings.disconnect();
+  serverFileLimit = FerryFileLimit.defaultBytes;
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -443,20 +446,23 @@ function selectView(view) {
   if (settingsActive) {
     settingsButton.setAttribute("aria-current", "page");
     void accessSettings.open();
+    void fileLimitSettings.load();
   } else {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
+    fileLimitSettings.clear();
   }
   updateJumpToBottom();
 }
 
-function showApp(device) {
+function showApp(device, maxFileBytes) {
   invalidateConfirmation();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
+  serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   sendProgress = sendResult = "";
   sendingText = false;
   activityStatus = "";
@@ -507,7 +513,7 @@ function updatePreview(chip) {
   releasePreview();
   previewChip = chip;
   const file = queuedFiles.get(chip);
-  if (!file?.type.startsWith("image/")) return;
+  if (!file?.type.startsWith("image/") || file.size <= 0 || file.size > MAX_IMAGE_PREVIEW_BYTES) return;
   const image = chip.querySelector(".file-preview");
   previewURL = URL.createObjectURL(file);
   image.onerror = () => {
@@ -535,7 +541,8 @@ function resizeComposer() {
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
 }
 
 function renderMessage(message) {
@@ -574,7 +581,7 @@ function renderMessage(message) {
     body.append(text);
     actions.append(copyControl(text));
   } else if (message.kind === "file") {
-    if (isImageFile(message.file)) {
+    if (isImageFile(message.file) && message.file.size > 0 && message.file.size <= MAX_IMAGE_PREVIEW_BYTES) {
       // A class rather than :has(), which this stylesheet does not rely on.
       body.classList.add("has-image");
       body.append(imageAttachment(message));
@@ -879,8 +886,13 @@ async function loadMessageImage(figure) {
   try {
     const response = await authenticatedFetch(`${message.file.download_url}/preview`, { cache: "no-store", signal: request.signal });
     if (generation !== authGeneration) return retryMessageImage(figure);
+    if (response.status === 401) { showAccess("This device is no longer connected."); return; }
     if (!response.ok) throw new Error(await readError(response));
-    const blob = await response.blob();
+    if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("image/")) {
+      await response.body?.cancel();
+      throw new Error("Not an image preview.");
+    }
+    const blob = await boundedPreviewBlob(response, MAX_IMAGE_PREVIEW_BYTES);
     if (generation !== authGeneration) return retryMessageImage(figure);
     if (retracted.has(message.id) || !figure.isConnected) return;
     const objectURL = URL.createObjectURL(blob);
@@ -1097,7 +1109,7 @@ function loadMessages() {
 async function readMessages() {
   const generation = authGeneration, read = ++readSerial;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=0&limit=200`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -1154,6 +1166,8 @@ async function sendText(text) {
 }
 
 async function sendFile(file) {
+  const error = fileSizeError(file);
+  if (error) throw new Error(error);
   const generation = authGeneration;
   const form = new FormData();
   form.append("file", file, file.name);
@@ -1183,7 +1197,8 @@ async function loadSession() {
     }
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
-    showApp(payload.device);
+    if (generation !== authGeneration || token !== deviceToken) return;
+    showApp(payload.device, payload.max_file_bytes);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1236,8 +1251,23 @@ async function joinAccess(password) {
   resetTimeline();
   deviceToken = payload.token;
   storageError = storeToken(payload.token) ? "" : "Browser storage is unavailable. Keep this tab open until you reconnect.";
-  showApp(payload.device);
-  await loadMessages();
+  // Join's legacy receipt stays unchanged. Read Session for the current file
+  // limit and capabilities before enabling the composer.
+  const generation = authGeneration, token = deviceToken;
+  try {
+    const session = await authenticatedFetch("/api/v1/session", {cache: "no-store", signal: authController.signal});
+    if (generation !== authGeneration || token !== deviceToken) return;
+    if (!session.ok) throw new Error(await readError(session));
+    const joined = await session.json();
+    if (generation !== authGeneration || token !== deviceToken) return;
+    showApp(joined.device, joined.max_file_bytes);
+    await loadMessages();
+  } catch (error) {
+    if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
+    // Keep the confirmed credential. Polling may retry this read, never Join.
+    showAccess(error.message, false);
+    connectionElement.textContent = "Offline";
+  }
 }
 
 function pollServer() {
@@ -1327,6 +1357,13 @@ const accessSettings = createAccessSettings({
   session: () => currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
   active: () => activeView === "settings" && !settingsPage.hidden,
   lostSession: () => showAccess("This device is no longer connected."), readError,
+});
+const fileLimitSettings = createFileLimitSettings({
+  form: document.querySelector("#file-limit-settings"), request: authenticatedFetch,
+  active: () => currentDevice && activeView === "settings" && !settingsPage.hidden,
+  session: () => authGeneration, writeSignal: () => authController.signal,
+  lostSession: () => showAccess("This device is no longer connected."),
+  applied: bytes => { serverFileLimit = bytes; },
 });
 timelineButton.addEventListener("click", () => selectView("timeline"));
 settingsButton.addEventListener("click", event => {
@@ -1600,6 +1637,7 @@ window.addEventListener("storage", (event) => {
   if ((event.key === "ferry_device_token" || event.key === null) && deviceToken !== readStoredToken()) {
     invalidateConfirmation();
     accessSettings.close();
+    fileLimitSettings.clear();
   }
 });
 window.addEventListener("resize", resizeComposer);

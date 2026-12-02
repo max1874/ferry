@@ -451,7 +451,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                             CopyableText(message.text, Modifier.fillMaxWidth())
                         }
                     is FerryMessage.File ->
-                        if (message.file.mediaType.startsWith("image/")) {
+                        if (message.file.canPreviewInline) {
                             ImageAttachment(message, images[message.id], images.containsKey(message.id),
                                             { onLoadImage(message) }, downloading, downloadBusy, onDownload, interactive)
                         } else {
@@ -673,6 +673,8 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
                         DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
+                        Text("Pasted images: up to 16 MiB. Use Files for larger images.",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 OutlinedTextField(

@@ -55,7 +55,7 @@ Because the round trip is the cost. A self-chat in a messaging app sends your cl
 | Where content lives | One process you run, on hardware you own |
 | Account | None; a device joins with an optional shared password and gets a revocable token |
 | History | A persistent timeline, not a transfer that disappears when it lands |
-| Files | Stored and served as uploaded, up to 64 MB, no re-encoding |
+| Files | Stored and served as uploaded, no re-encoding; 64 MB in the published release, configurable in current source |
 | Clipboard | Read and written only by your own paste shortcut and copy control |
 | Network | Loopback by default; LAN and all-interface listeners are explicit opt-ins; never a hostname or public address |
 
@@ -131,6 +131,8 @@ Scrolled up to read older messages? The ↓ above the composer takes you back to
 The button beside **Ferry** at the top of the Web sidebar folds it into a column of icons and opens it again. On a desktop your browser remembers the choice; on a phone-width screen the full sidebar opens over the chat until you pick something or tap outside it. To see where your data is kept, hover over, focus or tap **Local** at the bottom of the sidebar (the server icon when folded). This is in the current source of the Web app, not yet in a published release.
 
 To send several files, pick them together or drop them onto the chat. In the iOS app, **+** offers **Photos**, for several photos and videos in the order you tap them, and **Files**. They wait above the message field until you press Send, then arrive in order, one message per file. If one fails, it stays queued with the rest, and the next Send continues from it without repeating what already arrived. This is in the current source of the Web app and the native apps, not yet in a published release or app.
+
+In the current source, transfers stream through disk and Settings offers a per-file limit from 1 byte to 56 GiB, default 512 MiB. Inline image previews stay bounded to 8 MiB; Android keyboard image paste keeps a separate 16 MiB limit. Upgrade native clients to see files over 64 MiB; the released-client feed remains compatible. See [Large files](docs/large-files.md).
 
 ## Upgrade and back up
 

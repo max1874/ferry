@@ -21,7 +21,10 @@ data class FerryFile(
     val mediaType: String,
     val size: Long,
     val downloadUrl: String,
-)
+) {
+    val canPreviewInline: Boolean get() = mediaType.startsWith("image/") && size in 1..MAX_INLINE_IMAGE_BYTES
+    companion object { const val MAX_INLINE_IMAGE_BYTES = 8L shl 20 }
+}
 
 sealed interface FerryMessage {
     val id: String
@@ -53,6 +56,7 @@ sealed interface FerryMessage {
 }
 
 data class AccessClaim(val device: FerryDevice, val token: String)
+data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0)
 
@@ -61,7 +65,8 @@ class FerryApiException(val status: Int, val code: String, message: String, val 
 
 object FerryJson {
     private val idPattern = Regex("^[0-9a-f]{32}$")
-    const val MAX_FILE_BYTES = 64L shl 20
+    const val MAX_FILE_BYTES = FerryFileLimit.MAX_BYTES
+    const val LEGACY_MAX_FILE_BYTES = 64L shl 20
     const val MESSAGE_PAGE_LIMIT = 2
     const val MAX_JSON_BYTES = 2 shl 20
 
@@ -72,6 +77,24 @@ object FerryJson {
     }
 
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
+
+    fun sessionFileLimit(bytes: ByteArray): Long = decode(bytes) {
+        if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
+    }
+
+    fun fileLimit(bytes: ByteArray): Long = decode(bytes, ::fileLimit)
+
+    private fun fileLimit(root: JSONObject): Long {
+        val value = when (val raw = root.get("max_file_bytes")) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            else -> throw FerryProtocolException("Invalid max_file_bytes")
+        }
+        return value.takeIf { it in 1..FerryFileLimit.MAX_BYTES } ?: throw FerryProtocolException("Invalid max_file_bytes")
+    }
+
+    fun fileLimitBody(value: Long, expected: Long): ByteArray = JSONObject().put("max_file_bytes", value)
+        .put("expected_max_file_bytes", expected).toString().toByteArray(Charsets.UTF_8)
 
     fun accessRequired(bytes: ByteArray): Boolean = decode(bytes) {
         it.get("password_required") as? Boolean ?: throw FerryProtocolException("Invalid access settings")

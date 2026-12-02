@@ -483,24 +483,30 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
-    @Test fun anImageArrivingAfterDisconnectDoesNotEnterTheNewTimeline() = runTest {
-        val pending = CompletableDeferred<ByteArray>()
+    @Test fun anOldImageCannotBlockOrPopulateTheNextSession() = runTest {
+        lateinit var late: Continuation<ByteArray>
+        var attempts = 0
         val service = FakeService().apply {
             joinResult = { AccessClaim(device(), "token") }
-            attachmentResult = { pending.await() }
+            attachmentResult = { if (attempts++ == 0) suspendCoroutine { late = it } else throw FerryProtocolException("no image") }
         }
         val model = model(service, this)
         model.updateServerAddress("http://10.0.0.2:42817")
         model.connect()
         runCurrent()
-
         model.loadImage(imageMessage())
         runCurrent()
         model.disconnect()
-        pending.complete(ByteArray(4))
+        model.connect()
         runCurrent()
-
-        assertTrue(model.state.value.images.isEmpty())
+        model.loadImage(imageMessage())
+        runCurrent()
+        assertEquals(2, service.attachmentCalls)
+        assertTrue(model.state.value.images.containsKey("m1"))
+        late.resume(ByteArray(4))
+        runCurrent()
+        assertNull(model.state.value.images["m1"])
+        model.disconnect()
     }
 
     @Test fun aNonImageAttachmentIsNeverFetchedForDisplay() = runTest {
@@ -669,6 +675,46 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun fileLimitConflictsReadTheNewValueAndWritesSurviveClosingSettings() = runTest {
+        var stored = 1024L
+        val saves = mutableListOf<Pair<Long, Long>>()
+        val service = FakeService().apply {
+            accessResult = { false }
+            fileLimitResult = { stored }
+            setFileLimitResult = { value, expected ->
+                saves += value to expected
+                stored = 2048
+                throw FerryApiException(409, "file_limit_changed", "changed")
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings()
+        runCurrent()
+        model.saveFileLimit(4096)
+        runCurrent()
+        assertEquals(listOf(4096L to 1024L), saves)
+        assertEquals(2048, model.state.value.maxFileBytes)
+        assertTrue(model.state.value.fileLimit.notice!!.contains("another device"))
+        val pending = CompletableDeferred<Long>()
+        var reads = 0
+        service.fileLimitResult = { reads++; stored }
+        service.setFileLimitResult = { value, expected -> saves += value to expected; pending.await() }
+        model.saveFileLimit(4096)
+        runCurrent()
+        model.closeSettings()
+        model.openSettings()
+        runCurrent()
+        assertEquals(0, reads)
+        assertTrue(model.state.value.fileLimit.busy)
+        stored = 4096
+        pending.complete(stored)
+        runCurrent()
+        assertEquals(1, reads)
+        assertEquals(4096, model.state.value.maxFileBytes)
+        assertEquals(listOf(4096L to 1024L, 4096L to 2048L), saves)
+        model.disconnect()
+    }
+
     @Test fun accessSettingsRequireALoadedStateAndExplicitRemovalConfirmation() = runTest {
         val read = CompletableDeferred<Boolean>()
         val service = FakeService().apply { accessResult = { if (it == null) read.await() else it.isNotEmpty() } }
@@ -811,6 +857,10 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var fileLimitResult: suspend () -> Long = { FerryFileLimit.DEFAULT_BYTES }
+        var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
+        override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()
+        override suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long) = setFileLimitResult(value, expected)
         val accessCalls = mutableListOf<String?>()
         var accessResult: suspend (String?) -> Boolean = { error("unexpected access request") }
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
@@ -841,7 +891,7 @@ class FerryViewModelTest {
             retractResult(id)
         }
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
-        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent) = sendFileResult(file)
+        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long) = sendFileResult(file)
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {

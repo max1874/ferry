@@ -169,6 +169,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA busy_timeout = 5000",
 		schema,
+		fileLimitSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -538,17 +539,30 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 }
 
 func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType string, source io.Reader) (Message, error) {
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, source)
+	limit, err := s.maxFileBytes(ctx)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, limit, source)
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
+	limit, err := s.maxFileBytes(ctx)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.createFileForDevice(ctx, device, fileName, mediaType, limit, source)
+}
+
+// limit is captured before the upload begins, including its multipart envelope.
+func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName, mediaType string, limit int64, source io.Reader) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, limit, source)
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType string, source io.Reader) (Message, error) {
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType string, limit int64, source io.Reader) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -562,6 +576,9 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		return Message{}, fmt.Errorf("%w: invalid sender kind", ErrInvalid)
 	}
 
+	if !validFileLimit(limit) {
+		return Message{}, fmt.Errorf("maximum file size %d is outside 1 to %d bytes", limit, MaxFileBytes)
+	}
 	id, err := newID()
 	if err != nil {
 		return Message{}, err
@@ -579,14 +596,14 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		}
 	}()
 
-	written, copyErr := io.Copy(file, io.LimitReader(source, MaxFileBytes+1))
+	written, copyErr := io.Copy(file, io.LimitReader(source, limit+1))
 	if copyErr != nil {
 		file.Close()
 		return Message{}, fmt.Errorf("write blob: %w", copyErr)
 	}
-	if written > MaxFileBytes {
+	if written > limit {
 		file.Close()
-		return Message{}, fmt.Errorf("%w: file exceeds %d bytes", ErrTooLarge, MaxFileBytes)
+		return Message{}, fileTooLarge(limit)
 	}
 	if err := file.Sync(); err != nil {
 		file.Close()
@@ -617,12 +634,22 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
         `
 		arguments = []any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, requesterID, senderName, senderKind, senderKind, inferDeviceKind(senderName)}
 	}
-	err = s.db.QueryRowContext(ctx, query, arguments...).Scan(&sequence)
+	// Cancellation can race SQLite's RETURNING result. Commit only after Scan
+	// succeeds, so a failed upload never leaves a row for its removed blob.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Message{}, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, query, arguments...).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) && requesterID != "" {
 		return Message{}, ErrUnauthorized
 	}
 	if err != nil {
 		return Message{}, fmt.Errorf("insert file message: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
 	}
 	keepFile = true
 	return Message{

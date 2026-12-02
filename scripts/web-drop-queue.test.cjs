@@ -122,6 +122,13 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
     return route.continue();
   });
 
+  await page.locator('#settings-button').click();
+  await page.locator('#file-limit-current').filter({hasText: '512 MB'}).waitFor();
+  await page.locator('#file-limit-value').fill('1');
+  await page.locator('#file-limit-unit').selectOption('KB');
+  await page.locator('#file-limit-save').click();
+  await page.locator('#file-limit-status').filter({hasText: 'Saved.'}).waitFor();
+  await page.locator('#timeline-button').click();
   // A drop never replaces a text draft; a picked file joins the queue and keeps it.
   await page.locator('#text').fill('unsent text draft');
   await dropFiles(page, [{name: 'no.txt'}]);
@@ -130,9 +137,9 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
   await page.locator('#file').setInputFiles([text('dup.txt', 'removed'), text('dup.txt', 'kept')]);
   await page.locator('#photo').setInputFiles([text('2.txt'), text('3.txt')]);
   assert.equal(await dropFiles(page, [{name: '4.txt'}, {name: '5.txt'}]), true);
-  // The 64 MiB limit is inclusive; a file over it is refused before it joins the queue.
-  await dropFiles(page, [{name: 'limit.bin', size: 64 * 1024 * 1024}, {name: 'over.bin', size: 64 * 1024 * 1024 + 1}]);
-  assert.match(await page.locator('#status').innerText(), /“over\.bin” is too large\. Files must be 64 MB or smaller\./);
+  // The configured limit is inclusive; the boundary check uses small real files.
+  await dropFiles(page, [{name: 'limit.bin', size: 1024}, {name: 'over.bin', size: 1025}]);
+  assert.match(await page.locator('#status').innerText(), /“over\.bin” is too large\. The limit on this server is 1 KB per file\./);
   assert.deepEqual(await queued(page).allTextContents(), ['dup.txt', 'dup.txt', '2.txt', '3.txt', '4.txt', '5.txt', 'limit.bin']);
   await page.getByRole('button', {name: 'Remove limit.bin'}).click();
   await page.getByRole('button', {name: 'Remove dup.txt'}).first().click();

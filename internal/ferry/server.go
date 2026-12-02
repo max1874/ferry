@@ -71,6 +71,8 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
 	api.HandleFunc("GET /api/v1/settings/access", s.accessSettings)
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
+	api.HandleFunc("GET /api/v1/settings/file-limit", s.fileLimitSettings)
+	api.HandleFunc("PUT /api/v1/settings/file-limit", s.updateFileLimitSettings)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -268,7 +270,12 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]Device{"device": currentDevice(r)})
+	limit, err := s.store.maxFileBytes(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit})
 }
 
 type accessJoinRequest struct {
@@ -449,7 +456,31 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after_retraction must be a non-negative integer")
 		return
 	}
-	messages, nextCursor, err := s.store.listLegacyMessages(r.Context(), currentDevice(r).ID, after, limit)
+	// Opt in explicitly: released clients keep the closed 64 MiB projection.
+	editValues, modern := r.URL.Query()["after_edit"]
+	if modern {
+		if len(editValues) != 1 || editValues[0] == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_edit must be one non-negative integer")
+			return
+		}
+		_, err = parseNonNegativeInt64(editValues[0], 0)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_edit must be one non-negative integer")
+			return
+		}
+	}
+	var messages any
+	var nextCursor int64
+	if modern {
+		var rows []Message
+		rows, nextCursor, err = s.store.ListMessages(r.Context(), after, limit)
+		for i := range rows {
+			rows[i].IsCurrentDevice = rows[i].SenderDeviceID == currentDevice(r).ID
+		}
+		messages = rows
+	} else {
+		messages, nextCursor, err = s.store.listLegacyMessages(r.Context(), currentDevice(r).ID, after, limit)
+	}
 	if err != nil {
 		s.internalError(w, err)
 		return
@@ -460,12 +491,13 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	page := map[string]any{
 		"messages":               messages,
 		"next_cursor":            nextCursor,
 		"retracted_ids":          retractedIDs,
 		"next_retraction_cursor": nextRetractionCursor,
-	})
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *server) retractMessage(w http.ResponseWriter, r *http.Request) {
@@ -517,29 +549,22 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, MaxFileBytes+multipartOverhead)
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		var maxBytesError *http.MaxBytesError
-		if errors.As(err, &maxBytesError) {
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file upload is too large")
-			return
-		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "request must be multipart form data")
-		return
-	}
-	defer r.MultipartForm.RemoveAll()
-	if !validMultipartShape(r) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "multipart body must contain exactly one file")
-		return
-	}
-	source, header, err := r.FormFile("file")
+	limit, err := s.store.maxFileBytes(r.Context())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "file is required")
+		s.internalError(w, err)
 		return
 	}
-	defer source.Close()
-	mediaType := header.Header.Get("Content-Type")
-	message, err := s.store.CreateFileForDevice(r.Context(), currentDevice(r), header.Filename, mediaType, source)
+	if err := setFileDeadlines(w, true, limit+multipartOverhead); err != nil {
+		s.internalError(w, err)
+		return
+	}
+	file, err := openUpload(w, r, limit)
+	if err != nil {
+		s.domainError(w, err)
+		return
+	}
+	// Do not close the multipart Part: Close would drain an oversized file.
+	message, err := s.store.createFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), limit, file)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -552,12 +577,35 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, message)
 }
 
-func validMultipartShape(r *http.Request) bool {
-	form := r.MultipartForm
-	if form == nil || len(form.Value) != 0 || len(form.File) != 1 {
-		return false
+// Give authenticated file transfers the same minimum sustained rate as the
+// former 64 MiB / 5 minute budget: 40 minutes up to 512 MiB, and longer for
+// a larger file, so a raised maximum file size still fits a slow LAN. Other
+// requests keep the server defaults.
+const (
+	fileTransferTimeout       = 40 * time.Minute
+	minTransferBytesPerSecond = (64 << 20) / 300
+)
+
+func transferTimeout(size int64) time.Duration {
+	return max(fileTransferTimeout, time.Duration(size/minTransferBytesPerSecond)*time.Second)
+}
+
+// size is the largest body the transfer may carry.
+func setFileDeadlines(w http.ResponseWriter, upload bool, size int64) error {
+	deadline := time.Now().Add(transferTimeout(size))
+	controller := http.NewResponseController(w)
+	if upload {
+		if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		// WriteTimeout runs while reading the request too. Leave time after
+		// the final byte to sync the blob, insert the row and send the reply.
+		deadline = deadline.Add(time.Minute)
 	}
-	return len(form.File["file"]) == 1
+	if err := controller.SetWriteDeadline(deadline); !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
 }
 
 func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
@@ -582,6 +630,10 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 		return
 	}
 	defer file.Close()
+	if err := setFileDeadlines(w, false, message.File.Size); err != nil {
+		s.internalError(w, err)
+		return
+	}
 
 	w.Header().Set("Content-Type", message.File.MediaType)
 	w.Header().Set("Content-Length", strconv.FormatInt(message.File.Size, 10))

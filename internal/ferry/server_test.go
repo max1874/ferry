@@ -204,11 +204,9 @@ func TestHTTPRejectsUnexpectedMultipartField(t *testing.T) {
 }
 
 func TestHTTPRejectsFileOverMaximumWithoutCreatingMessage(t *testing.T) {
-	if testing.Short() {
-		t.Skip("streams the 64 MiB contract boundary")
-	}
 	handler := newTestHandler(t)
-	body, contentType := streamingMultipart(t, "large.bin", MaxFileBytes+1)
+	assertStatus(t, requestJSON(t, handler, http.MethodPut, fileLimitPath, `{"max_file_bytes":1024,"expected_max_file_bytes":536870912}`), http.StatusOK)
+	body, contentType := streamingMultipart(t, "large.bin", 1025)
 	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/file", body)
 	request.Header.Set("Content-Type", contentType)
 	response := httptest.NewRecorder()
@@ -242,7 +240,11 @@ func TestStaticWebAndSecurityHeadersShareHandler(t *testing.T) {
 
 func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
-	store := openTestStore(t)
+	return testHandlerForStore(t, openTestStore(t))
+}
+
+func testHandlerForStore(t *testing.T, store *Store) http.Handler {
+	t.Helper()
 	token, hash, err := newDeviceToken()
 	if err != nil {
 		t.Fatal(err)
@@ -299,6 +301,7 @@ func multipartRequest(t *testing.T, handler http.Handler, name string, contents 
 func streamingMultipart(t *testing.T, name string, size int64) (io.Reader, string) {
 	t.Helper()
 	reader, writer := io.Pipe()
+	t.Cleanup(func() { reader.Close() })
 	multipartWriter := multipart.NewWriter(writer)
 	go func() {
 		defer writer.Close()

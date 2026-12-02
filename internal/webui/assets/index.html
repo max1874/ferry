@@ -12,6 +12,9 @@
     <link rel="stylesheet" href="/settings-layout.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/confirmation.js" defer></script>
+    <script src="/preview-bytes.js" defer></script>
+    <script src="/file-limit.js" defer></script>
+    <script src="/file-limit-settings.js" defer></script>
     <script src="/access-settings.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
@@ -189,6 +192,27 @@
                 <button class="secondary" id="save-access" type="submit" disabled>Save new password</button>
                 <output id="access-settings-status" role="status"></output>
                 <button class="secondary" id="retry-access" type="button" hidden>Retry password status</button>
+              </div>
+            </form>
+          </section>
+          <section class="access-settings" id="server-settings" aria-labelledby="server-settings-title">
+            <h3 id="server-settings-title">This server</h3>
+            <form class="settings-split" id="file-limit-settings" aria-labelledby="file-limit-title" novalidate>
+              <div class="panel-copy">
+                <h4 id="file-limit-title">Maximum file size</h4>
+                <p>Applies to every device on this server. Larger files are refused before they upload.</p>
+              </div>
+              <div class="settings-fields">
+                <p id="file-limit-current"></p>
+                <input id="file-limit-slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Maximum file size" disabled>
+                <div class="password-row">
+                  <label>Size<input id="file-limit-value" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="24" disabled></label>
+                  <label class="file-limit-unit">Unit<select id="file-limit-unit" aria-label="Unit" disabled><option>B</option><option>KB</option><option>MB</option><option>GB</option></select></label>
+                </div>
+                <button class="secondary" id="file-limit-save" type="submit" disabled>Save maximum file size</button>
+                <output id="file-limit-status" role="status"></output>
+                <button class="secondary" id="file-limit-retry" type="button" hidden>Retry</button>
+                <p>Android keyboard image paste has a separate 16 MiB limit. Choose Files or Photos for larger images.</p>
               </div>
             </form>
           </section>
