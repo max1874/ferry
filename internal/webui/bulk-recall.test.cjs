@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { decideConfirmation } = require('./confirmation-test.cjs');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
 const message = id => ({ id, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
@@ -55,6 +56,7 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
   assert.ok(await flush(), 'metadata uses the checkbox space');
   const select = page.locator('#select-messages'), cancel = page.locator('#cancel-selection'), recall = page.locator('#recall-selected');
   assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.equal(await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).count(), 1);
   await select.click();
   assert.equal(await recall.isDisabled(), true);
   assert.equal(await page.getByRole('checkbox', {checked: false}).count(), 3);
@@ -78,7 +80,7 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
   await row(page, 'a').getByText('Text a').click();
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
   assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'recall-selected']);
-  assert.equal(await recall.innerText(), 'Recall');
+  assert.equal(await recall.innerText(), 'Delete');
   // A click on a row leaves focus on the page; Escape still leaves selection.
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('checkbox').count(), 0);
@@ -123,15 +125,15 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   await select.click();
   assert.equal(await recall.isDisabled(), true);
   for (const id of ['a', 'b', 'c']) await row(page, id).getByText(`Text ${id}`).click();
-  page.once('dialog', d => d.dismiss());
+  const cancelled = decideConfirmation(page, false);
   await recall.click();
+  await cancelled;
   assert.equal(await page.getByRole('checkbox', {checked: true}).count(), 3);
   assert.deepEqual(requests, []);
 
-  let prompt;
-  page.once('dialog', d => { prompt = d.message(); return d.accept(); });
+  const confirmation = decideConfirmation(page);
   await recall.click();
-  assert.match(prompt, /3 selected messages from all devices/);
+  assert.match(await confirmation, /3 selected messages from all devices/);
   assert.equal(await recall.isDisabled(), true);
   // While the first DELETE is pending a peer recalls c and sends d. Neither
   // event should transfer the confirmed selection to a different row.
@@ -142,10 +144,11 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   await page.keyboard.press('Escape'); // A confirmed batch cannot be dismissed halfway.
   assert.equal(await row(page, 'a').getByRole('checkbox').isChecked(), true);
   unblock();
-  await page.getByText('Recalled 2 of 3. 1 failed.').waitFor();
+  await page.getByText('Deleted 2 of 3. 1 failed.').waitFor();
   assert.deepEqual(requests, ['a', 'b']);
+  assert.equal(await recall.innerText(), 'Retry');
   assert.equal(await row(page, 'a').getByRole('checkbox').isChecked(), true);
-  await row(page, 'a').getByText('Recall failed: File is busy').waitFor();
+  await row(page, 'a').getByText('Delete failed: File is busy').waitFor();
   // The reason sits directly under the content of the row it belongs to.
   assert.ok(await row(page, 'a').locator('.recall-failure').evaluate(el => el.previousElementSibling.matches('.message-body')));
   assert.equal(await row(page, 'b').count(), 0);
@@ -153,20 +156,81 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   assert.equal(await row(page, 'd').getByRole('checkbox').isChecked(), false);
 
   fail = false;
-  page.once('dialog', d => d.accept());
+  const retry = decideConfirmation(page);
   await recall.click();
-  await page.getByText('Recalled 1 of 1.').waitFor();
+  await retry;
+  await page.getByText('Deleted 1 of 1.').waitFor();
   assert.deepEqual(requests, ['a', 'b', 'a']);
   assert.equal(await row(page, 'a').count(), 0);
   assert.equal(await row(page, 'd').count(), 1);
+});
+
+for (const fail of [false, true]) test('Stop waits for the in-flight ' + (fail ? 'failure' : 'success') + ' and retries only the remainder', async t => {
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const firstRequest = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  let first = true;
+  const {page, feed, requests} = await fixture(t, async id => {
+    if (first) {
+      first = false;
+      started();
+      await pending;
+      if (fail) return {status: 500, json: {error: {message: 'File is busy'}}};
+    }
+    return {json: {retracted_id: id}};
+  }, {width: fail ? 320 : 1280});
+  await page.getByRole('button', {name: 'Select messages'}).click();
+  for (const id of ['a', 'b', 'c']) await row(page, id).getByRole('checkbox').check();
+  let confirmation = decideConfirmation(page);
+  await page.getByRole('button', {name: 'Delete', exact: true}).click();
+  await confirmation;
+  await firstRequest;
+  await page.getByRole('button', {name: 'Stop', exact: true}).click();
+  assert.equal(await page.getByRole('button', {name: 'Stopping…', exact: true}).isDisabled(), true);
+  await page.getByText('Stopping after the current request.').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('checkbox', {checked: true}).count(), 3);
+  // A peer can finish another selected item while Stop waits. A new item must never join the retry.
+  feed.retracted_ids = ['c'];
+  feed.messages = [message('d')];
+  await row(page, 'd').waitFor();
+  assert.equal(await row(page, 'd').getByRole('checkbox').isDisabled(), true);
+  assert.deepEqual(requests, ['a']);
+  release();
+  await page.getByText(fail ? 'Deleted 1 of 3. 1 failed. 1 not sent.' : 'Deleted 2 of 3. 1 not sent.').waitFor();
+  assert.deepEqual(requests, ['a'], 'Stop must not begin the next DELETE');
+  assert.equal(await row(page, 'b').getByRole('checkbox').isChecked(), true);
+  assert.equal(await row(page, 'd').getByRole('checkbox').isChecked(), false);
+  const retry = page.getByRole('button', {name: 'Retry', exact: true});
+  assert.equal(await retry.isEnabled(), true);
+  assert.equal(await page.getByRole('button', {name: 'Cancel', exact: true}).isEnabled(), true);
+  if (fail) {
+    await row(page, 'a').getByText('Delete failed: File is busy').waitFor();
+    // Manually choosing a new scope resets the attempt's summary and action name.
+    await row(page, 'd').getByRole('checkbox').check();
+    assert.equal(await page.locator('#recall-selected').innerText(), 'Delete');
+    await row(page, 'd').getByRole('checkbox').uncheck();
+  } else {
+    assert.equal(await row(page, 'a').count(), 0);
+  }
+  confirmation = decideConfirmation(page);
+  await page.locator('#recall-selected').click();
+  await confirmation;
+  await page.getByText(fail ? 'Deleted 2 of 2.' : 'Deleted 1 of 1.').waitFor();
+  assert.deepEqual(requests, fail ? ['a', 'a', 'b'] : ['a', 'b']);
+  assert.equal(await row(page, 'b').count(), 0);
+  assert.equal(await row(page, 'd').count(), 1);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
 });
 
 test('a revoked device stops the confirmed queue', async t => {
   const { page, requests } = await fixture(t, () => ({status: 401, json: {}}));
   await page.getByRole('button', {name: 'Select messages'}).click();
   for (const id of ['a', 'b']) await row(page, id).getByRole('checkbox').check();
-  page.once('dialog', d => d.accept());
+  const confirmation = decideConfirmation(page);
   await page.locator('#recall-selected').click();
+  await confirmation;
   await page.getByText('This device is no longer connected.').waitFor();
   assert.deepEqual(requests, ['a']);
 });

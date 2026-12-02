@@ -292,10 +292,10 @@ private fun TimelineScreen(
     if (batch?.phase == BulkRecallPhase.CONFIRMING) {
         AlertDialog(
             onDismissRequest = model::cancelBulkRecall,
-            title = { Text("Recall ${messageCount(batch.selectedIds.size)}?") },
+            title = { Text("Delete ${messageCount(batch.selectedIds.size)}?") },
             text = { Text("Remove the selection from the server and all devices’ timelines. " +
                 "Copies, downloads already saved or in progress, and backups will remain.") },
-            confirmButton = { TextButton(onClick = model::confirmBulkRecall) { Text("Recall", color = MaterialTheme.colorScheme.error) } },
+            confirmButton = { TextButton(onClick = model::confirmBulkRecall) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
         )
     }
@@ -328,7 +328,7 @@ private fun TimelineScreen(
                 Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 if (!batch.busy) {
                     Button(onClick = model::requestBulkRecall, enabled = batch.selectedIds.isNotEmpty()) {
-                        Text(if (batch.attemptSize == 0) "Recall" else "Retry")
+                        Text(if (batch.attemptSize == 0) "Delete" else "Retry")
                     }
                 }
             }
@@ -371,11 +371,11 @@ private fun TimelineScreen(
         else Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
             if (batch.attemptSize == 0) {
-                Text("Select messages to recall.")
+                Text("Select messages to delete.")
             } else {
-                val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} recalled."
-                Text(if (batch.busy) "Recalling… $progress" else progress)
-                if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be recalled.")
+                val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
+                Text(if (batch.busy) "Deleting… $progress" else progress)
+                if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
                 val unattempted = batch.selectedIds.size - batch.failures.size
                 if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
                 else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
@@ -396,9 +396,9 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
     if (confirmingRecall && selection == null) {
         AlertDialog(
             onDismissRequest = { confirmingRecall = false },
-            title = { Text("Recall this message?") },
+            title = { Text("Delete this message?") },
             text = { Text("Remove it from all devices. Copies and downloads already saved will remain.") },
-            confirmButton = { TextButton(onClick = { confirmingRecall = false; onRecall() }) { Text("Recall") } },
+            confirmButton = { TextButton(onClick = { confirmingRecall = false; onRecall() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmingRecall = false }) { Text("Cancel") } },
         )
     }
@@ -445,7 +445,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
             // place, hidden and disabled, so bubbles do not move.
             Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp).alpha(if (interactive) 1f else 0f)) {
                 if (message is FerryMessage.Text) CopyButton(message.text, enabled = interactive)
-                ActionButton(recallIconPaths, if (recalling) "Recalling…" else "Recall", enabled = interactive && !recalling) {
+                ActionButton(recallIconPaths, if (recalling) "Deleting…" else "Delete", enabled = interactive && !recalling) {
                     confirmingRecall = true
                 }
             }
@@ -461,7 +461,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                     onValueChange = { onToggleSelection() })
                 .semantics {
                     contentDescription = "Select message from ${message.senderName}: $description" +
-                        (failure?.let { ". Recall failed: $it" } ?: "")
+                        (failure?.let { ". Delete failed: $it" } ?: "")
                 })
         }
     }
