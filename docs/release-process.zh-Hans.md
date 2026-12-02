@@ -86,6 +86,11 @@
 - **实测（2026-11-02）**：`v1.0.5` 指向 `6f5315f57212babe8a040c0db41bd83b88994dca`，由 agent 在 Max 明确授权（“没事直接发吧”）后发布。[CI 41371139439](https://github.com/max1874/ferry/actions/runs/41371139439) 五个任务全部通过；[release 41371544665](https://github.com/max1874/ferry/actions/runs/41371544665) 发布了该候选。CI 之外，镜像仓库为 `ghcr.io/max1874/ferry:1.0.5` 列出 `linux/amd64` 和 `linux/arm64`，Release 页面、Compose 下载和 APK 下载都可匿名访问。
 - **实测（2026-11-02）**：`FerryDrop-1.0.1-3.apk`（SHA-256 `ae6f02698546f7a0c1e0a0eaffd2f4adc45565e52c378d37946a8fe754b1154f`，证书 SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`，与 1.0.0 (2) 相同）已在真实 Android 手机上覆盖 1.0.0 (2) 安装，从手机拉回的 APK 与附件下载逐字节一致。当时手机连不上它的服务器，没有用真实消息看到新的 Android 时间线；Max 选择照常发布。Web 和 iOS 模拟器的观察见发版说明。
 
+## 1.0.6 记录
+
+- **实测（2026-12-02）**：`v1.0.6` 指向 `2d1a488d527a77fb1335431a03b94a152545a82d`，由 agent 在 Max 明确授权（“发吧”）后发布。[CI 46801171090](https://github.com/max1874/ferry/actions/runs/46801171090) 五个任务全部通过；[release 46803568484](https://github.com/max1874/ferry/actions/runs/46803568484) 发布了该候选。CI 之外，镜像仓库为 `ghcr.io/max1874/ferry:1.0.6` 列出 `linux/amd64` 和 `linux/arm64`，Compose 下载和 APK 下载都可匿名访问；下载的部署包指向 `ghcr.io/max1874/ferry:1.0.6`。上一个 head `da33ea7` 的 CI 在 iOS 任务上失败两次，原因是托管 runner 上列不出任何 iOS 模拟器（与一小时前通过的那次是同一个 runner 镜像）；下一次运行未做改动即通过。
+- **实测（2026-12-02）**：`FerryDrop-1.0.2-4.apk`（SHA-256 `f4be641bf5598311776a48d32aa59af94681a6f810b60b918c6f2a3f8501c581`，证书 SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`，与 1.0.1 (3) 相同）已在真实 Android 手机上覆盖 1.0.1 (3) 安装，并连接用发布代码起的局域网服务端实际操作：Delete 及其确认、一次删除 3 条、向上翻看时和在底部时发送。真机检查发现在底部时图片加载完成会让时间线不再跟随之后的新消息；已在 `da33ea7` 修复并在发布前于手机上复查。下载的 APK 与实际操作的文件逐字节一致。
+
 ## 1.0.0 之后
 
 三位新用户会各自按 README 独立部署 Ferry。记录每次部署的耗时和每个人卡住的具体位置。Ferry 不为此收集任何遥测。
