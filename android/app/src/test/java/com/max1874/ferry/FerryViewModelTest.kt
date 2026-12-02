@@ -669,6 +669,99 @@ class FerryViewModelTest {
         assertNull(model.state.value.bulkRecall)
     }
 
+    @Test fun accessSettingsRequireALoadedStateAndExplicitRemovalConfirmation() = runTest {
+        val read = CompletableDeferred<Boolean>()
+        val service = FakeService().apply { accessResult = { if (it == null) read.await() else it.isNotEmpty() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("keep this draft")
+        model.openSettings()
+        runCurrent()
+        model.setSharedPassword("too soon")
+        model.removeSharedPassword()
+        runCurrent()
+        assertEquals(listOf<String?>(null), service.accessCalls)
+        read.complete(false)
+        runCurrent()
+        model.setSharedPassword("   ")
+        model.setSharedPassword(" secret ")
+        runCurrent()
+        assertEquals(listOf(null, " secret "), service.accessCalls)
+        assertEquals(true, model.state.value.access?.required)
+        model.removeSharedPassword()
+        model.requestSharedPasswordRemoval()
+        model.cancelSharedPasswordRemoval()
+        model.removeSharedPassword()
+        runCurrent()
+        assertEquals(2, service.accessCalls.size)
+        model.requestSharedPasswordRemoval()
+        model.removeSharedPassword()
+        runCurrent()
+        assertEquals(listOf(null, " secret ", ""), service.accessCalls)
+        assertEquals(false, model.state.value.access?.required)
+        assertEquals("keep this draft", model.state.value.draft)
+        model.disconnect()
+    }
+
+    @Test fun reopeningSettingsWaitsForTheSubmittedWriteBeforeReadingAgain() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        var required = false
+        val service = FakeService().apply { accessResult = { if (it == null) required else write.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings()
+        runCurrent()
+        model.setSharedPassword("secret")
+        runCurrent()
+        model.closeSettings()
+        model.openSettings()
+        runCurrent()
+        assertEquals(listOf(null, "secret"), service.accessCalls)
+        assertTrue(model.state.value.access!!.busy)
+        required = true
+        write.complete(true)
+        runCurrent()
+        assertEquals(listOf(null, "secret", null), service.accessCalls)
+        assertEquals(true, model.state.value.access?.required)
+        service.accessResult = { throw FerryProtocolException("response lost") }
+        model.setSharedPassword("changed")
+        runCurrent()
+        assertNull(model.state.value.access?.required)
+        assertEquals("response lost", model.state.value.access?.error)
+        assertEquals(listOf(null, "secret", null, "changed"), service.accessCalls)
+        model.disconnect()
+    }
+
+    @Test fun accessResponsesCannotUpdateAReopenedPanelOrAnotherSession() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { accessResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings()
+        runCurrent()
+        model.closeSettings()
+        service.accessResult = { false }
+        model.openSettings()
+        runCurrent()
+        late.resume(true)
+        runCurrent()
+        assertEquals(false, model.state.value.access?.required)
+        service.accessResult = { suspendCoroutine { late = it } }
+        model.requestAccess()
+        runCurrent()
+        model.disconnect()
+        model.connect()
+        runCurrent()
+        service.accessResult = { false }
+        model.openSettings()
+        runCurrent()
+        late.resume(true)
+        runCurrent()
+        assertEquals(false, model.state.value.access?.required)
+        service.accessResult = { throw FerryApiException(401, "invalid_token", "expired") }
+        model.requestAccess()
+        runCurrent()
+        assertNull(model.state.value.access)
+        assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -718,6 +811,12 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        val accessCalls = mutableListOf<String?>()
+        var accessResult: suspend (String?) -> Boolean = { error("unexpected access request") }
+        override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
+            accessCalls += newPassword
+            return accessResult(newPassword)
+        }
         var joinResult: suspend () -> AccessClaim = { error("unexpected join") }
         var sessionResult: suspend () -> FerryDevice = { error("unexpected session") }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }

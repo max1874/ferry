@@ -1,0 +1,5 @@
+.settings-page .access-settings { margin-top: 0; }
+.settings-page .settings-intro { margin-top: 10px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.settings-actions button { min-height: 44px; }
+.settings-page button:disabled { opacity: .5; cursor: default; }

@@ -37,9 +37,9 @@ const deviceButton = document.querySelector("#device-button");
 const devicesPage = document.querySelector("#devices-page");
 const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
-const settingsPasswordInput = document.querySelector("#settings-password");
-const saveAccessButton = document.querySelector("#save-access");
-const accessSettingsStatus = document.querySelector("#access-settings-status");
+const settingsButton = document.querySelector("#settings-button");
+const settingsPage = document.querySelector("#settings-page");
+const devicesStatus = document.querySelector("#devices-status");
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
 const serverAddressInput = document.querySelector("#server-address");
@@ -379,6 +379,7 @@ function createSidebar() {
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   invalidateConfirmation();
+  accessSettings.close();
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -411,8 +412,10 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   httpNotice.hidden = location.protocol === "https:";
   conversationElement.hidden = true;
   devicesPage.hidden = true;
+  settingsPage.hidden = true;
   composerShell.hidden = true;
   deviceButton.hidden = true;
+  settingsButton.hidden = true;
   connectionElement.textContent = passwordRequired ? "Password required" : "Connect";
   accessError.textContent = message;
   connectionError = "";
@@ -425,15 +428,25 @@ function selectView(view) {
   const connected = Boolean(currentDevice);
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
+  const settingsActive = connected && view === "settings";
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
+  settingsPage.hidden = !settingsActive;
   timelineButton.classList.toggle("is-active", timelineActive);
   deviceButton.classList.toggle("is-active", devicesActive);
+  settingsButton.classList.toggle("is-active", settingsActive);
   if (timelineActive) timelineButton.setAttribute("aria-current", "page");
   else timelineButton.removeAttribute("aria-current");
   if (devicesActive) deviceButton.setAttribute("aria-current", "page");
   else deviceButton.removeAttribute("aria-current");
+  if (settingsActive) {
+    settingsButton.setAttribute("aria-current", "page");
+    void accessSettings.open();
+  } else {
+    settingsButton.removeAttribute("aria-current");
+    accessSettings.close();
+  }
   updateJumpToBottom();
 }
 
@@ -451,6 +464,7 @@ function showApp(device) {
   accessElement.hidden = true;
   sidebar.hidden = false;
   deviceButton.hidden = false;
+  settingsButton.hidden = false;
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
@@ -1258,6 +1272,7 @@ async function loadDevices() {
   }
   if (!response.ok) throw new Error(await readError(response));
   const payload = await response.json();
+  if (generation !== authGeneration) return;
   deviceList.replaceChildren();
   for (const device of payload.devices) {
     const row = document.createElement("div");
@@ -1296,7 +1311,7 @@ async function loadDevices() {
           await loadDevices();
         } catch (error) {
           if (generation !== authGeneration || error.name === "AbortError") return;
-          accessSettingsStatus.textContent = error.message;
+          devicesStatus.textContent = error.message;
           revoke.disabled = false;
         }
       });
@@ -1306,30 +1321,37 @@ async function loadDevices() {
   }
 }
 
+const accessSettings = createAccessSettings({
+  writeSignal: () => authController.signal,
+  form: document.querySelector("#shared-access-settings"), request: authenticatedFetch,
+  session: () => currentDevice && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
+  active: () => activeView === "settings" && !settingsPage.hidden,
+  lostSession: () => showAccess("This device is no longer connected."), readError,
+});
 timelineButton.addEventListener("click", () => selectView("timeline"));
-
+settingsButton.addEventListener("click", event => {
+  selectView("settings");
+  if (!settingsPage.hidden) document.querySelector("#settings-title").focus({preventScroll: event.detail !== 0});
+});
+for (const link of settingsPage.querySelectorAll(".settings-index a")) link.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  const heading = document.getElementById(link.hash.slice(1));
+  heading.focus({preventScroll: true});
+  heading.scrollIntoView({block: "start"});
+});
 deviceButton.addEventListener("click", openDevices);
 welcomeConnectButton.addEventListener("click", openDevices);
 
 async function openDevices() {
   selectView("devices");
-  accessSettingsStatus.textContent = "";
-  settingsPasswordInput.value = "";
+  devicesStatus.textContent = "";
+  const generation = authGeneration;
   try {
-    const [, response] = await Promise.all([
-      loadDevices(),
-      authenticatedFetch("/api/v1/settings/access", { cache: "no-store", signal: authController.signal }),
-    ]);
-    if (response.status === 401) {
-      showAccess("This device is no longer connected.");
-      return;
-    }
-    if (!response.ok) throw new Error(await readError(response));
-    const setting = await response.json();
-    accessSettingsStatus.textContent = setting.password_required ? "Password is enabled." : "No password is required.";
+    await loadDevices();
   } catch (error) {
-    if (error.name === "AbortError") return;
-    accessSettingsStatus.textContent = error.message;
+    if (generation !== authGeneration || error.name === "AbortError") return;
+    devicesStatus.textContent = error.message;
   }
 }
 
@@ -1398,34 +1420,6 @@ copyAddressButton.addEventListener("click", () => {
   }
 });
 serverAddressInput.addEventListener("focus", () => serverAddressInput.select());
-
-saveAccessButton.addEventListener("click", async () => {
-  saveAccessButton.disabled = true;
-  accessSettingsStatus.textContent = "Saving…";
-  const generation = authGeneration;
-  try {
-    const response = await authenticatedFetch("/api/v1/settings/access", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: settingsPasswordInput.value }),
-      signal: authController.signal,
-    });
-    if (generation !== authGeneration) return;
-    if (response.status === 401) {
-      showAccess("This device is no longer connected.");
-      return;
-    }
-    if (!response.ok) throw new Error(await readError(response));
-    const setting = await response.json();
-    settingsPasswordInput.value = "";
-    accessSettingsStatus.textContent = setting.password_required ? "Password enabled for new devices." : "Password disabled; new devices join directly.";
-  } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
-    accessSettingsStatus.textContent = error.message;
-  } finally {
-    saveAccessButton.disabled = false;
-  }
-});
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1603,7 +1597,10 @@ attachmentQueue.addEventListener("click", event => {
   (next?.querySelector(".remove-file") || textInput).focus();
 });
 window.addEventListener("storage", (event) => {
-  if ((event.key === "ferry_device_token" || event.key === null) && deviceToken !== readStoredToken()) invalidateConfirmation();
+  if ((event.key === "ferry_device_token" || event.key === null) && deviceToken !== readStoredToken()) {
+    invalidateConfirmation();
+    accessSettings.close();
+  }
 });
 window.addEventListener("resize", resizeComposer);
 window.addEventListener("scroll", () => { readerTravelled(); updateJumpToBottom(); }, { passive: true });

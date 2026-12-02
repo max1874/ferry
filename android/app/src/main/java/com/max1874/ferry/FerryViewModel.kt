@@ -47,6 +47,7 @@ data class FerryUiState(
     val draft: String = "",
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
+    val access: AccessPanel? = null,
     val messages: List<FerryMessage> = emptyList(),
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
     val files: List<QueuedFile> = emptyList(),
@@ -101,6 +102,8 @@ class FerryViewModel(
     private var selectionJob: Job? = null
     private var dragGrant: Closeable? = null
     private var sessionJob: Job? = null
+    private var accessJob: Job? = null
+    private var accessWriting = false
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
     private var sendJob: Job? = null
@@ -556,6 +559,80 @@ class FerryViewModel(
         }
     }
 
+    fun openSettings() {
+        val state = mutableState.value
+        if (!active || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
+        mutableState.update { it.copy(access = AccessPanel(busy = accessWriting)) }
+        if (!accessWriting) requestAccess()
+    }
+
+    fun closeSettings() {
+        // A submitted write belongs to the session; closing the screen does not undo it.
+        if (!accessWriting) { accessJob?.cancel(); accessJob = null }
+        mutableState.update { it.copy(access = null) }
+    }
+
+    fun requestAccess() = performAccess(null)
+
+    fun setSharedPassword(password: String) {
+        if (password.isNotBlank()) performAccess(password)
+    }
+
+    fun requestSharedPasswordRemoval() {
+        mutableState.update { state ->
+            val panel = state.access
+            if (!active || panel?.required != true || panel.busy) state
+            else state.copy(access = panel.copy(confirmingRemoval = true))
+        }
+    }
+
+    fun cancelSharedPasswordRemoval() {
+        mutableState.update { state ->
+            val panel = state.access
+            if (panel?.confirmingRemoval == true) state.copy(access = panel.copy(confirmingRemoval = false)) else state
+        }
+    }
+
+    fun removeSharedPassword() {
+        if (mutableState.value.access?.confirmingRemoval == true) performAccess("")
+    }
+
+    private fun performAccess(newPassword: String?) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val panel = mutableState.value.access ?: return
+        if (!active || mutableState.value.currentDevice == null || accessWriting || panel.busy ||
+            (newPassword != null && panel.required == null)) return
+        val current = generation
+        val writing = newPassword != null
+        accessWriting = writing
+        val pending = AccessPanel(required = panel.required, busy = true)
+        mutableState.update { it.copy(access = pending) }
+        accessJob = scope.launch {
+            try {
+                val required = service.access(parsed, credential, newPassword)
+                if (current != generation) return@launch
+                if (writing) accessWriting = false
+                if (mutableState.value.access === pending) {
+                    mutableState.update { it.copy(access = AccessPanel(required = required)) }
+                } else if (writing && mutableState.value.access != null) {
+                    // The screen reopened while this PUT was pending. Its GET must follow the write.
+                    mutableState.update { it.copy(access = AccessPanel()) }
+                    requestAccess()
+                }
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (current != generation || (!writing && mutableState.value.access !== pending)) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                // A failed write may have reached the server. Read again before offering another change.
+                else if (mutableState.value.access != null) mutableState.update { it.copy(access = AccessPanel(error = readable(error))) }
+            } finally {
+                if (writing && current == generation) accessWriting = false
+            }
+        }
+    }
+
     fun disconnect() {
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
@@ -578,6 +655,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            closeSettings()
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
             stopUploads()
             if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
@@ -609,6 +687,8 @@ class FerryViewModel(
 
     private fun invalidateSession() {
         generation++
+        accessWriting = false
+        closeSettings()
         pickerTicket = null
         sessionJob?.cancel(); sessionJob = null
         restoreJob?.cancel(); restoreJob = null

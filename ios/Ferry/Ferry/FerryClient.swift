@@ -5,6 +5,7 @@ import UIKit
 protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
@@ -39,6 +40,12 @@ struct FerryClient: FerryServicing {
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
         let payload: SessionPayload = try await json(endpoint: endpoint, path: "/api/v1/session", token: token)
         return payload.device
+    }
+
+    /// nil reads the policy; an explicitly empty password removes the shared join barrier.
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        try await json(endpoint: endpoint, path: "/api/v1/settings/access", method: password == nil ? "GET" : "PUT", token: token,
+                       body: try password.map { try JSONSerialization.data(withJSONObject: ["password": $0]) })
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0) async throws -> MessagesPage {

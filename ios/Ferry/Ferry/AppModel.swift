@@ -71,7 +71,11 @@ final class AppModel {
     private enum MessageState: Equatable { case visible, retracted }
     private var messageStates: [String: MessageState] = [:]
     private(set) var retracting: Set<String> = []
-    private var generation = UUID()
+    private var accessWrite: (id: UUID, task: Task<AccessPolicy, Error>)?
+    private var generation = UUID() {
+        didSet { accessWrite?.task.cancel(); accessWrite = nil }
+    }
+    var sessionID: UUID { generation }
     private var loadingImages: Set<String> = []
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
@@ -397,6 +401,42 @@ final class AppModel {
     }
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
+
+    /// Server access settings belong to the session that opened Settings.
+    func sharedAccess(password: String?) async throws -> Bool {
+        try Task.checkCancellation()
+        guard isActive, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
+        let current = generation
+        do {
+            // A submitted write belongs to this session, even when its view disappears.
+            // A later read waits for it to settle; neither cancellation nor reopening replays it.
+            if let pending = accessWrite {
+                _ = await pending.task.result
+                guard current == generation, isActive else { throw CancellationError() }
+                try Task.checkCancellation()
+                if accessWrite?.id == pending.id { accessWrite = nil }
+            }
+            let policy: AccessPolicy
+            if let password {
+                let id = UUID()
+                let task = Task { [client] in
+                    try await client.accessPolicy(endpoint: endpoint, token: token, password: password)
+                }
+                accessWrite = (id, task)
+                defer { if accessWrite?.id == id { accessWrite = nil } }
+                policy = try await task.value
+            } else {
+                policy = try await client.accessPolicy(endpoint: endpoint, token: token, password: nil)
+            }
+            guard current == generation, isActive else { throw CancellationError() }
+            try Task.checkCancellation()
+            return policy.password_required
+        } catch {
+            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            throw error
+        }
+    }
 
     func disconnect() {
         guard let endpoint else { phase = .setup; return }
