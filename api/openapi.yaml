@@ -154,8 +154,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [devices]
+                required: [devices, server_time]
                 properties:
+                  server_time:
+                    type: string
+                    format: date-time
+                    description: Server time in UTC when this list was sampled. Compare last_seen_at with this reference to avoid relying on the client's clock.
                   devices:
                     type: array
                     items: { $ref: "#/components/schemas/ListedDevice" }
@@ -455,6 +459,7 @@ components:
         kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }
         display_name: { type: string, description: Optional shared profile name; at most 64 UTF-8 bytes. }
+        last_seen_at: { type: string, format: date-time, description: Last successful device-token authentication in UTC. Absent when unrecorded; persistence may lag by at most one minute. }
         photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Content revision for the device photo. }
       additionalProperties: false
     DeviceKind:

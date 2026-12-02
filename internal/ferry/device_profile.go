@@ -3,6 +3,7 @@ package ferry
 // ListedDevice extends the connection identity only on GET /api/v1/devices.
 type ListedDevice struct {
 	Device
+	LastSeenAt  string `json:"last_seen_at,omitempty"`
 	Photo       string `json:"photo,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
 }

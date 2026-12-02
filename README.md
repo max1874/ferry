@@ -134,6 +134,8 @@ To send several files, pick them together or drop them onto the chat. In the iOS
 
 In the current source, transfers stream through disk and Settings offers a per-file limit from 1 byte to 56 GiB, default 512 MiB. Inline image previews stay bounded to 8 MiB; Android keyboard image paste keeps a separate 16 MiB limit. Upgrade native clients to see files over 64 MiB; the released-client feed remains compatible. See [Large files](docs/large-files.md).
 
+Devices in the current source also shows each device's last authenticated contact with the server, in local time. **Last seen unavailable** means the server has no timestamp to show; it is not an online/offline indicator. See [Device last seen](docs/device-presence.md).
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

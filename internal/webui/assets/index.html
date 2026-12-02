@@ -21,6 +21,7 @@
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/device-presence.js" defer></script>
     <script src="/photo-crop.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
@@ -179,6 +180,7 @@
         </section>
         <section class="devices-section" aria-labelledby="connected-devices-title">
           <h2 id="connected-devices-title">Connected devices</h2>
+          <p class="connect-note">Last seen is the most recent authenticated contact with this server. It does not indicate whether a device is online.</p>
           <div class="device-list" id="device-list" aria-live="polite"></div>
         </section>
         <p id="devices-status" role="status"></p>

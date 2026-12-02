@@ -632,6 +632,10 @@ final class AppModel {
         }
     }
 
+    func connectedDevices() async throws -> [ConnectedDevice] {
+        try await foreground { try await $0.devices(endpoint: $1, token: $2) }
+    }
+
     func readFileLimit() async throws -> Int64 {
         let current = generation
         if let pending = fileLimitWrite {

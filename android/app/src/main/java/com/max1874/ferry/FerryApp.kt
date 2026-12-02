@@ -113,6 +113,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     )
                 }
+                if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
             }
         }
@@ -284,6 +285,10 @@ private fun TimelineScreen(
                 Box {
                     OutlinedButton(onClick = { serverMenu = true }) { Text("More") }
                     DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
+                        DropdownMenuItem(text = { Text("Devices") }, onClick = {
+                            serverMenu = false
+                            model.openDevices()
+                        })
                         DropdownMenuItem(text = { Text("Settings") }, onClick = {
                             serverMenu = false
                             model.openSettings()

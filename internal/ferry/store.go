@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS access_settings (
 `
 
 type Store struct {
+	presence  devicePresence
 	db        *sql.DB
 	blobsDir  string
 	rendering chan struct{}
@@ -193,6 +194,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	columns := []struct {
 		table, name, statement string
 	}{
+		{"devices", "last_seen_at", "ALTER TABLE devices ADD COLUMN last_seen_at TEXT"},
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
@@ -396,7 +398,7 @@ func (s *Store) AuthenticateDevice(ctx context.Context, tokenHash [32]byte) (Dev
 func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	rows, err := s.db.QueryContext(ctx, `
         SELECT d.id, d.name, d.kind, d.created_at,
-        COALESCE(p.revision, ''), COALESCE(n.name, '')
+        COALESCE(p.revision, ''), COALESCE(n.name, ''), d.last_seen_at
         FROM devices d LEFT JOIN device_photos p ON p.device_id = d.id
         LEFT JOIN device_names n ON n.device_id = d.id ORDER BY d.created_at, d.id
     `)
@@ -407,11 +409,16 @@ func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 	devices := make([]ListedDevice, 0)
 	for rows.Next() {
 		var photo, name string
-		device, err := scanDevice(profileRow{rows, &photo, &name})
+		var storedSeen sql.NullString
+		device, err := scanDevice(profileRow{presenceRow{rows, &storedSeen}, &photo, &name})
 		if err != nil {
 			return nil, err
 		}
-		devices = append(devices, ListedDevice{Device: device, Photo: photo, DisplayName: name})
+		seen, err := s.lastSeen(device.ID, storedSeen)
+		if err != nil {
+			return nil, err
+		}
+		devices = append(devices, ListedDevice{Device: device, Photo: photo, DisplayName: name, LastSeenAt: seen})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate devices: %w", err)
@@ -451,6 +458,7 @@ func (s *Store) DeleteDevice(ctx context.Context, requesterID, id string) error 
 		}
 		return ErrInvalid
 	}
+	s.forgetSeen(id)
 	return nil
 }
 

@@ -81,6 +81,10 @@ struct SessionPayload: Decodable, Sendable {
 }
 
 nonisolated enum ProfileIdentity {
+    static func displayName(_ value: String?) -> String? {
+        guard let name = value?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty, name.utf8.count <= 64 else { return nil }
+        return name
+    }
     static func validID(_ value: String) -> Bool { value.wholeMatch(of: /[0-9a-f]{32}/) != nil }
     static func validPhoto(_ value: String) -> Bool { value.wholeMatch(of: /[0-9a-f]{16}/) != nil }
 }

@@ -967,6 +967,30 @@ class FerryViewModelTest {
         assertEquals(ConnectionPhase.SETUP, model.state.value.phase)
     }
 
+    @Test fun devicesIgnoreAResponseFromThePreviousOpeningAndHideAtLock() = runTest {
+        lateinit var late: Continuation<List<FerryDevice>>
+        val service = FakeService().apply { devicesResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openDevices()
+        runCurrent()
+        model.closeDevices()
+        service.devicesResult = { listOf(device().copy(name = "Current list")) }
+        model.openDevices()
+        runCurrent()
+        late.resume(listOf(device().copy(name = "Stale list")))
+        runCurrent()
+        assertEquals("Current list", model.state.value.devices?.items?.single()?.name)
+        model.openSettings()
+        model.changeLock("", "local secret")
+        runCurrent()
+        model.closeSettings()
+        model.openDevices()
+        runCurrent()
+        model.lockNow()
+        assertNull(model.state.value.devices)
+        model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -1016,6 +1040,8 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var devicesResult: suspend () -> List<FerryDevice> = { emptyList() }
+        override suspend fun devices(endpoint: ServerEndpoint, token: String) = devicesResult()
         var sessionInfoResult: (suspend () -> SessionInfo)? = null
         override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String) = sessionInfoResult?.invoke() ?: SessionInfo(sessionResult())
         val nameWrites = mutableListOf<String>()

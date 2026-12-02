@@ -62,6 +62,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Decided (Xalalau, 2026-12-02)**: Web, Android and iOS have a dedicated **Settings** screen. Its shared access password affects new devices joining this server; it is not a local app lock. An empty password field cannot remove protection: removal is a separate confirmed action. Settings keeps chat drafts and never turns an unknown or stale server response into a successful save ([Settings](settings.md)).
 - **Decided (Xalalau, 2026-12-02)**: file transfer streams through disk, with a server-wide maximum from 1 byte to 56 GiB, default 512 MiB, controlled by a slider and numeric field in Settings on every client. Image previews and Android keyboard paste keep separate explicit memory bounds; released clients retain their closed 64 MiB feed ([Large files](large-files.md)).
 - **Decided (Xalalau, 2026-12-02)**: presentation preferences stay on each device; profile name and photo are explicitly shared on its server. Link previews remain off and address-only until their own feature arrives ([Settings](settings.md)).
+- **Decided (Xalalau, 2026-12-02)**: Devices shows how long ago each device last authenticated, using the server's clock and elapsed time on the viewer's device. This provides device activity history without live online status, read receipts or automatic device removal ([Device last seen](device-presence.md)).
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
 - **Recommended**: privacy comes before a sense of magic; any future automatic synchronisation must be switched on explicitly and explain its boundaries.
 
@@ -73,7 +74,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 ## Explicitly not doing now
 
-- Friends, contacts, group management, presence, read receipts and "typing" indicators.
+- Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.
 - A third-party cloud-hosted account system.
 - Automatically reading and uploading the system clipboard, or automatically writing received messages into it.
 - Cross-device clipboard interoperability. Each device handles only its own clipboard.

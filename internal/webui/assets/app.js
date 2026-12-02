@@ -68,6 +68,10 @@ let retractionCursor = 0;
 const retracted = new Set();
 let loading = null;
 let sessionLoading = null;
+let devicesRead = null;
+let devicesDue = 0;
+let devicesTimer = null;
+let deviceListing = null;
 let currentDevice = null;
 let deviceToken = readStoredToken();
 let authGeneration = 0;
@@ -383,6 +387,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  stopDeviceReads();
   localGate.clearPasswords();
   accessPasswordInput.value = "";
   accessForm.querySelector("button[type=submit]").disabled = false;
@@ -446,6 +451,7 @@ function selectView(view) {
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
+  if (!devicesActive) stopDeviceReads();
   settingsPage.hidden = !settingsActive;
   timelineButton.classList.toggle("is-active", timelineActive);
   deviceButton.classList.toggle("is-active", devicesActive);
@@ -473,6 +479,7 @@ function selectView(view) {
 
 function showApp(device, maxFileBytes, headers) {
   if (!localGate.open || document.hidden) return;
+  stopDeviceReads();
   photoCrop.discard();
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
@@ -1369,68 +1376,131 @@ accessForm.addEventListener("submit", async (event) => {
   }
 });
 
-async function loadDevices() {
-  const generation = authGeneration;
-  const response = await authenticatedFetch("/api/v1/devices", { cache: "no-store", signal: authController.signal });
-  if (generation !== authGeneration) return;
-  if (response.status === 401) {
-    showAccess("This device is no longer connected.");
-    return;
+function stopDeviceReads() {
+  clearInterval(devicesTimer); devicesTimer = null;
+  deviceListing = null;
+  if (devicesRead) {
+    clearTimeout(devicesRead.timer);
+    devicesRead.controller.abort();
+    devicesRead = null;
   }
-  if (!response.ok) throw new Error(await readError(response));
-  const payload = await response.json();
-  if (generation !== authGeneration) return;
-  deviceList.replaceChildren();
-  for (const device of payload.devices) {
-    const row = document.createElement("div");
-    row.className = "device-row";
-    const copy = document.createElement("div");
-    const name = document.createElement("div");
-    name.className = "device-name";
+  devicesDue = 0;
+}
+
+// Advance the received server-relative ages without consulting the viewer's clock.
+function renderDeviceTimes() {
+  if (!deviceListing) return;
+  const elapsed = performance.now() - deviceListing.received;
+  for (const {device, meta, age} of deviceListing.rows) {
+    const presence = FerryPresence.presenceText(age, elapsed);
+    meta.textContent = device.id === currentDevice?.id ? "This device" :
+      `Connected ${new Date(device.created_at).toLocaleDateString()}${presence ? ` · ${presence}` : ''}`;
+  }
+}
+
+// Tick ages each second and read the list every ten seconds only while Devices
+// is visible. A slow read cannot overlap the next poll or repaint a later visit.
+function loadDevices(force = false) {
+  if (!localGate.open || document.hidden || !currentDevice || activeView !== "devices") return;
+  if (force) stopDeviceReads();
+  if (devicesTimer === null) devicesTimer = setInterval(() => {
+    if (!localGate.open || document.hidden || !currentDevice || activeView !== "devices") { stopDeviceReads(); return; }
+    renderDeviceTimes();
+    void loadDevices();
+  }, 1000);
+  if (devicesRead) return devicesRead.promise;
+  if (performance.now() < devicesDue) return;
+  devicesDue = performance.now() + 10_000;
+  const generation = authGeneration;
+  const read = devicesRead = {controller: new AbortController(), timer: null, promise: null};
+  const current = () => devicesRead === read && generation === authGeneration && localGate.open &&
+    !document.hidden && activeView === "devices" && !read.controller.signal.aborted;
+  read.timer = setTimeout(() => {
+    if (!current()) return;
+    devicesStatus.textContent = "Could not refresh devices. Trying again while this page is open.";
+    read.controller.abort();
+    devicesRead = null;
+  }, 10_000);
+  read.promise = (async () => {
+    try {
+      const response = await authenticatedFetch("/api/v1/devices", {cache: "no-store", signal: read.controller.signal});
+      if (!current()) return;
+      if (response.status === 401) { showAccess("This device is no longer connected."); return; }
+      if (!response.ok) throw new Error(await readError(response));
+      const payload = await response.json();
+      if (!current()) return;
+      if (!Array.isArray(payload.devices)) throw new Error("The server returned an unreadable device list.");
+      renderDevices(payload.devices, Date.parse(payload.server_time));
+      devicesStatus.textContent = "";
+    } catch (error) {
+      if (current() && error.name !== "AbortError") devicesStatus.textContent = error.message;
+    } finally {
+      clearTimeout(read.timer);
+      if (devicesRead === read) devicesRead = null;
+    }
+  })();
+  return read.promise;
+}
+
+function renderDevices(devices, serverTime) {
+  deviceListing = {received: performance.now(), rows: []};
+  const rows = new Map(Array.from(deviceList.children, row => [row.dataset.deviceId, row]));
+  for (const device of devices) {
+    let row = rows.get(device.id);
+    rows.delete(device.id);
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "device-row";
+      row.dataset.deviceId = device.id;
+      const copy = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "device-name";
+      const meta = document.createElement("div");
+      meta.className = "device-meta";
+      meta.setAttribute("aria-live", "off");
+      copy.append(name, meta);
+      const identity = document.createElement("div");
+      identity.className = "device-identity";
+      const icon = document.createElement("div");
+      icon.className = "device-list-icon";
+      icon.append(createDeviceIcon(device.kind));
+      identity.append(icon, copy);
+      row.append(identity);
+      if (device.id !== currentDevice.id) {
+        const revoke = document.createElement("button");
+        revoke.className = "revoke";
+        revoke.type = "button";
+        revoke.textContent = "Revoke";
+        revoke.addEventListener("click", async () => {
+          revoke.disabled = true;
+          const generation = authGeneration;
+          try {
+            const result = await authenticatedFetch(`/api/v1/devices/${device.id}`, {method: "DELETE", signal: authController.signal});
+            if (generation !== authGeneration) return;
+            if (result.status === 401) { showAccess("This device is no longer connected."); return; }
+            if (!result.ok) throw new Error(await readError(result));
+            await loadDevices(true);
+          } catch (error) {
+            if (generation !== authGeneration || error.name === "AbortError") return;
+            devicesStatus.textContent = error.message;
+            revoke.disabled = false;
+          }
+        });
+        row.append(revoke);
+      }
+      deviceList.append(row);
+    }
+    const name = row.querySelector(".device-name");
     if (device.display_name) {
       const person = document.createElement("span"), connection = document.createElement("span");
       person.className = "device-display-name"; person.textContent = device.display_name;
       connection.className = "device-connection-name"; connection.textContent = device.name;
       name.replaceChildren(person, " ", connection);
     } else name.textContent = device.name;
-    const meta = document.createElement("div");
-    meta.className = "device-meta";
-    meta.textContent = device.id === currentDevice.id ? "This device" : `Connected ${new Date(device.created_at).toLocaleDateString()}`;
-    copy.append(name, meta);
-    const identity = document.createElement("div");
-    identity.className = "device-identity";
-    const icon = document.createElement("div");
-    icon.className = "device-list-icon";
-    icon.append(createDeviceIcon(device.kind));
-    identity.append(icon, copy);
-    row.append(identity);
-    if (device.id !== currentDevice.id) {
-      const revoke = document.createElement("button");
-      revoke.className = "revoke";
-      revoke.type = "button";
-      revoke.textContent = "Revoke";
-      revoke.addEventListener("click", async () => {
-        revoke.disabled = true;
-        const generation = authGeneration;
-        try {
-          const result = await authenticatedFetch(`/api/v1/devices/${device.id}`, { method: "DELETE", signal: authController.signal });
-          if (generation !== authGeneration) return;
-          if (result.status === 401) {
-            showAccess("This device is no longer connected.");
-            return;
-          }
-          if (!result.ok) throw new Error(await readError(result));
-          await loadDevices();
-        } catch (error) {
-          if (generation !== authGeneration || error.name === "AbortError") return;
-          devicesStatus.textContent = error.message;
-          revoke.disabled = false;
-        }
-      });
-      row.append(revoke);
-    }
-    deviceList.append(row);
+    deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
   }
+  for (const row of rows.values()) row.remove();
+  renderDeviceTimes();
 }
 
 const accessSettings = createAccessSettings({
@@ -1505,7 +1575,7 @@ async function openDevices() {
   devicesStatus.textContent = "";
   const generation = authGeneration;
   try {
-    await loadDevices();
+    await loadDevices(true);
   } catch (error) {
     if (generation !== authGeneration || error.name === "AbortError") return;
     devicesStatus.textContent = error.message;

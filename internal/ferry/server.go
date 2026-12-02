@@ -247,6 +247,9 @@ func (s *server) requireDevice(next http.Handler) http.Handler {
 			s.internalError(w, err)
 			return
 		}
+		if err := s.store.markSeen(r.Context(), device.ID, s.now()); err != nil {
+			s.logger.Printf("record device contact: %v", err)
+		}
 		ctx := context.WithValue(r.Context(), deviceContextKey{}, device)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -424,7 +427,11 @@ func (s *server) listDevices(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]ListedDevice{"devices": devices})
+	// Measure last-seen ages on the server's clock, not the viewer's clock.
+	writeJSON(w, http.StatusOK, struct {
+		Devices    []ListedDevice `json:"devices"`
+		ServerTime string         `json:"server_time"`
+	}{devices, s.now().UTC().Format(time.RFC3339Nano)})
 }
 
 func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {
