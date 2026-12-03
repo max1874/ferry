@@ -73,6 +73,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: profile photo framing supports move, zoom, rotation and reset before Save. Cancel changes no shared profile, and only the small resulting raster is published ([Photo framing](settings.md#profile-photo-framing)).
 
+- **Decided (Max, 2026-11-30)**: native Change server opens above the current session with Cancel. Only a confirmed replacement retires the old session and its unsent work ([Changing server](change-server.md)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

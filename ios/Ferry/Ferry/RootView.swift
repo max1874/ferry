@@ -20,12 +20,15 @@ struct RootView: View {
                         }
                 }
             }
-            else { TimelineView(model: model) }
+            else { TimelineView(model: model).id(model.sessionID) }
         }
         .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
         .preferredColorScheme(prefs.theme.scheme)
         .onChange(of: model.localLock.locked) { _, locked in
             if !locked { Task { await model.resumeAfterUnlock() } }
+        }
+        .fullScreenCover(isPresented: Binding(get: { model.changingServer }, set: { if !$0 { model.cancelServerChange() } })) {
+            ChangeServerView(model: model)
         }
         .task { await model.start() }
     }
@@ -33,8 +36,16 @@ struct RootView: View {
 
 private struct AccessView: View {
     @Bindable var model: AppModel
+    var replacingServer = false
     @FocusState private var focused: Field?
+    @State private var confirmingChange = false
+    @State private var pendingChange: UUID?
     private enum Field { case server, name, password }
+    private var address: Binding<String> { replacingServer ? $model.newServerAddress : $model.serverAddress }
+    private var deviceName: Binding<String> { replacingServer ? $model.newDeviceName : $model.deviceName }
+    private var password: Binding<String> { replacingServer ? $model.newAccessPassword : $model.accessPassword }
+    private var connecting: Bool { replacingServer ? model.serverChangeConnecting : model.phase == .connecting }
+    private var error: String? { replacingServer ? model.serverChangeError : model.statusMessage }
 
     var body: some View {
         ScrollView {
@@ -50,24 +61,27 @@ private struct AccessView: View {
                 }
                 GlassEffectContainer(spacing: 16) {
                     VStack(spacing: 16) {
-                        TextField("Server address", text: $model.serverAddress)
+                        TextField("Server address", text: address)
                             .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never)
                             .autocorrectionDisabled().focused($focused, equals: .server)
-                            .accessibilityIdentifier("server-address")
-                        TextField("Device name", text: $model.deviceName)
+                            .accessibilityIdentifier(replacingServer ? "change-server-address" : "server-address")
+                            .disabled(replacingServer && connecting)
+                        TextField("Device name", text: deviceName)
                             .focused($focused, equals: .name).accessibilityIdentifier("device-name")
-                        SecureField("Password (if enabled)", text: $model.accessPassword)
+                            .disabled(replacingServer && connecting)
+                        SecureField("Password (if enabled)", text: password)
                             .textContentType(.password)
                             .focused($focused, equals: .password).accessibilityIdentifier("access-password")
-                        if let message = model.statusMessage {
+                            .disabled(replacingServer && connecting)
+                        if let message = error {
                             Text(message).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("access-error")
                         }
-                        Button { focused = nil; Task { await model.connect() } } label: {
-                            HStack { if model.phase == .connecting { ProgressView() }; Text("Connect").frame(maxWidth: .infinity) }
+                        Button(action: connect) {
+                            HStack { if connecting { ProgressView() }; Text("Connect").frame(maxWidth: .infinity) }
                         }
                         .buttonStyle(.glassProminent).controlSize(.large)
-                        .disabled(model.phase == .connecting)
+                        .disabled(connecting)
                         .accessibilityIdentifier("connect-device")
                     }
                     .padding(22).glassEffect(.regular, in: .rect(cornerRadius: 28))
@@ -76,6 +90,43 @@ private struct AccessView: View {
             .frame(maxWidth: 560)
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
+        }
+        .alert("Change server?", isPresented: $confirmingChange) {
+            Button("Change", role: .destructive, action: confirmChange)
+            Button("Cancel", role: .cancel) { pendingChange = nil }
+        } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
+    }
+
+    private func connect() {
+        focused = nil
+        guard replacingServer else { Task { await model.connect() }; return }
+        pendingChange = model.serverChangeID
+        if !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.files.isEmpty {
+            confirmingChange = true
+        } else { confirmChange() }
+    }
+
+    private func confirmChange() {
+        guard let request = pendingChange else { return }
+        pendingChange = nil
+        Task { await model.confirmServerChange(expected: request) }
+    }
+}
+
+private struct ChangeServerView: View {
+    @Bindable var model: AppModel
+    var body: some View {
+        NavigationStack {
+            AccessView(model: model, replacingServer: true)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { model.cancelServerChange() }.accessibilityIdentifier("cancel-change-server")
+                    }
+                }
+                .background {
+                    LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
+                                   startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
+                }
         }
     }
 }

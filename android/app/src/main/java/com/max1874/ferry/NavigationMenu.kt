@@ -12,6 +12,9 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 internal val menuIconPaths = listOf("M4 6h16", "M4 12h16", "M4 18h16")
@@ -21,7 +24,7 @@ private val serverIconPaths = listOf("M4 5h16v6H4z", "M4 13h16v6H4z", "M8 8h.01"
 
 /** The source navigation container with the destinations available in this feature series. */
 @Composable
-internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit, changeServer: () -> Unit) {
+internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit) {
     ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
@@ -33,9 +36,11 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
                 icon = { StrokeIcon(settingsIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Change server") }, selected = false,
-                onClick = { close(); changeServer() },
+                onClick = { if (state.canChangeServer) { close(); model.beginServerChange() } },
                 icon = { StrokeIcon(serverIconPaths, LocalContentColor.current, size = 18.dp) },
-                modifier = Modifier.padding(horizontal = 12.dp))
+                // The drawer item has no enabled state; show and announce it unavailable while busy.
+                modifier = Modifier.padding(horizontal = 12.dp).alpha(if (state.canChangeServer) 1f else 0.38f)
+                    .semantics { if (!state.canChangeServer) disabled() })
         }
     }
 }

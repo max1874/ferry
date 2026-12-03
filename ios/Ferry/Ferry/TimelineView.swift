@@ -46,7 +46,6 @@ struct TimelineView: View {
     @State private var path: [Destination] = []
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
-    @State private var confirmingChangeServer = false
 
     private func handlePaste(_ paste: LongTextPaste) {
         if prefs.askBeforeQueue {
@@ -184,10 +183,6 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
-            .alert("Change server?", isPresented: $confirmingChangeServer) {
-                Button("Change", role: .destructive) { model.disconnect() }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {
                     if pasteDecisionIsCurrent { model.queueTextFile(paste.text) }
@@ -242,8 +237,7 @@ struct TimelineView: View {
         switch choice {
         case .devices: path.append(.devices)
         case .settings: path.append(.settings)
-        case .changeServer:
-            if model.draft.isEmpty && model.files.isEmpty { model.disconnect() } else { confirmingChangeServer = true }
+        case .changeServer: model.beginServerChange()
         }
     }
 
@@ -279,7 +273,7 @@ struct TimelineView: View {
                 recallSummary(selection)
             }
             if model.phase == .offline {
-                Button("Change Server", systemImage: "network") { model.disconnect() }
+                Button("Change Server", systemImage: "network") { model.beginServerChange() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
             if model.preparingFiles {

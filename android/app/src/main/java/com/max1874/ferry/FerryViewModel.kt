@@ -42,6 +42,9 @@ const val MAX_QUEUED_FILES = 16
 /** A file waiting for Send. [error] is why its last upload was not confirmed. */
 data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null)
 
+data class ServerChangePanel(val address: String, val deviceName: String, val password: String = "",
+    val connecting: Boolean = false, val error: String? = null)
+
 internal data class ReadingPosition(val index: Int, val offset: Int, val atBottom: Boolean)
 
 data class FerryUiState(
@@ -59,6 +62,7 @@ data class FerryUiState(
     val access: AccessPanel? = null,
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
+    val serverChange: ServerChangePanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
     val display: DisplayOptions = DisplayOptions(),
@@ -87,10 +91,12 @@ data class FerryUiState(
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
     internal val canReadStorage: Boolean get() = !locked && display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
-        currentDevice != null && access == null && devices == null && bulkRecall == null
-    val canAddFiles: Boolean get() = !locked && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+        currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null
+    val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
+        !isSending && !preparingFile && bulkRecall == null && recalling.isEmpty() && downloadingMessageId == null
+    val canAddFiles: Boolean get() = !locked && serverChange == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = !locked && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+        get() = !locked && serverChange == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -136,6 +142,8 @@ class FerryViewModel(
     private var pickerTicket: String? = null
     private var selectionJob: Job? = null
     private var dragGrant: Closeable? = null
+    private var serverChangeJob: Job? = null
+    private var serverChangeRevision = 0L
     private var sessionJob: Job? = null
     private var storageHeaderVisible = false
     private var nextStorageRead = 0L
@@ -195,14 +203,14 @@ class FerryViewModel(
     fun updateDeviceName(value: String) = mutableState.update { if (it.locked) it else it.copy(deviceName = value, statusMessage = null) }
     fun updatePassword(value: String) = mutableState.update { if (it.locked) it else it.copy(password = value, statusMessage = null) }
     fun updateDraft(value: String) {
-        if (mutableState.value.locked) return
+        if (mutableState.value.locked || mutableState.value.serverChange != null) return
         draftRevision++
         mutableState.update { it.copy(draft = value, sendError = null) }
     }
 
     fun connect() {
         val snapshot = mutableState.value
-        if (!active || snapshot.locked) return
+        if (!active || snapshot.locked || snapshot.serverChange != null) return
         val parsed = try {
             ServerEndpoint.parse(snapshot.serverAddress)
         } catch (error: Exception) {
@@ -865,7 +873,7 @@ class FerryViewModel(
 
     fun openDevices() {
         val state = mutableState.value
-        if (!active || state.locked || state.currentDevice == null || state.devices != null) return
+        if (!active || state.locked || state.serverChange != null || state.currentDevice == null || state.devices != null) return
         closeSettings()
         stopStorageRead(clear = true)
         mutableState.update { it.copy(devices = DevicesPanel()) }
@@ -909,7 +917,7 @@ class FerryViewModel(
 
     fun openSettings() {
         val state = mutableState.value
-        if (!active || state.locked || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
+        if (!active || state.locked || state.serverChange != null || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
         closeDevices()
         stopStorageRead(clear = true)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
@@ -1084,6 +1092,7 @@ class FerryViewModel(
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
         generation++
+        cancelServerChange()
         stopStorageRead(clear = true)
         closeDevices()
         lockRevision++
@@ -1187,6 +1196,85 @@ class FerryViewModel(
         if (device != null && device == mutableState.value.currentDevice?.id && origin == endpoint?.origin) readingPosition = position
     }
 
+    /** Keep the current session and its unsent work until a new server acknowledges the replacement. */
+    fun beginServerChange() {
+        val state = mutableState.value
+        if (!active || !state.canChangeServer || state.serverChange != null || pendingPick != null) return
+        closeSettings(); closeDevices(); stopStorageRead(clear = true)
+        mutableState.update { it.copy(serverChange = ServerChangePanel(it.serverAddress, it.deviceName)) }
+    }
+
+    fun updateChangeServerAddress(value: String) = updateServerChange { it.copy(address = value, password = "", error = null) }
+    fun updateChangeDeviceName(value: String) = updateServerChange { it.copy(deviceName = value, error = null) }
+    fun updateChangePassword(value: String) = updateServerChange { it.copy(password = value, error = null) }
+
+    private fun updateServerChange(change: (ServerChangePanel) -> ServerChangePanel) {
+        mutableState.update { state ->
+            val panel = state.serverChange
+            if (!active || state.locked || panel == null || panel.connecting) state else state.copy(serverChange = change(panel))
+        }
+    }
+
+    private fun pauseServerChange() {
+        serverChangeRevision++
+        serverChangeJob?.cancel(); serverChangeJob = null
+        mutableState.update { it.copy(serverChange = it.serverChange?.copy(password = "", connecting = false)) }
+    }
+
+    fun cancelServerChange() {
+        pauseServerChange()
+        mutableState.update { it.copy(serverChange = null) }
+    }
+
+    fun confirmServerChange() {
+        val state = mutableState.value
+        val panel = state.serverChange ?: return
+        if (!active || state.locked || panel.connecting) return
+        val parsed: ServerEndpoint
+        val name: String
+        try {
+            parsed = ServerEndpoint.parse(panel.address)
+            name = normalizedDeviceName(panel.deviceName)
+        } catch (error: Exception) {
+            mutableState.update { it.copy(serverChange = panel.copy(error = readable(error))) }
+            return
+        }
+        val previous = endpoint?.origin ?: return
+        val current = generation
+        val request = ++serverChangeRevision
+        mutableState.update { it.copy(serverChange = panel.copy(connecting = true, error = null)) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val claim = service.join(parsed, name, panel.password)
+                if (!active || current != generation || request != serverChangeRevision || mutableState.value.locked || mutableState.value.serverChange == null) return@launch
+                // Retire this task before resetting, so reset does not cancel the successful handoff itself.
+                serverChangeJob = null
+                val next = resetSession(parsed, claim.token)
+                settings.origin = parsed.origin
+                settings.deviceName = name
+                val saved = runCatching { credentials.save(parsed.origin, claim.token) }
+                val left = if (saved.isSuccess && previous != parsed.origin) runCatching { credentials.remove(previous) }.exceptionOrNull() else null
+                val warning = listOfNotNull(saved.exceptionOrNull()?.let(::readable),
+                    left?.let { "The previous server’s saved credential could not be removed: ${readable(it)}" }).joinToString(" ").ifEmpty { null }
+                mutableState.update { it.copy(serverAddress = parsed.origin, deviceName = name, password = "",
+                    phase = ConnectionPhase.CONNECTED, currentDevice = claim.device, credentialWarning = warning, statusMessage = null) }
+                // The join is already confirmed. Only the read of session capabilities can be retried.
+                readSessionInfo(next)
+                startPolling()
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (current == generation && request == serverChangeRevision) mutableState.update {
+                    it.copy(serverChange = it.serverChange?.copy(connecting = false, error = readable(error)))
+                }
+            } finally {
+                if (serverChangeJob === currentCoroutineContext()[Job]) serverChangeJob = null
+            }
+        }
+        serverChangeJob = job
+        job.start()
+    }
+
     fun disconnect() {
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
@@ -1220,6 +1308,8 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            // Leaving to copy a new address keeps the change screen; its join and password do not survive.
+            if (mutableState.value.lockConfigured) cancelServerChange() else pauseServerChange()
             stopStorageRead(clear = true)
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
@@ -1263,6 +1353,7 @@ class FerryViewModel(
     private fun invalidateSession() {
         generation++
         sessionGeneration++
+        cancelServerChange()
         stopStorageRead(clear = true)
         nextStorageRead = 0L
         closeDevices()

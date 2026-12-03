@@ -40,6 +40,50 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testCancelServerChangeIgnoresLateJoinAndPreservesTheOldDraftAndQueue() async throws {
+        let service = ChangingServerService(), credentials = MemoryCredentials()
+        let model = makeModel(client: service, credentials: credentials)
+        await model.connect()
+        defer { model.setActive(false) }
+        let original = model.sessionID
+        model.draft = "keep this draft"
+        model.queueTextFile("keep this file")
+        let queued = model.files.map(\.id)
+        model.beginServerChange()
+        model.newServerAddress = "http://next.example"
+        let attempt = Task { await model.confirmServerChange() }
+        await waitUntil { service.pending != nil }
+        XCTAssertNotNil(service.pending)
+        model.cancelServerChange()
+        service.finish()
+        await attempt.value
+        XCTAssertEqual(model.sessionID, original)
+        XCTAssertEqual(model.serverAddress, "http://127.0.0.1:8080")
+        XCTAssertEqual(model.draft, "keep this draft")
+        XCTAssertEqual(model.files.map(\.id), queued)
+        XCTAssertEqual(credentials.token, "token")
+        XCTAssertFalse(model.changingServer)
+    }
+
+    func testFailedServerChangeCanBeCancelledWithoutLosingTheConnectedSession() async {
+        let service = ChangingServerService(), credentials = MemoryCredentials()
+        service.refuse = true
+        let model = makeModel(client: service, credentials: credentials)
+        await model.connect()
+        defer { model.setActive(false) }
+        model.draft = "keep this draft"
+        let original = model.sessionID
+        model.beginServerChange(); model.newServerAddress = "http://next.example"
+        await model.confirmServerChange()
+        XCTAssertNotNil(model.serverChangeError)
+        XCTAssertTrue(model.changingServer)
+        model.cancelServerChange()
+        XCTAssertEqual(model.sessionID, original)
+        XCTAssertEqual(model.phase, .connected)
+        XCTAssertEqual(model.draft, "keep this draft")
+        XCTAssertEqual(credentials.token, "token")
+    }
+
     func testMessageDecoderRejectsUnknownAndMismatchedKinds() throws {
         XCTAssertThrowsError(try decodeMessage(kind: "video", text: "hello", file: "null"))
         XCTAssertThrowsError(try decodeMessage(kind: "text", text: "hello", file: fileJSON))
@@ -1271,6 +1315,21 @@ private final class ProfileReceiptService: BaseService {
             "sender_name": identity.name, "created_at": identity.createdAt, "is_current_device": true]
         if let name { row["sender_id"] = identity.id; row["sender_display_name"] = name; row["sender_photo"] = photo }
         return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+}
+
+@MainActor
+private final class ChangingServerService: BaseService {
+    var pending: CheckedContinuation<AccessClaim, Error>?
+    var refuse = false
+    override func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
+        guard endpoint.origin == "http://next.example" else { return try await super.join(endpoint: endpoint, password: password, name: name) }
+        if refuse { throw FerryClient.ClientError.rejected("Wrong password") }
+        return try await withCheckedThrowingContinuation { pending = $0 }
+    }
+    func finish() {
+        pending?.resume(returning: AccessClaim(device: Device(id: "new", name: "New server", createdAt: "2026-08-30T00:00:00Z"), token: "new-token"))
+        pending = nil
     }
 }
 

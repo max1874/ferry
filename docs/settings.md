@@ -62,3 +62,5 @@ Acceptance: a nonsquare photo can be positioned, zoomed, rotated and reset witho
 ## Server storage display
 
 The storage indicator is enabled locally with the ring style by default. Settings offers a continuous line or segments, and a switch to hide it. Hiding also stops this browser's storage requests; choosing a style does not change the server or accelerate polling. It describes the capacity writable by the server on its attachment volume, including other data on that volume. An unavailable reading stays visibly unknown. See [Server storage indicator](server-storage.md).
+
+[Changing server](change-server.md)
