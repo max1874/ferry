@@ -272,7 +272,7 @@ The Web app works on every device. Optional native apps connect to the same Serv
 
 | App | Current state |
 | --- | --- |
-| iOS | Native SwiftUI MVP for iOS 26; FerryDrop 1.0.1 is on the [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820); 1.0.2 (3), with Delete, file queueing and the kept reading place, is in App Review |
+| iOS | Native SwiftUI MVP for iOS 26; FerryDrop 1.0.2, with Delete, file queueing and the kept reading place, is on the [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820) |
 | Android | Native Compose MVP for Android 8+; [download the signed APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk), app version 1.0.2 (4). Deleting and the timeline verified on a real phone |
 
 **iOS.** Open `ios/Ferry/Ferry.xcodeproj` in Xcode 26.6 or newer and run the `Ferry` scheme. Simulator builds need no Team; a physical device requires your Apple Development Team. Enter the Server URL, a device name and the optional password. For an archive, set the Team in Xcode and keep certificates and profiles outside Git:

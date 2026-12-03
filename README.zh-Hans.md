@@ -272,7 +272,7 @@ Web 应用可在所有设备上使用。可选的原生 App 连接同一个 Serv
 
 | App | 当前状态 |
 | --- | --- |
-| iOS | 面向 iOS 26 的原生 SwiftUI MVP；FerryDrop 1.0.1 已在 [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820) 上架；带删除、文件排队和保留阅读位置的 1.0.2 (3) 正在 App Review 审核 |
+| iOS | 面向 iOS 26 的原生 SwiftUI MVP；带删除、文件排队和保留阅读位置的 FerryDrop 1.0.2 已在 [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820) 上架 |
 | Android | 面向 Android 8+ 的原生 Compose MVP；[下载正式签名 APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk)，App 版本 1.0.2 (4)。已在真机验证删除和时间线 |
 
 **iOS。** 用 Xcode 26.6 或更新版本打开 `ios/Ferry/Ferry.xcodeproj`，运行 `Ferry` scheme。模拟器构建不需要 Team；真机需要你的 Apple Development Team。输入 Server 地址、设备名，以及可选的密码。要打 archive 时，在 Xcode 里设置 Team，并把证书和描述文件留在 Git 之外：
