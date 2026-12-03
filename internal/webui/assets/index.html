@@ -36,6 +36,7 @@
   <script src="/image-gallery.js" defer></script>
   <script src="/search.js" defer></script>
   <script src="/timeline-pager.js" defer></script>
+  <script src="/timeline-filter.js" defer></script>
   <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
@@ -139,6 +140,14 @@
         </div>
       </section>
       <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Message selection" hidden>
+        <div class="timeline-filters">
+        <div class="filter-menu timeline-filter-control" id="timeline-filter-control">
+          <button class="filter-menu-button" id="timeline-filter" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="timeline-filter-menu" aria-label="Filter by type: all" title="Filter by type: all">
+            <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"></path></svg><span class="filter-menu-label">All</span>
+          </button>
+          <div class="filter-menu-list" id="timeline-filter-menu" role="menu" aria-label="Filter by type" hidden></div>
+        </div>
+        </div>
         <button class="secondary chat-icon" id="chat-favorites" type="button" aria-label="Favorites" title="Favorites" aria-controls="favorites-page">
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"></path></svg>
         </button>
@@ -160,6 +169,15 @@
         <button class="revoke" id="recall-selected" type="button" disabled hidden>Delete</button>
       </div>
       <p class="sr-only" id="message-actions-hint">Right-click, hold, or press Enter or Shift+F10 for message actions. Use Select messages for multiple messages.</p>
+      <section id="timeline-filter-panel" aria-label="Filtered timeline" hidden>
+        <h2 id="timeline-filter-heading"></h2>
+        <div class="timeline-filter-summary">
+          <p id="timeline-filter-status" role="status"></p>
+          <button type="button" class="secondary" id="timeline-filter-refresh" hidden>Refresh</button>
+        </div>
+        <div class="messages" id="timeline-filter-results"></div>
+        <button type="button" class="secondary" id="timeline-filter-more" hidden>Show more</button>
+      </section>
       <nav class="messages" id="history-paging" aria-label="Timeline history" hidden>
         <div>
           <button class="secondary" id="history-more" type="button" aria-controls="messages">Load older messages</button>
@@ -234,7 +252,10 @@
         <header class="devices-head"><p>Ferry timeline</p><h1>Search</h1></header>
         <form id="search-form" class="access-settings" role="search">
           <label>Message text, URL or filename<input id="search-query" type="search" autocomplete="off" spellcheck="false"></label>
-          <select id="search-kind" aria-label="Message type" hidden><option value="all">All</option></select>
+          <label>Message type<select id="search-kind">
+            <option value="all">All</option><option value="media">Media</option><option value="document">Files</option>
+            <option value="link">Links</option><option value="music">Music</option><option value="voice">Voice</option><option value="gif">GIFs</option>
+          </select></label>
           <button class="secondary" id="search-submit" type="submit">Search</button>
         </form>
         <h2 id="search-heading" hidden></h2>

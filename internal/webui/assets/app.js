@@ -111,6 +111,8 @@ let recallingSelection = false;
 let recallAttempt = null;
 const rendered = new Map();
 const messageData = new Map();
+// Keep profile values, not history bodies. Removed result articles remain collectible.
+const senderProfiles = new Map(), messageFrames = new WeakMap();
 const preferences = browserSettings.values;
 let supportsProfiles = false;
 const favoritesButton = document.querySelector('#chat-favorites');
@@ -121,7 +123,7 @@ const favorites = createFavorites({
   session: () => localGate.open && currentDevice && authController.signal,
   actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
   latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: id => messageSearch.row(id),
-  checkOriginals: currentEdits.commit,
+  checkOriginals: currentEdits.commit, observeProfiles: followSenderProfiles,
   fetchPage: (before, signal) => readCurrentOriginals((supportsHistory ? '/api/v1/messages?history=favorites&limit=' : '/api/v1/favorites?limit=') + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
 });
 favoritesButton.addEventListener('click', () => { if (favorites.shown) selectView('favorites'); });
@@ -134,8 +136,30 @@ const messageSearch = createMessageSearch({
   fetchPage: (params, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams(params), signal),
   hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
     favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}),
-  addStar: favorites.addStar, isStale: staleSearchHit, goToMessage: openSearchMessage,
+  addStar: favorites.addStar, isStale: staleSearchHit, goToMessage: openSearchMessage, observeProfiles: followSenderProfiles,
 });
+
+const TYPE_FILTERS = Object.freeze({media:'Media', document:'Files', link:'Links', music:'Music', voice:'Voice', gif:'GIFs'});
+const typeFilterButton = document.querySelector('#timeline-filter');
+let restoreChatPosition = null;
+const timelineFilter = createTimelineFilter({
+  isActive: () => localGate.open && currentDevice && activeView === 'timeline' && !conversationElement.hidden,
+  fetchPage: ({kinds, ...params}, signal) => {
+    if (pager.opening) throw new Error('The timeline is still opening. Try again.');
+    return readSearchJSON('/api/v1/search?' + new URLSearchParams({...params, kind:kinds[0] || 'all'}), signal);
+  },
+  hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
+    favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}),
+  isStale: staleSearchHit, reveal: openTimelineOriginal, observeProfiles: followSenderProfiles,
+  describe: ({kinds}) => TYPE_FILTERS[kinds[0]] || 'All',
+  focusTarget: () => typeFilterButton,
+});
+const typeFilter = createFilterMenu({
+  root:document.querySelector('#timeline-filter-control'),button:typeFilterButton,
+  menu:document.querySelector('#timeline-filter-menu'), multiple:false, allLabel:'All',
+  onToggle: kind => changeFilter(kind), onClear: () => changeFilter(''),
+});
+
 const pager = createTimelinePager({
   session: () => localGate.open && currentDevice && !document.hidden && authController.signal,
   read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
@@ -259,6 +283,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  resetTimelineFilter(); restoreChatPosition = null;
   historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
   imageGallery?.close();
   favorites.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
@@ -270,7 +295,7 @@ function resetTimeline() {
   retractionCursor = 0;
   retracted.clear();
   rendered.clear();
-  messageData.clear();
+  messageData.clear(); senderProfiles.clear();
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
   messageImages.clear();
   imageObserver.disconnect();
@@ -486,7 +511,7 @@ function selectView(view) {
   if (view !== activeView) imageGallery?.close();
   if (!localGate.open) return;
   if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }
-  if (view !== "timeline") { closeEditor(); pager.leave(); }
+  if (view !== "timeline") { closeEditor(); pager.leave(); resetTimelineFilter(); restoreChatPosition = null; }
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
   const connected = Boolean(currentDevice);
@@ -497,7 +522,7 @@ function selectView(view) {
   if (view !== "search") messageSearch.leave();
   favoritesPage.hidden = !(connected && view === "favorites" && preferences["show-favorites"]);
   conversationElement.hidden = !timelineActive;
-  composerShell.hidden = !timelineActive;
+  composerShell.hidden = !timelineActive || timelineFilter.active;
   devicesPage.hidden = !devicesActive;
   if (!devicesActive) stopDeviceReads();
   settingsPage.hidden = !settingsActive;
@@ -523,6 +548,7 @@ function selectView(view) {
     localGate.clearPasswords();
   }
   favorites.viewChanged();
+  syncFilterControls();
   historyMotion.sync();
   updateJumpToBottom();
 }
@@ -618,6 +644,7 @@ function updateComposer() {
   // A paste that queues a file disables the field it came from; Send is the next step.
   if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
   updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
+  syncFilterDisabled();
 }
 
 function resizeComposer() {
@@ -633,10 +660,12 @@ function formatSize(bytes) {
 }
 
 function messageFrame(message) {
+  applySenderProfile(message); // Cached Favorites must not restore an older name or photo.
   const article = document.createElement("article");
   article.className = "message";
   article.classList.toggle("is-current-device", message.is_current_device === true);
   article.dataset.messageId = message.id;
+  messageFrames.set(article, message);
 
   const body = document.createElement("div");
   body.className = "message-body";
@@ -701,26 +730,52 @@ function renderMessage(message) {
   if (rendered.size === 1) renderRecallToolbar();
 }
 
-function redecorateSender(message) {
-  const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
-  const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
-  if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+function messageSenderID(message) {
+  return message.sender_id || (message.is_current_device ? currentDevice?.id : null);
 }
 
-// The server resolves a sender's name and photo when a row is read, and each row is read once. The latest
-// read is current, so earlier rows follow it instead of showing one person under two names. This device's
-// own rows follow its local profile (`profiles.changed`), which a pending sync may not have reached yet.
+function applySenderProfile(message) {
+  const id = messageSenderID(message), profile = senderProfiles.get(id);
+  if (!profile) return;
+  message.sender_id = id;
+  if (Object.hasOwn(profile, 'name')) message.sender_display_name = profile.name;
+  if (Object.hasOwn(profile, 'photo')) message.sender_photo = profile.photo;
+}
+
+function updateSenderProfiles(latest) {
+  const changed = new Set();
+  for (const [id, profile] of latest) {
+    const previous = senderProfiles.get(id);
+    if (previous && previous.name === profile.name && previous.photo === profile.photo) continue;
+    senderProfiles.set(id, profile); changed.add(id);
+  }
+  if (!changed.size) return;
+  // All mounted surfaces use messageFrame. A WeakMap lets us update their own
+  // message object without a registry retaining removed Search/filter results.
+  for (const article of document.querySelectorAll('article.message')) {
+    const message = messageFrames.get(article);
+    if (!message || !changed.has(messageSenderID(message))) continue;
+    applySenderProfile(message);
+    const icon = article.querySelector('.message-source-icon'), label = article.querySelector('.sender');
+    if (icon && label) {
+      icon.replaceChildren(createDeviceIcon(message.sender_kind));
+      profiles.decorate(message, icon, label);
+    }
+  }
+}
+
+// Call only for a newly accepted API page, before mounting its rows. Cached
+// redraws use the last observed profile without promoting an old snapshot.
+// Confirmed local choices keep precedence over this device's delayed reads.
 function followSenderProfiles(rows) {
   const latest = new Map();
-  for (const row of rows) if (row.sender_id && row.sender_id !== currentDevice?.id) latest.set(row.sender_id, row);
-  if (!latest.size) return;
-  for (const message of messageData.values()) {
-    const source = latest.get(message.sender_id);
-    if (!source || (message.sender_display_name === source.sender_display_name && message.sender_photo === source.sender_photo)) continue;
-    message.sender_display_name = source.sender_display_name;
-    message.sender_photo = source.sender_photo;
-    redecorateSender(message);
+  for (const row of rows) {
+    if (!row.sender_id) continue;
+    const profile = {name: row.sender_display_name || '', photo: row.sender_photo || ''};
+    if (row.sender_id === currentDevice?.id) Object.assign(profile, latest.get(row.sender_id) || senderProfiles.get(row.sender_id));
+    latest.set(row.sender_id, profile);
   }
+  updateSenderProfiles(latest);
 }
 
 function removeMessage(id) {
@@ -728,7 +783,7 @@ function removeMessage(id) {
   contextActions.removed(removedRow?.article);
   recoverDeletedEdit(id);
   retracted.add(id);
-  favorites.forget(id); messageSearch.invalidate(id); currentEdits.forget(id);
+  favorites.forget(id); messageSearch.invalidate(id); timelineFilter.invalidate(id); currentEdits.forget(id);
   messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
   const restoreFocus = article?.contains(document.activeElement);
@@ -769,7 +824,7 @@ function paintEditedText(article, message) {
 
 function receiveEdit(version, creationCursor = cursor) {
   if (!version || retracted.has(version.id)) return;
-  messageSearch.invalidate(version.id, editVersion(version));
+  messageSearch.invalidate(version.id, editVersion(version)); timelineFilter.invalidate(version.id, editVersion(version));
   const message = messageData.get(version.id);
   if (!message) { if (currentEdits.observe(version, creationCursor)) favorites.updateRow(version.id, version); return; }
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
@@ -992,12 +1047,13 @@ function checkedMessages() {
 }
 
 function renderRecallToolbar() {
+  recallToolbar.classList.toggle("is-selecting",selectingMessages);
   batches.syncSelection();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
-  favoritesButton.hidden = selectingMessages || !favorites.shown;
-  searchButton.hidden = selectingMessages;
-  recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
-  selectMessagesButton.hidden = selectingMessages || !rendered.size;
+  favoritesButton.hidden = messagesElement.hidden || selectingMessages || !favorites.shown;
+  searchButton.hidden = messagesElement.hidden || selectingMessages;
+  recallToolbar.hidden = !currentDevice;
+  selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
   chatMenu.sync();
@@ -1536,21 +1592,21 @@ function confirmFeed(payload) {
   connectionElement.textContent = 'Local'; connectionError = ''; renderStatus();
 }
 function applyHistory(page, initial) {
-  currentEdits.commit(page); favorites.seedHistory(page, initial);
+  currentEdits.commit(page); followSenderProfiles(page.messages); favorites.seedHistory(page, initial);
   for (let i=page.messages.length-1; i>=0; --i) renderMessage(page.messages[i]);
-  followSenderProfiles(page.messages);
   historyError = '';
   if (initial) { confirmFeed(page); initialNeedsBottom = !!page.messages.length; }
 }
 function applyFeed(page, limit, more) {
   const follow = followsNewest(), place = page.edited_messages?.length ? editScrollPlace() : null;
   currentEdits.commit(page);
+  followSenderProfiles([...page.messages, ...(page.edited_messages || [])]);
   for (const id of page.retracted_ids || []) removeMessage(id);
   for (const message of page.edited_messages || []) receiveEdit(message, page.next_cursor);
   for (const message of page.messages) renderMessage(message);
-  followSenderProfiles([...page.messages, ...(page.edited_messages || [])]);
   currentEdits.advanced(page.next_cursor);
   if (page.messages.length || page.edited_messages?.length || page.retracted_ids?.length) messageSearch.markChanged();
+  timelineFilter.feedChanged(page);
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
   if (follow && page.messages.length) window.scrollTo({top:document.body.scrollHeight, behavior:page.messages.length === 1 ? 'smooth':'instant'});
@@ -1873,13 +1929,10 @@ const profiles = createProfileSettings({
   capable: () => supportsProfiles, lostSession: () => showAccess("This device is no longer connected."), readError,
   changed: values => {
     Object.assign(currentDevice, values);
-    for (const message of messageData.values()) {
-      if (message.sender_id !== currentDevice.id && !message.is_current_device) continue;
-      message.sender_id = currentDevice.id;
-      if (Object.hasOwn(values, "display_name")) message.sender_display_name = values.display_name;
-      if (Object.hasOwn(values, "photo")) message.sender_photo = values.photo;
-      redecorateSender(message);
-    }
+    const profile = {...senderProfiles.get(currentDevice.id)};
+    if (Object.hasOwn(values, 'display_name')) profile.name = values.display_name;
+    if (Object.hasOwn(values, 'photo')) profile.photo = values.photo;
+    updateSenderProfiles(new Map([[currentDevice.id, profile]]));
   },
 });
 const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
@@ -1887,7 +1940,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
   if (id === 'images' || id === 'group-files') imageGallery?.close();
-  favorites.preferenceChanged(id); messageSearch.preferenceChanged(id);
+  favorites.preferenceChanged(id); messageSearch.preferenceChanged(id); timelineFilter.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   if (id === 'show-favorites') {
     document.documentElement.classList.toggle('no-favorites', !preferences['show-favorites']);
@@ -2334,12 +2387,14 @@ async function openTimelineOriginal(id, sequence, signal, admitted, minVersion =
   // Filter hits contain no interactive markup. Never patch a stale original
   // with that partial snapshot merely to make its edit version look current.
   if (editVersion(page.messages[0]) < minVersion) throw new Error('The message changed. Try opening it again.');
+  followSenderProfiles(page.messages);
   renderMessage(page.messages[0]);
   focusTimelineMessage(id);
 }
 
 function focusTimelineMessage(id) {
   const row = rendered.get(id)?.article; if (!row) return;
+  resetTimelineFilter(); restoreChatPosition = null;
   selectView('timeline');
   batches.reveal(row);
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
@@ -2383,6 +2438,7 @@ function updateHistoryControls() {
     window.scrollTo({top: document.body.scrollHeight, behavior: 'instant'});
   }
   historyMotion.sync();
+  syncFilterDisabled();
   releaseSendPlace();
 }
 
@@ -2426,3 +2482,46 @@ window.addEventListener('keydown', e => {
 });
 
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
+
+function canChangeFilter() {
+  return currentDevice && supportsHistory && !pager.opening && activeView === 'timeline' && !conversationElement.hidden &&
+    !editor && !selectingMessages && !recallingSelection && !sendProgress;
+}
+function resetTimelineFilter() {
+  if (timelineFilter.active) timelineFilter.reset();
+  messagesElement.hidden = false; syncFilterControls();
+}
+function syncFilterControls() {
+  const kinds = timelineFilter.kinds, label = TYPE_FILTERS[kinds[0]] || 'All';
+  typeFilter.render({entries:Object.entries(TYPE_FILTERS).map(([value,label]) => ({value,label})),
+    chosen:kinds,disabled:!canChangeFilter(),hidden:selectingMessages || !supportsHistory,
+    text:label,name:'Filter by type: ' + label.toLowerCase()});
+}
+function syncFilterDisabled() {
+  if (typeFilterButton.disabled === Boolean(canChangeFilter()) || !document.querySelector('#timeline-filter-menu').children.length) syncFilterControls();
+}
+function syncTimelineSurface() {
+  messagesElement.hidden = timelineFilter.active;
+  const wasHidden = composerShell.hidden;
+  composerShell.hidden = !chatVisible();
+  if (wasHidden && !composerShell.hidden) resizeComposer();
+  updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
+  for (const [figure,request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
+}
+function changeFilter(kind) {
+  if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') || kind && !Object.hasOwn(TYPE_FILTERS,kind)) {
+    syncFilterControls(); return;
+  }
+  if (kind === (timelineFilter.kinds[0] || '')) return;
+  invalidateConfirmation(); imageGallery?.close(); touchY = null;
+  if (!timelineFilter.active) {
+    const y=window.scrollY,anchor=captureTimelineAnchor();
+    restoreChatPosition=()=>{window.scrollTo({top:y,behavior:'instant'});anchor();};
+    batches.clearActions();setAttachmentMenuOpen(false);pager.leave();
+  }
+  if (!kind) resetTimelineFilter();
+  else {timelineFilter.show({kinds:[kind]});syncFilterControls();}
+  syncTimelineSurface();
+  if (!kind) {restoreChatPosition?.();restoreChatPosition=null;}
+  historyMotion.sync();
+}

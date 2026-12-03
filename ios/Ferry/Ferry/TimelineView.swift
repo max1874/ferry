@@ -52,6 +52,7 @@ struct TimelineView: View {
     @State private var collapsedGroups: Set<String> = []
     @State private var galleryID: String?
     @State private var showingSearch = false
+    @State private var showingFilter = false
     @State private var pendingJump: MessagePayload?
     @State private var readingID: String?
     @State private var topBlock: String?
@@ -120,7 +121,7 @@ struct TimelineView: View {
                 // closing the keyboard; dragging or tapping the timeline closes it.
                 .scrollPosition(id: $topBlock)
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && model.isActive, identity: model.sessionID) { loadEarlier() }
+                .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && !showingFilter && model.isActive, identity: model.sessionID) { loadEarlier() }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 // Dropped files join the queue; only Send publishes them.
@@ -173,6 +174,12 @@ struct TimelineView: View {
                 // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
                 .safeAreaInset(edge: .bottom) { composer }
+                .sheet(isPresented: $showingFilter, onDismiss: {
+                    guard let target = pendingJump else { return }
+                    pendingJump = nil; followingNewest = false
+                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
+                    readingID = target.id
+                }) { FilteredTimeline(model: model) { pendingJump = $0 } }
                 .sheet(isPresented: $showingSearch, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil; followingNewest = false
@@ -190,6 +197,9 @@ struct TimelineView: View {
             .navigationTitle("FerryDrop")
             .toolbar {
                 if model.recallSelection == nil && !model.plainFeed {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Filter by type", systemImage: "line.3.horizontal.decrease") { composerFocused = false; showingFilter = true }.labelStyle(.iconOnly)
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }.labelStyle(.iconOnly)
                     }

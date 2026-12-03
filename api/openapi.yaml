@@ -580,10 +580,10 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
   /api/v1/search:
     get:
-      description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents.
+      description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents. A non-all kind can browse without text; kind values are single-choice. Media includes images/video except GIF; document is other files; voice recognizes Ferry recorder names and compatible audio types. Classification never contacts URLs or reads attachment bytes.
       parameters:
-        - { name: q, in: query, required: true, schema: { type: string }, description: Nonempty after trimming; at most 256 UTF-8 bytes. }
-        - { name: kind, in: query, schema: { type: string, enum: [all], default: all } }
+        - { name: q, in: query, schema: { type: string }, description: At most 256 UTF-8 bytes after trimming; required only for kind=all. }
+        - { name: kind, in: query, schema: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif], default: all } }
         - { name: before, in: query, schema: { type: integer, minimum: 0 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
