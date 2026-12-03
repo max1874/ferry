@@ -146,6 +146,19 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun sendWaitsForTheSessionLimitsAfterConnecting() = runTest {
+        val session = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply { sessionInfoResult = { session.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("ready")
+        assertTrue(!model.state.value.canSend)
+        session.complete(SessionInfo(device(), maxFileBytes = 1024))
+        runCurrent()
+        assertTrue(model.state.value.canSend)
+        assertEquals(1024L, model.state.value.maxFileBytes)
+        model.disconnect()
+    }
+
     @Test fun earlierRowsFollowASendersLatestProfile() = runTest {
         val other = "fedcba9876543210fedcba9876543210"
         fun row(sequence: Long, profile: SenderProfile) = FerryMessage.Text(
@@ -1344,7 +1357,9 @@ class FerryViewModelTest {
             return accessResult(newPassword)
         }
         var joinResult: suspend () -> AccessClaim = { error("unexpected join") }
-        var sessionResult: suspend () -> FerryDevice = { error("unexpected session") }
+        var sessionResult: suspend () -> FerryDevice = {
+            FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
+        }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }

@@ -66,6 +66,8 @@ data class FerryUiState(
     val serverStorage: ServerStorage? = null,
     val serverChange: ServerChangePanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
+    /** The session's file limit and features are read; Send waits for them, as on iOS. */
+    val sessionInfoLoaded: Boolean = false,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
     val display: DisplayOptions = DisplayOptions(),
     val features: ServerFeatures = ServerFeatures(),
@@ -101,7 +103,7 @@ data class FerryUiState(
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
     val canAddFiles: Boolean get() = !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+        get() = sessionInfoLoaded && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -167,7 +169,6 @@ class FerryViewModel(
     private var fileLimitWriting = false
     private var fileLimitRevision = 0L
     private var sessionInfoJob: Job? = null
-    private var sessionInfoLoaded = false
     private var imageLane = Mutex()
     private val imageJobs = mutableMapOf<String, Job>()
     private var photoTicket: String? = null
@@ -1141,7 +1142,7 @@ class FerryViewModel(
     }
 
     private fun readSessionInfo(current: Long) {
-        if (!active || mutableState.value.locked || sessionInfoLoaded || sessionInfoJob?.isActive == true) return
+        if (!active || mutableState.value.locked || mutableState.value.sessionInfoLoaded || sessionInfoJob?.isActive == true) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         val revision = fileLimitRevision
@@ -1151,8 +1152,7 @@ class FerryViewModel(
                     try {
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
-                        sessionInfoLoaded = true
-                        mutableState.update { it.copy(features = session.features,
+                        mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
                             maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
                         shareProfile()
                         return@launch
@@ -1193,7 +1193,7 @@ class FerryViewModel(
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
         bulkRecallJob?.cancel(); bulkRecallJob = null
-        sessionInfoJob?.cancel(); sessionInfoJob = null; sessionInfoLoaded = false
+        sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
         imageLane = Mutex(); loadingImages.clear(); loadingSenderPhotos.clear()
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
@@ -1475,7 +1475,7 @@ class FerryViewModel(
         fileLimitWriting = false
         fileLimitRevision++
         sessionInfoJob?.cancel(); sessionInfoJob = null
-        sessionInfoLoaded = false
+        mutableState.update { it.copy(sessionInfoLoaded = false) }
         closeSettings()
         pickerTicket = null
         sessionJob?.cancel(); sessionJob = null
