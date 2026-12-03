@@ -66,6 +66,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
 	api.HandleFunc("GET /api/v1/favorites", s.listFavorites)
 	api.HandleFunc("GET /api/v1/search", s.searchMessages)
+	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
@@ -287,6 +288,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
+	w.Header().Set("X-Ferry-Export", "1")
 	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
@@ -317,6 +319,7 @@ func (s *server) accessStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
+	w.Header().Set("X-Ferry-Export", "1")
 	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")

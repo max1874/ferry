@@ -74,3 +74,20 @@ The chat filter searches the whole history. Choose one type: **Media**, **Files*
 Ferry classifies from text, names and file types. It does not listen to recordings, inspect attachment contents or visit links to choose a category. A renamed or imported recording may appear under Music.
 
 Filtered results are individual matching messages, newest first. Nonmatching files from the same send are not included. Use **Show more** for older results and **Go to message** for the original. Clearing the filter restores the ordinary chat, its draft and reading place. This version selects one type at a time.
+
+## Export a readable folder
+
+Open **Export** on Web or **Export chat** in the native app menu, then choose the folder/file export option. Pick a parent folder and keep the page or app in the foreground. Ferry writes a `Ferry-<archive_id>` folder containing `conversation.txt` and original attachments under `files/`. The English transcript includes timestamps, sending device names, current text, shared stars and relative file paths.
+
+Reuse the same exporter, destination and browser/app profile to resume an export. Keep its receipts and exported files intact: they let Ferry recognize completed originals without overwriting unrelated files. A changed or missing receipt, changed saved file or filename collision may require a fresh destination. If shared history changes during export, Ferry stops rather than claiming a mixed copy is complete; run it again when the content is stable.
+
+This is a readable copy, **not a restorable server backup**. It excludes device credentials and the server database. Keep using the [backup procedure](../README.md#upgrade-and-back-up) for restoration.
+
+Web folder export needs a secure browser context, a writable directory picker and the required storage/locking APIs. On plain LAN HTTP or an unsupported browser, the destination computer can use the CLI from the same source checkout (Go 1.26.3 or newer and a filesystem that supports hard links):
+
+```sh
+go build -o ferry-export ./cmd/ferry-export
+./ferry-export -server http://192.168.1.20:42817 -dest ./MyExports
+```
+
+The CLI joins as **Ferry Export** and stores its device token in a private user configuration directory, outside the export. If joining needs a password, supply it through `FERRY_ACCESS_PASSWORD`; an existing device token can be supplied through `FERRY_DEVICE_TOKEN` to skip joining and token storage. Keep credentials out of command arguments, URLs and the exported folder. Stop with Ctrl+C and rerun against the same destination to resume verified completed files.

@@ -13,6 +13,7 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
@@ -225,6 +226,17 @@ struct FerryClient: FerryServicing {
                                               limit: TransferIO.fileLimit, expected: file.size)
     }
 
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {
+        var query: [URLQueryItem] = [.init(name: "after", value: String(after)), .init(name: "limit", value: "16")]
+        if let revision { query.append(.init(name: "revision", value: revision)) }
+        let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: "/api/v1/export", queryItems: query), token: token),
+                                                 session: session, name: "manifest", limit: 8 << 20)
+        let data = try withExtendedLifetime(file) { try Data(contentsOf: file.url) }
+        let page = try JSONDecoder().decode(ArchivePage.self, from: data)
+        try page.validate(after: after, revision: revision)
+        return page
+    }
+
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         guard before >= 0 else { throw ClientError.invalidResponse }
         let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline"),
@@ -337,6 +349,9 @@ extension FerryServicing {
     }
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
         try await message(endpoint: endpoint, token: token, sequence: sequence)
+    }
+    func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {
+        throw TransferIssue("Folder export is unavailable on this server.")
     }
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         throw FerryClient.ClientError.plainFeedOnly

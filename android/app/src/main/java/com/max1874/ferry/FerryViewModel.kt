@@ -88,6 +88,7 @@ data class FerryUiState(
     val favoritePage: PagePosition = PagePosition(),
     val favoriteRows: List<FerryMessage> = emptyList(),
     val legacyFeed: Boolean = false,
+    val export: ExportPanel? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
@@ -127,6 +128,7 @@ class FerryViewModel(
     private val externalScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val exportDestination: ExportDestination? = null,
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -193,6 +195,7 @@ class FerryViewModel(
     private var pollJob: Job? = null
     private var sendJob: Job? = null
     private var downloadJob: Job? = null
+    private var exportJob: Job? = null
     private var groupJob: Job? = null
     private var searchJob: Job? = null
     private var searchRevision = 0L
@@ -1202,6 +1205,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        stopExport()
+        mutableState.update { it.copy(export = null) }
         cancelHistoryPages()
         closeFavorites()
         closeSearch()
@@ -1279,6 +1284,7 @@ class FerryViewModel(
         val ticket = when (kind) {
             PickKind.Photos, PickKind.Files -> { if (!state.canAddFiles) return false; beginFilePick() }
             PickKind.HeaderPhoto -> beginHeaderPhotoPick() ?: return false
+            PickKind.Folder -> beginExportPick() ?: return false
             PickKind.Save, PickKind.GroupZip -> null
         }
         pendingPick = PickRequest(kind, ticket, download, group)
@@ -1307,6 +1313,7 @@ class FerryViewModel(
         when (request.kind) {
             PickKind.Photos, PickKind.Files -> finishFilePick(request.ticket, uris)
             PickKind.HeaderPhoto -> finishHeaderPhotoPick(request.ticket, uris.firstOrNull())
+            PickKind.Folder -> finishExportPick(request.ticket, uris.firstOrNull())
             PickKind.GroupZip -> request.group?.let { group -> uris.firstOrNull()?.let { saveGroup(group, it) } }
             PickKind.Save -> request.download?.let { selection -> uris.firstOrNull()?.let { download(selection.file, selection.id, it) } }
         }
@@ -1439,6 +1446,7 @@ class FerryViewModel(
             cancelHistoryPages()
             searchRevision++; searchJob?.cancel(); searchJob = null
             mutableState.update { it.copy(search = it.search?.copy(loading = false, locating = null)) }
+            stopExport()
             // Leaving to copy a new address keeps the change screen; its join and password do not survive.
             if (mutableState.value.lockConfigured) cancelServerChange() else pauseServerChange()
             suspendEdit()
@@ -1486,6 +1494,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        stopExport()
+        mutableState.update { it.copy(export = null) }
         cancelHistoryPages()
         mutableState.update { it.copy(timelinePage = PagePosition(), favoritePage = PagePosition(), favoriteRows = emptyList(), legacyFeed = false) }
         favoriteHeadDirty = false
@@ -2047,6 +2057,76 @@ class FerryViewModel(
         mutableState.update { it.copy(search = ChatSearch(query = SearchQuery(kind = kind), filter = true)) }
         search()
     }
+
+    fun openExport() {
+        val origin = endpoint?.origin ?: return
+        if (!active || token == null || mutableState.value.export != null || mutableState.value.legacyFeed) return
+        mutableState.update { it.copy(export = ExportPanel(tree = exportDestination?.selected(origin))) }
+    }
+
+    fun closeExport() = mutableState.update { if (it.export?.busy == true) it else it.copy(export = null) }
+
+    fun beginExportPick(): String? {
+        val panel = mutableState.value.export ?: return null
+        if (!active || panel.busy || panel.picker != null) return null
+        val ticket = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(picker = ticket)) }
+        return ticket
+    }
+
+    fun finishExportPick(ticket: String?, tree: String?) {
+        val panel = mutableState.value.export ?: return
+        val origin = endpoint?.origin ?: return
+        if (ticket == null || ticket != panel.picker) return
+        val next = try {
+            if (tree == null) panel else {
+                checkNotNull(exportDestination).select(origin, tree)
+                ExportPanel(tree = tree)
+            }
+        } catch (error: Exception) {
+            panel.copy(message = "Could not use this folder. Select a writable local folder. ${readable(error)}")
+        }
+        mutableState.update { it.copy(export = next.copy(picker = null)) }
+    }
+
+    fun exportChat() {
+        val destination = exportDestination ?: return
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val panel = mutableState.value.export ?: return
+        val tree = panel.tree ?: return
+        if (!active || state.value.locked || panel.busy || panel.picker != null || exportJob?.isCompleted == false) return
+        val current = generation
+        val run = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(run = run, message = "Reading export manifest…")) }
+        exportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var message = "Export interrupted. Retry to keep confirmed files and refresh the transcript."
+            try {
+                message = withContext(ioDispatcher) {
+                    destination.export(tree, parsed, credential) { progress -> mutableState.update {
+                        if (it.export?.run == run && !it.export.stopping) it.copy(export = it.export.copy(message = progress)) else it
+                    } }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                message = when {
+                    error is SecurityException -> "Folder access was denied. Select the folder again."
+                    error is FerryApiException && error.status == 409 -> "The timeline changed. Retry to export its current revision."
+                    else -> listOfNotNull(mutableState.value.export?.message, "Export not completed. ${readable(error)}").joinToString("\n")
+                }
+            } finally {
+                mutableState.update { if (it.export?.run != run) it else it.copy(export = it.export.copy(run = null, stopping = false, message = message)) }
+            }
+        }
+    }
+
+    fun stopExport() {
+        mutableState.update { if (it.export?.busy != true) it else it.copy(export = it.export.copy(stopping = true, message = "Stopping export…")) }
+        exportJob?.cancel()
+    }
+
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

@@ -1,5 +1,7 @@
 import Foundation
+import CryptoKit
 import Darwin
+import Synchronization
 
 nonisolated struct TransferIssue: LocalizedError, Sendable {
     let message: String
@@ -49,10 +51,15 @@ nonisolated enum TransferIO {
         TransferIssue("“\(name)” is too large. The limit on this server is \(FileLimitFormat.formatLimit(limit)) per file.")
     }
 
+    struct Stamp: Codable, Equatable, Sendable {
+        let bytes: Int64
+        let sha256: String
+    }
+
     @discardableResult static func read(_ input: FileHandle, into output: FileHandle? = nil,
                                         limit: Int64, expected: Int64? = nil,
-                                        check: () throws -> Void = {}) throws -> Int64 {
-        var bytes: Int64 = 0
+                                        hashing: Bool = true, check: () throws -> Void = {}) throws -> Stamp {
+        var hash = SHA256(), bytes: Int64 = 0
         while true {
             try Task.checkCancellation(); try check()
             let copied = try autoreleasepool { () throws -> Bool in
@@ -61,12 +68,13 @@ nonisolated enum TransferIO {
                 guard bytes <= limit else { throw tooLarge }
                 if let expected, bytes > expected { throw TransferIssue("File is larger than declared.") }
                 try output?.write(contentsOf: chunk)
+                if hashing { hash.update(data: chunk) }
                 return true
             }
             if !copied { break }
         }
         guard expected == nil || expected == bytes else { throw TransferIssue("File size changed or the transfer was incomplete.") }
-        return bytes
+        return Stamp(bytes: bytes, sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
     }
 
     static func regularFile(_ url: URL) throws -> FileHandle {
@@ -84,24 +92,25 @@ nonisolated enum TransferIO {
         case .file(let url):
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let coordinator = NSFileCoordinator(filePresenter: nil)
-            var failure: NSError?, answer: Result<Void, Error>?
+            let coordinator = NSFileCoordinator(filePresenter: nil), result = Mutex<Result<Void, Error>?>(nil)
+            var failure: NSError?
             coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { actual in
-                answer = Result {
+                let answer = Result {
                     let input = try regularFile(actual); defer { try? input.close() }
                     guard try input.seekToEnd() <= UInt64(fileLimit) else { throw tooLarge }
                     try input.seek(toOffset: 0)
-                    _ = try read(input, into: output, limit: fileLimit, expected: file.size)
+                    _ = try read(input, into: output, limit: fileLimit, expected: file.size, hashing: false)
                 }
+                result.withLock { $0 = answer }
             }
             if let failure { throw failure }
-            guard let answer else { throw TransferIssue("The file provider did not provide a readable file.") }
+            guard let answer = result.withLock({ $0 }) else { throw TransferIssue("The file provider did not provide a readable file.") }
             try answer.get()
         case .dropped(let owner):
             // Immutable app-private bytes, not a URL granted by a file provider.
             try withExtendedLifetime(owner) {
                 let input = try regularFile(owner.url); defer { try? input.close() }
-                try read(input, into: output, limit: fileLimit, expected: file.size)
+                try read(input, into: output, limit: fileLimit, expected: file.size, hashing: false)
             }
         case .pasted(let data):
             guard data.count <= pasteLimit else { throw TransferIssue("Pasted files must be 64 MiB or smaller.") }

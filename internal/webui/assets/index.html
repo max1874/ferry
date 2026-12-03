@@ -37,6 +37,7 @@
   <script src="/search.js" defer></script>
   <script src="/timeline-pager.js" defer></script>
   <script src="/timeline-filter.js" defer></script>
+  <script src="/export.js" defer></script>
   <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
@@ -67,6 +68,10 @@
           <button class="sidebar-item is-active" id="timeline-button" type="button" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H8l-4 3z"></path></svg>
             <span>Timeline</span>
+          </button>
+          <button class="sidebar-item" id="export-button" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"></path></svg>
+            <span>Export</span>
           </button>
         </nav>
       </div>
@@ -266,6 +271,31 @@
         </fieldset>
       </div>
     </main>
+    <main class="devices-page" id="export-page" hidden>
+      <div class="devices-content">
+        <div class="page-bar" role="group" aria-label="Export controls"><button id="export-back" class="secondary back-to-chat" type="button" data-opener="export-button"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>Back to timeline</button></div>
+        <header class="devices-head"><p>Ferry timeline</p><h1>Export</h1></header>
+        <section class="access-settings export-method" id="export-folder" aria-labelledby="export-folder-title">
+          <div class="panel-copy">
+            <h2 id="export-folder-title">Folder export</h2>
+            <p>Keep an incremental copy. Choose the same parent folder next time to update the transcript and skip attachments already saved there.</p>
+          </div>
+          <details class="export-details"><summary>Folder details</summary>
+            <p>Ferry creates an export folder with attachments in files/. Keep this tab visible and leave that folder unchanged until the export finishes. Saved files stay on your computer after their messages are deleted.</p>
+          </details>
+          <div class="settings-buttons" id="export-folder-actions">
+            <button class="secondary" id="export-start" type="button">Choose folder and export</button>
+            <button class="secondary" id="export-cancel" type="button" hidden>Cancel export</button>
+            <output id="export-status" role="status"></output>
+          </div>
+          <section id="export-batch" aria-labelledby="export-batch-title" hidden>
+            <h3 id="export-batch-title">Attachments in this batch</h3>
+            <ol id="export-queue"></ol>
+          </section>
+        </section>
+      </div>
+    </main>
+
     <main class="devices-page" id="favorites-page" hidden>
       <div class="devices-content">
         <div class="page-bar" role="group" aria-label="Favorites controls"><button id="favorites-back" class="secondary back-to-chat" type="button" data-opener="chat-favorites"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>Back to timeline</button></div>
