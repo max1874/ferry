@@ -24,6 +24,8 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
     const name = new URL(req.url()).pathname;
     if (name === '/api/v1/access') return route.fulfill({json: { password_required: false }});
     if (name === '/api/v1/access/join') return route.fulfill({json: { token: 'test', device: { id: '1', name: 'PC' } }});
+    // Join is followed by a session read for the file limit before the timeline shows.
+    if (name === '/api/v1/session') return route.fulfill({json: { device: { id: '1', name: 'PC' }, max_file_bytes: 1 << 20 }});
     if (name === '/api/v1/messages') return route.fulfill({status: connection.status, json: feed});
     if (req.method() === 'DELETE' && name.startsWith('/api/v1/messages/')) {
       const id = name.split('/').pop();
