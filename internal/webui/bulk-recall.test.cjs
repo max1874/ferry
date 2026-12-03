@@ -248,7 +248,7 @@ test('a revoked device stops the confirmed queue', async t => {
 
 test('single-message confirmation starts on Cancel, restores focus and sends only after acceptance', async t => {
   const {page, requests} = await fixture(t, id => ({json: {retracted_id: id}}), {width: 320});
-  const recall = row(page, 'a').getByRole('button', {name: 'Recall', exact: true});
+  const recall = row(page, 'a').getByRole('button', {name: 'Delete', exact: true});
   const dialog = page.getByRole('alertdialog', {name: 'Delete message?', exact: true});
   await page.locator('#text').fill('keep my draft');
   await recall.click();
@@ -316,7 +316,7 @@ test('a pending batch cannot authorize changed targets or a later visit to the t
 
 test('session loss dismisses a pending decision without sending a DELETE', async t => {
   const {page, requests, connection} = await fixture(t);
-  await row(page, 'a').getByRole('button', {name: 'Recall', exact: true}).click();
+  await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).click();
   await page.locator('#app-confirm-dialog').waitFor();
   connection.status = 401;
   await page.getByText('This device is no longer connected.').waitFor();
