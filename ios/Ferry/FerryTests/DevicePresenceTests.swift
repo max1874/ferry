@@ -21,7 +21,9 @@ final class DevicePresenceTests: XCTestCase {
                    "created_at": "2000-01-01T00:00:00Z", "last_seen_at": "2000-01-01T00:01:00Z"]
         func presence() throws -> DevicePresence? {
             let data = try JSONSerialization.data(withJSONObject: ["devices": [row], "server_time": "2000-01-01T00:03:00Z"])
-            return try XCTUnwrap(DeviceJSON.list(data).first).presence
+            // Throw outside XCTUnwrap: it records an error thrown inside it as a failure of its own.
+            let devices = try DeviceJSON.list(data)
+            return try XCTUnwrap(devices.first).presence
         }
         let seen = try presence()
         XCTAssertEqual(seen, .seen(ago: 120))

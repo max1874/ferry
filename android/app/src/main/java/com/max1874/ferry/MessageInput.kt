@@ -82,10 +82,8 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
         val items = (0 until clip.itemCount).map { clip.getItemAt(it) }
         if (items.isEmpty() || items.any { it.uri != null || it.intent != null || it.text == null }) return false
         val text = items.singleOrNull()?.text?.toString() ?: items.joinToString("\n") { it.text.toString() }
-        if (!model.longPaste(text)) {
-            val start = selectionStart.coerceIn(0, length()); val end = selectionEnd.coerceIn(0, length())
-            editableText.replace(minOf(start, end), maxOf(start, end), text)
-        }
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, length()); val end = maxOf(selectionStart, selectionEnd).coerceIn(0, length())
+        if (!model.longPaste(text, start, end)) editableText.replace(start, end, text)
         return true
     }
     override fun onTextContextMenuItem(id: Int): Boolean {

@@ -133,14 +133,17 @@ function createFileLimitSettings({form, request, active, session, lostSession, a
     const view = visit?.signal;
     if (!view) return;
     const sent = draft, body = JSON.stringify({max_file_bytes: sent, expected_max_file_bytes: confirmed});
+    // Disabling the focused control drops keyboard focus to the page; it returns when the write settles.
+    const hadFocus = form.contains(document.activeElement);
     for (const control of [slider, field, unit]) control.disabled = true;
     status.textContent = 'Saving the maximum file size…';
     const write = pendingWrite = exchange(view, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body, signal: writeSignal()},
-      `Saved. Every device on this server now accepts files up to ${FileLimitFormat.format(sent)}.`, sent);
+      `Saved. New uploads to this server can be up to ${FileLimitFormat.format(sent)}.`, sent);
     updateSave();
     await write;
     if (pendingWrite === write) pendingWrite = null;
     updateSave();
+    if (hadFocus && !form.contains(document.activeElement) && !field.disabled) field.focus();
   }
   function typed() {
     const bytes = FileLimitFormat.parse(field.value, unit.value);
