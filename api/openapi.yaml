@@ -406,6 +406,11 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
     post:
+      parameters:
+        - name: X-Ferry-Batch-ID
+          in: header
+          description: Optional client send identifier, exactly one lowercase 32-hex value. The response returns a device-qualified batch_id.
+          schema: { type: string, pattern: "^[0-9a-f]{32}$" }
       requestBody:
         required: true
         content:
@@ -528,6 +533,42 @@ paths:
               schema: { $ref: "#/components/schemas/SnapshotMessagePage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/export/group-zip-link:
+    post:
+      description: Bind a two-minute in-memory grant to exactly the displayed original members of one file group. Hidden members are never inferred. No ZIP is stored on the server; a changed conversation invalidates the grant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch_id, message_ids]
+              properties:
+                batch_id: { type: string, pattern: '^[0-9a-f]{32}$' }
+                message_ids: { type: array, minItems: 1, maxItems: 200, uniqueItems: true, items: { type: string, pattern: '^[0-9a-f]{32}$' } }
+              additionalProperties: false
+      responses:
+        "201":
+          description: A same-origin /api/v1/export/downloads/{ticket} URL and its expiry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/export/downloads/{ticket}:
+    get:
+      security: []
+      description: Stream original selected files in ZIP Store format. Recheck device and revision before sealing the archive; a failed or cancelled stream is incomplete. At most two active streams; no Range support. This URL is a short-lived bearer capability.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Streamed ZIP with collision-safe original filenames. }
+        "404": { $ref: "#/components/responses/Error" }
+        "416": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     deviceBearer:
@@ -688,6 +729,7 @@ components:
         sender_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Sending device identity when known. }
         sender_display_name: { type: string, description: Current shared profile name; sender_name stays the original connection name. }
         sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
+        batch_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Canonical device-qualified explicit send group. Omitted for single legacy uploads. }
         file: { $ref: "#/components/schemas/ModernFileInfo" }
       additionalProperties: false
     ModernTextMessage:

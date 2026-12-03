@@ -9,6 +9,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -123,6 +125,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
+    CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -141,6 +144,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                     ) }
                 }
                 if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
+                if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
                 if (!state.locked) state.selectTextTarget?.let { SelectTextDialog(it, state.display, model::closeSelectText) }
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
@@ -151,6 +155,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
+}
 }
 
 @Composable
@@ -296,7 +301,8 @@ private fun TimelineScreen(
     // Decided against the layout from before the new rows; the request applies in the
     // measure that adds them, instead of animating after they were placed out of view.
     // A message arriving while the user is selecting must not scroll the rows away.
-    val count = state.messages.size
+    val rows = remember(state.messages, state.display.groupFiles) { timelineEntries(state.messages, state.display.groupFiles) }
+    val count = rows.size
     val follow = batch == null &&
         JumpToLatest.follows(previousCount, count, atBottom)
     SideEffect {
@@ -362,19 +368,18 @@ private fun TimelineScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
-                items(state.messages, key = { it.id }) { message ->
-                    MessageRow(message, state, model, onDownload)
-                }
+                items(rows, key = { it.key }) { row -> TimelineEntryRow(row, state, model, onDownload) }
             }
             // Return to the newest message without sending the draft.
             if (awayFromNewest) SmallFloatingActionButton(
-                onClick = { atBottom = true; listState.requestScrollToItem(state.messages.lastIndex) },
+                onClick = { atBottom = true; listState.requestScrollToItem(rows.lastIndex) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
             ) { Text("↓", Modifier.clearAndSetSemantics {}, fontSize = 18.sp) }
         }
+        state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
         if (batch == null && dropTargetVisible) {
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
@@ -400,7 +405,7 @@ private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count 
 
 @Composable
 internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: FerryViewModel,
-                        onDownload: (String, FerryFile) -> Unit, selection: BulkRecall? = state.bulkRecall) {
+                        onDownload: (String, FerryFile) -> Unit, selection: BulkRecall? = state.bulkRecall, grouped: Boolean = false, tile: Boolean = false) {
     val downloading = state.downloadingMessageId == message.id
     val downloadBusy = state.downloadingMessageId != null
     val images = state.images
@@ -441,7 +446,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         Column(Modifier.fillMaxWidth().then(if (interactive) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = side) {
             // The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts;
             // the checkbox itself takes room only while selecting, after the time.
-            Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
+            if (!grouped || selection != null) Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
                 if (message.profile != null || mine) {
                     SenderAvatar(message.profile, display.takeIf { mine }, senderPhotos, 24.dp, onLoadSenderPhoto)
                     Spacer(Modifier.width(6.dp))
@@ -453,7 +458,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                      style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (selection != null) SelectionSlot(selected, enabled = selection.phase == BulkRecallPhase.SELECTING)
             }
-            Box(Modifier.fillMaxWidth(if (mine) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
+            Box(Modifier.fillMaxWidth(if (mine && !grouped) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
                 when (message) {
                     is FerryMessage.Text ->
                         if (mine) {
@@ -467,7 +472,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         var tapped by remember(message.id, display.automaticImages) { mutableStateOf(false) }
                         if (message.file.canPreviewInline && (display.automaticImages || tapped)) {
                             ImageAttachment(message, images[message.id], images.containsKey(message.id),
-                                            { onLoadImage(message, tapped) }, downloading, downloadBusy, onDownload, interactive)
+                                            { onLoadImage(message, tapped) }, downloading, downloadBusy, onDownload, interactive, tile)
                         } else {
                             FileCard(message, downloading, downloadBusy, onDownload, interactive,
                                 onPreview = if (message.file.canPreviewInline) { { tapped = true } } else null)
@@ -569,15 +574,15 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
 @Composable
 private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolved: Boolean,
                             onLoad: () -> Unit, downloading: Boolean, downloadBusy: Boolean,
-                            onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true) {
+                            onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, tile: Boolean = false) {
     var viewing by remember(message.id) { mutableStateOf(false) }
     when {
         bitmap != null -> {
             Image(
                 bitmap.asImageBitmap(),
                 contentDescription = message.file.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp)
+                contentScale = if (tile) ContentScale.Crop else ContentScale.Fit,
+                modifier = (if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp))
                     .clip(RoundedCornerShape(18.dp)).clickable(enabled = interactive) { viewing = true },
             )
             if (viewing) {
@@ -603,7 +608,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
         else -> {
             LaunchedEffect(message.id) { onLoad() }
             Surface(shape = RoundedCornerShape(18.dp), tonalElevation = 2.dp,
-                    modifier = Modifier.size(width = 176.dp, height = 118.dp)) {
+                    modifier = if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(width = 176.dp, height = 118.dp)) {
                 Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             }
         }
@@ -717,7 +722,7 @@ internal fun ErrorText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
 
-private fun formatTime(value: String): String = runCatching {
+internal fun formatTime(value: String): String = runCatching {
     DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
 }.getOrDefault("")
 

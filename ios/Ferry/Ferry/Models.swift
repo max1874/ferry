@@ -33,6 +33,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     private(set) var senderID: String?
     private(set) var senderDisplayName: String?
     private(set) var senderPhoto: String?
+    let batchID: String?
     let editSequence: Int64
     let editedBy: String?
     /// The editor's shared name, read like `senderDisplayName`.
@@ -42,6 +43,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
+        case batchID = "batch_id"
         case senderName = "sender_name"
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
@@ -60,6 +62,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         senderID = (try? values.decode(String.self, forKey: .senderID)).flatMap { ProfileIdentity.validID($0) ? $0 : nil }
         senderDisplayName = try? values.decode(String.self, forKey: .senderDisplayName)
         senderPhoto = (try? values.decode(String.self, forKey: .senderPhoto)).flatMap { ProfileIdentity.validPhoto($0) ? $0 : nil }
+        batchID = try values.decodeIfPresent(String.self, forKey: .batchID)
         editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
         editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
         editedByDisplayName = try? values.decode(String.self, forKey: .editedByDisplayName)
@@ -176,6 +179,8 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
 
     /// Each queue entry is its own, even for the same file picked twice.
     let id = UUID()
+    var batchID: String?
+    var assignedToSend = false
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released

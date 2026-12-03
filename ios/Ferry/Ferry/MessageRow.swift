@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct MessageRow: View {
     let model: AppModel
     let message: MessagePayload
+    var inBatch = false
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
     let image: UIImage??
@@ -57,7 +58,7 @@ struct MessageRow: View {
         VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
             // The checkbox takes room only while selecting, after the time; the line keeps
             // its height, so bubbles do not move when selection starts.
-            HStack(spacing: 6) {
+            if !inBatch { HStack(spacing: 6) {
                 if mine && !prefs.photo.isEmpty { LocalProfileAvatar(photo: prefs.photo, size: 20) }
                 else if let senderPhoto { Image(uiImage: senderPhoto).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(Circle()) }
                 Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -67,7 +68,7 @@ struct MessageRow: View {
                         .frame(width: 20, height: checkSide).accessibilityHidden(true)
                 }
             }
-            .frame(minHeight: checkSide)
+            .frame(minHeight: checkSide) }
             Group {
                 if let text = message.text {
                     if mine {
@@ -87,8 +88,12 @@ struct MessageRow: View {
                     } else {
                     switch image {
                     case .some(.some(let decoded)):
-                        Image(uiImage: decoded).resizable().scaledToFit()
-                            .frame(maxWidth: 260, maxHeight: 320)
+                        Group {
+                            if inBatch {
+                                Color.clear.aspectRatio(1, contentMode: .fit)
+                                    .overlay { Image(uiImage: decoded).resizable().scaledToFill() }.clipped()
+                            } else { Image(uiImage: decoded).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 320) }
+                        }
                             .clipShape(.rect(cornerRadius: 18))
                             .onTapGesture { viewing = true }
                             .accessibilityIdentifier("message-image")
@@ -106,14 +111,22 @@ struct MessageRow: View {
                     FileCard(file: file, load: loadFile)
                 }
             }
-            .padding(mine ? .leading : .trailing, mine ? 56 : 0)
+            .padding(mine ? .leading : .trailing, inBatch ? 0 : mine ? 56 : 0)
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
             }
             if copied { Text("Copied").font(.caption) }
             if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
+        .overlay(alignment: .topTrailing) {
+            if inBatch, let selected {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(Color.accentColor).padding(6).background(.regularMaterial, in: .capsule)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
         .contextMenu { if selection == nil { contextActions } }
         .accessibilityActions { if selection == nil { contextActions } }
@@ -267,7 +280,7 @@ private struct SaveControl: View {
     }
 }
 
-private struct FileExport: UIViewControllerRepresentable {
+struct FileExport: UIViewControllerRepresentable {
     let file: TransferFile
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)

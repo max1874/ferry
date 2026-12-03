@@ -13,6 +13,7 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
@@ -186,6 +187,7 @@ struct FerryClient: FerryServicing {
         request.timeoutInterval = 75
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: NoTransferRedirect())
         let message: MessagePayload = try decode(data, response, authenticated: true)
         guard message.file?.size == file.size else { throw ClientError.invalidResponse }
@@ -203,6 +205,16 @@ struct FerryClient: FerryServicing {
         let request = ForegroundHTTP.request(endpoint.url(path: file.downloadURL), token: token)
         return try await ForegroundHTTP.fetch(request, session: session, name: file.name,
                                               limit: TransferIO.fileLimit, expected: file.size)
+    }
+
+    func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
+        guard ProfileIdentity.validID(batch), !ids.isEmpty, ids.count <= 200, ids.allSatisfy(ProfileIdentity.validID), Set(ids).count == ids.count else { throw ClientError.invalidResponse }
+        struct Grant: Decodable { let url: String }
+        let grant: Grant = try await json(endpoint: endpoint, path: "/api/v1/export/group-zip-link", method: "POST", token: token,
+            body: try JSONSerialization.data(withJSONObject: ["batch_id": batch, "message_ids": ids]))
+        guard grant.url.hasPrefix("/api/v1/export/downloads/"), !grant.url.contains(".."), !grant.url.contains("?") else { throw ClientError.invalidResponse }
+        return try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: grant.url), token: token), session: session,
+            name: "Ferry-group.zip", limit: TransferIO.fileLimit * 200 + (64 << 20))
     }
 
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64 {
@@ -271,6 +283,9 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
+        throw TransferIssue("Group ZIP is unavailable on this server.")
+    }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage {
         try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit)
     }

@@ -42,7 +42,7 @@ const val MAX_QUEUED_FILES = 16
 internal const val PICKER_LOCK_GRACE_MS = 5 * 60 * 1000L
 
 /** A file waiting for Send. [error] is why its last upload was not confirmed. */
-data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null)
+data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null, val batchId: String? = null)
 
 data class ServerChangePanel(val address: String, val deviceName: String, val password: String = "",
     val connecting: Boolean = false, val error: String? = null)
@@ -81,6 +81,7 @@ data class FerryUiState(
     val favorites: Favorites = Favorites(),
     val viewingFavorites: Boolean = false,
     val selectText: String? = null,
+    val group: GroupAction? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
@@ -185,6 +186,7 @@ class FerryViewModel(
     private var pollJob: Job? = null
     private var sendJob: Job? = null
     private var downloadJob: Job? = null
+    private var groupJob: Job? = null
     private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
     private var active = true
@@ -451,8 +453,13 @@ class FerryViewModel(
     fun send() {
         val parsed = endpoint ?: return
         val credential = token ?: return
-        val snapshot = mutableState.value
+        var snapshot = mutableState.value
         if (!snapshot.canSend) return
+        if (snapshot.files.size > 1 && snapshot.files.any { it.batchId == null }) {
+            val batch = java.util.UUID.randomUUID().toString().replace("-", "")
+            mutableState.update { it.copy(files = it.files.map { file -> if (file.batchId == null) file.copy(batchId = batch) else file }) }
+            snapshot = mutableState.value
+        }
         if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
             rejectDrop("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."); return
         }
@@ -475,7 +482,7 @@ class FerryViewModel(
                             mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
                             break
                         }
-                        val message = service.sendFile(parsed, credential, entry.file, mutableState.value.maxFileBytes)
+                        val message = service.sendGroupedFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId)
                         if (current != generation) return@launch
                         append(ownReceipt(message))
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
@@ -1184,6 +1191,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        groupJob?.cancel(); groupJob = null
+        mutableState.update { it.copy(group = null) }
         cancelFavoriteWrites()
         mutableState.update { it.copy(viewingFavorites = false, favorites = it.favorites.copy(pending = emptySet())) }
         generation++
@@ -1247,22 +1256,23 @@ class FerryViewModel(
         }
     }
 
-    internal fun startPicker(kind: PickKind, download: DownloadSelection?): Boolean {
+    internal fun startPicker(kind: PickKind, download: DownloadSelection?, group: GroupSave? = null): Boolean {
         val state = mutableState.value
         if (!active || state.locked || pendingPick != null || state.currentDevice == null) return false
         if (kind == PickKind.Save && download == null) return false
+        if (kind == PickKind.GroupZip && group == null) return false
         val ticket = when (kind) {
             PickKind.Photos, PickKind.Files -> { if (!state.canAddFiles) return false; beginFilePick() }
             PickKind.HeaderPhoto -> beginHeaderPhotoPick() ?: return false
-            PickKind.Save -> null
+            PickKind.Save, PickKind.GroupZip -> null
         }
-        pendingPick = PickRequest(kind, ticket, download)
+        pendingPick = PickRequest(kind, ticket, download, group)
         return true
     }
 
     internal fun pickerResult(kind: PickKind, uris: List<String?>) {
         if (pendingPick?.kind != kind) {
-            if (kind == PickKind.Save) uris.firstOrNull()?.let(contentStore::delete)
+            if (kind == PickKind.Save || kind == PickKind.GroupZip) uris.firstOrNull()?.let(contentStore::delete)
             return
         }
         pendingPickUris = uris
@@ -1282,6 +1292,7 @@ class FerryViewModel(
         when (request.kind) {
             PickKind.Photos, PickKind.Files -> finishFilePick(request.ticket, uris)
             PickKind.HeaderPhoto -> finishHeaderPhotoPick(request.ticket, uris.firstOrNull())
+            PickKind.GroupZip -> request.group?.let { group -> uris.firstOrNull()?.let { saveGroup(group, it) } }
             PickKind.Save -> request.download?.let { selection -> uris.firstOrNull()?.let { download(selection.file, selection.id, it) } }
         }
     }
@@ -1457,6 +1468,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        groupJob?.cancel(); groupJob = null
+        mutableState.update { it.copy(group = null) }
         cancelFavoriteWrites()
         mutableState.update { it.copy(favorites = Favorites(), viewingFavorites = false) }
         generation++
@@ -1469,7 +1482,7 @@ class FerryViewModel(
         nextStorageRead = 0L
         closeDevices()
         readingPosition = null
-        pendingPick?.takeIf { it.kind == PickKind.Save }?.let { pendingPickUris?.firstOrNull()?.let(contentStore::delete) }
+        pendingPick?.takeIf { it.kind == PickKind.Save || it.kind == PickKind.GroupZip }?.let { pendingPickUris?.firstOrNull()?.let(contentStore::delete) }
         pendingPick = null; pendingPickUris = null
         mutableState.update { it.copy(pasteOffer = null) }
         imageJobs.values.toList().forEach { it.cancel() }
@@ -1783,6 +1796,71 @@ class FerryViewModel(
         mutableState.update { it.copy(selectText = id) }
     }
     fun closeSelectText() { mutableState.update { it.copy(selectText = null) } }
+
+    fun startGroupAction(mode: GroupMode, shown: List<FerryMessage.File>) {
+        val s = state.value
+        if (!active || s.locked || s.bulkRecall != null || s.group?.busy == true || shown.isEmpty()) return
+        val members = shown.distinctBy { it.id }.filter { row -> s.messages.any { it.id == row.id } }
+        if (members.size != shown.size || members.map { it.batchId }.distinct().size != 1 || members.first().batchId == null) return
+        val action = GroupAction(mode, members, versions = members.associate { it.id to s.favorites.versions[it.id] },
+            confirming = mode != GroupMode.Favorite)
+        mutableState.update { it.copy(group = action) }
+        if (!action.confirming) confirmGroupAction()
+    }
+    fun dismissGroup() {
+        if (state.value.group?.busy != true) mutableState.update { it.copy(group = null) }
+    }
+    fun confirmGroupAction() {
+        val action = state.value.group ?: return
+        if (!active || state.value.locked || action.busy) return
+        val server = endpoint ?: return; val credential = token ?: return; val current = generation
+        val targets = action.members.filter { action.failures.isEmpty() || it.id in action.failures }
+        mutableState.update { it.copy(group = action.copy(confirming = false, busy = true, failures = emptyMap(), message = null)) }
+        groupJob = scope.launch {
+            var completed = 0; var skipped = 0
+            val failures = mutableMapOf<String, String>()
+            for (row in targets) {
+                if (current != generation || state.value.group == null) return@launch
+                if (row.id in retracted) { skipped++; continue }
+                if (action.mode == GroupMode.Unfavorite && state.value.favorites.versions[row.id] != action.versions[row.id]) { skipped++; continue }
+                try {
+                    if (action.mode == GroupMode.Delete) { service.retract(server, credential, row.id); if (current == generation) removeMessage(row.id) }
+                    else {
+                        val desired = action.mode == GroupMode.Favorite
+                        val change = service.setFavorite(server, credential, row.id, desired)
+                        if (current == generation) applyStars(listOf(change))
+                    }
+                    completed++
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (isUnauthorized(error)) { handle(error, current, true); return@launch }
+                    failures[row.id] = readable(error)
+                }
+            }
+            if (current == generation) mutableState.update { it.copy(group = action.copy(confirming = false, failures = failures,
+                message = "$completed completed. $skipped changed or deleted. ${failures.size} failed.")) }
+        }
+    }
+    fun groupSaveRequest(shown: List<FerryMessage.File>): GroupSave? {
+        val live = state.value
+        if (!active || live.locked || live.bulkRecall != null || live.downloadingMessageId != null || shown.isEmpty() || shown.size > 200) return null
+        val batch = shown.first().batchId ?: return null
+        if (shown.any { it.batchId != batch || live.messages.none { m -> m.id == it.id } }) return null
+        return GroupSave(shown.map { it.id }, batch, shown.sumOf { it.file.size } + shown.size * 2048L + 65536L)
+    }
+    fun saveGroup(request: GroupSave, destination: String) {
+        val server = endpoint ?: return; val credential = token ?: return; val current = generation
+        if (!active || state.value.locked || state.value.downloadingMessageId != null) { contentStore.delete(destination); return }
+        mutableState.update { it.copy(downloadingMessageId = "group:${request.batch}") }
+        downloadJob = scope.launch {
+            try {
+                service.saveGroup(server, credential, request.ids, request.batch, destination, request.limit)
+                if (current == generation) mutableState.update { it.copy(statusMessage = "Group ZIP saved.") }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { if (current == generation) mutableState.update { it.copy(sendError = "Group ZIP failed: ${readable(error)}") } }
+            finally { if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) } }
+        }
+    }
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

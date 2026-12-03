@@ -62,6 +62,7 @@ struct SettingsView: View {
                 }.padding(.vertical, 6)
             }
             Section {
+                Toggle("Group files sent together", isOn: prefs.$groupFiles)
                 Picker("Inline images", selection: prefs.$autoImages) {
                     Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
                 }

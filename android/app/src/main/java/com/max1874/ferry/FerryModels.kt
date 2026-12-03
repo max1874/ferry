@@ -73,6 +73,7 @@ sealed interface FerryMessage {
         val file: FerryFile,
         override val isCurrentDevice: Boolean = false,
         override val profile: SenderProfile? = null,
+        val batchId: String? = null,
     ) : FerryMessage
 }
 
@@ -288,6 +289,7 @@ object FerryJson {
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, senderProfile(value),
+                    (value.opt("batch_id") as? String)?.also(::requireId),
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

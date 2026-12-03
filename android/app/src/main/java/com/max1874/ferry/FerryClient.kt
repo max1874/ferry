@@ -38,6 +38,11 @@ interface FerryService {
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long = FerryJson.MAX_FILE_BYTES): FerryMessage
+    suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?): FerryMessage =
+        sendFile(endpoint, token, file, limit)
+    suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) {
+        throw FerryProtocolException("Group ZIP is unavailable.")
+    }
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
 }
@@ -185,17 +190,22 @@ class FerryClient(
             jsonRequest(endpoint.url("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text)),
         )
 
-    override suspend fun sendFile(
+    override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage =
+        sendGroupedFile(endpoint, token, file, limit, null)
+
+    override suspend fun sendGroupedFile(
         endpoint: ServerEndpoint,
         token: String,
         file: SelectedContent,
         limit: Long,
+        batchId: String?,
     ): FerryMessage = withContext(dispatcher) {
         require(limit in 1..FerryJson.MAX_FILE_BYTES)
         checkUploadSize(file.size, limit, file.name)
         val boundary = "Ferry-${UUID.randomUUID()}"
         val connection = configured(endpoint.url("/api/v1/messages/file"), "POST", token)
         connection.readTimeout = 75_000 // The server may sync a large file before acknowledging it.
+        batchId?.let { FerryJson.requireId(it); connection.setRequestProperty("X-Ferry-Batch-ID", it) }
         val cancellation = disconnectOnCancellation(connection)
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         connection.doOutput = true
@@ -287,6 +297,56 @@ class FerryClient(
         } finally {
             cancellation?.dispose()
             connection.disconnect()
+        }
+    }
+
+    override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) =
+        streamZip(endpoint, destinationUri, "group ZIP", limit, {}) {
+            jsonRequest(endpoint.url("/api/v1/export/group-zip-link"), "POST", token, GroupZipJson.body(ids, batch), responseLimit = 4096)
+        }
+
+    private suspend fun streamZip(endpoint: ServerEndpoint, destinationUri: String, label: String, limit: Long, onProgress: (Long) -> Unit,
+                                  ticket: suspend () -> ByteArray) = withContext(dispatcher) {
+        try {
+            val path = GroupZipJson.path(ticket())
+            // The ticket selects the timeline. Navigate to it exactly as issued, without a bearer.
+            val connection = configured(endpoint.url(path), "GET", null)
+            val cancellation = disconnectOnCancellation(connection)
+            try {
+                connection.setRequestProperty("Accept", "application/zip")
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                val status = connection.responseCode
+                if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+                connection.inputStream.use { input ->
+                    contentStore.create(destinationUri).use { output ->
+                        var written = 0L
+                        val buffer = ByteArray(BUFFER_BYTES)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            written += count
+                            if (written > limit) throw FerryProtocolException("The $label is larger than its files allow.")
+                            output.write(buffer, 0, count)
+                            onProgress(written)
+                        }
+                        // A ZIP that was not sealed ends before its central directory.
+                        if (written < 22) throw FerryProtocolException("The $label ended early.")
+                    }
+                }
+            } finally {
+                cancellation?.dispose()
+                connection.disconnect()
+            }
+        } catch (error: Exception) {
+            if (contentStore.delete(destinationUri)) {
+                // Cancelling disconnects the read; report the cancellation, not the I/O error it caused.
+                currentCoroutineContext().ensureActive()
+                throw error
+            }
+            val message = (error.message ?: "${label.replaceFirstChar { it.uppercase() }} failed") + " The incomplete destination file could not be removed."
+            throw if (error is FerryApiException) FerryApiException(error.status, error.code, message, cleanupFailed = true)
+            else FerryProtocolException(message, error)
         }
     }
 

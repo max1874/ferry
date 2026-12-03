@@ -86,7 +86,10 @@ final class AppModel {
     /// `nil` outside selection mode.
     private(set) var recallSelection: RecallSelection?
 
+    let groups = GroupActions()
+    var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
+    private var foregroundJobs: [UUID: () -> Void] = [:]
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let defaults: UserDefaults
@@ -123,7 +126,7 @@ final class AppModel {
     private var sendTask: Task<MessagePayload, Error>?
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
-    private var isActive = true
+    private(set) var isActive = true
     private static let serverKey = "ferry.server.origin"
     private static let installKey = "ferry.installed"
     static let queueLimit = 16
@@ -203,6 +206,11 @@ final class AppModel {
             return
         }
         let current = generation
+        let newCount = files.filter { !$0.assignedToSend }.count
+        let batch = newCount > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
+        for index in files.indices where !files[index].assignedToSend {
+            files[index].batchID = batch; files[index].assignedToSend = true
+        }
         let sending = files.map(\.id)
         let sentDraft = draft
         let sentDraftRevision = draftRevision
@@ -575,6 +583,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
             if token != nil && phase != .setup { startPolling() }
@@ -605,6 +614,8 @@ final class AppModel {
         guard localLock.enabled else { return }
         cancelServerChange()
         localLock.close()
+        foregroundJobs.values.forEach { $0() }
+        groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); prepareTask?.cancel()
@@ -793,16 +804,24 @@ final class AppModel {
         return value
     }
 
-    private func foreground<T: Sendable>(_ request: @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+    /// Own every foreground request, so a view or lifecycle exit cancels its transport.
+    private func foreground<T: Sendable>(_ request: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
         try Task.checkCancellation()
         guard isActive, !localLock.locked, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
-        let current = generation
+        let current = generation, id = UUID()
+        let task = Task { [client] in
+            try Task.checkCancellation()
+            guard current == self.generation, self.isActive, !self.localLock.locked else { throw CancellationError() }
+            return try await request(client, endpoint, token)
+        }
+        foregroundJobs[id] = { task.cancel() }
+        defer { foregroundJobs.removeValue(forKey: id) }
         do {
-            let result = try await request(client, endpoint, token)
-            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
+            let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, !task.isCancelled else { throw CancellationError() }
             return result
         } catch {
-            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, !task.isCancelled else { throw CancellationError() }
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             throw error
         }
@@ -810,6 +829,8 @@ final class AppModel {
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
         lastStorage = nil; storageNotBefore = nil
+        foregroundJobs.values.forEach { $0() }
+        groups.reset()
         cancelServerChange()
         pollTask?.cancel()
         pollTask = nil
@@ -1008,6 +1029,33 @@ final class AppModel {
             guard current == generation, !Task.isCancelled else { return }
             sendError = "Could not update favorite: \(error.localizedDescription)"
         }
+    }
+
+    func isRecalled(_ id: String) -> Bool { messageStates[id] == .retracted }
+    static func readable(_ error: Error) -> String { error.localizedDescription }
+
+    func recallOne(_ id: String) async throws {
+        guard !isRecalled(id) else { return }
+        guard !retracting.contains(id) else { throw TransferIssue("Delete is already in progress.") }
+        let current = generation
+        retracting.insert(id)
+        defer { if current == generation { retracting.remove(id) } }
+        try await foreground { try await $0.retract(endpoint: $1, token: $2, id: id) }
+        removeMessage(id)
+    }
+
+    /// A group action already reviewed the displayed IDs and owns its confirmation.
+    func setFavorite(_ id: String, value: Bool) async throws {
+        guard supportsFavorites, !isRecalled(id) else { throw TransferIssue("The message is no longer available.") }
+        let receipt = try await foreground { try await $0.setFavorite(endpoint: $1, token: $2, id: id, value: value) }
+        mergeFavorite(receipt)
+    }
+
+    func groupZip(batch: String, members: [MessagePayload]) async throws -> TransferFile {
+        guard !members.isEmpty, members.count <= 200, members.allSatisfy({ $0.file != nil && $0.batchID == batch && !isRecalled($0.id) }) else {
+            throw TransferIssue("The group changed. Review the files again.")
+        }
+        return try await foreground { try await $0.groupZip(endpoint: $1, token: $2, batch: batch, ids: members.map(\.id)) }
     }
 
     func editText(_ original: MessagePayload, text: String) async throws {

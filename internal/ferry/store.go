@@ -175,6 +175,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		devicePhotosSchema,
 		editsSchema,
 		favoritesSchema,
+		exportStateSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -196,6 +197,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	columns := []struct {
 		table, name, statement string
 	}{
+		{"messages", "batch_id", "ALTER TABLE messages ADD COLUMN batch_id TEXT CHECK(batch_id IS NULL OR (kind = 'file' AND length(batch_id) = 32 AND batch_id NOT GLOB '*[^0-9a-f]*'))"},
 		{"devices", "last_seen_at", "ALTER TABLE devices ADD COLUMN last_seen_at TEXT"},
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
@@ -560,7 +562,7 @@ func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType 
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, limit, source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", limit, source)
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
@@ -576,10 +578,21 @@ func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", limit, source)
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType string, limit int64, source io.Reader) (Message, error) {
+func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, limit int64, source io.Reader) (Message, error) {
+	if !validID(device.ID) || !validDeviceKind(device.Kind) {
+		return Message{}, ErrUnauthorized
+	}
+	batch, err := canonicalBatchID(device.ID, clientBatch)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, limit, source)
+}
+
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, limit int64, source io.Reader) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -633,15 +646,15 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 	var sequence int64
 	query := `
-		INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at)
-		VALUES (?, 'file', ?, ?, NULL, ?, ?, ?, ?, ?)
+		INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at, batch_id)
+		VALUES (?, 'file', ?, ?, NULL, ?, ?, ?, ?, ?, NULLIF(?,''))
 		RETURNING sequence
 	`
-	arguments := []any{id, senderName, senderKind, fileName, mediaType, written, blobName, createdAt}
+	arguments := []any{id, senderName, senderKind, fileName, mediaType, written, blobName, createdAt, batchID}
 	if requesterID != "" {
 		query = `
-			INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at)
-			SELECT ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?
+			INSERT INTO messages (id, kind, sender_name, sender_kind, sender_device_id, file_name, media_type, file_size, blob_name, created_at, batch_id)
+			SELECT ?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?,'')
             WHERE EXISTS (
                 SELECT 1 FROM devices
                 WHERE id = ? AND name = ?
@@ -649,7 +662,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
             )
             RETURNING sequence
         `
-		arguments = []any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, requesterID, senderName, senderKind, senderKind, inferDeviceKind(senderName)}
+		arguments = []any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, requesterID, senderName, senderKind, senderKind, inferDeviceKind(senderName)}
 	}
 	// Cancellation can race SQLite's RETURNING result. Commit only after Scan
 	// succeeds, so a failed upload never leaves a row for its removed blob.
@@ -673,6 +686,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		ID:             id,
 		Sequence:       sequence,
 		Kind:           KindFile,
+		BatchID:        batchID,
 		SenderName:     senderName,
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,

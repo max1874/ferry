@@ -49,6 +49,7 @@ struct TimelineView: View {
     @State private var showingMenu = false
     @State private var showingFavorites = false
     @State private var selectingText: String?
+    @State private var collapsedGroups: Set<String> = []
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -79,8 +80,10 @@ struct TimelineView: View {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
-                        ForEach(model.messages) { message in
-                            MessageRow(model: model, message: message, image: model.images[message.id],
+                        GroupFeedback(model: model, surface: .timeline)
+                        ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
+                            TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
+                            MessageRow(model: model, message: message, inBatch: grouped, image: model.images[message.id],
                                        senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },
@@ -89,6 +92,7 @@ struct TimelineView: View {
                                        selection: model.recallSelection,
                                        toggleSelection: { model.toggleRecallSelection(message.id) })
                                 .id(message.id)
+                        }
                         }
                     }
                     .frame(maxWidth: 760)
@@ -150,6 +154,7 @@ struct TimelineView: View {
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
                 .safeAreaInset(edge: .bottom) { composer }
             }
+            .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
             .toolbar {
                 if prefs.favorites && model.supportsFavorites && model.recallSelection == nil {
@@ -223,7 +228,7 @@ struct TimelineView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { clearPendingPaste(); menuChoice = nil; showingMenu = false }
             }
-            .onDisappear { clearPendingPaste() }
+            .onDisappear { clearPendingPaste(); model.groups.leave(.timeline) }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { Task { await model.recallSelected() } }
