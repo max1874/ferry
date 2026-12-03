@@ -17,3 +17,17 @@ test('the LAN HTTP worker agrees with PBKDF2-HMAC-SHA-256', () => {
     assert.deepEqual(Buffer.from(scope.localLockDerive(bytes, salt, rounds)), pbkdf2Sync(bytes, salt, rounds, 32, 'sha256'));
   }
 });
+
+test('a saved lock keeps the iteration count it was made with', async () => {
+  const store = new Map();
+  const localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k)};
+  const scope = {localStorage, crypto: globalThis.crypto, TextEncoder, Uint8Array, DOMException};
+  runInNewContext(`${readFileSync(path.join(__dirname, 'assets/local-lock.js'), 'utf8')}\nthis.lock = FerryLocalLock;`, scope);
+  const salt = Buffer.alloc(16, 7);
+  const check = pbkdf2Sync('made with fewer rounds', salt, 1000, 32, 'sha256');
+  store.set(scope.lock.key, JSON.stringify({v: 1, rounds: 1000, salt: salt.toString('hex'), check: check.toString('hex')}));
+  assert.equal(await scope.lock.verify('made with fewer rounds'), true);
+  assert.equal(await scope.lock.verify('wrong'), false);
+  store.set(scope.lock.key, JSON.stringify({v: 1, rounds: 2000001, salt: salt.toString('hex'), check: check.toString('hex')}));
+  await assert.rejects(scope.lock.verify('made with fewer rounds'), /unreadable/);
+});
