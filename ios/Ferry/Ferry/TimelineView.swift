@@ -268,15 +268,15 @@ struct TimelineView: View {
         VStack(spacing: 8) {
             if let warning = model.credentialWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.red)
+                    .foregroundStyle(.red).composerNotice()
             }
             if let message = model.statusMessage {
                 Label(message, systemImage: model.phase == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(model.phase == .offline ? .orange : .red)
+                    .foregroundStyle(model.phase == .offline ? .orange : .red).composerNotice()
             }
             if let error = model.sendError {
                 Label(error, systemImage: "arrow.up.circle")
-                    .font(.footnote).foregroundStyle(.red)
+                    .foregroundStyle(.red).composerNotice()
             }
             if let selection = model.recallSelection, selection.attempted > 0 {
                 recallSummary(selection)
@@ -378,6 +378,14 @@ struct TimelineView: View {
             summary += " \(unattempted) not attempted."
         }
         return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
-            .font(.footnote).foregroundStyle(failed > 0 ? Color.red : Color.secondary)
+            .foregroundStyle(failed > 0 ? Color.red : Color.secondary).composerNotice()
+    }
+}
+
+private extension View {
+    /// The timeline scrolls under the composer, so its notices carry their own backing to stay legible.
+    func composerNotice() -> some View {
+        font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.regularMaterial, in: .rect(cornerRadius: 12))
     }
 }
