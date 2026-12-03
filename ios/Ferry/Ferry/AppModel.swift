@@ -91,6 +91,7 @@ final class AppModel {
     var exporting: Bool { exportTask != nil || exportZIPTask != nil }
     private(set) var previewMemory = LinkPreviewMemory()
     private let previewReads = PreviewReadLane()
+    let playback = AttachmentPlayback()
     let groups = GroupActions()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -361,6 +362,7 @@ final class AppModel {
     }
 
     private func removeMessage(_ id: String) {
+        if playback.owner?.messageID == id { playback.stop() }
         previewMemory.forget(id)
         messageStates[id] = .retracted
         messages.removeAll { $0.id == id }
@@ -596,7 +598,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
-        if !active { earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel() }
+        if !active { playback.stop(); earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel() }
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
@@ -630,6 +632,7 @@ final class AppModel {
         localLock.close()
         foregroundJobs.values.forEach { $0() }
         earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
+        playback.stop()
         previewMemory = LinkPreviewMemory()
         groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
@@ -847,6 +850,7 @@ final class AppModel {
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
+        playback.stop()
         previewMemory = LinkPreviewMemory()
         groups.reset()
         cancelServerChange()
@@ -1145,6 +1149,20 @@ final class AppModel {
         guard session == generation, defaults.bool(forKey: "ferry.display.linkCards"),
               !retracting.contains(message.id), isCurrentHit(message) else { throw CancellationError() }
         return result
+    }
+
+    func playbackURL(for message: MessagePayload, session: UUID) async throws -> URL {
+        guard let file = message.file, file.playbackKind != nil else { throw FerryClient.ClientError.invalidResponse }
+        func stillListed() -> Bool {
+            let current = messages.first { $0.id == message.id } ?? historyRecords[message.id]
+            return session == generation && !retracting.contains(message.id) && !isRecalled(message.id) && current?.file == file
+        }
+        let url = try await foreground { client, endpoint, token in
+            guard stillListed() else { throw CancellationError() }
+            return try await client.playbackURL(endpoint: endpoint, token: token, id: message.id, file: file)
+        }
+        guard stillListed() else { throw CancellationError() }
+        return url
     }
 
     func loadEarlier() async throws {

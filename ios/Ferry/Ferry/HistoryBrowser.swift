@@ -119,7 +119,7 @@ struct HistoryBrowser: View {
                     ForEach(blocks) { block in
                         TimelineBlockView(block: block, model: model, collapsed: $collapsed, surface: surface, shown: { rows }) { message, grouped in
                             VStack(alignment: .leading, spacing: 6) {
-                                MessageRow(model: model, message: message, inBatch: grouped, history: true, image: model.images[message.id],
+                                MessageRow(model: model, message: message, inBatch: grouped, history: true, playerActive: galleryID == nil, image: model.images[message.id],
                                     senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                     loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
                                     recalling: model.retracting.contains(message.id), recall: { await model.retract(message) }, edit: nil,

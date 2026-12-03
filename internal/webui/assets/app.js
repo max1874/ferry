@@ -301,6 +301,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  FerryMedia.stop();
   FerryLinkPreview.reset();
   exportManager.reset();
   resetTimelineFilter(); restoreChatPosition = null;
@@ -808,6 +809,7 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
+  FerryMedia.forget(id);
   FerryLinkPreview.forget(id);
   const removedRow = rendered.get(id);
   contextActions.removed(removedRow?.article);
@@ -1243,7 +1245,8 @@ function fileCard(message, mediaKind = null) {
   });
   const icon = document.createElement("span");
   icon.className = "file-icon";
-  icon.textContent = "FILE";
+  if (mediaKind) icon.append(createIcon([mediaKind === 'video' ? FerryExport.videoIconPath : FerryExport.audioIconPath], 'device-icon'));
+  else icon.textContent = "FILE";
   const copy = document.createElement("span");
   copy.className = "file-copy";
   const title = document.createElement("div");
@@ -1292,7 +1295,10 @@ function displayFile(body, message) {
   const eligible = canPreviewImage(message.file.media_type, message.file.size);
   if (eligible) galleryFiles.set(body, message);
   if (eligible && preferences.images === 'auto') return preview(false);
-  body.append(fileCard(message));
+  const kind = FerryMedia.kind(message.file);
+  body.append(fileCard(message, kind));
+  // Without inline players (a preference), audio and video stay a file card that downloads.
+  if (kind && preferences['show-media-players'] !== false) body.append(FerryMedia.player(message, kind));
   if (eligible) {
     const tap = document.createElement('button');
     tap.className = 'secondary preview-image'; tap.type = 'button'; tap.textContent = 'Preview image';
@@ -1971,6 +1977,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
+  if(id==='show-media-players')FerryMedia.stop();
   if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id); messageSearch.preferenceChanged(id); timelineFilter.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
@@ -1980,7 +1987,7 @@ browserSettings.bind(id => {
     renderRecallToolbar(); return;
   }
   if (id === "storage-enabled" || id === "storage-style") sidebarLayout.footer.appearance();
-  if (id === "images") for (const message of messageData.values()) {
+  if (id === "images" || id === "show-media-players") for (const message of messageData.values()) {
     if (message.kind !== "file") continue;
     const body = messagesElement.querySelector(`[data-message-id="${message.id}"] .message-body`);
     if (body) displayFile(body, message);
@@ -2574,6 +2581,7 @@ function syncLinkPreviews() {
     else if(!searchPage.hidden)root=document.querySelector('#search-results');
     else if(!favoritesPage.hidden)root=document.querySelector('#favorites-results');
   }
+  FerryMedia.check();
   FerryLinkPreview.setActiveView(preferences.links==='card'?root:null);
 }
 function renderPreviewText(body,message){

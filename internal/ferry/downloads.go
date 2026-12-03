@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"path"
+	"strings"
 	"sync"
 	"time"
 )
@@ -115,11 +118,10 @@ func (l *downloadLinks) status(hash [32]byte, now time.Time, deviceID string) (d
 }
 
 // An individual file ticket doesn't pin a conversation revision. Changes to
-// other messages don't revoke the ticket; losing its timeline or issuer does.
+// other messages do not revoke the ticket; losing its issuer does.
 func (link downloadLink) checkIssuer(ctx context.Context, s *Store) error {
 	var live bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)
-		`, link.deviceID).Scan(&live)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)`, link.deviceID).Scan(&live)
 	switch {
 	case err != nil:
 		return err
@@ -153,8 +155,8 @@ func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	// A failed transfer may still be reported after recall, but a removed
-	// timeline no longer offers status, even to the issuing device.
+	// A failed transfer may still be reported after recall; its issuing
+	// device must still be connected.
 	if !s.admitDownloadLink(w, r.Context(), hash, link) {
 		return
 	}
@@ -219,8 +221,9 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	// Even a player that requests the whole file isn't a download attempt.
-	fullGET := r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
+	playback := r.URL.Query().Get("play") == "1"
+	// Even a player that requests the whole file is not a download attempt.
+	fullGET := !playback && r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
 	link, ok := s.links.start(hash, s.now(), fullGET)
 	if !ok {
 		s.downloadLinkNotFound(w)
@@ -230,12 +233,11 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 	if fullGET {
 		defer func() { s.links.finish(hash, s.now(), sent && r.Context().Err() == nil) }()
 	}
-	// Navigation and HEAD probes don't carry an authenticated content scope.
-	// Resolve the file in exactly the timeline that issued this capability.
+	// Every request rechecks its issuer, including range and HEAD probes.
 	if !s.admitDownloadLink(w, r.Context(), hash, link) {
 		return
 	}
-	if !s.serveFile(w, r, link.messageID) || !fullGET {
+	if !s.serveFile(w, r, link.messageID, playback) || !fullGET {
 		return
 	}
 	// In particular a small body (or the headers of an empty file) can still
@@ -254,6 +256,35 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("check download completion for file %s: %v", link.messageID, err)
 		sent = false
 	}
+}
+
+// Only generic binary uploads use the filename fallback; a suffix must not
+// override an explicit media type. Never reflect upload MIME parameters.
+func playbackMediaType(file *FileInfo) string {
+	if strings.EqualFold(path.Ext(file.Name), ".mkv") {
+		return "" // Matroska remains download-only.
+	}
+	mediaType, _, err := mime.ParseMediaType(file.MediaType)
+	if err != nil {
+		return ""
+	}
+	if mediaType == "application/octet-stream" {
+		return playbackTypeByExt(strings.ToLower(path.Ext(file.Name)))
+	}
+	canonical := canonicalPlaybackType(mediaType)
+	if canonical == "video/x-matroska" {
+		return ""
+	}
+	return canonical
+}
+
+// ServeContent removes Cache-Control on range errors. No response to a
+// short-lived capability URL, including a 416, should be stored.
+type playbackWriter struct{ http.ResponseWriter }
+
+func (w playbackWriter) WriteHeader(code int) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(code)
 }
 
 func (s *server) downloadLinkNotFound(w http.ResponseWriter) {

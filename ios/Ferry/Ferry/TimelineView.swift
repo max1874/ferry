@@ -97,7 +97,7 @@ struct TimelineView: View {
                         GroupFeedback(model: model, surface: .timeline)
                         ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
                             TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
-                            MessageRow(model: model, message: message, inBatch: grouped, image: model.images[message.id],
+                            MessageRow(model: model, message: message, inBatch: grouped, playerActive: path.isEmpty && !showingSearch && !showingFavorites && !showingFilter && !showingMenu && !showingExport && galleryID == nil && editingMessage == nil && selectingText == nil, image: model.images[message.id],
                                        senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },

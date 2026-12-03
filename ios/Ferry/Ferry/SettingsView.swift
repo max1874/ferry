@@ -78,6 +78,9 @@ struct SettingsView: View {
             } footer: { Text("Images over 8 MiB remain downloads. Link previews start off on this device.") }
             Section("Timeline features") {
                 Toggle("Favorites", isOn: prefs.$favorites)
+                Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
+                Toggle("Compact media controls", isOn: prefs.$compactMedia)
+                Text("Off shows audio and video as files to save. Playback starts only after Play and stops when its message leaves the screen.").font(.footnote)
             }
             Section {
                 Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)

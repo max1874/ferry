@@ -52,6 +52,8 @@ interface FerryService {
     suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) {
         throw FerryProtocolException("Group ZIP is unavailable.")
     }
+    suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String =
+        throw FerryProtocolException("Playback is unavailable.")
     suspend fun exportZipName(endpoint: ServerEndpoint, token: String): String = throw FerryProtocolException("ZIP export is unavailable.")
     suspend fun exportZip(endpoint: ServerEndpoint, token: String, destinationUri: String, onProgress: (Long) -> Unit = {}): Unit =
         throw FerryProtocolException("ZIP export is unavailable.")
@@ -371,6 +373,14 @@ class FerryClient(
             jsonRequest(endpoint.url("/api/v1/export/group-zip-link"), "POST", token, GroupZipJson.body(ids, batch), responseLimit = 4096)
         }
 
+    override suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String {
+        FerryJson.requireId(message.id)
+        val path = "/api/v1/files/${message.id}"
+        require(message.file.downloadUrl == path && message.file.playbackKind != null)
+        val bytes = jsonRequest(endpoint.url("$path/link"), "POST", token, responseLimit = 4096, expectedStatus = 201)
+        return FerryJson.playbackUrl(bytes, endpoint, token)
+    }
+
     override suspend fun exportZipName(endpoint: ServerEndpoint, token: String): String =
         "Ferry-${exportPage(endpoint, token, 0, null).archiveId}.zip"
 
@@ -432,6 +442,7 @@ class FerryClient(
         headers: Map<String, String> = emptyMap(),
         responseHeaders: ((HttpURLConnection) -> Unit)? = null,
         responseLimit: Int = FerryJson.MAX_JSON_BYTES,
+        expectedStatus: Int? = null,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
         val cancellation = disconnectOnCancellation(connection)
@@ -443,7 +454,10 @@ class FerryClient(
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
-            readJsonResponse(connection, responseLimit).also { responseHeaders?.invoke(connection) }
+            readJsonResponse(connection, responseLimit).also {
+                if (expectedStatus != null && connection.responseCode != expectedStatus) throw FerryProtocolException("Unexpected response status.")
+                responseHeaders?.invoke(connection)
+            }
         } finally {
             cancellation?.dispose()
             connection.disconnect()

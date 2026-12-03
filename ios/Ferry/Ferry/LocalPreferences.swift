@@ -16,6 +16,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.favorites") var favorites = true
     @AppStorage("ferry.display.linkCards") var linkCards = false
     @AppStorage("ferry.display.autoYouTubeThumbnails") var autoYouTubeThumbnails = false
+    @AppStorage("ferry.display.inlineMedia") var inlineMedia = true
+    @AppStorage("ferry.display.compactMedia") var compactMedia = true
     @AppStorage("ferry.display.autoImages") var autoImages = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true

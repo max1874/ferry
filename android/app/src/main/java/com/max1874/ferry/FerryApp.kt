@@ -126,7 +126,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
-    CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
+    PlaybackHost(bar = false, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -159,6 +159,8 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         }
     }
 }
+}
+
 }
 
 @Composable
@@ -507,7 +509,14 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         }
                     is FerryMessage.File -> {
                         var tapped by remember(message.id, display.automaticImages) { mutableStateOf(false) }
-                        if (message.file.canPreviewInline && (display.automaticImages || tapped)) {
+                        val kind = message.file.playbackKind.takeIf { display.inlineMedia }
+                        if (kind != null) Column(Modifier.fillMaxWidth()) {
+                            InlinePlayback(message, kind, model, LocalPreviewSurface.current,
+                                interactive && state.playbackRowActive(message.id, LocalPreviewSurface.current),
+                                LocalPreviewViewport.current) { play ->
+                                FileCard(message, downloading, downloadBusy, onDownload, interactive, play = play)
+                            }
+                        } else if (message.file.canPreviewInline && (display.automaticImages || tapped)) {
                             ImageAttachment(message, images[message.id], images.containsKey(message.id),
                                             { onLoadImage(message, tapped) }, downloading, downloadBusy, onDownload, interactive, tile)
                         } else {
@@ -584,7 +593,7 @@ private fun ActionButton(paths: List<String>, label: String, enabled: Boolean = 
 
 @Composable
 private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadBusy: Boolean,
-                     onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, onPreview: (() -> Unit)? = null) {
+                     onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, onPreview: (() -> Unit)? = null, play: (@Composable () -> Unit)? = null) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -601,7 +610,7 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
                 Text(byteCount(message.file.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (onPreview != null) Text("Tap to load image", style = MaterialTheme.typography.labelSmall)
             }
-            if (onPreview == null) Text(if (downloading) "Saving…" else "Save", style = MaterialTheme.typography.labelLarge)
+            if (play != null) play() else if (onPreview == null) Text(if (downloading) "Saving…" else "Save", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

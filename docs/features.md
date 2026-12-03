@@ -111,3 +111,11 @@ Cards use published titles, descriptions and, where eligible, a small same-site 
 YouTube video previews have a separate switch and also start off. When enabled, the server can fetch public video details and the client can fetch the thumbnail directly from YouTube; the thumbnail request reveals the viewer's IP address and video ID. On Web, **only activating the thumbnail** loads the embedded privacy-enhanced player. That player contacts YouTube and may receive the Ferry origin according to its request/referrer policy. A video that works on YouTube may still refuse embedded playback.
 
 Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices affect this installation, not other devices. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.
+
+## Play attached audio and video
+
+**Inline audio and video** is on by default. Listing a file does not start playback. Choose **Play** on a supported attachment to stream it from your Ferry server, then use the player's pause and seek controls. Seeking requests the needed original byte range; the server does not re-encode the file.
+
+Supported containers still depend on the codecs your browser or phone can decode. MP4, WebM and MOV can therefore behave differently between devices. MKV stays download-only. If playback is unsupported or fails, save the original and use a compatible player.
+
+Playback and saving are separate actions. Listening to a complete file is not reported as a completed download. Turning off Inline audio and video stops the player and leaves ordinary file save actions. Native compact media controls are a local presentation preference; they do not change the attachment.

@@ -32,7 +32,7 @@ struct FilteredTimeline: View {
                     if rows.count != hits.count { Text("Some results changed."); Button("Refresh") { load(more: false) } }
                     ForEach(rows) { message in
                         VStack(alignment: .leading, spacing: 6) {
-                            MessageRow(model: model, message: message, history: true, image: model.images[message.id],
+                            MessageRow(model: model, message: message, history: true, playerActive: galleryID == nil, image: model.images[message.id],
                                 senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                 loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
                                 recalling: false, recall: {}, edit: nil, selection: nil, toggleSelection: {})

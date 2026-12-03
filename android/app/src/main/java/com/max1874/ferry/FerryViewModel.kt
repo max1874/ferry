@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -198,6 +201,7 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var downloadJob: Job? = null
     private var exportJob: Job? = null
+    private var playbackJob: Job? = null
     private var groupJob: Job? = null
     private var searchJob: Job? = null
     private var searchRevision = 0L
@@ -805,6 +809,7 @@ class FerryViewModel(
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
             val old = mutableState.value.display
             settings.display = value
+            if (!value.inlineMedia) { playbackJob?.cancel(); playbackJob = null }
             if (old.linkCards != value.linkCards || old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
@@ -1209,6 +1214,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        playbackJob?.cancel(); playbackJob = null
         metadata.clear(); videoImages.clear()
         stopExport()
         mutableState.update { it.copy(export = null) }
@@ -1460,6 +1466,7 @@ class FerryViewModel(
             searchRevision++; searchJob?.cancel(); searchJob = null
             mutableState.update { it.copy(search = it.search?.copy(loading = false, locating = null)) }
             stopExport()
+            playbackJob?.cancel(); playbackJob = null
             // Leaving to copy a new address keeps the change screen; its join and password do not survive.
             if (mutableState.value.lockConfigured) cancelServerChange() else pauseServerChange()
             suspendEdit()
@@ -1507,6 +1514,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        playbackJob?.cancel(); playbackJob = null
         metadata.clear(); videoImages.clear()
         stopExport()
         mutableState.update { it.copy(export = null) }
@@ -2244,6 +2252,36 @@ class FerryViewModel(
     internal suspend fun loadVideoThumbnail(message: FerryMessage.Text, url: String, surface: PreviewSurface,
         visible: () -> Boolean, load: suspend (YouTubeVideo) -> Bitmap): Bitmap? =
         loadLinkPart(videoImages, message, url, surface, visible) { link, _ -> load(checkNotNull(link.video)) }
+
+
+    /** Only a tap on a row of the shown [surface] enters this scope. The play bar then carries it across screens
+     * and scrolling: only the foreground, session, timeline, lock or the message's recall dispose both the ticket
+     * POST and native player. Neither the URL nor the player belongs in saved UI state. */
+    internal suspend fun playAttachment(message: FerryMessage.File, surface: PreviewSurface, visible: () -> Boolean,
+                                        play: suspend (String) -> Unit): Unit = coroutineScope {
+        val current = generation
+        fun allowed(s: FerryUiState) = active && generation == current && !s.locked && message.id !in retracted && message.id !in s.recalling
+        val tapped = state.value.let { it.bulkRecall == null && it.owns(surface, message) }
+        if (!visible() || !tapped || !allowed(state.value) || message.file.playbackKind == null) return@coroutineScope
+        val server = endpoint ?: return@coroutineScope
+        val credential = token ?: return@coroutineScope
+        val owner = checkNotNull(coroutineContext[Job])
+        playbackJob?.cancel()
+        playbackJob = owner
+        val guard = launch(start = CoroutineStart.UNDISPATCHED) { state.first { !allowed(it) }; owner.cancel() }
+        try {
+            val url = service.playbackUrl(server, credential, message)
+            currentCoroutineContext().ensureActive()
+            if (playbackJob === owner && visible() && allowed(state.value)) play(url)
+        } catch (error: FerryApiException) {
+            currentCoroutineContext().ensureActive()
+            if (playbackJob === owner && allowed(state.value) && isUnauthorized(error)) handle(error, current, authenticated = true)
+            throw error
+        } finally {
+            guard.cancel()
+            if (playbackJob === owner) playbackJob = null
+        }
+    }
 
 
     private fun normalizedDeviceName(value: String): String {
