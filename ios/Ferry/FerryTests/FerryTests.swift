@@ -1317,7 +1317,9 @@ private final class DelayedAuthenticationService: FerryServicing {
         AccessClaim(device: newDevice, token: "new-token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
-        await withCheckedContinuation { continuation in
+        // Only the stored token's check is held; the new connection's own check answers at once.
+        guard token == "old-token" else { return newDevice }
+        return await withCheckedContinuation { continuation in
             self.continuation = continuation
             isWaiting = true
         }
