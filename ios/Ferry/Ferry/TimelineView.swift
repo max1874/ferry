@@ -26,6 +26,7 @@ enum JumpToLatest {
 
 struct TimelineView: View {
     private enum Destination: Hashable { case devices, settings }
+    private struct LastRow: Equatable { let id: String; let edit: Int64 }
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
     @State private var importingFile = false
@@ -136,6 +137,12 @@ struct TimelineView: View {
                     awayFromNewest = false
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
                     withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+                }
+                // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
+                .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
+                    guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
+                          followingNewest, !readerScrolling else { return }
+                    proxy.scrollTo(new.id, anchor: .bottom)
                 }
                 // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
