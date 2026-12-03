@@ -38,6 +38,28 @@ jobs:
           docker compose config
           scripts/ferry-data.sh self-test
 
+  # The Web's own tests: the lock worker against Node's PBKDF2, and browser journeys through
+  # Playwright's Chromium against the shipped page and a real Server built from this commit.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Browser driver
+        run: |
+          npm install --no-save --no-package-lock playwright@1.65.2
+          npx playwright install --with-deps chromium
+      - name: Web tests
+        run: |
+          go build -o "$RUNNER_TEMP/ferry-test" ./cmd/ferry
+          FERRY_BIN="$RUNNER_TEMP/ferry-test" node --test --test-concurrency=1 internal/webui/*test.cjs scripts/*.test.cjs
+
   image:
     runs-on: ubuntu-24.04
     services:
