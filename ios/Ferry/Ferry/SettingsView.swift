@@ -118,7 +118,9 @@ private struct SharedAccessControls: View {
                 required = confirmed; password = ""; feedback = value == nil ? "" : "Saved on server."
             } catch {
                 guard !Task.isCancelled else { return }
-                required = nil; password = ""; feedback = error.localizedDescription
+                // Leaving the active phase (Control Center, the app switcher) drops the answer, not the request:
+                // the read that follows on return shows the server's state, so there is nothing to report here.
+                required = nil; password = ""; feedback = error is CancellationError ? "" : error.localizedDescription
             }
             operation = nil
         }

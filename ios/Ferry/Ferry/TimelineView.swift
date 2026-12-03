@@ -144,7 +144,7 @@ struct TimelineView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if model.recallSelection == nil {
-                        NavigationLink("Settings", systemImage: "gearshape") { SettingsView(model: model) }
+                        NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
                             .labelStyle(.iconOnly).accessibilityIdentifier("open-settings")
                     }
                 }
