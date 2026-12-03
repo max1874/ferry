@@ -120,7 +120,7 @@ You need one computer that stays on, with Docker and Docker Compose v2, on a 64-
 4. Paste some text on the phone and send it. It appears on the computer; choose **Copy** on the message.
 5. Send a photo or file from the computer. The phone previews images inline and downloads other files.
 
-Any joined browser can turn on the shared password in **Devices → Access password**. It gates only new devices; joined devices stay joined until revoked.
+In the current source, Web, Android and iOS manage the shared password in **Settings → Shared access password** (**Devices → Access password** in the published Web app). It gates only new devices; joined devices stay joined until revoked. Saving an empty field does not remove protection; **Remove password** asks for confirmation. See [Settings](docs/settings.md).
 
 Choose **Delete** on a message in the current source (**Recall** in published clients) and confirm to remove it from the server and updated devices. Any joined device can delete any message without a time limit; existing copies, downloads and backups remain outside deletion.
 

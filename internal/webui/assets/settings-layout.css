@@ -1,0 +1,74 @@
+#settings-page { overflow-wrap: anywhere; }
+#settings-page > .devices-content { container: settings / inline-size; }
+#settings-page :focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
+.settings-head, .settings-group-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.settings-head h1 { margin: 0; font-size: 34px; letter-spacing: -.045em; }
+.settings-index { display: flex; max-width: 100%; padding: 3px; background: var(--soft); border: 1px solid var(--border); border-radius: 10px; }
+.settings-index a { display: grid; place-items: center; min-width: 0; padding: .45rem .75rem; color: inherit; border-radius: 7px; font-size: .875rem; text-decoration: none; }
+.settings-index a:hover, .settings-index a:focus-visible { background: var(--hover); text-decoration: underline; text-underline-offset: .2em; }
+
+/* A frame per task, a divider per section, and one rail for every kind of field. */
+.settings-group { margin-block-start: 2rem; background: var(--soft); border: 1px solid var(--border); border-radius: 16px; }
+.settings-group-head, .settings-group > .access-settings { padding: 1rem clamp(.75rem, 3cqi, 1.5rem); }
+.settings-group-head h2 { margin: 0; scroll-margin-block-start: 1rem; font-size: 1.25rem; letter-spacing: -.025em; }
+.settings-group-head span { color: var(--muted); font-size: .8125rem; }
+.settings-group > .access-settings { gap: 1rem; margin: 0; padding-block: 1.25rem; background: var(--base); border: 0; border-block-start: 1px solid var(--border); border-radius: 0; }
+.settings-group > .access-settings:last-child { border-radius: 0 0 15px 15px; }
+.settings-group h3, .settings-group h4 { margin: 0; font-size: 1.0625rem; line-height: 1.35; }
+.settings-group h4 { font-size: .9375rem; }
+.settings-group .panel-copy { align-content: start; }
+.settings-split, .settings-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .875rem; }
+.settings-fields { min-width: 0; }
+.settings-group .settings-split + .settings-split { padding-top: 1rem; border-top: 1px solid var(--border); }
+.settings-group .settings-split :is(label, .secondary) { font-size: .875rem; }
+.settings-group .settings-split .secondary { justify-self: start; text-align: start; }
+.settings-split .secondary:disabled { opacity: .55; cursor: default; }
+.settings-group .settings-split :is(.secondary, select, input:not([type=checkbox])) { min-height: 40px; border-radius: 9px; border-color: color-mix(in srgb, var(--muted) 70%, var(--border)); }
+.settings-group .settings-buttons { gap: .375rem; }
+.settings-with-preview .appearance-preview { width: min(18rem, 100%); padding: .625rem; }
+.settings-detail summary { width: fit-content; padding-block: .35rem; cursor: pointer; font-size: .8125rem; font-weight: 600; }
+.settings-detail p + p { margin-top: .5rem; }
+#expand-profile-photo { justify-self: start; margin-top: .375rem; }
+.password-row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.password-row label { min-width: 0; flex: 1 1 9rem; }
+.password-row label.file-limit-unit { flex: 0 1 6rem; }
+#file-limit-slider { width: 100%; }
+
+/* Below this width the same fields stack, with live previews after the controls. */
+@container settings (min-width: 35rem) {
+  .settings-group .settings-split { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 2rem; }
+  .settings-group .settings-with-preview { grid-template-rows: auto 1fr; row-gap: .75rem; }
+  .settings-with-preview > .settings-fields { grid-area: 1 / 2 / span 2; }
+}
+@media (pointer: coarse) {
+  .settings-index a, .settings-detail summary, .settings-group .settings-split :is(.secondary, select, input:not([type=checkbox]), .settings-checks label) { min-height: 44px; }
+  .settings-detail summary { align-content: center; }
+}
+
+.sidebar-bottom { flex: none; margin-top: 8px; border-top: 1px solid var(--border); }
+.sidebar-bottom .sidebar-nav { margin-top: 8px; }
+.sidebar-server { margin-top: 16px; }
+.panel-copy { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.access-settings output:empty { position: absolute; }
+.settings-buttons, .settings-checks { display: flex; flex-wrap: wrap; gap: .75rem; }
+.settings-checks label { display: flex; align-items: center; gap: .5em; min-height: 32px; }
+.settings-checks input { flex: none; margin: 0; width: 1.2rem; min-height: 0; height: 1.2rem; accent-color: var(--contrast); }
+.access-settings select { max-width: 100%; justify-self: start; min-height: var(--control-size); padding: 0 10px; color: inherit; font: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.access-settings select:disabled { opacity: .55; cursor: default; }
+.settings-choice select { min-width: 0; width: 100%; font-weight: 400; }
+
+.settings-eyebrow { margin: 0 0 8px; color: var(--faint); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+.settings-group .access-settings { min-width: 0; }
+.settings-group .access-settings p { margin: 0; }
+.settings-group .access-settings output { min-height: 0; }
+.settings-group .access-settings label { grid-template-columns: minmax(0, 1fr); }
+.settings-group .settings-checks label { display: flex; }
+.settings-group .settings-split .secondary { max-width: 100%; padding-block: 7px; }
+.settings-group .access-settings input:not([type=checkbox]) { min-width: 0; }
+#preferences-status { display: block; margin-top: 1rem; color: var(--muted); font-size: 13px; }
+#preferences-status:empty { margin: 0; }
+#local-gate h1 { text-align: center; }
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .access-settings select { min-inline-size: min(10rem, 100%); }
+  .access-settings select::picker(select) { inline-size: max-content; min-inline-size: anchor-size(width); max-inline-size: calc(100vw - 24px); }
+}

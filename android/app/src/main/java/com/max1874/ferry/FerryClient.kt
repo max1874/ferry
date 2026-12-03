@@ -17,6 +17,7 @@ import java.util.UUID
 interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
+    suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0): MessagesPage
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
@@ -40,6 +41,13 @@ class FerryClient(
 
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice =
         FerryJson.session(jsonRequest(endpoint.url("/api/v1/session"), "GET", token))
+
+    override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
+        val body = newPassword?.let { org.json.JSONObject().put("password", it).toString().toByteArray(Charsets.UTF_8) }
+        return FerryJson.accessRequired(jsonRequest(
+            endpoint.url("/api/v1/settings/access"), if (body == null) "GET" else "PUT", token, body,
+        ))
+    }
 
     override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage {
         require(after >= 0)

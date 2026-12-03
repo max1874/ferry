@@ -73,6 +73,10 @@ object FerryJson {
 
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
 
+    fun accessRequired(bytes: ByteArray): Boolean = decode(bytes) {
+        it.get("password_required") as? Boolean ?: throw FerryProtocolException("Invalid access settings")
+    }
+
     fun messages(bytes: ByteArray): MessagesPage = decode(bytes) { root ->
         val values = root.getJSONArray("messages")
         val messages = buildList(values.length()) {

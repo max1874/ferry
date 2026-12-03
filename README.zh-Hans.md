@@ -120,7 +120,7 @@ iOS 和 Android 原生 App 是可选的。GitHub Release 附带 Android APK；iO
 4. 在手机上粘贴一段文字并发送。它会出现在电脑上；点消息上的 **Copy**。
 5. 在电脑上发送一张照片或一个文件。手机上图片直接预览，其他文件可以下载。
 
-任何已加入的浏览器都可以在 **Devices → Access password** 里开启共享密码。它只拦截新设备；已加入的设备在被撤销前一直保持加入。
+在当前源码中，Web、Android 和 iOS 都在 **Settings → Shared access password** 管理共享密码（已发布 Web 应用仍为 **Devices → Access password**）。它只拦截新设备，已加入的设备在被撤销前保持连接。保存空白密码框不会取消保护；**Remove password** 需要确认。见 [Settings](docs/settings.zh-Hans.md)。
 
 在当前源码中，选择消息上的 **Delete**（已发布客户端中为 **Recall**）并确认，会从服务器和已更新的设备移除该内容。任意已加入设备都能删除任意消息，不限时间；已有副本、下载和备份不在删除范围内。
 

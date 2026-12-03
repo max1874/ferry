@@ -13,6 +13,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
 const NOTICE = 'Your data stays on this Ferry server.';
+const { decideConfirmation } = require('../internal/webui/confirmation-test.cjs');
 
 async function startFixture(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
@@ -77,7 +78,7 @@ async function sidebarState(page, expanded, width = expanded ? 257 : 56) {
   }, width, {timeout: 5000});
   const rail = page.locator('#sidebar');
   // Destinations keep their names in both layouts; only the labels are visually hidden.
-  for (const label of ['Timeline', 'Devices']) assert.ok(await rail.getByRole('button', {name: label, exact: true}).isVisible());
+  for (const label of ['Timeline', 'Devices', 'Settings']) assert.ok(await rail.getByRole('button', {name: label, exact: true}).isVisible());
   assert.equal(await rail.locator('.sidebar-brand').isVisible(), expanded, 'The toggle takes the brand row in the rail');
   assert.equal(await rail.getByText('Ferry Server', {exact: true}).isVisible(), expanded);
   const toggle = await button.boundingBox(), timeline = await rail.locator('#timeline-button').boundingBox();
@@ -171,7 +172,7 @@ test('the privacy notice moves from the composer to Local and its compact icon',
   await info.click(); await visibleNotice(page);
   await page.mouse.click(700, 400); await note.waitFor({state: 'hidden'});
   // Keyboard focus shows it, and Escape closes it without leaving Local.
-  await page.locator('#device-button').focus(); await page.keyboard.press('Tab');
+  await page.locator('#settings-button').focus(); await page.keyboard.press('Tab');
   assert.ok(await info.evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
   await visibleNotice(page);
   await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});
@@ -180,7 +181,7 @@ test('the privacy notice moves from the composer to Local and its compact icon',
   // The rail shows the server icon instead of Local, with the same notice.
   await page.locator('#sidebar-toggle').click(); await sidebarState(page, false);
   assert.ok((await local.boundingBox()).width <= 1, 'Local stays only as the accessible name');
-  assert.equal(await info.getAttribute('aria-describedby'), 'server-notice');
+  assert.deepEqual((await info.getAttribute('aria-describedby')).split(/\s+/).sort(), ['server-notice', 'storage-details']);
   await info.locator('img:visible').hover(); await visibleNotice(page);
   await page.keyboard.press('Escape'); await note.waitFor({state: 'hidden'});
   // The line under the composer still reports what is happening, such as a failed send.
@@ -268,7 +269,9 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
       for (const el of document.querySelectorAll('html, body, #conversation, #composer-shell')) check(el, 0, document.documentElement.clientWidth);
       // The viewport alone can pass with overflow-x hidden; the rail's own scrollers must not pan or clip.
       for (const el of rail.querySelectorAll('.sidebar-top, .sidebar-nav, .sidebar-server')) check(el, rr.left, rr.right);
-      for (const el of rail.querySelectorAll('button:not([hidden]), .sidebar-nav svg')) check(el, rr.left, rr.right, false);
+      for (const el of rail.querySelectorAll('button:not([hidden]), .sidebar-nav svg')) {
+        if (el.getClientRects().length) check(el, rr.left, rr.right, false);
+      }
       return bad;
     });
     assert.deepEqual(overflow, [], `${expanded ? 'overlay' : 'rail'} overflow at 320×${height}`);
@@ -278,7 +281,7 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
     }
     // Every control is reachable by Tab, in visual order, and is not covered once focused.
     await page.locator('#sidebar-toggle').focus();
-    for (const id of ['sidebar-toggle', 'timeline-button', 'device-button', 'server-info']) {
+    for (const id of ['sidebar-toggle', 'timeline-button', 'device-button', 'settings-button', 'server-info']) {
       if (id !== 'sidebar-toggle') await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id}`);
       await page.waitForFunction(id => {
@@ -290,5 +293,66 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
     await page.keyboard.press('Escape'); await page.locator('#server-notice').waitFor({state: 'hidden'});
     if (expanded) { await page.keyboard.press('Escape'); await sidebarState(page, false); }
   }
+  assert.deepEqual(errors, []);
+});
+
+test('Settings changes shared access only after Save or confirmed removal, while preserving the draft', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join();
+  await page.locator('#text').fill('Keep this draft');
+  await page.locator('#settings-button').click();
+  const status = page.locator('#access-settings-status');
+  await status.filter({hasText: 'New devices can join without a password.'}).waitFor();
+  assert.ok(await page.locator('#save-access').isDisabled(), 'Blank Save must never remove the password');
+  await page.locator('#settings-password').fill('shared-test-password');
+  await page.locator('#save-access').click();
+  await status.filter({hasText: 'Password enabled for new devices.'}).waitFor();
+  const requiresPassword = () => page.evaluate(async () => (await (await fetch('/api/v1/access')).json()).password_required);
+  assert.equal(await requiresPassword(), true);
+  assert.equal(await page.locator('#settings-password').inputValue(), '');
+  let decision = decideConfirmation(page, false);
+  await page.locator('#remove-access').click();
+  await decision;
+  assert.equal(await requiresPassword(), true, 'Cancel leaves server access unchanged');
+  assert.ok(await page.locator('#remove-access').evaluate(el => el === document.activeElement));
+  decision = decideConfirmation(page);
+  await page.locator('#remove-access').click();
+  await decision;
+  await status.filter({hasText: 'Password removed;'}).waitFor();
+  assert.equal(await requiresPassword(), false);
+  await page.setViewportSize({width: 320, height: 650});
+  assert.ok(await page.locator('#shared-access-settings').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.locator('#timeline-button').click();
+  assert.equal(await page.locator('#text').inputValue(), 'Keep this draft');
+  assert.deepEqual(errors, []);
+});
+
+test('a lost Settings write response requires a fresh read and is never replayed', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join();
+  await page.locator('#settings-button').click();
+  const status = page.locator('#access-settings-status');
+  await status.filter({hasText: 'New devices can join without a password.'}).waitFor();
+  let writes = 0;
+  await page.route('**/api/v1/settings/access', async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    writes++;
+    assert.ok((await route.fetch()).ok(), 'The server applies the write before its response is lost');
+    await route.abort('failed');
+  });
+  await page.locator('#settings-password').fill('saved-without-a-response');
+  await page.locator('#save-access').click();
+  await status.filter({hasText: 'Read the current setting before trying again.'}).waitFor();
+  assert.ok(await page.locator('#save-access').isDisabled());
+  assert.ok(await page.locator('#remove-access').isDisabled());
+  await page.locator('#retry-access').click();
+  await status.filter({hasText: 'Password is enabled for new devices.'}).waitFor();
+  assert.equal(writes, 1);
+  assert.ok(await page.locator('#remove-access').isEnabled());
+  await page.locator('#timeline-button').click();
+  await page.locator('#settings-button').click();
+  await status.filter({hasText: 'Password is enabled for new devices.'}).waitFor();
+  assert.equal(await page.locator('#settings-password').inputValue(), '', 'Leaving Settings clears the secret draft');
+  assert.equal(writes, 1);
   assert.deepEqual(errors, []);
 });

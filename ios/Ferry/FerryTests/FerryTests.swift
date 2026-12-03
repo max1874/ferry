@@ -98,6 +98,68 @@ final class FerryTests: XCTestCase {
         }
     }
 
+    func testSharedAccessReadAndExplicitChangesUseTheCurrentSession() async throws {
+        let service = AccessSettingsService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+
+        let before = try await model.sharedAccess(password: nil)
+        let changed = try await model.sharedAccess(password: "new shared password")
+        let removed = try await model.sharedAccess(password: "")
+        XCTAssertTrue(before)
+        XCTAssertTrue(changed)
+        XCTAssertFalse(removed)
+        XCTAssertEqual(service.passwords, [nil, "new shared password", ""])
+        XCTAssertEqual(service.tokens, ["token", "token", "token"])
+        XCTAssertEqual(model.phase, .connected)
+    }
+
+    func testReopenedAccessSettingsWaitForTheSubmittedWriteWithoutReplayingIt() async throws {
+        let service = AccessSettingsService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        service.delay = true
+        let write = Task { try await model.sharedAccess(password: "new password") }
+        await waitUntil { service.pending != nil }
+        write.cancel() // Leaving Settings cancels the view's awaiter, not the submitted request.
+        service.delay = false
+        var readStarted = false
+        let read = Task { readStarted = true; return try await model.sharedAccess(password: nil) }
+        await waitUntil { readStarted }
+        XCTAssertEqual(service.passwords, ["new password"])
+        service.finish(revoked: false)
+        do { _ = try await write.value; XCTFail("The retired view must not consume the receipt") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        _ = try await read.value
+        XCTAssertEqual(service.passwords, ["new password", nil])
+    }
+
+    func testAnOldAccessSettingResponseCannotAffectTheNextSession() async throws {
+        for revoked in [false, true] {
+            let service = AccessSettingsService()
+            let model = makeModel(client: service, credentials: MemoryCredentials())
+            await model.connect()
+            let oldSession = model.sessionID
+            service.delay = true
+            let oldRead = Task { try await model.sharedAccess(password: nil) }
+            await waitUntil { service.pending != nil }
+            XCTAssertNotNil(service.pending)
+            model.disconnect()
+            await model.connect()
+            XCTAssertNotEqual(model.sessionID, oldSession)
+            service.finish(revoked: revoked)
+            do {
+                _ = try await oldRead.value
+                XCTFail("An old Settings read must not reach the new session")
+            } catch { XCTAssertTrue(error is CancellationError) }
+            XCTAssertEqual(model.phase, .connected)
+            XCTAssertNotNil(model.currentDevice)
+            model.setActive(false)
+        }
+    }
+
     func testPollingRestartsAfterRevocationAndReconnect() async throws {
         let service = ScriptedService()
         let credentials = MemoryCredentials()
@@ -988,6 +1050,9 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        throw FerryClient.ClientError.invalidResponse
+    }
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws {
         throw FerryClient.ClientError.invalidResponse
     }
@@ -1009,10 +1074,33 @@ private class BaseService: FerryServicing {
     }
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload { fatalError() }
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload { fatalError() }
+    func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        throw FerryClient.ClientError.invalidResponse
+    }
     // Declared here, not inherited from the protocol extension: a member that
     // only exists as an extension default cannot be overridden.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
+    }
+}
+
+@MainActor
+private final class AccessSettingsService: BaseService {
+    var passwords: [String?] = []
+    var tokens: [String] = []
+    var delay = false
+    var pending: CheckedContinuation<AccessPolicy, Error>?
+
+    override func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
+        passwords.append(password); tokens.append(token)
+        if delay { return try await withCheckedThrowingContinuation { pending = $0 } }
+        return AccessPolicy(password_required: password != "")
+    }
+
+    func finish(revoked: Bool) {
+        let current = pending; pending = nil
+        if revoked { current?.resume(throwing: FerryClient.ClientError.unauthorized) }
+        else { current?.resume(returning: AccessPolicy(password_required: true)) }
     }
 }
 

@@ -142,6 +142,12 @@ struct TimelineView: View {
                             .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    if model.recallSelection == nil {
+                        NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
+                            .labelStyle(.iconOnly).accessibilityIdentifier("open-settings")
+                    }
+                }
             }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {

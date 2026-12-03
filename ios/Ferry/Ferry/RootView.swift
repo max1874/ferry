@@ -7,7 +7,17 @@ struct RootView: View {
         ZStack {
             LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
                            startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
-            if model.phase == .setup || model.phase == .connecting { AccessView(model: model) }
+            if model.phase == .setup || model.phase == .connecting {
+                NavigationStack {
+                    AccessView(model: model)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
+                                    .disabled(model.phase == .connecting)
+                            }
+                        }
+                }
+            }
             else { TimelineView(model: model) }
         }
         .task { await model.start() }

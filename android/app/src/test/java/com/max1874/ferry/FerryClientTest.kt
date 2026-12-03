@@ -39,6 +39,24 @@ class FerryClientTest {
         assertEquals(token, claim.token)
     }
 
+    @Test fun accessSettingsUseAuthenticatedReadsAndExplicitPasswordWrites() = runBlocking {
+        for (password in listOf(null, " secret ", "")) {
+            val connection = FakeConnection(200, """{"password_required":true}""".toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+                assertEquals("/api/v1/settings/access", url.path)
+                connection
+            })
+            assertTrue(client.access(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", password))
+            assertEquals(if (password == null) "GET" else "PUT", connection.requestMethod)
+            assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+            if (password == null) assertEquals(0, connection.sent.size())
+            else assertEquals(password, JSONObject(connection.sent.toString(Charsets.UTF_8)).getString("password"))
+        }
+        for (invalid in listOf("{}", """{"password_required":"false"}""")) {
+            assertTrue(runCatching { FerryJson.accessRequired(invalid.toByteArray()) }.exceptionOrNull() is FerryProtocolException)
+        }
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

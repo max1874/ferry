@@ -175,6 +175,7 @@ fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean = false) {
                         },
                     )
                 }
+                if (state.access != null) SettingsScreen(state, model)
             }
         }
     }
@@ -240,6 +241,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
             }
             Text("Connect")
         }
+        TextButton(model::openSettings, enabled = state.phase != ConnectionPhase.CONNECTING) { Text("Settings") }
     }
 }
 
@@ -266,6 +268,7 @@ private fun TimelineScreen(
     val listState = rememberLazyListState()
     val batch = state.bulkRecall
     var confirmDisconnect by remember { mutableStateOf(false) }
+    var serverMenu by remember { mutableStateOf(false) }
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false }, title = { Text("Change server?") },
         text = { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") },
@@ -322,10 +325,20 @@ private fun TimelineScreen(
                     TextButton(onClick = model::startRecallSelection,
                         enabled = state.recalling.isEmpty() && !state.isSending && !state.preparingFile) { Text("Select") }
                 }
-                OutlinedButton(onClick = {
-                    if (state.files.isNotEmpty() || state.preparingFile) confirmDisconnect = true
-                    else model.disconnect()
-                }) { Text("Change") }
+                Box {
+                    OutlinedButton(onClick = { serverMenu = true }) { Text("More") }
+                    DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = {
+                            serverMenu = false
+                            model.openSettings()
+                        })
+                        DropdownMenuItem(text = { Text("Change server") }, onClick = {
+                            serverMenu = false
+                            if (state.files.isNotEmpty() || state.preparingFile) confirmDisconnect = true
+                            else model.disconnect()
+                        })
+                    }
+                }
             } else {
                 val stopping = batch.phase == BulkRecallPhase.STOPPING
                 TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {

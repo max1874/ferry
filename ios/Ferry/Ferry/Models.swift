@@ -59,6 +59,7 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
 struct SessionPayload: Decodable, Sendable { let device: Device }
+struct AccessPolicy: Decodable, Sendable { let password_required: Bool }
 struct MessagesPage: Decodable, Sendable {
     static let limit = 200
     let messages: [MessagePayload]
