@@ -235,6 +235,21 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.messages.last?.senderPhoto, "fedcba9876543210")
     }
 
+    func testEarlierRowsFollowASendersLatestProfile() async throws {
+        let service = OtherSenderService()
+        service.rows = [try service.message(sequence: 1, name: "Old name", photo: nil)]
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        XCTAssertEqual(model.messages.first?.senderDisplayName, "Old name")
+
+        service.rows.append(try service.message(sequence: 2, name: "New name", photo: "fedcba9876543210"))
+        model.setActive(false); model.setActive(true)
+        await waitUntil { model.messages.count == 2 }
+        XCTAssertEqual(model.messages.map(\.senderDisplayName), ["New name", "New name"])
+        XCTAssertEqual(model.messages.map(\.senderPhoto), ["fedcba9876543210", "fedcba9876543210"])
+    }
+
     func testStorageBudgetSurvivesForegroundChangesAndOptionalFailureDoesNotDisconnect() async throws {
         let service = StorageReadingService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1397,6 +1412,21 @@ private final class ProfileReceiptService: BaseService {
         var row: [String: Any] = ["id": "m\(sequence)", "sequence": sequence, "kind": "text", "text": text,
             "sender_name": identity.name, "created_at": identity.createdAt, "is_current_device": true]
         if let name { row["sender_id"] = identity.id; row["sender_display_name"] = name; row["sender_photo"] = photo }
+        return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+}
+
+@MainActor
+private final class OtherSenderService: BaseService {
+    var rows: [MessagePayload] = []
+    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
+        let page = rows.filter { $0.sequence > after }
+        return MessagesPage(messages: page, nextCursor: page.last?.sequence ?? after)
+    }
+    func message(sequence: Int64, name: String?, photo: String?) throws -> MessagePayload {
+        var row: [String: Any] = ["id": "m\(sequence)", "sequence": sequence, "kind": "text", "text": "hello",
+            "sender_name": "Pixel", "created_at": "2026-08-30T00:00:00Z", "sender_id": "fedcba9876543210fedcba9876543210"]
+        row["sender_display_name"] = name; row["sender_photo"] = photo
         return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
     }
 }

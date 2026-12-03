@@ -623,6 +623,28 @@ function renderMessage(message) {
   if (rendered.size === 1) renderRecallToolbar();
 }
 
+function redecorateSender(message) {
+  const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
+  const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
+  if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+}
+
+// The server resolves a sender's name and photo when a row is read, and each row is read once. The latest
+// read is current, so earlier rows follow it instead of showing one person under two names. This device's
+// own rows follow its local profile (`profiles.changed`), which a pending sync may not have reached yet.
+function followSenderProfiles(rows) {
+  const latest = new Map();
+  for (const row of rows) if (row.sender_id && row.sender_id !== currentDevice?.id) latest.set(row.sender_id, row);
+  if (!latest.size) return;
+  for (const message of messageData.values()) {
+    const source = latest.get(message.sender_id);
+    if (!source || (message.sender_display_name === source.sender_display_name && message.sender_photo === source.sender_photo)) continue;
+    message.sender_display_name = source.sender_display_name;
+    message.sender_photo = source.sender_photo;
+    redecorateSender(message);
+  }
+}
+
 function removeMessage(id) {
   recoverDeletedEdit(id);
   retracted.add(id);
@@ -1380,6 +1402,7 @@ async function readMessages() {
     for (const message of payload.messages) renderMessage(message);
     const edits = supportsEdit ? payload.edited_messages : [];
     for (const message of edits) receiveEdit(message);
+    if (localGate.open) followSenderProfiles([...payload.messages, ...edits]);
     if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
     refreshEditor();
     cursor = payload.next_cursor;
@@ -1723,9 +1746,7 @@ const profiles = createProfileSettings({
       message.sender_id = currentDevice.id;
       if (Object.hasOwn(values, "display_name")) message.sender_display_name = values.display_name;
       if (Object.hasOwn(values, "photo")) message.sender_photo = values.photo;
-      const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
-      const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
-      if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+      redecorateSender(message);
     }
   },
 });

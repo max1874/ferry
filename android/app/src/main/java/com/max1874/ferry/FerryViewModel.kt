@@ -1593,6 +1593,7 @@ class FerryViewModel(
             page.retractedIds.forEach(::removeMessage)
             page.messages.forEach(::append)
             page.editedMessages.forEach(::applyEdit)
+            followSenderProfiles(page.messages + page.editedMessages)
             cursor = maxOf(cursor, page.nextCursor)
             retractionCursor = maxOf(retractionCursor, page.nextRetractionCursor)
             editCursor = maxOf(editCursor, page.nextEditCursor ?: 0L)
@@ -1606,6 +1607,21 @@ class FerryViewModel(
         } catch (error: Exception) {
             handle(error, current, authenticated = true)
             return false
+        }
+    }
+
+    // The server resolves a sender's name and photo when it reads a row, and each row is read once. The latest
+    // read is current, so earlier rows follow it instead of showing one person under two names. This device's
+    // own rows keep ownReceipt's rule.
+    private fun followSenderProfiles(rows: List<FerryMessage>) {
+        val own = mutableState.value.currentDevice?.id
+        val latest = rows.mapNotNull { it.profile }.filter { it.id != own }.associateBy { it.id }
+        if (latest.isEmpty()) return
+        mutableState.update { state ->
+            state.copy(messages = state.messages.map { row ->
+                val source = row.profile?.let { latest[it.id] }
+                if (source == null || source == row.profile) row else row.withProfile(source)
+            })
         }
     }
 

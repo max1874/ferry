@@ -890,6 +890,7 @@ final class AppModel {
             page.retractedIDs.forEach(removeMessage)
             append(page.messages)
             append(page.edits, allowInsert: false)
+            followSenderProfiles(page.messages + page.edits)
             cursor = max(cursor, page.nextCursor)
             retractionCursor = max(retractionCursor, page.nextRetractionCursor)
             editCursor = max(editCursor, page.nextEditCursor)
@@ -902,6 +903,21 @@ final class AppModel {
             return false
         } catch { handle(error, generation: current) }
         return false
+    }
+
+    /// The server resolves a sender's name and photo when it reads a row, and each row is read once. The latest
+    /// read is current, so earlier rows follow it instead of showing one person under two names. This device's
+    /// own rows keep `ownReceipt`'s rule.
+    private func followSenderProfiles(_ rows: [MessagePayload]) {
+        var latest: [String: MessagePayload] = [:]
+        for row in rows { if let id = row.senderID, id != currentDevice?.id { latest[id] = row } }
+        guard !latest.isEmpty else { return }
+        for index in messages.indices {
+            let row = messages[index]
+            guard let id = row.senderID, let source = latest[id],
+                  row.senderDisplayName != source.senderDisplayName || row.senderPhoto != source.senderPhoto else { continue }
+            messages[index] = row.withSenderProfile(id: id, name: source.senderDisplayName, photo: source.senderPhoto)
+        }
     }
 
     /// Legacy POST receipts omit profiles. Local preferences already supply this device's own

@@ -146,6 +146,28 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun earlierRowsFollowASendersLatestProfile() = runTest {
+        val other = "fedcba9876543210fedcba9876543210"
+        fun row(sequence: Long, profile: SenderProfile) = FerryMessage.Text(
+            "0000000000000000000000000000000$sequence", sequence, "Pixel", DeviceKind.ANDROID,
+            "2026-08-30T10:00:0${sequence}Z", "hello", profile = profile,
+        )
+        val rows = mutableListOf(row(1, SenderProfile(other, null, "Old name")))
+        val service = FakeService().apply {
+            messagesResult = { after, retraction ->
+                val page = rows.filter { it.sequence > after }
+                MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertEquals("Old name", model.state.value.messages.single().profile?.displayName)
+        rows += row(2, SenderProfile(other, "fedcba9876543210", "New name"))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(List(2) { SenderProfile(other, "fedcba9876543210", "New name") }, model.state.value.messages.map { it.profile })
+        model.disconnect()
+    }
+
     @Test fun pickerAddsValidItemsInOrderAndReportsOversizeAndDirectoryWithoutDiscardingDraft() = runTest {
         val content = object : ContentStore by MemoryContentStore() {
             override suspend fun describe(uri: String) = SelectedContent(uri, uri,
