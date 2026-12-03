@@ -328,6 +328,22 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testAReinstallDropsTheOldTokenButAnUpgradeKeepsIt() {
+        for upgrade in [false, true] {
+            let credentials = MemoryCredentials()
+            credentials.token = "left-in-keychain"
+            let suite = "FerryTests.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            if upgrade { defaults.set("http://old.example", forKey: "ferry.server.origin") }
+            _ = AppModel(client: BaseService(), credentials: credentials, defaults: defaults)
+            XCTAssertEqual(credentials.token, upgrade ? "left-in-keychain" : nil)
+            credentials.token = "after-first-launch"
+            _ = AppModel(client: BaseService(), credentials: credentials, defaults: defaults)
+            XCTAssertEqual(credentials.token, "after-first-launch", "Only the first launch of an install clears tokens")
+        }
+    }
+
     func testStaleAuthenticationCannotReplaceNewConnection() async throws {
         let service = DelayedAuthenticationService()
         let credentials = MemoryCredentials()
@@ -1786,6 +1802,7 @@ private final class MemoryCredentials: CredentialStoring {
         self.token = token
     }
     func removeToken(for origin: String) throws { token = nil }
+    func removeAll() throws { token = nil }
 }
 
 private enum TestError: LocalizedError {

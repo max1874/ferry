@@ -121,6 +121,7 @@ final class AppModel {
     private var draftRevision: UInt64 = 0
     private var isActive = true
     private static let serverKey = "ferry.server.origin"
+    private static let installKey = "ferry.installed"
     static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
@@ -128,6 +129,13 @@ final class AppModel {
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
+        // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
+        // A token found on a fresh install would reconnect without the lock that guarded it. An upgrade keeps
+        // its server address, so only a reinstall loses the tokens, as clearing app data does on Android.
+        if defaults.object(forKey: Self.installKey) == nil {
+            if defaults.string(forKey: Self.serverKey) == nil { try? credentials.removeAll() }
+            defaults.set(true, forKey: Self.installKey)
+        }
         localLock = LocalLock(defaults: defaults)
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
