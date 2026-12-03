@@ -40,7 +40,6 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var host: TimelineDropHost
     private lateinit var screen: ComposeView
-    private var paused = false
     private var dropTargetVisible by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,21 +65,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (paused && model.state.value.lockConfigured) model.setActive(false)
-        paused = false
         model.setActive(true)
         model.start()
         if (host.childCount == 0) host.addView(screen)
     }
 
     override fun onPause() {
-        paused = true
         if (protectsScreen(model.state.value)) {
             secureWindow(true)
             // Dispose synchronously, including dialog windows, before the system can keep an old private frame.
+            // Only hiding: a pause is also rotation or the notification shade, and must not cut a send short.
+            // Leaving the app (onStop) is what locks it.
             host.removeAllViews()
             screen.disposeComposition()
-            model.setActive(false, keepOpening = true)
         }
         super.onPause()
     }

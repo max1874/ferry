@@ -1035,8 +1035,10 @@ final class FerryTests: XCTestCase {
                 for mask in 0..<8 {
                     let service = RecallService(messages: [rows[2]])
                     let model = makeModel(client: service, credentials: MemoryCredentials())
-                    model.setActive(false)
+                    // Connect while active (an inactive app does not connect), then stop the poll so
+                    // the test chooses the next page.
                     await model.connect()
+                    model.setActive(false)
                     let recalled = (0..<3).filter { mask & (1 << $0) != 0 }.map { rows[$0].id }
                     let arrivals = (order + order).map { rows[$0] } + [rows[3]]
                     service.nextPage = MessagesPage(messages: arrivals, nextCursor: 4, retractedIDs: recalled)
@@ -1296,11 +1298,7 @@ private final class StorageReadingService: BaseService {
 @MainActor
 private final class ProfileReceiptService: BaseService {
     let identity = Device(id: "0123456789abcdef0123456789abcdef", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
-    var rows: [MessagePayload] = []
-    override init() {
-        super.init()
-        rows = [try! message(sequence: 1, text: "earlier", name: "Known name", photo: "0123456789abcdef")]
-    }
+    lazy var rows = [try! message(sequence: 1, text: "earlier", name: "Known name", photo: "0123456789abcdef")]
     override func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
         AccessClaim(device: identity, token: "token")
     }
@@ -1506,7 +1504,9 @@ private final class DelayedAuthenticationService: FerryServicing {
         AccessClaim(device: newDevice, token: "new-token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
-        await withCheckedContinuation { continuation in
+        // Only the stored token's check is held; the new connection's own check answers at once.
+        guard token == "old-token" else { return newDevice }
+        return await withCheckedContinuation { continuation in
             self.continuation = continuation
             isWaiting = true
         }

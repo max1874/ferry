@@ -97,7 +97,7 @@ function createLocalGate({onOpen, onClose}) {
     if (configured && !proof) return askCurrent('change');
     const removing = proof === 'remove';
     writing = new AbortController();
-    const signal = writing.signal;
+    const signal = writing.signal, hadFocus = management.contains(document.activeElement);
     try {
       const result = removing ? FerryLocalLock.disable(field.value, signal) :
         FerryLocalLock.set(proof ? field.value : '', proof ? replacement : field.value, signal);
@@ -105,6 +105,7 @@ function createLocalGate({onOpen, onClose}) {
       await result;
       if (signal.aborted) return;
       settings();
+      if (hadFocus && !management.contains(document.activeElement)) field.focus();
       status.textContent = removing ? 'Local app lock removed.' : 'Local password saved. Required next time you open Ferry.';
     } catch {
       if (signal.aborted) return;
@@ -120,7 +121,9 @@ function createLocalGate({onOpen, onClose}) {
     if (open && !$('settings-page').hidden) settings();
   });
   window.addEventListener('storage', event => {
-    if (event.storageArea === localStorage && (event.key === null || (typeof FerryLocalLock !== 'undefined' && event.key === FerryLocalLock.key))) check();
+    if (event.storageArea !== localStorage || (event.key !== null && (typeof FerryLocalLock === 'undefined' || event.key !== FerryLocalLock.key))) return;
+    // A lock set in another tab applies when Ferry is next opened; an open tab keeps its session and sends.
+    if (open) settings(); else check();
   });
   // Hide and invalidate *before* the browser can freeze the old document.
   window.addEventListener('pagehide', () => { suspended = true; close(); });

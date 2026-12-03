@@ -61,6 +61,11 @@ struct TimelineView: View {
         pendingPaste = nil; pasteSession = nil; pasteDraft = nil; decidingPaste = false
     }
 
+    private var longPasteHandler: ((LongTextPaste) -> Void)? {
+        guard prefs.offerTextFile else { return nil }
+        return { paste in handlePaste(paste) }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
@@ -284,7 +289,7 @@ struct TimelineView: View {
                     attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend).accessibilityIdentifier("send-message")

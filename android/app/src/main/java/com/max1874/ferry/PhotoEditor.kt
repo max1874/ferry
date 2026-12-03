@@ -70,7 +70,7 @@ internal fun PhotoEditorDialog(draft: PhotoDraft, model: FerryViewModel, busy: B
     val zoom = (frame.zoom * 100).roundToInt(); val angle = frame.degrees.roundToInt()
     fun move(dx: Float, dy: Float): Boolean { if (busy) return false; frame = crop.panned(frame, dx.toDouble(), dy.toDouble(), view.toDouble()); return true }
 
-    Dialog(onDismissRequest = model::discardPhotoDraft, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = model::discardPhotoDraft, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxWidth(0.94f).widthIn(max = 420.dp), shape = MaterialTheme.shapes.large) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {

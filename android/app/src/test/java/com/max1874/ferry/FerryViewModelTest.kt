@@ -765,10 +765,12 @@ class FerryViewModelTest {
         assertEquals(pasted, model.state.value.draft)
         assertTrue(model.state.value.sendError!!.contains("64 KiB"))
         model.updateDraft("keep this draft")
-        assertTrue(model.longPaste(pasted))
+        assertTrue(model.longPaste(pasted, 5, 9))
         model.finishPaste(false)
         assertTrue(model.state.value.files.isEmpty())
-        model.longPaste(pasted)
+        assertEquals("keep ${pasted} draft", model.state.value.draft)
+        model.updateDraft("keep this draft")
+        model.longPaste(pasted, 0, 0)
         model.finishPaste(true)
         val queued = model.state.value.files.single().file
         assertEquals("Pasted text.txt", queued.name)
@@ -1031,6 +1033,24 @@ class FerryViewModelTest {
         runCurrent()
         assertNull(model.state.value.serverStorage)
         assertEquals(3, service.storageCalls)
+        model.disconnect()
+    }
+
+    @Test fun anUnreachableStoredServerCanBeChangedAndLeavingKeepsTheEntry() = runTest {
+        val service = FakeService().apply { sessionResult = { throw FerryApiException(503, "unavailable", "offline") } }
+        val credentials = MemoryCredentials().apply { values["http://10.0.0.2:42817"] = "token" }
+        val model = FerryViewModel(service, credentials, MemorySettings("http://10.0.0.2:42817", "Pixel"),
+            MemoryContentStore(), "Android", this, StandardTestDispatcher(testScheduler))
+        model.start()
+        runCurrent()
+        assertEquals(ConnectionPhase.OFFLINE, model.state.value.phase)
+        assertNull(model.state.value.currentDevice)
+        model.beginServerChange()
+        model.updateChangeServerAddress("http://10.0.0.3:42817")
+        model.updateChangePassword("secret")
+        model.setActive(false)
+        assertEquals("http://10.0.0.3:42817", model.state.value.serverChange?.address)
+        assertEquals("", model.state.value.serverChange?.password)
         model.disconnect()
     }
 
