@@ -11,6 +11,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
+const { clickMessageAction } = require('../internal/webui/test-actions.cjs');
 
 async function startFixture(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
@@ -315,7 +316,7 @@ test('editing another device text preserves drafts and requires explicit conflic
   let writes = 0;
   page.on('request', request => { if (request.method() === 'PUT' && request.url().endsWith(`/messages/${id}/text`)) writes++; });
 
-  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(here, 'Edit');
   for (const width of [1280, 320]) for (const theme of ['light', 'dark']) {
     await page.setViewportSize({width, height: 840});
     await page.emulateMedia({colorScheme: theme});
@@ -334,13 +335,13 @@ test('editing another device text preserves drafts and requires explicit conflic
   // conflict. Returning an empty page models a client that has not caught up.
   await page.route('**/api/v1/messages?*', route => {
     const query = new URL(route.request().url()).searchParams;
-    return route.fulfill({json: {messages: [], retracted_ids: [], edited_messages: [],
+    return route.fulfill({json: {messages: [], retracted_ids: [], edited_messages: [], favorite_changes: [],
       next_cursor: Number(query.get('after')), next_retraction_cursor: Number(query.get('after_retraction')),
-      next_edit_cursor: Number(query.get('after_edit'))}});
+      next_edit_cursor: Number(query.get('after_edit')), next_favorite_cursor: Number(query.get('after_favorite'))}});
   });
-  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(here, 'Edit');
   await here.getByRole('textbox', {name: 'Edited text'}).fill('My retained edit');
-  await there.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(there, 'Edit');
   await there.getByRole('textbox', {name: 'Edited text'}).fill('Peer saved first');
   await there.getByRole('button', {name: 'Save', exact: true}).click();
   await there.locator('.message-text').filter({hasText: 'Peer saved first'}).waitFor();
@@ -382,11 +383,11 @@ test('a late edit reply cannot replace a newer edit and deletion preserves the u
     try { await route.fulfill({response}); } catch { /* teardown can abort it */ }
   });
   await page.locator('#text').fill('Independent unsent composer draft');
-  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(here, 'Edit');
   await here.getByRole('textbox', {name: 'Edited text'}).fill('First saved edit');
   await here.getByRole('button', {name: 'Save', exact: true}).click();
   await there.locator('.message-text').filter({hasText: 'First saved edit'}).waitFor();
-  await there.getByRole('button', {name: 'Edit', exact: true}).click();
+  await clickMessageAction(there, 'Edit');
   await there.getByRole('textbox', {name: 'Edited text'}).fill('Newer peer edit');
   await there.getByRole('button', {name: 'Save', exact: true}).click();
   await here.locator('.message-text').filter({hasText: 'Newer peer edit'}).waitFor();
@@ -395,7 +396,7 @@ test('a late edit reply cannot replace a newer edit and deletion preserves the u
   assert.equal(await here.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'First saved edit');
   assert.equal(await here.locator('.message-text').innerText(), 'Newer peer edit');
 
-  await there.getByRole('button', {name: 'Delete', exact: true}).click();
+  await clickMessageAction(there, 'Delete');
   await peer.locator('#app-confirm-accept').click();
   await here.waitFor({state: 'detached'});
   const recovery = page.locator('.edit-recovery');

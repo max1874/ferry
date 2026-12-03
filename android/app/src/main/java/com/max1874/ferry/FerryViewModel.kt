@@ -80,6 +80,7 @@ data class FerryUiState(
     val messages: List<FerryMessage> = emptyList(),
     val favorites: Favorites = Favorites(),
     val viewingFavorites: Boolean = false,
+    val selectText: String? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
@@ -514,7 +515,7 @@ class FerryViewModel(
         if (!active || state.locked || edit == null || edit.saving) state else state.copy(edit = edit.copy(draft = text, error = null))
     }
 
-    fun cancelEdit() = mutableState.update { if (it.edit?.saving == true) it else it.copy(edit = null) }
+    fun cancelEdit() = mutableState.update { if (it.edit?.saving == true) it else it.copy(edit = null, selectText = null) }
 
     /** Review the exact server version shown in the dialog, without changing the draft or saving it. */
     fun reviewLatestEdit(shownSequence: Long) = mutableState.update { state ->
@@ -543,7 +544,7 @@ class FerryViewModel(
                 append(updated)
                 mutableState.update {
                     if ((it.editTarget?.editSequence ?: 0L) > updated.editSequence) it.copy(edit = edit.copy(conflict = true,
-                        error = "Your edit was saved, then changed again. Your draft has been kept.")) else it.copy(edit = null)
+                        error = "Your edit was saved, then changed again. Your draft has been kept.")) else it.copy(edit = null, selectText = null)
                 }
             } catch (_: CancellationException) {
                 return@launch
@@ -1188,7 +1189,7 @@ class FerryViewModel(
         generation++
         cancelServerChange()
         suspendEdit()
-        mutableState.update { it.copy(edit = null) }
+        mutableState.update { it.copy(edit = null, selectText = null) }
         stopStorageRead(clear = true)
         closeDevices()
         lockRevision++
@@ -1462,7 +1463,7 @@ class FerryViewModel(
         sessionGeneration++
         suspendEdit()
         pendingEdits.clear(); editCursor = 0
-        mutableState.update { it.copy(edit = null, editSupported = false) }
+        mutableState.update { it.copy(edit = null, selectText = null, editSupported = false) }
         cancelServerChange()
         stopStorageRead(clear = true)
         nextStorageRead = 0L
@@ -1775,6 +1776,13 @@ class FerryViewModel(
             s.copy(favorites = s.favorites.copy(versions = s.favorites.versions + newer, errors = s.favorites.errors - newer.keys))
         }
     }
+
+    fun beginSelectText(id: String) {
+        val row = state.value.messages.firstOrNull { it.id == id } ?: return
+        if (!active || !state.value.offersSelectText(row)) return
+        mutableState.update { it.copy(selectText = id) }
+    }
+    fun closeSelectText() { mutableState.update { it.copy(selectText = null) } }
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

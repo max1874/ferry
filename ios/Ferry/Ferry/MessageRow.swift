@@ -20,6 +20,8 @@ struct MessageRow: View {
     let toggleSelection: () -> Void
     @State private var confirmingRecall = false
     @State private var copied = false
+    @State private var favoriteRemoval: FavoriteRemoval?
+    @Environment(\.selectText) private var selectText
     @State private var viewing = false
     @State private var previewRequested = false
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
@@ -69,12 +71,12 @@ struct MessageRow: View {
             Group {
                 if let text = message.text {
                     if mine {
-                        Text(text).font(prefs.textSize.font).textSelection(.enabled)
+                        Text(text).font(prefs.textSize.font)
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
                             .accessibilityIdentifier("message-text")
                     } else {
-                        Text(text).font(prefs.textSize.font).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(text).font(prefs.textSize.font).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("message-text")
                     }
                 } else if isImage, let file = message.file {
@@ -108,10 +110,17 @@ struct MessageRow: View {
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
             }
-            // While selecting, the actions keep their place, hidden, so bubbles do not move.
-            actions.opacity(selection == nil ? 1 : 0)
+            if copied { Text("Copied").font(.caption) }
+            if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .contentShape(.rect)
+        .contextMenu { if selection == nil { contextActions } }
+        .accessibilityActions { if selection == nil { contextActions } }
+        .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
+            Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
+            Button("Cancel", role: .cancel) { }
+        } message: { _ in Text("The star will be removed for all devices. The message will stay in the timeline.") }
         // While selecting, a tap anywhere on the row chooses it, even on an
         // image or a file card, and the row's own controls stay out of reach.
         .allowsHitTesting(selection == nil)
@@ -145,32 +154,23 @@ struct MessageRow: View {
         }
     }
 
-    /// Icon-only actions under the content, compact like ChatGPT's: 36-point
-    /// targets, under the 44-point guideline in exchange for a row that stays
-    /// out of the way. The negative padding puts the outer glyph on the
-    /// content's edge and keeps the targets' height from spacing out messages.
-    private var actions: some View {
-        HStack(spacing: 0) {
-            if let text = message.text {
-                Button { copy(text) } label: { actionLabel(copied ? "Copied" : "Copy", copied ? "checkmark" : "square.on.square") }
-                    .contentTransition(.symbolEffect(.replace))
-                    .accessibilityIdentifier("copy-message")
-                if let edit {
-                    Button(action: edit) { actionLabel("Edit text", "pencil") }.accessibilityIdentifier("edit-message")
-                }
+    /// Selection is a toolbar mode; a message menu acts only on this message.
+    @ViewBuilder private var contextActions: some View {
+        if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
+        if let text = message.text {
+            Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
+            if SelectText.offered(message, selecting: selection != nil) != nil, let selectText {
+                Button("Select text", systemImage: "text.cursor") { selectText.open(message.id) }
             }
-            if prefs.favorites && model.supportsFavorites { FavoriteControl(model: model, message: message) }
-            Button { confirmingRecall = true } label: { actionLabel(recalling ? "Deleting…" : "Delete", "trash") }
-                .disabled(recalling)
-                .accessibilityIdentifier("recall-message")
         }
-        .labelStyle(.iconOnly).buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
-        .padding(mine ? .trailing : .leading, -9).padding(.vertical, -6)
-    }
-
-    // The frame sits inside the label because a plain button hit-tests its label.
-    private func actionLabel(_ title: String, _ systemImage: String) -> some View {
-        Label(title, systemImage: systemImage).frame(width: 36, height: 36).contentShape(.rect)
+        if prefs.favorites && model.supportsFavorites {
+            Button(model.isFavorite(message.id) ? "Remove favorite" : "Favorite", systemImage: model.isFavorite(message.id) ? "star.fill" : "star") {
+                if model.isFavorite(message.id) { favoriteRemoval = model.favoriteRemoval(for: message) }
+                else { Task { await model.setFavorite(message, value: true) } }
+            }.disabled(model.starring.contains(message.id))
+        }
+        Button("Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
+            .disabled(recalling).accessibilityIdentifier("recall-message")
     }
 
     /// The only place Ferry writes the pasteboard. Nothing here runs without a

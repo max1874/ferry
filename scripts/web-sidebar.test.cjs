@@ -210,7 +210,8 @@ test('the narrow overlay covers the timeline without moving it, the draft or the
   await seed(page, 40);
   await page.locator('#messages article.message').filter({hasText: 'Note 40'}).waitFor();
   await page.locator('#text').fill('Unsent crossing');
-  await page.locator('#select-messages').tap();
+  await page.locator('#chat-more').tap();
+  await page.locator('#chat-more-menu').getByRole('menuitem', {name: 'Select messages', exact: true}).tap();
   const checked = page.locator('#messages article.message').filter({hasText: 'Note 39'}).locator('.recall-choice');
   await checked.check();
   await page.evaluate(() => window.scrollTo({top: 240, behavior: 'instant'}));
@@ -280,8 +281,11 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
       continue;
     }
     // Every control is reachable by Tab, in visual order, and is not covered once focused.
+    const destinations = await page.locator('#sidebar .sidebar-nav button:visible').evaluateAll(buttons => buttons.map(button => button.id));
+    assert.deepEqual(destinations.filter(id => ['timeline-button', 'device-button', 'settings-button'].includes(id)),
+      ['timeline-button', 'device-button', 'settings-button'], 'Core destinations keep their visual order');
     await page.locator('#sidebar-toggle').focus();
-    for (const id of ['sidebar-toggle', 'timeline-button', 'device-button', 'settings-button', 'server-info']) {
+    for (const id of ['sidebar-toggle', ...destinations, 'server-info']) {
       if (id !== 'sidebar-toggle') await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id}`);
       await page.waitForFunction(id => {
@@ -456,9 +460,11 @@ test('tab switches retain sends and pagehide guards stale responses before the n
   });
   await page.waitForFunction(() => window.held.some(value => value.pathname === '/api/v1/messages'));
   await page.evaluate(() => window.held.find(value => value.pathname === '/api/v1/messages').resolve(Response.json({
-    messages: [{id: 'held-image', sequence: 1, kind: 'file', sender_name: 'Other device', sender_kind: 'browser',
-      created_at: new Date().toISOString(), file: {name: 'photo.png', size: 1, media_type: 'image/png', download_url: '/api/v1/files/held-image'}}],
+    messages: [{id: 'a'.repeat(32), sequence: 1, kind: 'file', sender_name: 'Other device', sender_kind: 'browser',
+      created_at: new Date().toISOString(), file: {name: 'photo.png', size: 1, media_type: 'image/png', download_url: '/api/v1/files/' + 'a'.repeat(32)}}],
     next_cursor: 1, retracted_ids: [], next_retraction_cursor: 0,
+    edited_messages: [], next_edit_cursor: 0, favorite_changes: [], next_favorite_cursor: 0,
+    has_more: false, next_before: 0,
   })));
   await page.waitForFunction(() => window.held.some(value => value.pathname.endsWith('/preview')));
   await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/messages').length >= 2);
@@ -488,6 +494,8 @@ test('tab switches retain sends and pagehide guards stale responses before the n
     for (const value of window.held) value.resolve(Response.json({
       id: 'late-upload', messages: [{id: 'late-text', sequence: 2, kind: 'text', text: 'Must not repaint', sender_name: 'Other device', created_at: new Date().toISOString()}],
       next_cursor: 2, retracted_ids: [], next_retraction_cursor: 0,
+      edited_messages: [], next_edit_cursor: 0, favorite_changes: [], next_favorite_cursor: 0,
+      has_more: false, next_before: 0,
     }));
   });
   assert.equal(await page.locator('#messages article').count(), 0);

@@ -48,6 +48,7 @@ struct TimelineView: View {
     @State private var path: [Destination] = []
     @State private var showingMenu = false
     @State private var showingFavorites = false
+    @State private var selectingText: String?
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -198,6 +199,10 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
+            .environment(\.selectText, SelectTextAction { composerFocused = false; selectingText = $0 })
+            .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
+                if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text) }
+            }
             .sheet(isPresented: $showingFavorites) { FavoritesView(model: model) }
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0) }
@@ -211,7 +216,7 @@ struct TimelineView: View {
                     clearPendingPaste()
                 }
             } message: { _ in Text("Only Send publishes it. The existing draft stays unchanged when you queue a file.") }
-            .onChange(of: model.sessionID) { clearPendingPaste() }
+            .onChange(of: model.sessionID) { clearPendingPaste(); selectingText = nil; showingFavorites = false }
             .onChange(of: model.draft) { if pendingPaste != nil { clearPendingPaste() } }
             .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
             .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }

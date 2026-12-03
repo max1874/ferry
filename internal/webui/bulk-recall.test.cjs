@@ -4,9 +4,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { decideConfirmation } = require('./confirmation-test.cjs');
+const { clickChatAction, openMessageActions } = require('./test-actions.cjs');
 const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-const message = id => ({ id, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
+const message = id => ({ id, sequence: id.charCodeAt(0) - 96, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
 const row = (page, id) => page.locator(`article[data-message-id="${id}"]`);
 
 async function fixture(t, onDelete, {width = 1280} = {}) {
@@ -41,6 +42,47 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
   return { page, feed, requests, connection };
 }
 
+test('right-click and keyboard disclose individual actions; dismissal and view changes restore the message', async t => {
+  const {page, requests} = await fixture(t);
+  const article = row(page, 'a'), actions = article.getByRole('group', {name: 'Message actions'});
+  const targets = page.locator('#messages .context-target');
+  const body = article.locator('.message-body'), before = await body.boundingBox();
+  assert.equal(await actions.isVisible(), false);
+  assert.equal(await article.getByRole('button').count(), 0);
+  await article.locator('.message-text').click({button: 'right'});
+  await actions.waitFor();
+  // This legacy server offers neither editing nor favorites.
+  assert.deepEqual(await actions.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Copy', 'Delete']);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.ok(await actions.getByRole('button', {name: 'Copy', exact: true}).evaluate(el => el === document.activeElement));
+  await page.keyboard.press('ArrowDown');
+  assert.ok(await actions.getByRole('button', {name: 'Delete', exact: true}).evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Home');
+  assert.ok(await actions.getByRole('button', {name: 'Copy', exact: true}).evaluate(el => el === document.activeElement));
+  await page.keyboard.press('End');
+  assert.ok(await actions.getByRole('button', {name: 'Delete', exact: true}).evaluate(el => el === document.activeElement));
+  assert.equal(await targets.getAttribute('data-message-id'), 'a');
+  assert.deepEqual(await body.boundingBox(), before);
+
+  await page.keyboard.press('Escape');
+  assert.equal(await actions.isVisible(), false);
+  assert.ok(await article.evaluate(el => el === document.activeElement));
+  assert.equal(await targets.count(), 0);
+  await page.keyboard.press('Enter');
+  await actions.waitFor();
+  await page.locator('#device-button').click();
+  await page.locator('#devices-page').waitFor();
+  assert.equal(await targets.count(), 0);
+  await page.locator('#timeline-button').click();
+  assert.equal(await actions.isVisible(), false);
+  await openMessageActions(article);
+  await row(page, 'b').locator('.message-text').click();
+  assert.equal(await actions.isVisible(), false);
+  assert.equal(await targets.count(), 0);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.deepEqual(requests, []);
+});
+
 for (const width of [1280, 320]) test(`selection adds the checkbox on the sender's side without moving the bubbles at ${width}px`, async t => {
   const {page, requests} = await fixture(t, undefined, {width});
   // Rows and bubbles stay put; only the metadata line gives way to the checkbox while selecting.
@@ -57,10 +99,11 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
       : Math.abs(shown[0].getBoundingClientRect().left - (box.left + parseFloat(style.paddingLeft))) < 1;
   }));
   assert.ok(await flush(), 'metadata uses the checkbox space');
-  const select = page.locator('#select-messages'), cancel = page.locator('#cancel-selection'), recall = page.locator('#recall-selected');
+  const select = () => clickChatAction(page, '#select-messages');
+  const more = page.locator('#chat-more'), cancel = page.locator('#cancel-selection'), recall = page.locator('#recall-selected');
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  assert.equal(await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).count(), 1);
-  await select.click();
+  assert.equal(await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).count(), 0, 'Individual actions stay hidden until their context menu opens');
+  await select();
   assert.equal(await recall.isDisabled(), true);
   assert.equal(await page.getByRole('checkbox', {checked: false}).count(), 3);
   assert.deepEqual(await geometry(), before);
@@ -71,15 +114,16 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
     if (el.closest('.is-current-device')) return el === head.lastElementChild && box.left >= time.right && box.right <= innerWidth;
     return el === head.firstElementChild && box.left >= 0 && box.right <= icon.left;
   })));
-  // The row's own actions step aside without giving up their space.
+  // Selection keeps individual actions closed.
   assert.equal(await page.locator('.message-actions').first().isVisible(), false);
   assert.equal(await page.getByRole('button', {name: 'Copy'}).count(), 0);
   await cancel.click(); // Dismissible at zero, not just after marking a row.
   assert.deepEqual(await geometry(), before);
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  assert.ok(await select.evaluate(el => el === document.activeElement));
-  assert.equal(await page.locator('.message-actions').first().isVisible(), true);
-  await select.click();
+  assert.ok(await more.evaluate(el => el === document.activeElement));
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('.message-actions').first().isVisible(), false);
+  await select();
   await row(page, 'a').getByText('Text a').click();
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
   assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'recall-selected']);
@@ -93,7 +137,7 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
 
 test('Escape keeps the composer; a peer recalling the focused row moves focus to Cancel', async t => {
   const {page, feed, requests} = await fixture(t);
-  await page.locator('#select-messages').click();
+  await clickChatAction(page, '#select-messages');
   await page.locator('#text').focus();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('checkbox').count(), 3, 'Escape in the composer does not cancel selection');
@@ -107,7 +151,7 @@ test('Escape keeps the composer; a peer recalling the focused row moves focus to
   assert.equal(await page.locator('#selection-count').innerText(), '0 selected');
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('checkbox').count(), 0);
-  assert.ok(await page.locator('#select-messages').evaluate(el => el === document.activeElement));
+  assert.ok(await page.locator('#chat-more').evaluate(el => el === document.activeElement));
   assert.deepEqual(requests, []);
 });
 
@@ -120,12 +164,12 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
     if (id === 'a' && fail) return {status: 500, json: {error: {message: 'File is busy'}}};
     return {json: {retracted_id: id}};
   });
-  const select = page.getByRole('button', {name: 'Select messages'});
+  const select = () => clickChatAction(page, '#select-messages');
   const recall = page.locator('#recall-selected');
-  await select.click();
+  await select();
   await row(page, 'a').getByRole('checkbox').check();
   await page.getByRole('button', {name: 'Cancel'}).click();
-  await select.click();
+  await select();
   assert.equal(await recall.isDisabled(), true);
   for (const id of ['a', 'b', 'c']) await row(page, id).getByText(`Text ${id}`).click();
   const cancelled = decideConfirmation(page, false);
@@ -150,6 +194,7 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   // event should transfer the confirmed selection to a different row.
   feed.retracted_ids = ['c'];
   feed.messages = [message('d')];
+  feed.next_cursor = 4;
   await row(page, 'd').waitFor();
   assert.equal(await row(page, 'd').getByRole('checkbox').isDisabled(), true);
   await page.keyboard.press('Escape'); // A confirmed batch cannot be dismissed halfway.
@@ -191,7 +236,7 @@ for (const fail of [false, true]) test('Stop waits for the in-flight ' + (fail ?
     }
     return {json: {retracted_id: id}};
   }, {width: fail ? 320 : 1280});
-  await page.getByRole('button', {name: 'Select messages'}).click();
+  await clickChatAction(page, '#select-messages');
   for (const id of ['a', 'b', 'c']) await row(page, id).getByRole('checkbox').check();
   let confirmation = decideConfirmation(page);
   await page.getByRole('button', {name: 'Delete', exact: true}).click();
@@ -205,6 +250,7 @@ for (const fail of [false, true]) test('Stop waits for the in-flight ' + (fail ?
   // A peer can finish another selected item while Stop waits. A new item must never join the retry.
   feed.retracted_ids = ['c'];
   feed.messages = [message('d')];
+  feed.next_cursor = 4;
   await row(page, 'd').waitFor();
   assert.equal(await row(page, 'd').getByRole('checkbox').isDisabled(), true);
   assert.deepEqual(requests, ['a']);
@@ -237,7 +283,7 @@ for (const fail of [false, true]) test('Stop waits for the in-flight ' + (fail ?
 
 test('a revoked device stops the confirmed queue', async t => {
   const { page, requests } = await fixture(t, () => ({status: 401, json: {}}));
-  await page.getByRole('button', {name: 'Select messages'}).click();
+  await clickChatAction(page, '#select-messages');
   for (const id of ['a', 'b']) await row(page, id).getByRole('checkbox').check();
   const confirmation = decideConfirmation(page);
   await page.locator('#recall-selected').click();
@@ -248,10 +294,14 @@ test('a revoked device stops the confirmed queue', async t => {
 
 test('single-message confirmation starts on Cancel, restores focus and sends only after acceptance', async t => {
   const {page, requests} = await fixture(t, id => ({json: {retracted_id: id}}), {width: 320});
-  const recall = row(page, 'a').getByRole('button', {name: 'Delete', exact: true});
+  const article = row(page, 'a');
+  async function recall() {
+    const actions = await openMessageActions(article);
+    await actions.getByRole('button', {name: 'Delete', exact: true}).click();
+  }
   const dialog = page.getByRole('alertdialog', {name: 'Delete message?', exact: true});
   await page.locator('#text').fill('keep my draft');
-  await recall.click();
+  await recall();
   await dialog.waitFor();
   assert.ok(await dialog.getByRole('button', {name: 'Cancel', exact: true}).evaluate(el => el === document.activeElement));
   assert.ok(await dialog.evaluate(el => {
@@ -261,17 +311,19 @@ test('single-message confirmation starts on Cancel, restores focus and sends onl
   await page.keyboard.press('Enter'); // The default action is Cancel.
   await dialog.waitFor({state: 'hidden'});
   assert.deepEqual(requests, []);
-  assert.ok(await recall.evaluate(el => el === document.activeElement));
-  await recall.click();
+  assert.ok(await article.evaluate(el => el === document.activeElement));
+  assert.equal(await article.locator('.message-actions').isVisible(), false);
+  await recall();
   await dialog.waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({state: 'hidden'});
   assert.deepEqual(requests, []);
-  assert.ok(await recall.evaluate(el => el === document.activeElement));
+  assert.ok(await article.evaluate(el => el === document.activeElement));
+  assert.equal(await article.locator('.message-actions').isVisible(), false);
   assert.equal(await page.locator('#text').inputValue(), 'keep my draft');
 
   const confirmation = decideConfirmation(page);
-  await recall.click();
+  await recall();
   await confirmation;
   await row(page, 'a').waitFor({state: 'detached'});
   assert.deepEqual(requests, ['a']);
@@ -281,7 +333,7 @@ test('single-message confirmation starts on Cancel, restores focus and sends onl
 test('a pending batch cannot authorize changed targets or a later visit to the timeline', async t => {
   const {page, feed, requests} = await fixture(t, id => ({json: {retracted_id: id}}));
   const recall = page.locator('#recall-selected'), dialog = page.getByRole('alertdialog', {name: 'Delete selected messages?', exact: true});
-  await page.locator('#select-messages').click();
+  await clickChatAction(page, '#select-messages');
   for (const id of ['a', 'b']) await row(page, id).getByRole('checkbox').check();
   await recall.click();
   await dialog.waitFor();
@@ -289,6 +341,7 @@ test('a pending batch cannot authorize changed targets or a later visit to the t
   // Polling still runs while the prompt is open. A peer recall changes the reviewed set.
   feed.retracted_ids = ['a'];
   feed.messages = [message('d')];
+  feed.next_cursor = 4;
   await row(page, 'd').waitFor();
   await dialog.locator('#app-confirm-accept').click();
   await dialog.waitFor({state: 'hidden'});
@@ -303,9 +356,11 @@ test('a pending batch cannot authorize changed targets or a later visit to the t
   await page.locator('#devices-page').waitFor();
   await dialog.waitFor({state: 'hidden'});
   await page.locator('#app-confirm-accept').evaluate(el => el.click());
+  await page.locator('#select-messages').evaluate(el => el.click()); // A hidden item cannot start selection in another view.
   await page.locator('#timeline-button').click();
   assert.deepEqual(requests, []);
-  await page.locator('#select-messages').click();
+  assert.equal(await page.getByRole('checkbox').count(), 0);
+  await clickChatAction(page, '#select-messages');
   await row(page, 'b').getByRole('checkbox').check();
   const fresh = decideConfirmation(page);
   await recall.click();
@@ -316,7 +371,8 @@ test('a pending batch cannot authorize changed targets or a later visit to the t
 
 test('session loss dismisses a pending decision without sending a DELETE', async t => {
   const {page, requests, connection} = await fixture(t);
-  await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).click();
+  const actions = await openMessageActions(row(page, 'a'));
+  await actions.getByRole('button', {name: 'Delete', exact: true}).click();
   await page.locator('#app-confirm-dialog').waitFor();
   connection.status = 401;
   await page.getByText('This device is no longer connected.').waitFor();

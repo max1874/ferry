@@ -1,4 +1,5 @@
 const messagesElement = document.querySelector("#messages");
+const chatMenu = createMenuButton(document.querySelector('#chat-more'),document.querySelector('#chat-more-menu'));
 const recallToolbar = document.querySelector("#recall-toolbar");
 const selectMessagesButton = document.querySelector("#select-messages");
 const cancelSelectionButton = document.querySelector("#cancel-selection");
@@ -116,6 +117,9 @@ const favorites = createFavorites({
   fetchPage: (before, signal) => readCurrentOriginals('/api/v1/favorites?limit=' + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
 });
 favoritesButton.addEventListener('click', () => { if (favorites.shown) selectView('favorites'); });
+const contextActions = messageContext(messagesElement,
+  () => currentDevice && localGate.open && activeView === 'timeline' && !document.hidden && !selectingMessages && !editor,
+  () => null);
 document.querySelector('#favorites-back').addEventListener('click',()=>{selectView('timeline');favoritesButton.focus({preventScroll:true});});
 
 
@@ -202,6 +206,8 @@ function storeToken(token) {
 }
 
 function invalidateConfirmation() {
+  chatMenu.close(false);
+  contextActions.close();
   confirmationVisit += 1;
   cancelConfirmation();
 }
@@ -624,7 +630,11 @@ function renderMessage(message) {
   messageData.set(message.id, message); welcome.hidden = true;
   const row = messageFrame(message); if (!row) return;
   const {article, head, body} = row;
+  article.tabIndex = 0;
+  article.setAttribute('aria-describedby', 'message-actions-hint');
+  article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
+  actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
   if (message.kind === 'text') actions.append(editControl(message, article), copyControl(body.querySelector('.message-text')));
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
   choice.disabled = recallingSelection;
@@ -661,6 +671,7 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
+  contextActions.removed(rendered.get(id)?.article);
   recoverDeletedEdit(id);
   retracted.add(id);
   favorites.forget(id); currentEdits.forget(id);
@@ -676,7 +687,7 @@ function removeMessage(id) {
   else renderRecallToolbar();
   // A focused row can vanish, for example when another device recalls it.
   if (restoreFocus && activeView === "timeline") {
-    (selectingMessages ? cancelSelectionButton : rendered.size ? selectMessagesButton : textInput).focus({ preventScroll: true });
+    (selectingMessages ? cancelSelectionButton : rendered.size ? chatMenu.button : textInput).focus({ preventScroll: true });
   }
 }
 
@@ -891,7 +902,7 @@ function retractControl(message) {
     if (!isCurrent() || await requestConfirmation({
       title: "Delete message?",
       message: "Delete this message from all devices? Copies and downloads already saved will remain.",
-      action: "Delete message", returnFocus: button, isCurrent,
+      action: "Delete message", returnFocus: button.closest("article.message"), isCurrent,
     }) !== true || !isCurrent()) return;
     button.disabled = true;
     setRecallResult();
@@ -931,6 +942,7 @@ function renderRecallToolbar() {
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
+  chatMenu.sync();
   if (!selectingMessages) return;
   const count = checkedMessages().length;
   selectionCount.textContent = `${count} selected`;
@@ -954,7 +966,8 @@ function resetMessageSelection() {
 }
 
 selectMessagesButton.addEventListener("click", () => {
-  if (editor) return;
+  if (conversationElement.hidden || messagesElement.hidden || selectMessagesButton.disabled || selectMessagesButton.hidden) return;
+  contextActions.close();
   selectingMessages = true;
   setRecallResult();
   renderRecallToolbar();
@@ -969,7 +982,7 @@ function cancelMessageSelection() {
     return;
   }
   resetMessageSelection();
-  selectMessagesButton.focus({ preventScroll: true });
+  chatMenu.button.focus({ preventScroll: true });
 }
 cancelSelectionButton.addEventListener("click", cancelMessageSelection);
 // Escape leaves selection like Cancel, but not from the composer and not
@@ -1059,7 +1072,7 @@ recallSelectedButton.addEventListener("click", async () => {
   setRecallResult(`Deleted ${ids.length - remaining.length} of ${ids.length}.${failed ? ` ${failed} failed.` : ""}${unsent ? ` ${unsent} not sent.` : ""}`, failed > 0);
   renderRecallToolbar();
   if (activeView === "timeline" && document.activeElement === document.body) {
-    const next = remaining.length ? recallSelectedButton : (rendered.size ? selectMessagesButton : textInput);
+    const next = remaining.length ? recallSelectedButton : (rendered.size ? chatMenu.button : textInput);
     next.focus({ preventScroll: true });
   }
 });
