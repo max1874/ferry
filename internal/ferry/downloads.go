@@ -1,6 +1,7 @@
 package ferry
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,10 @@ import (
 // URL and then hand it to the system browser, which requests it again.
 const downloadLinkLifetime = 5 * time.Minute
 
+// A GET admitted before expiry may use the whole file transfer budget. Allow
+// one last poll after a late finish, without renewing the byte URL.
+const downloadResultGrace = time.Minute
+
 // downloadLinks holds short-lived URLs that each grant one file without the
 // Bearer header, for browsers that can only save a file by navigating to it.
 // They live in memory only: a restart ends them, and nothing reaches disk.
@@ -22,24 +27,75 @@ type downloadLinks struct {
 }
 
 type downloadLink struct {
-	messageID string
-	deviceID  string
-	expiresAt time.Time
+	messageID   string
+	deviceID    string
+	expiresAt   time.Time // admission deadline, never extended
+	statusUntil time.Time
+	size        int64  // sets the transfer budget of a full GET
+	active      int    // full GETs only; HEAD and Range probes are not attempts
+	result      string // pending, failed, or sent; active attempts take precedence
 }
 
 func (l *downloadLinks) add(hash [32]byte, link downloadLink, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.pruneLocked(now)
+	for key, entry := range l.entries {
+		if !now.Before(entry.statusUntil) {
+			delete(l.entries, key)
+		}
+	}
+	link.result = "pending"
+	link.statusUntil = link.expiresAt
 	l.entries[hash] = link
 }
 
-func (l *downloadLinks) lookup(hash [32]byte, now time.Time) (downloadLink, bool) {
+// retainedLocked may keep status beyond the admission deadline, but never
+// beyond its own deadline, not even for a stuck response writer.
+func (l *downloadLinks) retainedLocked(hash [32]byte, now time.Time) (downloadLink, bool) {
+	link, ok := l.entries[hash]
+	if ok && !now.Before(link.statusUntil) {
+		delete(l.entries, hash)
+		return downloadLink{}, false
+	}
+	return link, ok
+}
+
+func (l *downloadLinks) start(hash [32]byte, now time.Time, fullGET bool) (downloadLink, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.pruneLocked(now)
-	link, ok := l.entries[hash]
-	return link, ok
+	link, ok := l.retainedLocked(hash, now)
+	if !ok || !now.Before(link.expiresAt) {
+		return downloadLink{}, false
+	}
+	if fullGET {
+		link.active++
+		link.statusUntil = now.Add(transferTimeout(link.size) + downloadResultGrace)
+		l.entries[hash] = link
+	}
+	return link, true
+}
+
+func (l *downloadLinks) finish(hash [32]byte, now time.Time, sent bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	link, ok := l.retainedLocked(hash, now)
+	if !ok {
+		return
+	}
+	link.active--
+	// A failed sibling can't erase an earlier complete GET.
+	if sent {
+		link.result = "sent"
+	} else if link.result != "sent" {
+		link.result = "failed"
+	}
+	if link.active == 0 {
+		link.statusUntil = link.expiresAt
+		if !now.Before(link.expiresAt) {
+			link.statusUntil = now.Add(downloadResultGrace)
+		}
+	}
+	l.entries[hash] = link
 }
 
 func (l *downloadLinks) remove(hash [32]byte) {
@@ -48,16 +104,84 @@ func (l *downloadLinks) remove(hash [32]byte) {
 	delete(l.entries, hash)
 }
 
-func (l *downloadLinks) pruneLocked(now time.Time) {
-	for hash, link := range l.entries {
-		if !now.Before(link.expiresAt) {
-			delete(l.entries, hash)
-		}
+func (l *downloadLinks) status(hash [32]byte, now time.Time, deviceID string) (downloadLink, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	link, ok := l.retainedLocked(hash, now)
+	if !ok || link.deviceID != deviceID {
+		return downloadLink{}, false
 	}
+	return link, true
+}
+
+// An individual file ticket doesn't pin a conversation revision. Changes to
+// other messages don't revoke the ticket; losing its timeline or issuer does.
+func (link downloadLink) checkIssuer(ctx context.Context, s *Store) error {
+	var live bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)
+		`, link.deviceID).Scan(&live)
+	switch {
+	case err != nil:
+		return err
+	case !live:
+		return ErrUnauthorized
+	}
+	return nil
+}
+
+func (s *server) admitDownloadLink(w http.ResponseWriter, ctx context.Context, hash [32]byte, link downloadLink) bool {
+	switch err := link.checkIssuer(ctx, s.store); {
+	case err == nil:
+		return true
+	case errors.Is(err, ErrUnauthorized):
+		s.links.remove(hash)
+		s.downloadLinkNotFound(w)
+	default:
+		s.internalError(w, err)
+	}
+	return false
+}
+
+func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
+	hash, ok := hashDeviceToken(r.PathValue("ticket"))
+	if !ok {
+		s.downloadLinkNotFound(w)
+		return
+	}
+	link, ok := s.links.status(hash, s.now(), currentDevice(r).ID)
+	if !ok {
+		s.downloadLinkNotFound(w)
+		return
+	}
+	// A failed transfer may still be reported after recall, but a removed
+	// timeline no longer offers status, even to the issuing device.
+	if !s.admitDownloadLink(w, r.Context(), hash, link) {
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	state := link.result
+	if link.active > 0 {
+		state = "streaming"
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"state": state})
 }
 
 func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
-	message, file, err := s.store.OpenFile(r.Context(), r.PathValue("message_id"))
+	ctx := r.Context()
+	link := downloadLink{deviceID: currentDevice(r).ID, messageID: r.PathValue("message_id")}
+	switch err := link.checkIssuer(ctx, s.store); {
+	case errors.Is(err, ErrUnauthorized):
+		s.unauthorized(w)
+		return
+	case err != nil:
+		s.internalError(w, err)
+		return
+	}
+	message, file, err := s.store.OpenFile(ctx, link.messageID)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
 		return
@@ -67,6 +191,7 @@ func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file.Close()
+	link.size = message.File.Size
 	// A ticket has the same canonical 256-bit encoding as a device token, and
 	// like a device token only its hash is kept.
 	ticket, hash, err := newDeviceToken()
@@ -75,12 +200,12 @@ func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	expiresAt := now.Add(downloadLinkLifetime)
-	s.links.add(hash, downloadLink{messageID: message.ID, deviceID: currentDevice(r).ID, expiresAt: expiresAt}, now)
+	link.expiresAt = now.Add(downloadLinkLifetime)
+	s.links.add(hash, link, now)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]string{
 		"url":        "/api/v1/downloads/" + ticket,
-		"expires_at": expiresAt.UTC().Format(time.RFC3339),
+		"expires_at": link.expiresAt.UTC().Format(time.RFC3339),
 	})
 }
 
@@ -94,22 +219,41 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	link, ok := s.links.lookup(hash, s.now())
+	// Even a player that requests the whole file isn't a download attempt.
+	fullGET := r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
+	link, ok := s.links.start(hash, s.now(), fullGET)
 	if !ok {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	exists, err := s.store.DeviceExists(r.Context(), link.deviceID)
+	sent := false
+	if fullGET {
+		defer func() { s.links.finish(hash, s.now(), sent && r.Context().Err() == nil) }()
+	}
+	// Navigation and HEAD probes don't carry an authenticated content scope.
+	// Resolve the file in exactly the timeline that issued this capability.
+	if !s.admitDownloadLink(w, r.Context(), hash, link) {
+		return
+	}
+	if !s.serveFile(w, r, link.messageID) || !fullGET {
+		return
+	}
+	// In particular a small body (or the headers of an empty file) can still
+	// be buffered when Copy returns. Catch a final transport write failure.
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.logger.Printf("flush download for file %s: %v", link.messageID, err)
+		return
+	}
+	// An already-open file can still be copied in full after it is unlinked.
+	// Do not acknowledge that copy if recall happened during the transfer.
+	err := s.store.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM messages m
+		WHERE m.id=? AND m.kind='file'
+		AND NOT EXISTS(SELECT 1 FROM retractions WHERE message_id=m.id))
+		AND EXISTS(SELECT 1 FROM devices WHERE id=?)`, link.messageID, link.deviceID).Scan(&sent)
 	if err != nil {
-		s.internalError(w, err)
-		return
+		s.logger.Printf("check download completion for file %s: %v", link.messageID, err)
+		sent = false
 	}
-	if !exists {
-		s.links.remove(hash)
-		s.downloadLinkNotFound(w)
-		return
-	}
-	s.serveFile(w, r, link.messageID)
 }
 
 func (s *server) downloadLinkNotFound(w http.ResponseWriter) {

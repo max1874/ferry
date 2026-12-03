@@ -87,7 +87,8 @@ final class AppModel {
     private(set) var recallSelection: RecallSelection?
 
     private var exportTask: Task<String, Error>?
-    var exporting: Bool { exportTask != nil }
+    private var exportZIPTask: Task<TransferFile, Error>?
+    var exporting: Bool { exportTask != nil || exportZIPTask != nil }
     let groups = GroupActions()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -592,7 +593,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
-        if !active { earlierTask?.cancel(); exportTask?.cancel() }
+        if !active { earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel() }
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
@@ -625,7 +626,7 @@ final class AppModel {
         cancelServerChange()
         localLock.close()
         foregroundJobs.values.forEach { $0() }
-        earlierTask?.cancel(); exportTask?.cancel()
+        earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
         groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
@@ -841,7 +842,7 @@ final class AppModel {
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
-        exportTask?.cancel(); exportTask = nil
+        exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
         groups.reset()
         cancelServerChange()
         pollTask?.cancel()
@@ -1092,7 +1093,7 @@ final class AppModel {
     }
 
     func export(folder: URL, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
-        guard exportTask == nil else { throw TransferIssue("Another export is still finishing.") }
+        guard !exporting else { throw TransferIssue("Another export is still finishing.") }
         let current = generation
         let task = Task {
             try await ArchiveExport.shared.run(folder: folder) { after, revision in
@@ -1104,6 +1105,26 @@ final class AppModel {
         }
         exportTask = task
         defer { if current == generation { exportTask = nil } }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    func exportZip(progress: @escaping @MainActor @Sendable (Int64) -> Void) async throws -> TransferFile {
+        guard !exporting else { throw TransferIssue("Another export is still finishing.") }
+        let current = generation
+        let task = Task {
+            let page = try await self.foreground { try await $0.manifest(endpoint: $1, token: $2, after: 0, revision: nil) }
+            return try await self.foreground { client, endpoint, token in
+                try await client.exportZip(endpoint: endpoint, token: token, name: "Ferry-\(page.archive_id).zip") { bytes in
+                    Task { @MainActor in if current == self.generation && self.isActive && !self.localLock.locked { progress(bytes) } }
+                }
+            }
+        }
+        exportZIPTask = task
+        defer { if current == generation { exportZIPTask = nil } }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 

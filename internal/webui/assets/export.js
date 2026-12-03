@@ -324,58 +324,413 @@ const FerryExport = (() => {
     }
   }
 
-
-  function manager({session,request}) {
-    const start=document.querySelector('#export-start'),cancel=document.querySelector('#export-cancel');
-    const status=document.querySelector('#export-status'),batch=document.querySelector('#export-batch'),queue=document.querySelector('#export-queue');
-    const supported=window.isSecureContext && typeof window.showDirectoryPicker==='function' &&
-      typeof navigator.locks?.request==='function' && typeof AbortSignal.prototype.throwIfAborted==='function' &&
-      'indexedDB' in window && !!crypto.subtle;
-    start.disabled=!supported;
-    if (!supported) status.textContent='Folder export requires a browser with folder access. Use ferry-export on your computer.';
-    let active=null;
-    function showBatch(items) {
-      queue.replaceChildren();batch.hidden=!items.length;
-      const rows=new Map();
-      for (const item of items) {
-        const li=document.createElement('li'),state=document.createElement('small');
-        state.textContent='Queued';li.append(item.file.name+' — ',state);queue.append(li);rows.set(item,state);
+  // Only the transcript is assembled locally. Never fetch attachment bytes or
+  // mint a ticket while preparing the list, even for a zero-byte attachment.
+  async function prepareDownloads(pages, signal) {
+    const files = [], maxTranscriptBytes = 32 * 1024 * 1024;
+    let parts = [], size = 0;
+    for (;;) {
+      const page = await bounded(signal, s => pages.next(s));
+      if (parts) {
+        const part = new Blob(page.items.map(item => item.entry)); // UTF-8, no newline conversion
+        size += part.size;
+        if (size <= maxTranscriptBytes) parts.push(part);
+        else parts = null; // Keep attachments available without a partial transcript.
       }
-      return (item,text)=>{rows.get(item).textContent=text;};
+      for (const {id, file} of page.items) {
+        if (file) files.push({id, name: file.name, size: file.size});
+      }
+      if (!page.has_more) break;
     }
-    function stop(){active?.controller.abort();}
-    function reset(){stop();showBatch([]);if(supported)status.textContent='';start.textContent='Choose folder and export';}
-    cancel.addEventListener('click',stop);
-    document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
-    window.addEventListener('pagehide',stop);
-    start.addEventListener('click',async()=>{
-      const identity=session();
-      if(!supported || active || !identity || identity.aborted || document.hidden)return;
-      const controller=new AbortController(),signal=controller.signal,job=active={identity,controller};
-      identity.addEventListener('abort',stop,{once:true});
-      start.disabled=true;cancel.hidden=false;cancel.focus({preventScroll:true});
-      status.textContent='Choose the parent folder.';
-      const report=text=>{if(!signal.aborted)status.textContent=text;};
-      try{
-        const parent=await window.showDirectoryPicker({id:'ferry-export',mode:'readwrite'});
-        signal.throwIfAborted();
-        const result=await navigator.locks.request('ferry-web-export',{ifAvailable:true},lock=>{
-          if(!lock)throw new Error('Another Ferry tab is exporting. Wait for it to finish.');
-          return run(parent,request,signal,report,showBatch);
-        });
-        signal.throwIfAborted();report(result);start.textContent='Update export';
-      }catch(error){
-        if(!identity.aborted){
-          status.textContent=signal.aborted || error.name==='AbortError' ?
-            'Export cancelled. Retry in the same parent folder to continue.' : 'Export stopped: '+error.message;
-          start.textContent='Retry export';
-        }
-      }finally{
-        controller.abort();identity.removeEventListener('abort',stop);
-        if(active===job){active=null;start.disabled=!supported;cancel.hidden=true;}
-      }
-    });
-    return {stop,reset,get busy(){return !!active;}};
+    await bounded(signal, s => pages.verify(s));
+    return {files, transcript: parts && new Blob(parts, {type: 'text/plain;charset=utf-8'})};
   }
-  return {manager};
+
+  async function ticketFor(file, request, signal) {
+    const response = await request(`/api/v1/files/${file.id}/link`, signal, 'POST');
+    const {url} = await response.json();
+    if (typeof url !== 'string' || !/^\/api\/v1\/downloads\/[A-Za-z0-9_-]{43}$/.test(url)) throw new Error('Invalid download link.');
+    return url;
+  }
+
+  async function zipTicket(request, signal) {
+    const response = await request('/api/v1/export/zip-link', signal, 'POST');
+    return zipURL(await response.json());
+  }
+
+  function zipURL({url, expires_at}) {
+    if (typeof url !== 'string' || !/^\/api\/v1\/export\/downloads\/[A-Za-z0-9_-]{43}$/.test(url) ||
+        typeof expires_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(expires_at) ||
+        !Number.isFinite(Date.parse(expires_at))) throw new Error('Invalid ZIP ticket.');
+    return new URL(url, location.origin).href;
+  }
+
+  function downloadLink(url, name) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.referrerPolicy = 'no-referrer';
+    link.textContent = `Download ${name}`;
+    return link;
+  }
+
+  // The ticket itself needs no Authorization. Prefer one browser-managed
+  // download; offer another gesture only if the first navigation was denied.
+  function handOffZIP(url, status, current) {
+    const link = downloadLink(url, '');
+    link.textContent = 'Download this ZIP';
+    document.body.append(link);
+    let handedOff;
+    try { handedOff = link.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window})); }
+    catch { handedOff = false; }
+    finally { link.remove(); }
+    if (!current()) return;
+    const requested = 'ZIP requested. Check your browser’s downloads.';
+    if (handedOff) status.textContent = requested;
+    else {
+      status.replaceChildren('Download blocked. ', link);
+      link.addEventListener('click', e => {
+        if (!status.contains(link) || !current()) {
+          e.preventDefault();
+          if (status.contains(link)) status.textContent = 'ZIP no longer available. Request it again.';
+        } else status.textContent = requested;
+      });
+    }
+  }
+
+  function handOff(link) {
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  }
+
+  // Cover the response body as well as the initial request.
+  async function bounded(signal, operation) {
+    const controller = new AbortController(), abort = () => controller.abort();
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once: true});
+    const timer = setTimeout(abort, 15000);
+    try { return await operation(controller.signal); }
+    catch (error) { if (controller.signal.aborted && !signal.aborted) throw new Error('Request timed out.'); throw error; }
+    finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
+  }
+
+  // The export manifest has original names and sizes, not media types. Name
+  // hints select a glyph; only verified, size-bounded raster bytes reach img.
+  const audioIconPath = 'M9 17V5l10-2v12 M9 8l10-2 M9 17a3 2 0 1 1-6 0 3 2 0 1 1 6 0 M19 15a3 2 0 1 1-6 0 3 2 0 1 1 6 0';
+  const videoIconPath = 'M3 5h18v14H3z M10 9l5 3-5 3z';
+  const fileKinds = [
+    [/\.(png|jpe?g|gif|webp|avif|bmp|heic|tiff?|svg)$/i, 'Image', 'M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M15 8h.01'],
+    [/\.(txt|md|log|csv|json|xml|ya?ml)$/i, 'Text', 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5'],
+    [/\.(pdf|docx?|xlsx?|pptx?|od[tps]|rtf)$/i, 'Document', 'M5 3h9l5 5v13H5z M14 3v6h5 M8 14h8 M8 17h5'],
+    [/\.(zip|7z|rar|tar|gz|bz2|xz)$/i, 'Archive', 'M3 4h18v4H3z M5 8v12h14V8 M10 12h4'],
+    [/\.(mp3|m4a|wav|ogg|oga|opus|flac|aac|weba)$/i, 'Audio', audioIconPath],
+    [/\.(mp4|m4v|mov|qt|webm|mkv|ogv|avi)$/i, 'Video', videoIconPath],
+  ];
+  const otherFile = [null, 'File', 'M5 3h9l5 5v13H5z M14 3v6h5'];
+
+  function downloadButtons(job, request, currentButton, downloadOne) {
+    let preview;
+    function release() {
+      if (!preview) return;
+      const {button, controller, image, url} = preview;
+      preview = null;
+      controller.abort();
+      button.removeAttribute('aria-busy');
+      if (image) { image.removeAttribute('src'); image.remove(); }
+      if (url) URL.revokeObjectURL(url);
+    }
+    job.signal.addEventListener('abort', release, {once: true});
+    function makeButton(file) {
+      const {id, name, size} = file;
+      const [, kind, path] = fileKinds.find(([pattern]) => pattern.test(name)) || otherFile;
+      const button = document.createElement('button'), copy = document.createElement('span');
+      const label = document.createElement('span'), details = document.createElement('small');
+      button.type = 'button'; button.className = 'secondary export-item';
+      label.id = `export-name-${id || 'transcript'}`; label.textContent = `Download ${name}`;
+      details.id = `export-info-${id || 'transcript'}`; details.textContent = `${kind} · ${formatSize(size)}`;
+      button.setAttribute('aria-labelledby', label.id);
+      button.setAttribute('aria-describedby', details.id);
+      copy.className = 'export-item-copy'; copy.append(label, details);
+      button.append(createIcon([path], 'action-icon'), copy);
+      const type = /\.png$/i.test(name) ? 'image/png' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : '';
+      const thumbnail = id && canPreviewImage(type, size);
+      button.classList.toggle('has-thumbnail', !!thumbnail);
+      async function show() {
+        if (!thumbnail || !currentButton(button) || preview?.button === button) return;
+        release();
+        const visit = preview = {button, controller: new AbortController()};
+        button.setAttribute('aria-busy', 'true');
+        try {
+          const blob = await bounded(visit.controller.signal, async s =>
+            boundedPreviewBlob(await request(`/api/v1/files/${id}`, s), size));
+          if (preview !== visit || blob.size !== size) return;
+          const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
+          if (preview !== visit || !currentButton(button) || header?.type !== type || !header.width || !header.height ||
+              Math.max(header.width, header.height) > 4096) return;
+          const image = visit.image = document.createElement('img');
+          image.alt = ''; // The named download remains the only control.
+          image.src = visit.url = URL.createObjectURL(blob.slice(0, size, type));
+          await image.decode();
+          if (preview === visit && currentButton(button)) button.append(image);
+        } catch {
+          // Keep the file details even when the bytes are unavailable or corrupt.
+          if (preview === visit && visit.url) {
+            visit.image.removeAttribute('src'); URL.revokeObjectURL(visit.url); visit.url = null;
+          }
+        } finally {
+          if (preview === visit) button.removeAttribute('aria-busy');
+        }
+      }
+      function leave() { if (preview?.button === button) release(); }
+      // Layout alone can fire pointerenter (e.g. the list opens under the
+      // stationary pointer). Neither layout, keyboard focus nor touch is a hover gesture.
+      button.onpointermove = e => { if (e.pointerType !== 'touch' && !e.buttons && (e.movementX || e.movementY)) void show(); };
+      button.onpointerleave = button.onpointercancel = leave;
+      button.onkeydown = e => {
+        if (e.key === 'Escape') leave();
+        if (e.repeat && e.key === 'Enter') e.preventDefault();
+      };
+      button.onclick = e => { if (e.detail <= 1) downloadOne(button, id ? file : null); };
+      return button;
+    }
+    return {makeButton, releasePreview: release};
+  }
+
+  function manager({session, request}) {
+    const start = document.querySelector('#export-start'), cancel = document.querySelector('#export-cancel');
+    const status = document.querySelector('#export-status');
+    const zip = document.querySelector('#export-zip'), zipStatus = document.querySelector('#export-zip-status');
+    const batch = document.querySelector('#export-batch'), queue = document.querySelector('#export-queue');
+    const prepare = document.querySelector('#export-prepare'), downloads = document.querySelector('#export-downloads');
+    const transcriptRow = document.querySelector('#export-transcript-row'), files = document.querySelector('#export-files');
+    const pager = document.querySelector('#export-pager'), pageNumber = document.querySelector('#export-page-number');
+    const previous = document.querySelector('#export-prev'), next = document.querySelector('#export-next');
+    const individual = document.querySelector('#export-individual');
+    const footer = document.querySelector('#export-footer'), folderActions = document.querySelector('#export-folder-actions');
+    function showBatch(items) {
+      const rows = new Map();
+      queue.replaceChildren();
+      batch.hidden = !items.length;
+      for (const item of items) {
+        const li = document.createElement('li'), state = document.createElement('small');
+        state.textContent = 'Queued';
+        li.append(`${item.file.name} — `, state);
+        queue.append(li);
+        rows.set(item, state);
+      }
+      return (item, text) => { rows.get(item).textContent = text; };
+    }
+    let active = null;
+    const supported = window.isSecureContext && typeof window.showDirectoryPicker === 'function' &&
+      typeof navigator.locks?.request === 'function' && typeof AbortSignal.prototype.throwIfAborted === 'function' &&
+      'indexedDB' in window && !!crypto.subtle;
+    document.querySelector('#export-folder').hidden = start.hidden = start.disabled = !supported;
+
+    function begin(method) {
+      const identity = session();
+      if (!identity || identity.aborted || document.hidden) return null;
+      // A prepared list is idle unless a file is being requested. Switching
+      // methods is deliberate: discard its previews, transcript and manual link.
+      if (method === 'zip' && active?.method === 'separate' && active.identity === identity &&
+          !downloads.hidden && !individual.hasAttribute('aria-disabled')) stop();
+      if (active) return null;
+      const controller = new AbortController();
+      active = {controller, signal: controller.signal, identity, method};
+      identity.addEventListener('abort', stop, {once: true});
+      zipStatus.replaceChildren(); // Discard any unused manual link.
+      // Read focus before disabling: a disabled focused button drops focus to the body.
+      const transferFocus = document.activeElement === (method === 'separate' ? prepare : start);
+      start.disabled = prepare.disabled = true;
+      if (method === 'zip') {
+        zip.setAttribute('aria-disabled', 'true'); // Keep keyboard focus; active guards repeated clicks.
+        return active;
+      }
+      zip.disabled = true;
+      const browser = method === 'separate';
+      // Only one job can run. Keep its live feedback and cancel control in the
+      // method that owns it, including while the picker/manifest is pending.
+      (browser ? footer : folderActions).append(cancel);
+      (browser ? prepare : folderActions).after(status);
+      footer.hidden = !browser;
+      cancel.textContent = browser ? 'Cancel preparation' : 'Cancel export';
+      prepare.hidden = browser;
+      cancel.hidden = false;
+      if (transferFocus) cancel.focus({preventScroll: true});
+      showBatch([]);
+      return active;
+    }
+    function finish(job) {
+      if (active !== job) return;
+      job.controller.abort();
+      job.identity.removeEventListener('abort', stop);
+      active = null;
+      start.disabled = !supported;
+      prepare.disabled = zip.disabled = false;
+      zip.removeAttribute('aria-disabled');
+      if (job.method === 'zip') return;
+      if (job.url) URL.revokeObjectURL(job.url);
+      const transferFocus = document.activeElement === cancel || downloads.contains(document.activeElement);
+      const browser = job.method === 'separate';
+      if (browser) prepare.after(status);
+      downloads.hidden = true;
+      files.replaceChildren();
+      transcriptRow.replaceChildren();
+      individual.removeAttribute('aria-disabled');
+      previous.onclick = next.onclick = null;
+      pager.hidden = true;
+      pageNumber.textContent = '';
+      prepare.hidden = false;
+      footer.hidden = cancel.hidden = true;
+      if (transferFocus && !document.hidden) (browser ? prepare : start).focus();
+    }
+    function stop() {
+      zipStatus.replaceChildren();
+      if (!active) return;
+      if (active.method === 'zip') return finish(active);
+      if (active.method === 'folder') return active.controller.abort(); // Let the writer unwind before releasing the lock.
+      finish(active);
+      status.textContent = 'Download list closed.';
+    }
+    function reset() { stop(); showBatch([]); status.textContent = ''; start.textContent = 'Choose folder and export'; }
+    cancel.addEventListener('click', stop);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+    window.addEventListener('pagehide', stop);
+    zip.addEventListener('keydown', event => {
+      if (event.repeat && event.key === 'Enter') event.preventDefault();
+    });
+    zip.addEventListener('click', async event => {
+      if (event.detail > 1) return;
+      const job = begin('zip');
+      if (!job) return;
+      const current = () => !job.signal.aborted && !document.hidden && session() === job.identity;
+      zipStatus.textContent = 'Requesting ZIP…';
+      try {
+        const url = await bounded(job.signal, signal => zipTicket(request, signal));
+        if (!current()) return;
+        handOffZIP(url, zipStatus, () => session() === job.identity && !job.identity.aborted && !document.hidden);
+      } catch {
+        if (current()) zipStatus.textContent = 'ZIP unavailable. Try Separate files below, or check for a server update.';
+      } finally { finish(job); }
+    });
+    start.addEventListener('click', async () => {
+      const job = supported && begin('folder');
+      if (!job) return;
+      const {identity, signal} = job;
+      status.textContent = 'Choose the parent folder.';
+      const report = text => { if (!signal.aborted) status.textContent = text; };
+      try {
+        // Invoke the picker directly in the click (transient user activation).
+        const parent = await window.showDirectoryPicker({id: 'ferry-export', mode: 'readwrite'});
+        signal.throwIfAborted();
+        const result = await navigator.locks.request('ferry-web-export', {ifAvailable: true}, lock => {
+          if (!lock) throw new Error('Another Ferry tab is exporting. Wait for it to finish.');
+          return run(parent, request, signal, report, showBatch);
+        });
+        signal.throwIfAborted();
+        report(result);
+        start.textContent = 'Update export';
+      } catch (error) {
+        if (!identity.aborted) {
+          status.textContent = signal.aborted || error.name === 'AbortError' ? 'Export cancelled. Retry in the same parent folder to continue.' : `Export stopped: ${error.message}`;
+          start.textContent = 'Retry export';
+        }
+      } finally { finish(job); }
+    });
+    prepare.addEventListener('click', async () => {
+      const job = begin('separate');
+      if (!job) return;
+      const {signal} = job, pages = manifest(request, signal);
+      const current = () => !signal.aborted && !document.hidden && session() === job.identity;
+      const currentButton = button => current() && individual.contains(button);
+      function discard(error) {
+        if (!current()) return;
+        finish(job);
+        status.textContent = `Downloads unavailable: ${error.message} Prepare the list again.`;
+      }
+      async function downloadOne(button, file) {
+        if (!currentButton(button) || individual.hasAttribute('aria-disabled')) return;
+        // Keep keyboard focus on the chosen download while its handoff is pending.
+        individual.setAttribute('aria-disabled', 'true');
+        zip.disabled = true;
+        button.after(status); // Any manual handoff link follows the file the user chose.
+        const name = file?.name ?? 'conversation.txt';
+        status.textContent = `Requesting ${name}…`;
+        // A prepared list can sit open across edits, recalls or revocation.
+        try { await bounded(signal, s => pages.verify(s)); } catch (error) { discard(error); return; }
+        try {
+          if (!current()) return;
+          const url = file ? await bounded(signal, s => ticketFor(file, request, s)) : job.url;
+          if (!current()) return;
+          const link = downloadLink(url, name);
+          if (navigator.userActivation?.isActive) {
+            handOff(link);
+            status.textContent = `Download requested: ${name}. Check your browser’s downloads.`;
+          } else {
+            // A slow revision check/ticket can outlive the click. Don't ask
+            // the browser to allow automatic downloads; offer a real link.
+            link.addEventListener('click', e => {
+              if (!currentButton(button) || !status.contains(link)) e.preventDefault();
+            });
+            status.replaceChildren('Ready: ', link, '. If the link expires, choose the file again.');
+          }
+        } catch (error) {
+          if (current()) status.textContent = `Could not request ${name}: ${error.message} Try again.`;
+        } finally {
+          if (current()) {
+            individual.removeAttribute('aria-disabled');
+            zip.disabled = false;
+          }
+        }
+      }
+      status.textContent = 'Reading the timeline for browser downloads…';
+      try {
+        const list = await prepareDownloads(pages, signal);
+        if (!current()) return;
+        if (list.transcript) job.url = URL.createObjectURL(list.transcript);
+        const {makeButton, releasePreview} = downloadButtons(job, request, currentButton, downloadOne);
+        const transcript = job.url ? makeButton({name: 'conversation.txt', size: list.transcript.size}) : document.createElement('button');
+        transcript.id = 'export-transcript';
+        if (!job.url) {
+          transcript.className = 'secondary'; transcript.disabled = true;
+          transcript.textContent = 'Transcript exceeds 32 MiB. Use the full ZIP for the transcript.';
+        }
+        transcriptRow.append(transcript);
+        const pageSize = 25, pageCount = Math.max(1, Math.ceil(list.files.length / pageSize));
+        const summary = `${list.files.length} attachment${list.files.length === 1 ? '' : 's'}. ${job.url ? 'Transcript ready.' : 'Only attachments are available here; the transcript exceeds 32 MiB.'}`;
+        let page = 1;
+        function showPage(number, control) {
+          if (!current() || individual.hasAttribute('aria-disabled') || number < 1 || number > pageCount) return;
+          releasePreview(); // A removed row needn't receive pointerleave.
+          if (individual.contains(status)) {
+            status.textContent = summary; // Discard the previous choice's manual link.
+            prepare.after(status);
+          }
+          page = number;
+          const offset = (page - 1) * pageSize;
+          files.start = offset + 1;
+          files.replaceChildren(...list.files.slice(offset, offset + pageSize).map(file => {
+            const li = document.createElement('li');
+            li.append(makeButton(file));
+            return li;
+          }));
+          previous.disabled = page === 1;
+          next.disabled = page === pageCount;
+          pageNumber.textContent = `Page ${page} of ${pageCount}`;
+          // At a boundary keep focus in the pager, never on a download button.
+          if (control) (control.disabled ? pageNumber : control).focus();
+        }
+        pager.hidden = pageCount === 1;
+        previous.onclick = () => showPage(page - 1, previous);
+        next.onclick = () => showPage(page + 1, next);
+        showPage(1);
+        downloads.hidden = zip.disabled = false;
+        cancel.textContent = 'Close download list';
+        if (document.activeElement === cancel) document.querySelector('#export-list-title').focus();
+        status.textContent = summary;
+      } catch (error) { discard(error); }
+    });
+    return {stop, reset, get busy() {
+      return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
+    }};
+  }
+  return {manager, zipURL, handOffZIP, ticketFor, bounded, audioIconPath, videoIconPath};
 })();

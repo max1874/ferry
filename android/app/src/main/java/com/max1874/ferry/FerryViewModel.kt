@@ -1276,24 +1276,26 @@ class FerryViewModel(
         }
     }
 
-    internal fun startPicker(kind: PickKind, download: DownloadSelection?, group: GroupSave? = null): Boolean {
+    internal fun startPicker(kind: PickKind, download: DownloadSelection?, group: GroupSave? = null, zip: ExportZip? = null): Boolean {
         val state = mutableState.value
         if (!active || state.locked || pendingPick != null || state.currentDevice == null) return false
         if (kind == PickKind.Save && download == null) return false
+        if (kind == PickKind.ExportZip && (zip == null || state.export?.prepared != zip)) return false
         if (kind == PickKind.GroupZip && group == null) return false
         val ticket = when (kind) {
             PickKind.Photos, PickKind.Files -> { if (!state.canAddFiles) return false; beginFilePick() }
             PickKind.HeaderPhoto -> beginHeaderPhotoPick() ?: return false
             PickKind.Folder -> beginExportPick() ?: return false
             PickKind.Save, PickKind.GroupZip -> null
+            PickKind.ExportZip -> beginExportPick() ?: return false
         }
-        pendingPick = PickRequest(kind, ticket, download, group)
+        pendingPick = PickRequest(kind, ticket, download, group, zip)
         return true
     }
 
     internal fun pickerResult(kind: PickKind, uris: List<String?>) {
         if (pendingPick?.kind != kind) {
-            if (kind == PickKind.Save || kind == PickKind.GroupZip) uris.firstOrNull()?.let(contentStore::delete)
+            if (kind == PickKind.Save || kind == PickKind.GroupZip || kind == PickKind.ExportZip) uris.firstOrNull()?.let(contentStore::delete)
             return
         }
         pendingPickUris = uris
@@ -1301,8 +1303,9 @@ class FerryViewModel(
     }
 
     internal fun pickerFailed(message: String) {
+        val exportPick = pendingPick?.kind in setOf(PickKind.Folder, PickKind.ExportZip)
         pendingPick = null; pendingPickUris = null
-        mutableState.update { it.copy(sendError = message) }
+        mutableState.update { it.copy(sendError = message, export = if (exportPick) it.export?.copy(picker = null, prepared = null, message = message) else it.export) }
     }
 
     private fun finishPickerIfReady() {
@@ -1314,6 +1317,11 @@ class FerryViewModel(
             PickKind.Photos, PickKind.Files -> finishFilePick(request.ticket, uris)
             PickKind.HeaderPhoto -> finishHeaderPhotoPick(request.ticket, uris.firstOrNull())
             PickKind.Folder -> finishExportPick(request.ticket, uris.firstOrNull())
+            PickKind.ExportZip -> request.zip?.let { zip ->
+                mutableState.update { s -> if (s.export != null && s.export.picker == request.ticket) s.copy(export = s.export.copy(picker = null)) else s }
+                if (uris.firstOrNull() != null) saveExportZip(zip, uris.first()!!)
+                else mutableState.update { it.copy(export = it.export?.copy(prepared = null)) }
+            }
             PickKind.GroupZip -> request.group?.let { group -> uris.firstOrNull()?.let { saveGroup(group, it) } }
             PickKind.Save -> request.download?.let { selection -> uris.firstOrNull()?.let { download(selection.file, selection.id, it) } }
         }
@@ -1515,7 +1523,7 @@ class FerryViewModel(
         nextStorageRead = 0L
         closeDevices()
         readingPosition = null
-        pendingPick?.takeIf { it.kind == PickKind.Save || it.kind == PickKind.GroupZip }?.let { pendingPickUris?.firstOrNull()?.let(contentStore::delete) }
+        pendingPick?.takeIf { it.kind == PickKind.Save || it.kind == PickKind.GroupZip || it.kind == PickKind.ExportZip }?.let { pendingPickUris?.firstOrNull()?.let(contentStore::delete) }
         pendingPick = null; pendingPickUris = null
         mutableState.update { it.copy(pasteOffer = null) }
         imageJobs.values.toList().forEach { it.cancel() }
@@ -2090,6 +2098,7 @@ class FerryViewModel(
     }
 
     fun exportChat() {
+        if (state.value.export?.zip == true) { prepareExportZip(); return }
         val destination = exportDestination ?: return
         val parsed = endpoint ?: return
         val credential = token ?: return
@@ -2127,6 +2136,74 @@ class FerryViewModel(
         exportJob?.cancel()
     }
 
+
+    fun chooseExportZip(zip: Boolean) = mutableState.update { s ->
+        val panel = s.export
+        if (panel == null || panel.busy || panel.picker != null) s
+        else s.copy(export = panel.copy(zip = zip, prepared = null, message = null))
+    }
+
+    private fun prepareExportZip() {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.export ?: return
+        if (!active || s.locked || !panel.zip || panel.busy || panel.picker != null || exportJob?.isCompleted == false) return
+        val current = generation
+        val run = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(run = run, message = "Preparing ZIP…")) }
+        exportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var message: String? = "ZIP export cancelled. Nothing was saved."
+            var prepared: ExportZip? = null
+            try {
+                val name = service.exportZipName(parsed, credential)
+                if (current != generation || state.value.export?.run != run) return@launch
+                prepared = ExportZip(name, parsed.origin, s.currentDevice!!.id, run)
+                message = null
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                message = "Could not prepare the ZIP. ${readable(error)}"
+            } finally {
+                mutableState.update { if (it.export?.run != run) it else it.copy(export =
+                    it.export.copy(run = null, stopping = false, message = message, prepared = prepared)) }
+            }
+        }
+    }
+
+    private fun saveExportZip(request: ExportZip, destinationUri: String) {
+        val parsed = endpoint
+        val credential = token
+        val s = state.value
+        val panel = s.export
+        if (!active || s.locked || panel?.prepared != request || !panel.zip || panel.busy ||
+            parsed?.origin != request.origin || s.currentDevice?.id != request.deviceId || credential == null) {
+            val removed = contentStore.delete(destinationUri)
+            mutableState.update { it.copy(export = it.export?.copy(prepared = null, message =
+                if (removed) "The export changed. Nothing was downloaded." else "Remove the empty ${request.name}.")) }
+            return
+        }
+        val current = generation
+        val run = java.util.UUID.randomUUID().toString()
+        mutableState.update { it.copy(export = panel.copy(run = run, prepared = null, message = "Downloading ${request.name}…")) }
+        exportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var message = "ZIP export cancelled. Nothing was saved."
+            try {
+                service.exportZip(parsed, credential, destinationUri) { written ->
+                    mutableState.update { if (it.export?.run != run || it.export.stopping) it else
+                        it.copy(export = it.export.copy(message = "Downloading ${request.name}… $written bytes")) }
+                }
+                message = "Saved ${request.name}."
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                message = "ZIP export failed. ${readable(error)}"
+            } finally {
+                mutableState.update { if (it.export?.run != run) it else it.copy(export =
+                    it.export.copy(run = null, stopping = false, message = message)) }
+            }
+        }
+    }
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

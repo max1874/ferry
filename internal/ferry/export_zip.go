@@ -132,6 +132,45 @@ func (o *zipResponse) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (s *Store) zipFileCount(ctx context.Context, limit int) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+liveZIPFiles+` LIMIT ?)`, limit+1).Scan(&count)
+	if count > limit {
+		return 0, ErrTooLarge
+	}
+	return count, err
+}
+
+func (s *Store) writeZIPTranscript(ctx context.Context, g zipGrant, z *zip.Writer, buf []byte) error {
+	text, err := zipEntry(z, "conversation.txt")
+	if err != nil {
+		return err
+	}
+	var after int64
+	for {
+		p, err := s.exportPage(ctx, g.deviceID, after, zipTranscriptPage, g.revision)
+		if err != nil {
+			return err
+		}
+		if p.ArchiveID != g.archiveID {
+			return errExportChanged
+		}
+		for _, item := range p.Items {
+			for entry := item.Entry; len(entry) > 0; {
+				n := copy(buf, entry)
+				if _, err := text.Write(buf[:n]); err != nil {
+					return err
+				}
+				entry = entry[n:]
+			}
+		}
+		if !p.HasMore {
+			return nil
+		}
+		after = p.NextCursor
+	}
+}
+
 func (s *Store) writeZIPFiles(ctx context.Context, g zipGrant, z *zip.Writer, buf []byte, count int) error {
 	// Release each page's SQL connection before opening a blob.
 	where, params := g.group.filter()
@@ -166,7 +205,19 @@ func (s *server) streamZIP(ctx context.Context, g zipGrant, out *zipResponse) er
 	gate := &zipSeal{dst: out}
 	z := zip.NewWriter(gate)
 	buf := make([]byte, zipBufferSize)
-	count := len(g.group.ids)
+	var count int
+	if g.group != nil {
+		count = len(g.group.ids)
+	} else {
+		var err error
+		count, err = s.store.zipFileCount(ctx, maxZIPFiles)
+		if err != nil {
+			return err
+		}
+		if err := s.store.writeZIPTranscript(ctx, g, z, buf); err != nil {
+			return err
+		}
+	}
 	if err := s.store.writeZIPFiles(ctx, g, z, buf, count); err != nil {
 		return err
 	}

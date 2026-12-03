@@ -128,16 +128,28 @@ nonisolated class NoTransferRedirect: NSObject, URLSessionTaskDelegate, @uncheck
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+/// Which written byte counts a download reports: the first, one per MiB crossed, and the exact total at the end.
+nonisolated struct ByteProgress: Equatable, Sendable {
+    private(set) var reported: Int64 = -1
+    mutating func advance(to bytes: Int64, final: Bool) -> Bool {
+        guard bytes != reported, final || reported < 0 || bytes >> 20 != reported >> 20 else { return false }
+        reported = bytes
+        return true
+    }
+}
+
 // A session's default delegate queue is serial. Only its callbacks mutate this
 // sink. Reject excess bytes before writing, even with no Content-Length.
 private nonisolated final class DownloadSink: NoTransferRedirect, URLSessionDataDelegate, @unchecked Sendable {
     private let output: FileHandle, limit: Int64, expected: Int64?
     private let completion: AsyncThrowingStream<Void, Error>.Continuation
+    private let progress: (@Sendable (Int64) -> Void)?
+    private var steps = ByteProgress()
     private var accepted = false
     private var bytes: Int64 = 0, declared: Int64?, problem: Error?
-    init(output: FileHandle, limit: Int64, expected: Int64?,
+    init(output: FileHandle, limit: Int64, expected: Int64?, progress: (@Sendable (Int64) -> Void)?,
          completion: AsyncThrowingStream<Void, Error>.Continuation) {
-        self.output = output; self.limit = limit; self.expected = expected; self.completion = completion
+        self.output = output; self.limit = limit; self.expected = expected; self.progress = progress; self.completion = completion
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
@@ -157,6 +169,7 @@ private nonisolated final class DownloadSink: NoTransferRedirect, URLSessionData
         do {
             guard Int64(data.count) <= (expected ?? declared ?? limit) - bytes else { throw TransferIssue("Download is larger than declared.") }
             try output.write(contentsOf: data); bytes += Int64(data.count)
+            if let progress, steps.advance(to: bytes, final: false) { progress(bytes) }
         } catch { problem = error; dataTask.cancel() }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -164,6 +177,7 @@ private nonisolated final class DownloadSink: NoTransferRedirect, URLSessionData
             if let error = problem ?? error { throw error }
             guard accepted, (expected == nil || expected == bytes), (declared == nil || declared == bytes), try output.offset() == UInt64(bytes) else { throw TransferIssue("Incomplete download.") }
             try output.close()
+            if let progress, steps.advance(to: bytes, final: true) { progress(bytes) }
             completion.finish()
         } catch { try? output.close(); completion.finish(throwing: error) }
     }
@@ -179,12 +193,12 @@ nonisolated enum ForegroundHTTP {
     }
 
     @concurrent static func fetch(_ request: URLRequest, session: URLSession, name: String,
-                                  limit: Int64, expected: Int64? = nil, timeout: TimeInterval? = nil) async throws -> TransferFile {
+                                  limit: Int64, expected: Int64? = nil, timeout: TimeInterval? = nil, progress: (@Sendable (Int64) -> Void)? = nil) async throws -> TransferFile {
         if let expected, !(0...limit).contains(expected) { throw TransferIO.tooLarge }
         try Task.checkCancellation()
         let file = try TransferFile(name: name)
         let (stream, completion) = AsyncThrowingStream<Void, Error>.makeStream()
-        let sink = try DownloadSink(output: file.create(), limit: limit, expected: expected, completion: completion)
+        let sink = try DownloadSink(output: file.create(), limit: limit, expected: expected, progress: progress, completion: completion)
         let config = session.configuration
         guard config.identifier == nil else { throw TransferIssue("Only foreground transfers are supported.") }
         if let timeout { config.timeoutIntervalForResource = timeout }

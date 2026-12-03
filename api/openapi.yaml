@@ -610,6 +610,36 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/export/zip-link:
+    post:
+      description: Request one full-conversation streamed ZIP, including conversation.txt and every live original file (at most 100000). Request body must be empty. Uses the same two-minute grant, revision fences and stream limits as group ZIP; no server-side archive is retained.
+      responses:
+        "201":
+          description: Same-origin export download URL and expiry.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/v1/downloads/{ticket}/status:
+    get:
+      description: Only the issuing device can read a single-file ticket's transport result. sent means a complete response was written and flushed while the source and issuer remained live; it never proves that a browser saved a file. HEAD and Range probes do not count as downloads. Status survives briefly after an admitted transfer finishes beyond URL expiry.
+      parameters:
+        - { name: ticket, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Current transport status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: { type: string, enum: [pending, streaming, failed, sent] }
+                additionalProperties: false
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     deviceBearer:
