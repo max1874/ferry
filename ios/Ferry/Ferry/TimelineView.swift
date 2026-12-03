@@ -57,6 +57,11 @@ struct TimelineView: View {
         pendingPaste = nil; pasteSession = nil; pasteDraft = nil; decidingPaste = false
     }
 
+    private var longPasteHandler: ((LongTextPaste) -> Void)? {
+        guard prefs.offerTextFile else { return nil }
+        return { paste in handlePaste(paste) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -168,7 +173,7 @@ struct TimelineView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if model.recallSelection == nil {
-                        NavigationLink("Settings", systemImage: "gearshape") { SettingsView(model: model) }
+                        NavigationLink { SettingsView(model: model) } label: { Label("Settings", systemImage: "gearshape") }
                             .labelStyle(.iconOnly).accessibilityIdentifier("open-settings")
                     }
                 }
@@ -266,7 +271,7 @@ struct TimelineView: View {
                     attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend).accessibilityIdentifier("send-message")

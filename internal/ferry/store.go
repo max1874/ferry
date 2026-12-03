@@ -76,7 +76,9 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 	if err := cleanupOrphanBlobs(ctx, dbPath, blobsDir); err != nil {
 		return nil, fmt.Errorf("recover uploads: %w", err)
 	}
-	db, err := sql.Open("sqlite", dbPath)
+	// Per-connection settings go in the DSN so a connection the pool replaces keeps them;
+	// the profile tables rely on ON DELETE CASCADE.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -166,8 +168,6 @@ func cleanupOrphanBlobs(ctx context.Context, dbPath, blobsDir string) error {
 func (s *Store) initialize(ctx context.Context) error {
 	statements := []string{
 		"PRAGMA journal_mode = WAL",
-		"PRAGMA foreign_keys = ON",
-		"PRAGMA busy_timeout = 5000",
 		schema,
 		fileLimitSchema,
 		deviceNamesSchema,
