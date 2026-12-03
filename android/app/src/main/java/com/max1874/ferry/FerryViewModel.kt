@@ -38,6 +38,8 @@ data class BulkRecall(
 }
 
 const val MAX_QUEUED_FILES = 16
+/** How long Ferry's own system picker may stay open before returning from it asks for the local password. */
+internal const val PICKER_LOCK_GRACE_MS = 5 * 60 * 1000L
 
 /** A file waiting for Send. [error] is why its last upload was not confirmed. */
 data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null)
@@ -143,6 +145,8 @@ class FerryViewModel(
     private var lockJob: Job? = null
     private var pendingPick: PickRequest? = null
     private var pendingPickUris: List<String?>? = null
+    /** When Ferry left for its own picker with a lock set; the lock is deferred, not skipped. */
+    private var pickerLeftAt: Long? = null
     private var draftRevision = 0L
     private var fileRevision = 0L
     private var nextFileId = 0L
@@ -1386,6 +1390,11 @@ class FerryViewModel(
                 mutableState.update { it.copy(lockConfigured = true) }
                 sealOpening()
             }
+            pickerLeftAt?.let { left ->
+                pickerLeftAt = null
+                // Someone may have left the phone from inside the picker: a long absence locks after all.
+                if (elapsedMillis() - left > PICKER_LOCK_GRACE_MS) sealOpening()
+            }
             if (mutableState.value.locked) return
             finishPickerIfReady()
             if (mutableState.value.devices != null) refreshDevices()
@@ -1402,7 +1411,10 @@ class FerryViewModel(
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
             mutableState.update { it.copy(lockBusy = false, lockError = null) }
-            if (mutableState.value.lockConfigured) sealOpening()
+            // Ferry's own picker covers it the way an iOS sheet does: returning with the choice does not lock.
+            if (mutableState.value.lockConfigured) {
+                if (pendingPick != null) pickerLeftAt = elapsedMillis() else sealOpening()
+            }
             finishPaste(false)
             cancelSharedPasswordRemoval()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.

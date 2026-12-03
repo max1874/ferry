@@ -697,7 +697,8 @@ class FerryViewModelTest {
     @Test fun localLockPreservesTheDraftAndPickerButWaitsForSharedPasswordWrites() = runTest {
         val write = CompletableDeferred<Boolean>()
         val service = FakeService().apply { accessResult = { if (it == null) false else write.await() } }
-        val model = connectedComposer(MemoryContentStore(), service)
+        var now = 0L
+        val model = connectedComposer(MemoryContentStore(), service) { now }
         model.updateDraft("keep this draft")
         model.pick("queued")
         runCurrent()
@@ -711,8 +712,19 @@ class FerryViewModelTest {
         model.setSharedPassword("shared secret")
         runCurrent()
         model.closeSettings()
+        // Ferry's own picker covers it like an iOS sheet: a prompt return keeps it open.
         assertTrue(model.startPicker(PickKind.Files, null))
         model.setActive(false)
+        now += PICKER_LOCK_GRACE_MS
+        model.pickerResult(PickKind.Files, listOf("picked promptly"))
+        model.setActive(true)
+        runCurrent()
+        assertTrue(!model.state.value.locked)
+        assertEquals(listOf("queued", "picked promptly"), model.state.value.files.map { it.file.uri })
+        // Left open longer, the picker may have been where someone walked away: returning locks.
+        assertTrue(model.startPicker(PickKind.Files, null))
+        model.setActive(false)
+        now += PICKER_LOCK_GRACE_MS + 1
         model.pickerResult(PickKind.Files, listOf("picked while locked"))
         model.setActive(true)
         model.updateDraft("stale field callback")
@@ -720,14 +732,14 @@ class FerryViewModelTest {
         runCurrent()
         assertTrue(model.state.value.locked)
         assertEquals("keep this draft", model.state.value.draft)
-        assertEquals(listOf("queued"), model.state.value.files.map { it.file.uri })
+        assertEquals(listOf("queued", "picked promptly"), model.state.value.files.map { it.file.uri })
         model.unlock("wrong")
         runCurrent()
         assertTrue(model.state.value.locked)
         model.unlock("local secret")
         runCurrent()
         assertTrue(!model.state.value.locked)
-        assertEquals(listOf("queued", "picked while locked"), model.state.value.files.map { it.file.uri })
+        assertEquals(listOf("queued", "picked promptly", "picked while locked"), model.state.value.files.map { it.file.uri })
         assertEquals("keep this draft", model.state.value.draft)
         model.openSettings()
         runCurrent()
@@ -1230,9 +1242,13 @@ class FerryViewModelTest {
 
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
-    private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
+    private fun TestScope.connectedComposer(
+        content: ContentStore,
+        service: FakeService = FakeService(),
+        elapsedMillis: () -> Long = { 0L },
+    ): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
-        return model(service, this, content).also {
+        return model(service, this, content, elapsedMillis).also {
             it.updateServerAddress("http://10.0.0.2:42817")
             it.connect()
             runCurrent()
@@ -1265,10 +1281,11 @@ class FerryViewModelTest {
         service: FerryService,
         scope: TestScope,
         contentStore: ContentStore = MemoryContentStore(),
+        elapsedMillis: () -> Long = { 0L },
     ): FerryViewModel {
         val dispatcher = StandardTestDispatcher(scope.testScheduler)
         return FerryViewModel(
-            service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher,
+            service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher, elapsedMillis,
         )
     }
 
