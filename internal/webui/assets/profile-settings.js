@@ -10,6 +10,9 @@ function createProfileSettings({form, request, session, device, active, capable,
   const local = {name: '', photo: ''}, known = {name: false, photo: false}, versions = {name: 0, photo: 0};
   const images = new Map(), iconVersions = new WeakMap();
   const pngPrefix = 'data:image/png;base64,';
+  // The server limits the shared name in UTF-8 bytes; the field's maxlength counts UTF-16 units.
+  const nameBytes = 64, nameLimit = `Use at most ${nameBytes} UTF-8 bytes for the shared name.`;
+  const utf8Length = value => new TextEncoder().encode(value).length;
   let generation = 0, connected = null, ready = false, sharing = Promise.resolve(), queued = null, pending = null;
   let sharingError = false, fallbackPhoto = '', failedPhoto = '';
   const path = id => `/api/v1/devices/${id}`;
@@ -18,7 +21,7 @@ function createProfileSettings({form, request, session, device, active, capable,
   const shownPhoto = () => known.photo ? local.photo : fallbackPhoto;
   function valid(part, value) {
     if (typeof value !== 'string') return false;
-    if (part === 'name') return value.length <= 64;
+    if (part === 'name') return utf8Length(value) <= nameBytes;
     if (!value) return true;
     if (value.length > 128 * 1024 || !value.startsWith(pngPrefix) || !/^[A-Za-z0-9+/]+=*$/.test(value.slice(pngPrefix.length))) return false;
     const head = Uint8Array.from(atob(value.slice(pngPrefix.length, pngPrefix.length + 32)), c => c.charCodeAt(0));
@@ -135,7 +138,7 @@ function createProfileSettings({form, request, session, device, active, capable,
     if (typeof remote !== 'string') throw new Error('The current profile name could not be read.');
     if (!known.name) { local.name = remote; paint(); changed({display_name: remote}); return; }
     const value = local.name.trim();
-    if (new TextEncoder().encode(value).length > 64) throw new Error('Use at most 64 UTF-8 bytes for the shared name.');
+    if (utf8Length(value) > nameBytes) throw new Error(nameLimit);
     if (value !== remote) {
       const result = await request(`${path(context.id)}/name`, value ? {
         method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: value}), signal,
@@ -233,7 +236,17 @@ function createProfileSettings({form, request, session, device, active, capable,
     }
     return share();
   }
-  name.addEventListener('input', () => saveLocal('name', name.value));
+  function typedName() {
+    if (utf8Length(name.value) <= nameBytes) { saveLocal('name', name.value); return; }
+    // Keep the last name that fits, with the caret where the rejected insertion began.
+    const caret = Math.max(0, name.selectionStart - (name.value.length - local.name.length));
+    name.value = local.name;
+    name.setSelectionRange(caret, caret);
+    status.textContent = nameLimit;
+  }
+  // An IME's text is checked once composed; browsers differ on whether an input event follows compositionend.
+  name.addEventListener('input', event => { if (!event.isComposing) typedName(); });
+  name.addEventListener('compositionend', typedName);
   name.addEventListener('change', () => saveLocal('name', name.value.trim()));
   form.addEventListener('submit', event => event.preventDefault());
   remove.addEventListener('click', () => { if (!remove.disabled) saveLocal('photo', ''); });
