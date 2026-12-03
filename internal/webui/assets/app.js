@@ -1435,6 +1435,8 @@ function rememberSent(place, message) {
 }
 
 async function sendText(text) {
+  // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
+  if (new Blob([text]).size > 65536) throw new Error("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.");
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",

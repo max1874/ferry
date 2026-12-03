@@ -235,6 +235,19 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.messages.last?.senderPhoto, "fedcba9876543210")
     }
 
+    func testTextOverTheServerLimitIsKeptWithAWayToSendIt() async throws {
+        let service = ProfileReceiptService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let kept = String(repeating: "界", count: 21_846) // 65,538 UTF-8 bytes
+        model.draft = kept
+        await model.send() // ProfileReceiptService would accept it: the request must not be made.
+        XCTAssertEqual(model.draft, kept)
+        XCTAssertTrue(model.sendError?.contains(".txt file") == true)
+        XCTAssertTrue(model.messages.allSatisfy { $0.text != kept })
+    }
+
     func testEarlierRowsFollowASendersLatestProfile() async throws {
         let service = OtherSenderService()
         service.rows = [try service.message(sequence: 1, name: "Old name", photo: nil)]

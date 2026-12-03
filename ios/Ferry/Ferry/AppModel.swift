@@ -193,6 +193,11 @@ final class AppModel {
     /// queued meanwhile wait for the next Send.
     func send() async {
         guard let endpoint, let token, canSend else { return }
+        // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
+        guard !files.isEmpty || draft.utf8.count <= 65_536 else {
+            sendError = "Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."
+            return
+        }
         let current = generation
         let sending = files.map(\.id)
         let sentDraft = draft

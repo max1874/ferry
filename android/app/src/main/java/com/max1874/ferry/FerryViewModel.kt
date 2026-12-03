@@ -449,7 +449,7 @@ class FerryViewModel(
         val snapshot = mutableState.value
         if (!snapshot.canSend) return
         if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
-            rejectDrop("Text exceeds 64 KiB. Shorten it or attach a .txt file. Your draft was kept."); return
+            rejectDrop("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."); return
         }
         val current = generation
         val sentDraftRevision = draftRevision
