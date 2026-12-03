@@ -45,7 +45,7 @@ struct MessageRow: View {
     private var meta: String {
         let date = try? Date(message.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
         let alias = mine && !prefs.alias.isEmpty ? prefs.alias : message.senderDisplayName
-        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened), message.editSequence > 0 ? (message.editedBy.map { "Edited by \($0)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
+        return [alias == message.senderName ? nil : alias, message.senderName, date?.formatted(date: .omitted, time: .shortened), message.editSequence > 0 ? (message.editedBy.map { by in "Edited by \(message.editedByDisplayName.map { "\($0) · \(by)" } ?? by)" } ?? "Edited") : nil].compactMap(\.self).joined(separator: " · ")
     }
 
     // Other devices' text reads as plain full-width text; this device's sends sit

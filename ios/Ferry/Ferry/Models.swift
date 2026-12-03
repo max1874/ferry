@@ -35,6 +35,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     private(set) var senderPhoto: String?
     let editSequence: Int64
     let editedBy: String?
+    /// The editor's shared name, read like `senderDisplayName`.
+    let editedByDisplayName: String?
     let text: String?
     let file: FileInfo?
 
@@ -44,7 +46,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
         case senderID = "sender_id", senderDisplayName = "sender_display_name", senderPhoto = "sender_photo"
-        case editSequence = "edit_sequence", editedBy = "edited_by"
+        case editSequence = "edit_sequence", editedBy = "edited_by", editedByDisplayName = "edited_by_display_name"
     }
 
     init(from decoder: Decoder) throws {
@@ -60,6 +62,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         senderPhoto = (try? values.decode(String.self, forKey: .senderPhoto)).flatMap { ProfileIdentity.validPhoto($0) ? $0 : nil }
         editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
         editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
+        editedByDisplayName = try? values.decode(String.self, forKey: .editedByDisplayName)
         guard editSequence >= 0 else { throw DecodingError.dataCorruptedError(forKey: .editSequence, in: values, debugDescription: "Negative edit sequence") }
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)

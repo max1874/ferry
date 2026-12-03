@@ -26,6 +26,7 @@ enum JumpToLatest {
 
 struct TimelineView: View {
     private enum Destination: Hashable { case devices, settings }
+    private struct LastRow: Equatable { let id: String; let edit: Int64 }
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
     @State private var importingFile = false
@@ -136,6 +137,12 @@ struct TimelineView: View {
                     awayFromNewest = false
                     // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
                     withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+                }
+                // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
+                .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
+                    guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
+                          followingNewest, !readerScrolling else { return }
+                    proxy.scrollTo(new.id, anchor: .bottom)
                 }
                 // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
@@ -261,15 +268,15 @@ struct TimelineView: View {
         VStack(spacing: 8) {
             if let warning = model.credentialWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(.red)
+                    .foregroundStyle(.red).composerNotice()
             }
             if let message = model.statusMessage {
                 Label(message, systemImage: model.phase == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(model.phase == .offline ? .orange : .red)
+                    .foregroundStyle(model.phase == .offline ? .orange : .red).composerNotice()
             }
             if let error = model.sendError {
                 Label(error, systemImage: "arrow.up.circle")
-                    .font(.footnote).foregroundStyle(.red)
+                    .foregroundStyle(.red).composerNotice()
             }
             if let selection = model.recallSelection, selection.attempted > 0 {
                 recallSummary(selection)
@@ -371,6 +378,14 @@ struct TimelineView: View {
             summary += " \(unattempted) not attempted."
         }
         return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
-            .font(.footnote).foregroundStyle(failed > 0 ? Color.red : Color.secondary)
+            .foregroundStyle(failed > 0 ? Color.red : Color.secondary).composerNotice()
+    }
+}
+
+private extension View {
+    /// The timeline scrolls under the composer, so its notices carry their own backing to stay legible.
+    func composerNotice() -> some View {
+        font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.regularMaterial, in: .rect(cornerRadius: 12))
     }
 }

@@ -146,6 +146,41 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun sendWaitsForTheSessionLimitsAfterConnecting() = runTest {
+        val session = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply { sessionInfoResult = { session.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("ready")
+        assertTrue(!model.state.value.canSend)
+        session.complete(SessionInfo(device(), maxFileBytes = 1024))
+        runCurrent()
+        assertTrue(model.state.value.canSend)
+        assertEquals(1024L, model.state.value.maxFileBytes)
+        model.disconnect()
+    }
+
+    @Test fun earlierRowsFollowASendersLatestProfile() = runTest {
+        val other = "fedcba9876543210fedcba9876543210"
+        fun row(sequence: Long, profile: SenderProfile) = FerryMessage.Text(
+            "0000000000000000000000000000000$sequence", sequence, "Pixel", DeviceKind.ANDROID,
+            "2026-08-30T10:00:0${sequence}Z", "hello", profile = profile,
+        )
+        val rows = mutableListOf(row(1, SenderProfile(other, null, "Old name")))
+        val service = FakeService().apply {
+            messagesResult = { after, retraction ->
+                val page = rows.filter { it.sequence > after }
+                MessagesPage(page, page.lastOrNull()?.sequence ?: after, nextRetractionCursor = retraction)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertEquals("Old name", model.state.value.messages.single().profile?.displayName)
+        rows += row(2, SenderProfile(other, "fedcba9876543210", "New name"))
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(List(2) { SenderProfile(other, "fedcba9876543210", "New name") }, model.state.value.messages.map { it.profile })
+        model.disconnect()
+    }
+
     @Test fun pickerAddsValidItemsInOrderAndReportsOversizeAndDirectoryWithoutDiscardingDraft() = runTest {
         val content = object : ContentStore by MemoryContentStore() {
             override suspend fun describe(uri: String) = SelectedContent(uri, uri,
@@ -697,7 +732,8 @@ class FerryViewModelTest {
     @Test fun localLockPreservesTheDraftAndPickerButWaitsForSharedPasswordWrites() = runTest {
         val write = CompletableDeferred<Boolean>()
         val service = FakeService().apply { accessResult = { if (it == null) false else write.await() } }
-        val model = connectedComposer(MemoryContentStore(), service)
+        var now = 0L
+        val model = connectedComposer(MemoryContentStore(), service) { now }
         model.updateDraft("keep this draft")
         model.pick("queued")
         runCurrent()
@@ -711,8 +747,19 @@ class FerryViewModelTest {
         model.setSharedPassword("shared secret")
         runCurrent()
         model.closeSettings()
+        // Ferry's own picker covers it like an iOS sheet: a prompt return keeps it open.
         assertTrue(model.startPicker(PickKind.Files, null))
         model.setActive(false)
+        now += PICKER_LOCK_GRACE_MS
+        model.pickerResult(PickKind.Files, listOf("picked promptly"))
+        model.setActive(true)
+        runCurrent()
+        assertTrue(!model.state.value.locked)
+        assertEquals(listOf("queued", "picked promptly"), model.state.value.files.map { it.file.uri })
+        // Left open longer, the picker may have been where someone walked away: returning locks.
+        assertTrue(model.startPicker(PickKind.Files, null))
+        model.setActive(false)
+        now += PICKER_LOCK_GRACE_MS + 1
         model.pickerResult(PickKind.Files, listOf("picked while locked"))
         model.setActive(true)
         model.updateDraft("stale field callback")
@@ -720,14 +767,14 @@ class FerryViewModelTest {
         runCurrent()
         assertTrue(model.state.value.locked)
         assertEquals("keep this draft", model.state.value.draft)
-        assertEquals(listOf("queued"), model.state.value.files.map { it.file.uri })
+        assertEquals(listOf("queued", "picked promptly"), model.state.value.files.map { it.file.uri })
         model.unlock("wrong")
         runCurrent()
         assertTrue(model.state.value.locked)
         model.unlock("local secret")
         runCurrent()
         assertTrue(!model.state.value.locked)
-        assertEquals(listOf("queued", "picked while locked"), model.state.value.files.map { it.file.uri })
+        assertEquals(listOf("queued", "picked promptly", "picked while locked"), model.state.value.files.map { it.file.uri })
         assertEquals("keep this draft", model.state.value.draft)
         model.openSettings()
         runCurrent()
@@ -1230,9 +1277,13 @@ class FerryViewModelTest {
 
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
-    private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
+    private fun TestScope.connectedComposer(
+        content: ContentStore,
+        service: FakeService = FakeService(),
+        elapsedMillis: () -> Long = { 0L },
+    ): FerryViewModel {
         service.joinResult = { AccessClaim(device(), "token") }
-        return model(service, this, content).also {
+        return model(service, this, content, elapsedMillis).also {
             it.updateServerAddress("http://10.0.0.2:42817")
             it.connect()
             runCurrent()
@@ -1265,10 +1316,11 @@ class FerryViewModelTest {
         service: FerryService,
         scope: TestScope,
         contentStore: ContentStore = MemoryContentStore(),
+        elapsedMillis: () -> Long = { 0L },
     ): FerryViewModel {
         val dispatcher = StandardTestDispatcher(scope.testScheduler)
         return FerryViewModel(
-            service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher,
+            service, MemoryCredentials(), MemorySettings(), contentStore, "Android", scope, dispatcher, elapsedMillis,
         )
     }
 
@@ -1305,7 +1357,9 @@ class FerryViewModelTest {
             return accessResult(newPassword)
         }
         var joinResult: suspend () -> AccessClaim = { error("unexpected join") }
-        var sessionResult: suspend () -> FerryDevice = { error("unexpected session") }
+        var sessionResult: suspend () -> FerryDevice = {
+            FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
+        }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }

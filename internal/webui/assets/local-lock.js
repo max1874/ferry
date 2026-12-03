@@ -3,7 +3,9 @@
 // same-origin worker. Never send the password to a server, including Ferry.
 const FerryLocalLock = (() => {
   'use strict';
-  const key = 'ferry.local-lock.v1', rounds = 210000;
+  // New records use `rounds`; a record keeps the count it was made with, so raising it later
+  // cannot lock anyone out. The ceiling bounds the work a stored record can demand.
+  const key = 'ferry.local-lock.v1', rounds = 210000, maxRounds = 2000000;
   const encode = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   const decode = hex => Uint8Array.from(hex.match(/../g), part => parseInt(part, 16));
   function read() {
@@ -12,7 +14,7 @@ const FerryLocalLock = (() => {
   }
   function parse(raw) {
     let r; try { r = JSON.parse(raw); } catch { /* handled below */ }
-    if (!r || r.v !== 1 || r.rounds !== rounds || typeof r.salt !== 'string' || !/^[0-9a-f]{32}$/.test(r.salt) ||
+    if (!r || r.v !== 1 || !Number.isInteger(r.rounds) || r.rounds < 1 || r.rounds > maxRounds || typeof r.salt !== 'string' || !/^[0-9a-f]{32}$/.test(r.salt) ||
         typeof r.check !== 'string' || !/^[0-9a-f]{64}$/.test(r.check)) throw new Error('The saved local lock is unreadable.');
     return r;
   }
@@ -22,12 +24,12 @@ const FerryLocalLock = (() => {
     if (bytes.length > 256) throw new Error('The password exceeds 256 UTF-8 bytes.');
     return bytes;
   }
-  async function derive(bytes, salt, signal) {
+  async function derive(bytes, salt, signal, iterations = rounds) {
     try {
       checkSignal(signal);
       if (globalThis.crypto?.subtle) {
         const k = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveBits']);
-        const result = new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt, iterations:rounds}, k, 256));
+        const result = new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt, iterations}, k, 256));
         if (signal?.aborted) { result.fill(0); checkSignal(signal); }
         return result;
       }
@@ -44,12 +46,12 @@ const FerryLocalLock = (() => {
         if (signal?.aborted) { cancel(); return; }
         w.onmessage = ({data}) => data instanceof Uint8Array && data.length === 32 ? done(resolve, data) : done(reject, new Error('Local password check failed.'));
         w.onerror = () => done(reject, new Error('Local password worker unavailable.'));
-        try { w.postMessage({bytes, salt, rounds}); } catch (e) { done(reject, e); }
+        try { w.postMessage({bytes, salt, rounds: iterations}); } catch (e) { done(reject, e); }
       });
     } finally { bytes.fill(0); }
   }
   async function matches(raw, password, signal) {
-    const record = parse(raw), actual = await derive(secret(password), decode(record.salt), signal), expected = decode(record.check);
+    const record = parse(raw), actual = await derive(secret(password), decode(record.salt), signal, record.rounds), expected = decode(record.check);
     let diff = 0; for (let i = 0; i < expected.length; i++) diff |= expected[i] ^ actual[i];
     actual.fill(0); return diff === 0;
   }

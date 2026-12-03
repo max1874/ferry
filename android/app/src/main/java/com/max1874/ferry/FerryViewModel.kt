@@ -38,6 +38,8 @@ data class BulkRecall(
 }
 
 const val MAX_QUEUED_FILES = 16
+/** How long Ferry's own system picker may stay open before returning from it asks for the local password. */
+internal const val PICKER_LOCK_GRACE_MS = 5 * 60 * 1000L
 
 /** A file waiting for Send. [error] is why its last upload was not confirmed. */
 data class QueuedFile(val id: Long, val file: SelectedContent, val error: String? = null)
@@ -64,6 +66,8 @@ data class FerryUiState(
     val serverStorage: ServerStorage? = null,
     val serverChange: ServerChangePanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
+    /** The session's file limit and features are read; Send waits for them, as on iOS. */
+    val sessionInfoLoaded: Boolean = false,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
     val display: DisplayOptions = DisplayOptions(),
     val features: ServerFeatures = ServerFeatures(),
@@ -99,7 +103,7 @@ data class FerryUiState(
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
     val canAddFiles: Boolean get() = !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+        get() = sessionInfoLoaded && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -143,6 +147,8 @@ class FerryViewModel(
     private var lockJob: Job? = null
     private var pendingPick: PickRequest? = null
     private var pendingPickUris: List<String?>? = null
+    /** When Ferry left for its own picker with a lock set; the lock is deferred, not skipped. */
+    private var pickerLeftAt: Long? = null
     private var draftRevision = 0L
     private var fileRevision = 0L
     private var nextFileId = 0L
@@ -163,7 +169,6 @@ class FerryViewModel(
     private var fileLimitWriting = false
     private var fileLimitRevision = 0L
     private var sessionInfoJob: Job? = null
-    private var sessionInfoLoaded = false
     private var imageLane = Mutex()
     private val imageJobs = mutableMapOf<String, Job>()
     private var photoTicket: String? = null
@@ -445,7 +450,7 @@ class FerryViewModel(
         val snapshot = mutableState.value
         if (!snapshot.canSend) return
         if (snapshot.files.isEmpty() && exceedsMessageLimit(snapshot.draft)) {
-            rejectDrop("Text exceeds 64 KiB. Shorten it or attach a .txt file. Your draft was kept."); return
+            rejectDrop("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."); return
         }
         val current = generation
         val sentDraftRevision = draftRevision
@@ -1137,7 +1142,7 @@ class FerryViewModel(
     }
 
     private fun readSessionInfo(current: Long) {
-        if (!active || mutableState.value.locked || sessionInfoLoaded || sessionInfoJob?.isActive == true) return
+        if (!active || mutableState.value.locked || mutableState.value.sessionInfoLoaded || sessionInfoJob?.isActive == true) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         val revision = fileLimitRevision
@@ -1147,8 +1152,7 @@ class FerryViewModel(
                     try {
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
-                        sessionInfoLoaded = true
-                        mutableState.update { it.copy(features = session.features,
+                        mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
                             maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
                         shareProfile()
                         return@launch
@@ -1189,7 +1193,7 @@ class FerryViewModel(
         sendJob?.cancel(); sendJob = null
         downloadJob?.cancel(); downloadJob = null
         bulkRecallJob?.cancel(); bulkRecallJob = null
-        sessionInfoJob?.cancel(); sessionInfoJob = null; sessionInfoLoaded = false
+        sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
         imageLane = Mutex(); loadingImages.clear(); loadingSenderPhotos.clear()
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
@@ -1386,6 +1390,11 @@ class FerryViewModel(
                 mutableState.update { it.copy(lockConfigured = true) }
                 sealOpening()
             }
+            pickerLeftAt?.let { left ->
+                pickerLeftAt = null
+                // Someone may have left the phone from inside the picker: a long absence locks after all.
+                if (elapsedMillis() - left > PICKER_LOCK_GRACE_MS) sealOpening()
+            }
             if (mutableState.value.locked) return
             finishPickerIfReady()
             if (mutableState.value.devices != null) refreshDevices()
@@ -1402,7 +1411,10 @@ class FerryViewModel(
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
             mutableState.update { it.copy(lockBusy = false, lockError = null) }
-            if (mutableState.value.lockConfigured) sealOpening()
+            // Ferry's own picker covers it the way an iOS sheet does: returning with the choice does not lock.
+            if (mutableState.value.lockConfigured) {
+                if (pendingPick != null) pickerLeftAt = elapsedMillis() else sealOpening()
+            }
             finishPaste(false)
             cancelSharedPasswordRemoval()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
@@ -1463,7 +1475,7 @@ class FerryViewModel(
         fileLimitWriting = false
         fileLimitRevision++
         sessionInfoJob?.cancel(); sessionInfoJob = null
-        sessionInfoLoaded = false
+        mutableState.update { it.copy(sessionInfoLoaded = false) }
         closeSettings()
         pickerTicket = null
         sessionJob?.cancel(); sessionJob = null
@@ -1581,6 +1593,7 @@ class FerryViewModel(
             page.retractedIds.forEach(::removeMessage)
             page.messages.forEach(::append)
             page.editedMessages.forEach(::applyEdit)
+            followSenderProfiles(page.messages + page.editedMessages)
             cursor = maxOf(cursor, page.nextCursor)
             retractionCursor = maxOf(retractionCursor, page.nextRetractionCursor)
             editCursor = maxOf(editCursor, page.nextEditCursor ?: 0L)
@@ -1594,6 +1607,21 @@ class FerryViewModel(
         } catch (error: Exception) {
             handle(error, current, authenticated = true)
             return false
+        }
+    }
+
+    // The server resolves a sender's name and photo when it reads a row, and each row is read once. The latest
+    // read is current, so earlier rows follow it instead of showing one person under two names. This device's
+    // own rows keep ownReceipt's rule.
+    private fun followSenderProfiles(rows: List<FerryMessage>) {
+        val own = mutableState.value.currentDevice?.id
+        val latest = rows.mapNotNull { it.profile }.filter { it.id != own }.associateBy { it.id }
+        if (latest.isEmpty()) return
+        mutableState.update { state ->
+            state.copy(messages = state.messages.map { row ->
+                val source = row.profile?.let { latest[it.id] }
+                if (source == null || source == row.profile) row else row.withProfile(source)
+            })
         }
     }
 

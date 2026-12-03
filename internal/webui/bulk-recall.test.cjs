@@ -24,6 +24,8 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
     const name = new URL(req.url()).pathname;
     if (name === '/api/v1/access') return route.fulfill({json: { password_required: false }});
     if (name === '/api/v1/access/join') return route.fulfill({json: { token: 'test', device: { id: '1', name: 'PC' } }});
+    // Join is followed by a session read for the file limit before the timeline shows.
+    if (name === '/api/v1/session') return route.fulfill({json: { device: { id: '1', name: 'PC' }, max_file_bytes: 1 << 20 }});
     if (name === '/api/v1/messages') return route.fulfill({status: connection.status, json: feed});
     if (req.method() === 'DELETE' && name.startsWith('/api/v1/messages/')) {
       const id = name.split('/').pop();
@@ -246,7 +248,7 @@ test('a revoked device stops the confirmed queue', async t => {
 
 test('single-message confirmation starts on Cancel, restores focus and sends only after acceptance', async t => {
   const {page, requests} = await fixture(t, id => ({json: {retracted_id: id}}), {width: 320});
-  const recall = row(page, 'a').getByRole('button', {name: 'Recall', exact: true});
+  const recall = row(page, 'a').getByRole('button', {name: 'Delete', exact: true});
   const dialog = page.getByRole('alertdialog', {name: 'Delete message?', exact: true});
   await page.locator('#text').fill('keep my draft');
   await recall.click();
@@ -314,7 +316,7 @@ test('a pending batch cannot authorize changed targets or a later visit to the t
 
 test('session loss dismisses a pending decision without sending a DELETE', async t => {
   const {page, requests, connection} = await fixture(t);
-  await row(page, 'a').getByRole('button', {name: 'Recall', exact: true}).click();
+  await row(page, 'a').getByRole('button', {name: 'Delete', exact: true}).click();
   await page.locator('#app-confirm-dialog').waitFor();
   connection.status = 401;
   await page.getByText('This device is no longer connected.').waitFor();

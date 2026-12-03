@@ -121,6 +121,7 @@ final class AppModel {
     private var draftRevision: UInt64 = 0
     private var isActive = true
     private static let serverKey = "ferry.server.origin"
+    private static let installKey = "ferry.installed"
     static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
@@ -128,6 +129,13 @@ final class AppModel {
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
+        // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
+        // A token found on a fresh install would reconnect without the lock that guarded it. An upgrade keeps
+        // its server address, so only a reinstall loses the tokens, as clearing app data does on Android.
+        if defaults.object(forKey: Self.installKey) == nil {
+            if defaults.string(forKey: Self.serverKey) == nil { try? credentials.removeAll() }
+            defaults.set(true, forKey: Self.installKey)
+        }
         localLock = LocalLock(defaults: defaults)
         serverAddress = defaults.string(forKey: Self.serverKey) ?? "http://127.0.0.1:8080"
         deviceName = UIDevice.current.name
@@ -185,6 +193,11 @@ final class AppModel {
     /// queued meanwhile wait for the next Send.
     func send() async {
         guard let endpoint, let token, canSend else { return }
+        // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
+        guard !files.isEmpty || draft.utf8.count <= 65_536 else {
+            sendError = "Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."
+            return
+        }
         let current = generation
         let sending = files.map(\.id)
         let sentDraft = draft
@@ -882,6 +895,7 @@ final class AppModel {
             page.retractedIDs.forEach(removeMessage)
             append(page.messages)
             append(page.edits, allowInsert: false)
+            followSenderProfiles(page.messages + page.edits)
             cursor = max(cursor, page.nextCursor)
             retractionCursor = max(retractionCursor, page.nextRetractionCursor)
             editCursor = max(editCursor, page.nextEditCursor)
@@ -894,6 +908,21 @@ final class AppModel {
             return false
         } catch { handle(error, generation: current) }
         return false
+    }
+
+    /// The server resolves a sender's name and photo when it reads a row, and each row is read once. The latest
+    /// read is current, so earlier rows follow it instead of showing one person under two names. This device's
+    /// own rows keep `ownReceipt`'s rule.
+    private func followSenderProfiles(_ rows: [MessagePayload]) {
+        var latest: [String: MessagePayload] = [:]
+        for row in rows { if let id = row.senderID, id != currentDevice?.id { latest[id] = row } }
+        guard !latest.isEmpty else { return }
+        for index in messages.indices {
+            let row = messages[index]
+            guard let id = row.senderID, let source = latest[id],
+                  row.senderDisplayName != source.senderDisplayName || row.senderPhoto != source.senderPhoto else { continue }
+            messages[index] = row.withSenderProfile(id: id, name: source.senderDisplayName, photo: source.senderPhoto)
+        }
     }
 
     /// Legacy POST receipts omit profiles. Local preferences already supply this device's own

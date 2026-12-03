@@ -5,6 +5,7 @@ protocol CredentialStoring {
     func token(for origin: String) throws -> String?
     func save(token: String, for origin: String) throws
     func removeToken(for origin: String) throws
+    func removeAll() throws
 }
 
 struct KeychainCredentialStore: CredentialStoring {
@@ -40,6 +41,12 @@ struct KeychainCredentialStore: CredentialStoring {
 
     func removeToken(for origin: String) throws {
         let status = SecItemDelete(baseQuery(origin) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
+    }
+
+    func removeAll() throws {
+        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary
+        let status = SecItemDelete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status) }
     }
 

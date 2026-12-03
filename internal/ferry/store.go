@@ -199,6 +199,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
+		{"message_edits", "editor_device_id", "ALTER TABLE message_edits ADD COLUMN editor_device_id TEXT CHECK(editor_device_id IS NULL OR length(editor_device_id) = 32)"},
 	}
 	for _, column := range columns {
 		exists, err := columnExists(ctx, transaction, column.table, column.name)

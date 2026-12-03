@@ -623,6 +623,28 @@ function renderMessage(message) {
   if (rendered.size === 1) renderRecallToolbar();
 }
 
+function redecorateSender(message) {
+  const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
+  const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
+  if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+}
+
+// The server resolves a sender's name and photo when a row is read, and each row is read once. The latest
+// read is current, so earlier rows follow it instead of showing one person under two names. This device's
+// own rows follow its local profile (`profiles.changed`), which a pending sync may not have reached yet.
+function followSenderProfiles(rows) {
+  const latest = new Map();
+  for (const row of rows) if (row.sender_id && row.sender_id !== currentDevice?.id) latest.set(row.sender_id, row);
+  if (!latest.size) return;
+  for (const message of messageData.values()) {
+    const source = latest.get(message.sender_id);
+    if (!source || (message.sender_display_name === source.sender_display_name && message.sender_photo === source.sender_photo)) continue;
+    message.sender_display_name = source.sender_display_name;
+    message.sender_photo = source.sender_photo;
+    redecorateSender(message);
+  }
+}
+
 function removeMessage(id) {
   recoverDeletedEdit(id);
   retracted.add(id);
@@ -658,11 +680,13 @@ function paintEditedText(article, message) {
   const marker = article.querySelector('.edited-by');
   marker.hidden = !editVersion(message);
   marker.textContent = marker.hidden ? '' : 'Edited';
-  marker.title = !marker.hidden && message.edited_by ? `Edited by ${message.edited_by}` : '';
+  // As with senders, the connection name stays beside a chosen one.
+  const editor = message.edited_by_display_name ? `${message.edited_by_display_name} · ${message.edited_by}` : message.edited_by;
+  marker.title = !marker.hidden && message.edited_by ? `Edited by ${editor}` : '';
   if (marker.title) {
     const detail = document.createElement('span');
     detail.className = 'sr-only';
-    detail.textContent = ` by ${message.edited_by}`;
+    detail.textContent = ` by ${editor}`;
     marker.append(detail);
   }
 }
@@ -673,7 +697,7 @@ function receiveEdit(version) {
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
-  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ''});
+  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article) paintEditedText(article, message);
   if (editor?.message === message) refreshEditor();
@@ -1380,6 +1404,7 @@ async function readMessages() {
     for (const message of payload.messages) renderMessage(message);
     const edits = supportsEdit ? payload.edited_messages : [];
     for (const message of edits) receiveEdit(message);
+    if (localGate.open) followSenderProfiles([...payload.messages, ...edits]);
     if (supportsEdit) editCursor = Math.max(editCursor, payload.next_edit_cursor);
     refreshEditor();
     cursor = payload.next_cursor;
@@ -1412,6 +1437,8 @@ function rememberSent(place, message) {
 }
 
 async function sendText(text) {
+  // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
+  if (new Blob([text]).size > 65536) throw new Error("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.");
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
@@ -1723,9 +1750,7 @@ const profiles = createProfileSettings({
       message.sender_id = currentDevice.id;
       if (Object.hasOwn(values, "display_name")) message.sender_display_name = values.display_name;
       if (Object.hasOwn(values, "photo")) message.sender_photo = values.photo;
-      const row = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
-      const icon = row?.querySelector(".message-source-icon"), label = row?.querySelector(".sender");
-      if (icon && label) { icon.replaceChildren(createDeviceIcon(message.sender_kind)); profiles.decorate(message, icon, label); }
+      redecorateSender(message);
     }
   },
 });

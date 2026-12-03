@@ -235,6 +235,34 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.messages.last?.senderPhoto, "fedcba9876543210")
     }
 
+    func testTextOverTheServerLimitIsKeptWithAWayToSendIt() async throws {
+        let service = ProfileReceiptService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let kept = String(repeating: "界", count: 21_846) // 65,538 UTF-8 bytes
+        model.draft = kept
+        await model.send() // ProfileReceiptService would accept it: the request must not be made.
+        XCTAssertEqual(model.draft, kept)
+        XCTAssertTrue(model.sendError?.contains(".txt file") == true)
+        XCTAssertTrue(model.messages.allSatisfy { $0.text != kept })
+    }
+
+    func testEarlierRowsFollowASendersLatestProfile() async throws {
+        let service = OtherSenderService()
+        service.rows = [try service.message(sequence: 1, name: "Old name", photo: nil)]
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        XCTAssertEqual(model.messages.first?.senderDisplayName, "Old name")
+
+        service.rows.append(try service.message(sequence: 2, name: "New name", photo: "fedcba9876543210"))
+        model.setActive(false); model.setActive(true)
+        await waitUntil { model.messages.count == 2 }
+        XCTAssertEqual(model.messages.map(\.senderDisplayName), ["New name", "New name"])
+        XCTAssertEqual(model.messages.map(\.senderPhoto), ["fedcba9876543210", "fedcba9876543210"])
+    }
+
     func testStorageBudgetSurvivesForegroundChangesAndOptionalFailureDoesNotDisconnect() async throws {
         let service = StorageReadingService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -326,6 +354,22 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.phase, .connected)
         XCTAssertGreaterThanOrEqual(service.messageCalls, 4, "A reconnected session must own a fresh polling task")
         model.setActive(false)
+    }
+
+    func testAReinstallDropsTheOldTokenButAnUpgradeKeepsIt() {
+        for upgrade in [false, true] {
+            let credentials = MemoryCredentials()
+            credentials.token = "left-in-keychain"
+            let suite = "FerryTests.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            if upgrade { defaults.set("http://old.example", forKey: "ferry.server.origin") }
+            _ = AppModel(client: BaseService(), credentials: credentials, defaults: defaults)
+            XCTAssertEqual(credentials.token, upgrade ? "left-in-keychain" : nil)
+            credentials.token = "after-first-launch"
+            _ = AppModel(client: BaseService(), credentials: credentials, defaults: defaults)
+            XCTAssertEqual(credentials.token, "after-first-launch", "Only the first launch of an install clears tokens")
+        }
     }
 
     func testStaleAuthenticationCannotReplaceNewConnection() async throws {
@@ -1386,6 +1430,21 @@ private final class ProfileReceiptService: BaseService {
 }
 
 @MainActor
+private final class OtherSenderService: BaseService {
+    var rows: [MessagePayload] = []
+    override func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
+        let page = rows.filter { $0.sequence > after }
+        return MessagesPage(messages: page, nextCursor: page.last?.sequence ?? after)
+    }
+    func message(sequence: Int64, name: String?, photo: String?) throws -> MessagePayload {
+        var row: [String: Any] = ["id": "m\(sequence)", "sequence": sequence, "kind": "text", "text": "hello",
+            "sender_name": "Pixel", "created_at": "2026-08-30T00:00:00Z", "sender_id": "fedcba9876543210fedcba9876543210"]
+        row["sender_display_name"] = name; row["sender_photo"] = photo
+        return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+}
+
+@MainActor
 private final class ChangingServerService: BaseService {
     var pending: CheckedContinuation<AccessClaim, Error>?
     var refuse = false
@@ -1786,6 +1845,7 @@ private final class MemoryCredentials: CredentialStoring {
         self.token = token
     }
     func removeToken(for origin: String) throws { token = nil }
+    func removeAll() throws { token = nil }
 }
 
 private enum TestError: LocalizedError {

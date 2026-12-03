@@ -56,21 +56,22 @@ type FileInfo struct {
 }
 
 type Message struct {
-	EditSequence      int64      `json:"edit_sequence,omitempty"`
-	EditedBy          string     `json:"edited_by,omitempty"`
-	SenderID          string     `json:"sender_id,omitempty"`
-	SenderPhoto       string     `json:"sender_photo,omitempty"`
-	SenderDisplayName string     `json:"sender_display_name,omitempty"`
-	ID                string     `json:"id"`
-	Sequence          int64      `json:"sequence"`
-	Kind              Kind       `json:"kind"`
-	SenderName        string     `json:"sender_name"`
-	SenderKind        DeviceKind `json:"sender_kind"`
-	SenderDeviceID    string     `json:"-"`
-	IsCurrentDevice   bool       `json:"is_current_device"`
-	CreatedAt         string     `json:"created_at"`
-	Text              *string    `json:"text,omitempty"`
-	File              *FileInfo  `json:"file,omitempty"`
+	EditSequence        int64      `json:"edit_sequence,omitempty"`
+	EditedBy            string     `json:"edited_by,omitempty"`
+	EditedByDisplayName string     `json:"edited_by_display_name,omitempty"`
+	SenderID            string     `json:"sender_id,omitempty"`
+	SenderPhoto         string     `json:"sender_photo,omitempty"`
+	SenderDisplayName   string     `json:"sender_display_name,omitempty"`
+	ID                  string     `json:"id"`
+	Sequence            int64      `json:"sequence"`
+	Kind                Kind       `json:"kind"`
+	SenderName          string     `json:"sender_name"`
+	SenderKind          DeviceKind `json:"sender_kind"`
+	SenderDeviceID      string     `json:"-"`
+	IsCurrentDevice     bool       `json:"is_current_device"`
+	CreatedAt           string     `json:"created_at"`
+	Text                *string    `json:"text,omitempty"`
+	File                *FileInfo  `json:"file,omitempty"`
 }
 
 type Device struct {
