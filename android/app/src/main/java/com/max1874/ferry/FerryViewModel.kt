@@ -82,6 +82,8 @@ data class FerryUiState(
     val viewingFavorites: Boolean = false,
     val selectText: String? = null,
     val group: GroupAction? = null,
+    val search: ChatSearch? = null,
+    val reveal: SearchJump? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
@@ -100,7 +102,8 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
-    val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
+    val actionMessages: List<FerryMessage> get() = messages + search?.hits.orEmpty()
+    val editTarget: FerryMessage.Text? get() = edit?.let { editor -> actionMessages.find { it.id == editor.id } as? FerryMessage.Text }
     internal val canReadStorage: Boolean get() = !locked && display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
         currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null && edit == null
     val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
@@ -187,6 +190,8 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var downloadJob: Job? = null
     private var groupJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchRevision = 0L
     private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
     private var active = true
@@ -510,7 +515,7 @@ class FerryViewModel(
     }
 
     fun beginEdit(id: String) = mutableState.update { state ->
-        val message = state.messages.find { it.id == id } as? FerryMessage.Text
+        val message = state.actionMessages.find { it.id == id } as? FerryMessage.Text
         if (!active || state.locked || !state.editSupported || message == null || state.currentDevice == null ||
             state.serverChange != null || state.access != null || state.devices != null || state.isSending || state.preparingFile ||
             state.bulkRecall != null || state.edit != null || id in state.recalling) state
@@ -612,7 +617,7 @@ class FerryViewModel(
 
     fun toggleRecallSelection(id: String) = mutableState.update { state ->
         val batch = state.bulkRecall
-        if (state.locked || batch?.phase != BulkRecallPhase.SELECTING || state.messages.none { it.id == id }) state
+        if (state.locked || batch?.phase != BulkRecallPhase.SELECTING || state.actionMessages.none { it.id == id }) state
         else {
             val ids = if (id in batch.selectedIds) batch.selectedIds - id else batch.selectedIds + id
             state.copy(bulkRecall = batch.copy(selectedIds = ids, attemptSize = 0, failures = batch.failures - id))
@@ -689,7 +694,7 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id),
+            state.copy(messages = messages, search = state.search?.invalidate(id), images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id),
                 // Keep a deleted message's draft readable for copying, as iOS and Web do.
                 edit = state.edit?.let { if (it.id == id) it.copy(saving = false, conflict = false, error = null) else it })
         }
@@ -1191,6 +1196,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        closeSearch()
+        mutableState.update { it.copy(reveal = null) }
         groupJob?.cancel(); groupJob = null
         mutableState.update { it.copy(group = null) }
         cancelFavoriteWrites()
@@ -1468,6 +1475,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        closeSearch()
+        mutableState.update { it.copy(reveal = null) }
         groupJob?.cancel(); groupJob = null
         mutableState.update { it.copy(group = null) }
         cancelFavoriteWrites()
@@ -1687,6 +1696,7 @@ class FerryViewModel(
     }
 
     private fun applyEdit(message: FerryMessage.Text) {
+        mutableState.update { it.copy(search = it.search?.invalidate(message.id)) }
         if (message.id in retracted) return
         if (mutableState.value.messages.any { it.id == message.id }) append(message)
         else if (message.sequence > cursor && message.editSequence > (pendingEdits[message.id]?.editSequence ?: 0L)) {
@@ -1735,7 +1745,7 @@ class FerryViewModel(
         val state = mutableState.value
         val stars = state.favorites
         if (!active || state.locked || !stars.canSet(id) || favorite == stars.starred(id) || id in state.recalling ||
-            state.messages.none { it.id == id }) return
+            state.actionMessages.none { it.id == id }) return
         val current = generation
         val base = stars.versions[id]?.sequence
         mutableState.update { it.copy(favorites = stars.copy(pending = stars.pending + id, errors = stars.errors - id)) }
@@ -1770,7 +1780,7 @@ class FerryViewModel(
      * in the view where they were asked. Anything else changed meanwhile: do nothing. */
     fun removeFavorite(id: String, asked: FavoriteChange) {
         val s = state.value
-        if (asked.id != id || !asked.favorite || s.favorites.versions[id] != asked || s.messages.none { it.id == id }) return
+        if (asked.id != id || !asked.favorite || s.favorites.versions[id] != asked || s.actionMessages.none { it.id == id }) return
         setFavorite(id, false)
     }
 
@@ -1791,7 +1801,7 @@ class FerryViewModel(
     }
 
     fun beginSelectText(id: String) {
-        val row = state.value.messages.firstOrNull { it.id == id } ?: return
+        val row = state.value.actionMessages.firstOrNull { it.id == id } ?: return
         if (!active || !state.value.offersSelectText(row)) return
         mutableState.update { it.copy(selectText = id) }
     }
@@ -1800,7 +1810,7 @@ class FerryViewModel(
     fun startGroupAction(mode: GroupMode, shown: List<FerryMessage.File>) {
         val s = state.value
         if (!active || s.locked || s.bulkRecall != null || s.group?.busy == true || shown.isEmpty()) return
-        val members = shown.distinctBy { it.id }.filter { row -> s.messages.any { it.id == row.id } }
+        val members = shown.distinctBy { it.id }.filter { row -> s.actionMessages.any { it.id == row.id } }
         if (members.size != shown.size || members.map { it.batchId }.distinct().size != 1 || members.first().batchId == null) return
         val action = GroupAction(mode, members, versions = members.associate { it.id to s.favorites.versions[it.id] },
             confirming = mode != GroupMode.Favorite)
@@ -1845,7 +1855,7 @@ class FerryViewModel(
         val live = state.value
         if (!active || live.locked || live.bulkRecall != null || live.downloadingMessageId != null || shown.isEmpty() || shown.size > 200) return null
         val batch = shown.first().batchId ?: return null
-        if (shown.any { it.batchId != batch || live.messages.none { m -> m.id == it.id } }) return null
+        if (shown.any { it.batchId != batch || live.actionMessages.none { m -> m.id == it.id } }) return null
         return GroupSave(shown.map { it.id }, batch, shown.sumOf { it.file.size } + shown.size * 2048L + 65536L)
     }
     fun saveGroup(request: GroupSave, destination: String) {
@@ -1861,6 +1871,66 @@ class FerryViewModel(
             finally { if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) } }
         }
     }
+
+    fun openSearch() {
+        val s = state.value
+        if (!active || s.locked || !s.features.search || s.bulkRecall != null || s.edit != null) return
+        closeFavorites()
+        mutableState.update { it.copy(search = ChatSearch()) }
+    }
+    fun closeSearch() {
+        searchRevision++; searchJob?.cancel(); searchJob = null
+        mutableState.update { it.copy(search = null) }
+    }
+    fun updateSearch(query: SearchQuery) {
+        if (state.value.locked) return
+        searchRevision++; searchJob?.cancel(); searchJob = null
+        mutableState.update { it.copy(search = it.search?.copy(query = query, hits = emptyList(), searched = false, loading = false, error = null, nextBefore = 0)) }
+    }
+    fun search(more: Boolean = false) {
+        val panel = state.value.search ?: return
+        val server = endpoint ?: return; val credential = token ?: return
+        if (!active || state.value.locked || panel.busy || panel.query.validation != null || (more && panel.nextBefore == 0L)) return
+        val current = generation; val request = ++searchRevision; val before = if (more) panel.nextBefore else 0L
+        mutableState.update { it.copy(search = panel.copy(loading = true, error = null)) }
+        searchJob = scope.launch {
+            try {
+                val page = service.search(server, credential, panel.query, before)
+                if (current != generation || request != searchRevision) return@launch
+                applyStars(page.favoriteChanges)
+                mutableState.update { it.copy(search = panel.copy(hits = ((if (more) panel.hits else emptyList()) + page.messages)
+                    .filter { row -> row.id !in retracted }.distinctBy { row -> row.id },
+                    nextBefore = page.nextBefore, searched = true, loading = false, changed = false)) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || request != searchRevision) return@launch
+                if (isUnauthorized(error)) handle(error, current, true)
+                else mutableState.update { it.copy(search = it.search?.copy(loading = false, error = readable(error))) }
+            }
+        }
+    }
+    fun goToSearchHit(message: FerryMessage) {
+        val panel = state.value.search ?: return
+        val server = endpoint ?: return; val credential = token ?: return
+        if (!active || state.value.locked || panel.busy || panel.hits.none { it.id == message.id }) return
+        val current = generation; val request = ++searchRevision
+        mutableState.update { it.copy(search = panel.copy(locating = message.id, error = null)) }
+        searchJob = scope.launch {
+            try {
+                val live = service.liveMessage(server, credential, message.id, message.sequence)
+                    ?: throw FerryProtocolException("That message is no longer available.")
+                if (current != generation || request != searchRevision) return@launch
+                append(live)
+                mutableState.update { it.copy(search = null, viewingFavorites = false, reveal = SearchJump(live.id, request)) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || request != searchRevision) return@launch
+                if (isUnauthorized(error)) handle(error, current, true)
+                else mutableState.update { it.copy(search = it.search?.copy(locating = null, error = readable(error))) }
+            }
+        }
+    }
+    fun revealed(request: Long) { mutableState.update { if (it.reveal?.request == request) it.copy(reveal = null) else it } }
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

@@ -117,7 +117,7 @@ const favorites = createFavorites({
   rows: rendered, recalled: retracted, messagesElement,
   session: () => localGate.open && currentDevice && authController.signal,
   actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
-  latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: () => null,
+  latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: id => messageSearch.row(id),
   checkOriginals: currentEdits.commit,
   fetchPage: (before, signal) => readCurrentOriginals('/api/v1/favorites?limit=' + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
 });
@@ -125,6 +125,17 @@ favoritesButton.addEventListener('click', () => { if (favorites.shown) selectVie
 let imageGallery = null;
 const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable:true});
 const contextActions = batches.context;
+const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
+const messageSearch = createMessageSearch({
+  isActive: () => localGate.open && currentDevice && activeView === 'search' && !searchPage.hidden,
+  fetchPage: (params, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams(params), signal),
+  hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
+    favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}),
+  addStar: favorites.addStar, isStale: staleSearchHit, goToMessage: openSearchMessage,
+});
+searchButton.addEventListener('click', () => { selectView('search'); document.querySelector('#search-query').focus(); });
+document.querySelector('#search-back').addEventListener('click',()=>{selectView('timeline');searchButton.focus({preventScroll:true});});
+
 document.querySelector('#favorites-back').addEventListener('click',()=>{selectView('timeline');favoritesButton.focus({preventScroll:true});});
 
 
@@ -227,7 +238,7 @@ function confirmationIsCurrent(visit, generation) {
 
 function resetTimeline() {
   imageGallery?.close();
-  favorites.reset(); currentEdits.clear(); batches.reset();
+  favorites.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
   editCursor = 0;
   supportsEdit = false;
@@ -392,7 +403,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
-  favorites.reset(); favoritesPage.hidden = true;
+  favorites.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
   closeEditor();
   supportsEdit = false;
   stopDeviceReads();
@@ -459,6 +470,8 @@ function selectView(view) {
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === "settings";
+  searchPage.hidden = !(connected && view === "search");
+  if (view !== "search") messageSearch.leave();
   favoritesPage.hidden = !(connected && view === "favorites" && preferences["show-favorites"]);
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive;
@@ -689,7 +702,7 @@ function removeMessage(id) {
   contextActions.removed(removedRow?.article);
   recoverDeletedEdit(id);
   retracted.add(id);
-  favorites.forget(id); currentEdits.forget(id);
+  favorites.forget(id); messageSearch.invalidate(id); currentEdits.forget(id);
   messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
   const restoreFocus = article?.contains(document.activeElement);
@@ -730,6 +743,7 @@ function paintEditedText(article, message) {
 
 function receiveEdit(version) {
   if (!version || retracted.has(version.id)) return;
+  messageSearch.invalidate(version.id, editVersion(version));
   const message = messageData.get(version.id);
   if (!message) { if (currentEdits.observe(version, cursor)) favorites.updateRow(version.id, version); return; }
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
@@ -955,6 +969,7 @@ function renderRecallToolbar() {
   batches.syncSelection();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   favoritesButton.hidden = selectingMessages || !favorites.shown;
+  searchButton.hidden = selectingMessages;
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
@@ -1520,6 +1535,7 @@ async function readMessages() {
     cursor = payload.next_cursor;
     retractionCursor = payload.next_retraction_cursor || 0;
     const moreStars = favorites.readPage(payload, 200, payload.messages.length === 200 || edits.length === 200 || payload.retracted_ids?.length === 200);
+    if (payload.messages.length || edits.length || payload.retracted_ids?.length) messageSearch.markChanged();
     renderRecallToolbar();
     if (payload.messages.length < 200 && !moreStars) completeRead = read;
     welcomeGuide.hidden = false;
@@ -1871,7 +1887,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
   if (id === 'images' || id === 'group-files') imageGallery?.close();
-  favorites.preferenceChanged(id);
+  favorites.preferenceChanged(id); messageSearch.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   if (id === 'show-favorites') {
     document.documentElement.classList.toggle('no-favorites', !preferences['show-favorites']);
@@ -2280,23 +2296,70 @@ async function readCurrentOriginals(path, signal) {
     return response.json();
   }, signal);
 }
-async function openFavoriteMessage(id, sequence, signal) {
-  const generation = authGeneration;
-  if (!rendered.has(id)) {
-    const page = await readCurrentOriginals('/api/v1/messages?after=' + (sequence-1) + '&limit=1&after_edit=0', signal);
-    signal.throwIfAborted();
-    const original = page.messages?.find(m => m.id === id && m.sequence === sequence);
-    if (!original || retracted.has(id) || generation !== authGeneration) throw new Error('The original message is no longer available.');
-    currentEdits.commit(page); renderMessage(page.messages.find(m => m.id === id));
+async function openSearchMessage(id, sequence, signal) {
+  const hit = messageSearch.row(id);
+  try { await openTimelineOriginal(id, sequence, signal, () => hit && messageSearch.row(id) === hit, editVersion(hit?.message)); }
+  catch (error) {
+    if (error.name === 'NotFoundError') messageSearch.invalidate(id);
+    throw error;
   }
-  if (retracted.has(id)) throw new Error('The original message was deleted.');
-  selectView('timeline'); focusTimelineMessage(id);
 }
+
+async function openFavoriteMessage(id, sequence, signal = authController.signal) {
+  if (activeView !== 'favorites' || signal.aborted) return;
+  return openTimelineOriginal(id, sequence, signal, () => activeView === 'favorites' && favorites.has(id));
+}
+
+async function openTimelineOriginal(id, sequence, signal, admitted, minVersion = 0) {
+  if (!Number.isSafeInteger(sequence) || sequence <= 0) throw new Error('Invalid message position.');
+  // Re-read this exact creation position: a hit may predate a recall or edit,
+  // or be outside the loaded timeline. This read never advances poll cursors.
+  const unavailable = () => new DOMException('This message is no longer available.', 'NotFoundError');
+  const visit = confirmationVisit;
+  const current = () => {
+    signal.throwIfAborted();
+    if (visit !== confirmationVisit) throw new DOMException('View changed. Open the message again.', 'AbortError');
+    if (!admitted() || retracted.has(id)) throw unavailable();
+  };
+  const page = await currentEdits.read(async () => {
+    current();
+    const p = await readSearchJSON('/api/v1/messages?after=' + (sequence-1) + '&limit=1&after_edit=0', signal); current();
+    if (!Array.isArray(p?.messages) || p.messages.length > 1 || (p.messages.length && !validSearchMessage(p.messages[0]))) {
+      throw new Error('Invalid timeline response. Try again.');
+    }
+    if (p.messages[0]?.id !== id || p.messages[0].sequence !== sequence) throw unavailable();
+    return p;
+  }, signal);
+  current(); currentEdits.commit(page);
+  // Filter hits contain no interactive markup. Never patch a stale original
+  // with that partial snapshot merely to make its edit version look current.
+  if (editVersion(page.messages[0]) < minVersion) throw new Error('The message changed. Try opening it again.');
+  renderMessage(page.messages[0]);
+  focusTimelineMessage(id);
+}
+
 function focusTimelineMessage(id) {
   const row = rendered.get(id)?.article; if (!row) return;
+  selectView('timeline');
   batches.reveal(row);
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
 }
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeUncoveredFigures(); });
+
+async function readSearchJSON(path, signal) {
+  const response = await authenticatedFetch(path, {cache: "no-store", signal});
+  // A late 401 for an abandoned query must not disconnect a new session.
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (!response.ok) throw await responseError(response);
+  const page = await response.json();
+  signal.throwIfAborted();
+  return page;
+}
+
+function staleSearchHit(m) {
+  // A file-menu edit does not change the filename or the search match.
+  return retracted.has(m.id) || m.kind === 'text' && Math.max(editVersion(rendered.get(m.id)?.message), currentEdits.floor(m.id)) > editVersion(m);
+}

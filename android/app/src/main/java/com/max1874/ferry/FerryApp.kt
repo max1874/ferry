@@ -144,6 +144,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                     ) }
                 }
                 if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
+                if (!state.locked) state.search?.let { SearchDialog(it, state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) } }
                 if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
                 if (!state.locked) state.selectTextTarget?.let { SelectTextDialog(it, state.display, model::closeSelectText) }
                 if (!state.locked) state.edit?.let { edit ->
@@ -302,6 +303,11 @@ private fun TimelineScreen(
     // measure that adds them, instead of animating after they were placed out of view.
     // A message arriving while the user is selecting must not scroll the rows away.
     val rows = remember(state.messages, state.display.groupFiles) { timelineEntries(state.messages, state.display.groupFiles) }
+    LaunchedEffect(state.reveal?.request) {
+        val reveal = state.reveal ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
+        if (index >= 0) { listState.scrollToItem(index); model.revealed(reveal.request) }
+    }
     val count = rows.size
     val follow = batch == null &&
         JumpToLatest.follows(previousCount, count, atBottom)
@@ -334,6 +340,9 @@ private fun TimelineScreen(
             if (batch == null) {
                 IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                     StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
+                }
+                if (state.features.search) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
+                    StrokeIcon(searchIconPaths, LocalContentColor.current, size = 22.dp)
                 }
                 if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
                     modifier = Modifier.semantics { contentDescription = "Favorites" }) { StrokeIcon(starIconPaths, LocalContentColor.current, size = 22.dp) }

@@ -569,6 +569,22 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "416": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /api/v1/search:
+    get:
+      description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string }, description: Nonempty after trimming; at most 256 UTF-8 bytes. }
+        - { name: kind, in: query, schema: { type: string, enum: [all], default: all } }
+        - { name: before, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Matching original messages, current shared stars, four snapshot watermarks, and an exclusive next-page cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnapshotMessagePage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     deviceBearer:
