@@ -660,6 +660,7 @@ components:
         sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
         edit_sequence: { type: integer, format: int64, minimum: 1, description: Global sequence of the latest edit; omitted before the first edit. }
         edited_by: { type: string, description: Connection name of the device that made the latest edit. }
+        edited_by_display_name: { type: string, description: "Current shared display name of the device that made the latest edit, resolved when the row is read; omitted without one or for edits stored before this field existed." }
         text: { type: string }
       additionalProperties: false
     ModernMessage:

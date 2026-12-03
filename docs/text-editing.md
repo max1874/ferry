@@ -2,7 +2,7 @@
 
 > English | [简体中文](text-editing.zh-Hans.md)
 
-Current source supports editing posted text on Web, Android and iOS. Any connected device can edit any text message, including one sent by another device. Original sender, creation time, identity and timeline position stay unchanged. A visible Edited marker identifies the change and its editor. Files cannot be edited.
+Current source supports editing posted text on Web, Android and iOS. Any connected device can edit any text message, including one sent by another device. Original sender, creation time, identity and timeline position stay unchanged. A visible Edited marker identifies the change and its editor, named as senders are: the editor's current shared name beside its connection name. Files cannot be edited.
 
 Edit opens a draft. Cancel discards it; Save is the only publishing action. Text must contain a non-whitespace character and fit within 64 KiB in UTF-8. Leaving the editing view, changing session or locking the app discards the active editor without submitting it.
 

@@ -57,8 +57,11 @@ sealed interface FerryMessage {
         override val profile: SenderProfile? = null,
         val editSequence: Long = 0,
         val editedBy: String? = null,
+        /** The editor's shared name; as with senders, the connection name stays beside it. */
+        val editedByDisplayName: String? = null,
     ) : FerryMessage {
-        val editLabel: String? get() = if (editSequence == 0L) null else editedBy?.let { "Edited by $it" } ?: "Edited"
+        val editLabel: String? get() = if (editSequence == 0L) null
+            else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
     }
 
     data class File(
@@ -253,7 +256,7 @@ object FerryJson {
                 val version = if (value.has("edit_sequence")) integer(value, "edit_sequence") else 0L
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
-                    senderProfile(value), version, optionalName(value, "edited_by"))
+                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")

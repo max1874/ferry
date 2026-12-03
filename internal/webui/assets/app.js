@@ -680,11 +680,13 @@ function paintEditedText(article, message) {
   const marker = article.querySelector('.edited-by');
   marker.hidden = !editVersion(message);
   marker.textContent = marker.hidden ? '' : 'Edited';
-  marker.title = !marker.hidden && message.edited_by ? `Edited by ${message.edited_by}` : '';
+  // As with senders, the connection name stays beside a chosen one.
+  const editor = message.edited_by_display_name ? `${message.edited_by_display_name} · ${message.edited_by}` : message.edited_by;
+  marker.title = !marker.hidden && message.edited_by ? `Edited by ${editor}` : '';
   if (marker.title) {
     const detail = document.createElement('span');
     detail.className = 'sr-only';
-    detail.textContent = ` by ${message.edited_by}`;
+    detail.textContent = ` by ${editor}`;
     marker.append(detail);
   }
 }
@@ -695,7 +697,7 @@ function receiveEdit(version) {
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
-  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || ''});
+  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article) paintEditedText(article, message);
   if (editor?.message === message) refreshEditor();

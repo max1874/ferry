@@ -10,17 +10,20 @@ const editsSchema = `
 CREATE TABLE IF NOT EXISTS message_edits (
 	sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 	message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
-	edited_by TEXT NOT NULL
+	edited_by TEXT NOT NULL,
+	editor_device_id TEXT CHECK(editor_device_id IS NULL OR length(editor_device_id) = 32)
 );
 `
 
 type editRow struct {
-	row      rowScanner
-	sequence *int64
-	by       *string
+	row        rowScanner
+	sequence   *int64
+	by, byName *string
 }
 
-func (r editRow) Scan(dest ...any) error { return r.row.Scan(append(dest, r.sequence, r.by)...) }
+func (r editRow) Scan(dest ...any) error {
+	return r.row.Scan(append(dest, r.sequence, r.by, r.byName)...)
+}
 
 const modernMessageFrom = ` FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
 const selectModernMessage = `SELECT ` + modernMessageColumns + modernMessageFrom
@@ -48,8 +51,8 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	// REPLACE keeps only the latest metadata per message. AUTOINCREMENT keeps
 	// its high-water mark even if recall deletes the last edited message.
 	result, err := tx.ExecContext(ctx, `
-		INSERT OR REPLACE INTO message_edits (message_id, edited_by)
-		SELECT m.id, d.name FROM messages m JOIN devices d ON d.id = ?
+		INSERT OR REPLACE INTO message_edits (message_id, edited_by, editor_device_id)
+		SELECT m.id, d.name, d.id FROM messages m JOIN devices d ON d.id = ?
 		LEFT JOIN message_edits e ON e.message_id = m.id
 		WHERE m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
 		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, id, expected)

@@ -15,7 +15,8 @@ type ListedDevice struct {
 const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id, m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
-	COALESCE(e.sequence, 0), COALESCE(e.edited_by, '')`
+	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),
+	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), '')`
 
 type profileRow struct {
 	row         rowScanner
@@ -27,16 +28,18 @@ func (r profileRow) Scan(dest ...any) error {
 }
 
 func scanModernMessage(row rowScanner) (Message, string, error) {
-	var photo, name, editedBy string
+	var photo, name, editedBy, editorName string
 	var editSequence int64
-	message, blob, err := scanMessage(profileRow{editRow{row, &editSequence, &editedBy}, &photo, &name})
+	message, blob, err := scanMessage(profileRow{editRow{row, &editSequence, &editedBy, &editorName}, &photo, &name})
 	if err != nil {
 		return Message{}, "", err
 	}
 	if editSequence < 0 || (editSequence == 0) != (editedBy == "") || (editSequence > 0 && message.Kind != KindText) {
 		return Message{}, "", fmt.Errorf("stored edit metadata is invalid")
 	}
-	message.EditSequence, message.EditedBy = editSequence, editedBy
+	// Like the sender's, the editor's shared name is resolved when the row is read; edits made before the
+	// server recorded the editor keep only the connection name.
+	message.EditSequence, message.EditedBy, message.EditedByDisplayName = editSequence, editedBy, editorName
 	message.SenderID = message.SenderDeviceID
 	if message.SenderID != "" {
 		message.SenderPhoto, message.SenderDisplayName = photo, name
