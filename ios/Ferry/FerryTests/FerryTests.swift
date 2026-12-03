@@ -126,6 +126,26 @@ final class FerryTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(MessagesPage.self, from: invalid))
     }
 
+    func testFavoriteReceiptAllowsOnlyAnUnstarAtSequenceZero() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        let endpoint = try ServerEndpoint("http://127.0.0.1:8080"), id = String(repeating: "a", count: 32)
+        for value in [false, true] {
+            URLStub.handler = { request in
+                let receipt = try JSONSerialization.data(withJSONObject: ["id": id, "favorite": value, "sequence": 0])
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, receipt)
+            }
+            do {
+                let receipt = try await client.setFavorite(endpoint: endpoint, token: "token", id: id, value: value)
+                XCTAssertFalse(value, "A star requires a positive shared version")
+                XCTAssertEqual(receipt.sequence, 0)
+                XCTAssertFalse(receipt.favorite)
+            } catch {
+                XCTAssertTrue(value, "Idempotent removal of a never-starred message is valid")
+                XCTAssertEqual(error as? FerryClient.ClientError, .invalidResponse)
+            }
+        }
+    }
+
     func testClientBuildsAuthenticatedRequestAndMapsUnauthorized() async throws {
         let session = URLSession(configuration: configuration())
         let client = FerryClient(session: session)

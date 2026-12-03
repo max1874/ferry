@@ -47,6 +47,7 @@ struct TimelineView: View {
     @State private var decidingPaste = false
     @State private var path: [Destination] = []
     @State private var showingMenu = false
+    @State private var showingFavorites = false
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -78,7 +79,7 @@ struct TimelineView: View {
                                                    description: Text("Send text or a file to your other devices."))
                         }
                         ForEach(model.messages) { message in
-                            MessageRow(message: message, image: model.images[message.id],
+                            MessageRow(model: model, message: message, image: model.images[message.id],
                                        senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },
@@ -150,6 +151,12 @@ struct TimelineView: View {
             }
             .navigationTitle("FerryDrop")
             .toolbar {
+                if prefs.favorites && model.supportsFavorites && model.recallSelection == nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
+                            .labelStyle(.iconOnly)
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     if let selection = model.recallSelection {
                         Button(selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel") {
@@ -191,6 +198,8 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
+            .sheet(isPresented: $showingFavorites) { FavoritesView(model: model) }
+            .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {

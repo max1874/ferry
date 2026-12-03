@@ -138,6 +138,8 @@ Devices in the current source also shows how long ago each device last authentic
 
 The current Web source shows server storage in the sidebar, using a ring by default. Hover, focus or tap it for available and total space. Settings can switch to a line or segments, or hide the indicator and stop its checks. The reading covers the attachment volume, including other files on it. See [Server storage indicator](docs/server-storage.md).
 
+The [current-source feature guide](docs/features.md) explains the new history and file workflows and their client settings. These changes require the matching source server and clients.
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

@@ -3,6 +3,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct MessageRow: View {
+    let model: AppModel
     let message: MessagePayload
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
@@ -158,6 +159,7 @@ struct MessageRow: View {
                     Button(action: edit) { actionLabel("Edit text", "pencil") }.accessibilityIdentifier("edit-message")
                 }
             }
+            if prefs.favorites && model.supportsFavorites { FavoriteControl(model: model, message: message) }
             Button { confirmingRecall = true } label: { actionLabel(recalling ? "Deleting…" : "Delete", "trash") }
                 .disabled(recalling)
                 .accessibilityIdentifier("recall-message")

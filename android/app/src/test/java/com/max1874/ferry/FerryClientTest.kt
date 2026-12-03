@@ -19,6 +19,23 @@ import org.junit.Test
 class FerryClientTest {
     private val id = "0123456789abcdef0123456789abcdef"
 
+    @Test fun favoritesRejectMismatchedAcknowledgmentsAndPartialOrUnorderedStreams() = runBlocking {
+        for ((answerId, favorite) in listOf("a".repeat(32) to true, id to false)) {
+            val response = JSONObject().put("id", answerId).put("favorite", favorite).put("sequence", 1).toString()
+            val connection = FakeConnection(200, response.toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+            assertTrue(runCatching { client.setFavorite(ServerEndpoint.parse("http://ferry.local"), "token", id, true) }.exceptionOrNull() is FerryProtocolException)
+        }
+        val first = JSONObject().put("id", id).put("favorite", true).put("sequence", 2)
+        val second = JSONObject().put("id", id).put("favorite", false).put("sequence", 1)
+        val root = JSONObject().put("messages", JSONArray()).put("next_cursor", 0).put("favorite_changes", JSONArray().put(first))
+        assertTrue(runCatching { FerryJson.messages(root.toString().toByteArray()) }.isFailure)
+        root.put("next_favorite_cursor", 2)
+        assertEquals(2L, FerryJson.messages(root.toString().toByteArray()).nextFavoriteCursor)
+        root.getJSONArray("favorite_changes").put(second)
+        assertTrue(runCatching { FerryJson.messages(root.toString().toByteArray()) }.isFailure)
+    }
+
     @Test fun joinUsesAndroidIdentityAndExactJsonContract() {
         val token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
         val response = """{"device":{"id":"$id","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"},"token":"$token"}"""

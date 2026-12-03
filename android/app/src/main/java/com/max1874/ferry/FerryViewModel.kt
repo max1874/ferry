@@ -78,6 +78,8 @@ data class FerryUiState(
     val profileError: String? = null,
     val senderPhotos: Map<String, Bitmap?> = emptyMap(),
     val messages: List<FerryMessage> = emptyList(),
+    val favorites: Favorites = Favorites(),
+    val viewingFavorites: Boolean = false,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
@@ -137,6 +139,7 @@ class FerryViewModel(
     private var cursor = 0L
     private var retractionCursor = 0L
     private var editCursor = 0L
+    private val favoriteJobs = mutableMapOf<String, Job>()
     // An edit can arrive before its creation row during catch-up. Retain it only until that row is read.
     private val pendingEdits = mutableMapOf<String, FerryMessage.Text>()
     private var editJob: Job? = null
@@ -667,6 +670,7 @@ class FerryViewModel(
     }
 
     private fun removeMessage(id: String) {
+        favoriteJobs.remove(id)?.cancel()
         retracted.add(id)
         pendingEdits.remove(id)
         if (mutableState.value.edit?.id == id) { editJob?.cancel(); editJob = null }
@@ -677,7 +681,7 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, images = state.images - id, bulkRecall = batch,
+            state.copy(messages = messages, images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id),
                 // Keep a deleted message's draft readable for copying, as iOS and Web do.
                 edit = state.edit?.let { if (it.id == id) it.copy(saving = false, conflict = false, error = null) else it })
         }
@@ -1179,6 +1183,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        cancelFavoriteWrites()
+        mutableState.update { it.copy(viewingFavorites = false, favorites = it.favorites.copy(pending = emptySet())) }
         generation++
         cancelServerChange()
         suspendEdit()
@@ -1450,6 +1456,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        cancelFavoriteWrites()
+        mutableState.update { it.copy(favorites = Favorites(), viewingFavorites = false) }
         generation++
         sessionGeneration++
         suspendEdit()
@@ -1560,7 +1568,7 @@ class FerryViewModel(
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
-                            maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
+                            sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
                         shareProfile()
                         refresh(current)
                         startPolling()
@@ -1585,14 +1593,17 @@ class FerryViewModel(
         val parsed = endpoint ?: return false
         val credential = token ?: return false
         try {
-            val page = service.messages(parsed, credential, cursor, retractionCursor, editCursor)
+            val page = service.favoriteMessages(parsed, credential, cursor, retractionCursor, editCursor, state.value.favorites.pollCursor ?: 0L)
             if (current != generation) return false
             val previousCursor = cursor
             val previousRetractionCursor = retractionCursor
             val previousEditCursor = editCursor
+            val previousFavoriteCursor = state.value.favorites.pollCursor ?: 0L
             page.retractedIds.forEach(::removeMessage)
             page.messages.forEach(::append)
             page.editedMessages.forEach(::applyEdit)
+            applyStars(page.favoriteChanges)
+            mutableState.update { it.copy(favorites = it.favorites.copy(pollCursor = page.nextFavoriteCursor)) }
             followSenderProfiles(page.messages + page.editedMessages)
             cursor = maxOf(cursor, page.nextCursor)
             retractionCursor = maxOf(retractionCursor, page.nextRetractionCursor)
@@ -1601,7 +1612,8 @@ class FerryViewModel(
             mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, statusMessage = null, editSupported = page.nextEditCursor != null) }
             return (page.messages.size == FerryJson.MESSAGE_PAGE_LIMIT && cursor > previousCursor) ||
                 (page.retractedIds.size == FerryJson.MESSAGE_PAGE_LIMIT && retractionCursor > previousRetractionCursor) ||
-                (page.editedMessages.size == FerryJson.MESSAGE_PAGE_LIMIT && editCursor > previousEditCursor)
+                (page.editedMessages.size == FerryJson.MESSAGE_PAGE_LIMIT && editCursor > previousEditCursor) ||
+                (page.favoriteChanges.size == FerryJson.MESSAGE_PAGE_LIMIT && (page.nextFavoriteCursor ?: 0L) > previousFavoriteCursor)
         } catch (_: CancellationException) {
             return false
         } catch (error: Exception) {
@@ -1702,6 +1714,67 @@ class FerryViewModel(
 
     private fun isUnauthorized(error: Exception): Boolean = error is FerryApiException && error.status == 401
     private fun readable(error: Throwable): String = error.message?.takeIf { it.isNotBlank() } ?: "Ferry request failed."
+
+    fun setFavorite(id: String, favorite: Boolean) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val state = mutableState.value
+        val stars = state.favorites
+        if (!active || state.locked || !stars.canSet(id) || favorite == stars.starred(id) || id in state.recalling ||
+            state.messages.none { it.id == id }) return
+        val current = generation
+        val base = stars.versions[id]?.sequence
+        mutableState.update { it.copy(favorites = stars.copy(pending = stars.pending + id, errors = stars.errors - id)) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun live() = current == generation && favoriteJobs[id] === owner && id !in retracted
+            try {
+                val change = service.setFavorite(parsed, credential, id, favorite)
+                if (live()) applyStars(listOf(change))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else mutableState.update { s ->
+                    val f = s.favorites
+                    if (f.versions[id]?.sequence != base) s else s.copy(favorites = f.copy(
+                        errors = f.errors + (id to "Couldn't update favorite: ${readable(error)}")))
+                }
+            } finally {
+                if (live()) {
+                    favoriteJobs.remove(id)
+                    mutableState.update { it.copy(favorites = it.favorites.copy(pending = it.favorites.pending - id)) }
+                }
+            }
+        }
+        favoriteJobs[id] = job
+        job.start()
+    }
+
+    /** A confirmed unstar applies only to the star version the user was asked about, still shown
+     * in the view where they were asked. Anything else changed meanwhile: do nothing. */
+    fun removeFavorite(id: String, asked: FavoriteChange) {
+        val s = state.value
+        if (asked.id != id || !asked.favorite || s.favorites.versions[id] != asked || s.messages.none { it.id == id }) return
+        setFavorite(id, false)
+    }
+
+    fun openFavorites() {
+        val s = state.value
+        if (s.locked || s.bulkRecall != null || !s.display.favorites || s.favorites.pollCursor == null) return
+        mutableState.update { it.copy(viewingFavorites = true) }
+    }
+    fun closeFavorites() { mutableState.update { it.copy(viewingFavorites = false) } }
+    private fun cancelFavoriteWrites() {
+        favoriteJobs.values.toList().forEach { it.cancel() }; favoriteJobs.clear()
+    }
+    private fun applyStars(changes: List<FavoriteChange>) {
+        mutableState.update { s ->
+            val newer = changes.filter { it.id !in retracted && it.sequence > (s.favorites.versions[it.id]?.sequence ?: 0L) }.associateBy { it.id }
+            s.copy(favorites = s.favorites.copy(versions = s.favorites.versions + newer, errors = s.favorites.errors - newer.keys))
+        }
+    }
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

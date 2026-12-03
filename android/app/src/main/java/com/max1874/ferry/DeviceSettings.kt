@@ -79,6 +79,7 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
     }
     SettingsGroup("Timeline & sending", "This device") {
         SettingsSectionTitle("Timeline content")
+        CheckOption("Show shared favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
         SettingsChoice("Inline images", display.automaticImages, listOf(true, false),
             labelFor = { if (it) "Preview automatically" else "Tap to preview" }) {
             model.updateDisplay(display.copy(automaticImages = it))

@@ -152,6 +152,10 @@ body.compact-sidebar { --content-left: 56px; }
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; padding: 6px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
+.page-bar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); height: 50px; margin: -52px auto 2px; padding: 6px 0;
+  display: flex; align-items: center; justify-content: flex-end; background: var(--base); }
+.back-to-chat { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
+.back-to-chat .action-icon { width: 16px; height: 16px; }
 #recall-result { margin-right: auto; }
 /* The checkbox takes its place only while selecting; otherwise the metadata line uses that space.
    The line keeps the checkbox's height in both modes, and the action row keeps its place hidden,
@@ -346,6 +350,7 @@ textarea:disabled { color: var(--faint); }
   .sidebar { max-width: calc(100vw - 32px); }
   .conversation { padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
   .devices-page { padding: 40px 16px 64px; }
+  .page-bar { margin: -28px -4px 2px 4px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }
   .access-settings { margin-top: 28px; padding: 18px; }
@@ -375,3 +380,15 @@ textarea:disabled { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+.chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
+.messages:not(.supports-favorites) .favorite-action { display: none; }
+.no-favorites :is(.favorite-action, .favorite-star) { display: none; }
+.favorite-action[aria-pressed="true"] svg { fill: currentColor; }
+.favorite-error { margin: 4px 9px; font-size: 13px; }
+#search-status, #favorites-status, .match-context { color: var(--muted); font-size: 13px; }
+#search-results, #favorites-results { width: 100%; }
+.result-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.result-controls button { min-height: 32px; padding: 3px 9px; font-size: 12px; }
+.result-controls .unstar { padding-inline: 7px; }
+.unstar svg { width: 15px; height: 15px; fill: currentColor; }

@@ -27,7 +27,10 @@ func (r profileRow) Scan(dest ...any) error {
 	return r.row.Scan(append(dest, r.photo, r.name)...)
 }
 
-func scanModernMessage(row rowScanner) (Message, string, error) {
+func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
+	if len(extra) > 0 {
+		row = appendedRow{row, extra}
+	}
 	var photo, name, editedBy, editorName string
 	var editSequence int64
 	message, blob, err := scanMessage(profileRow{editRow{row, &editSequence, &editedBy, &editorName}, &photo, &name})
@@ -46,3 +49,11 @@ func scanModernMessage(row rowScanner) (Message, string, error) {
 	}
 	return message, blob, nil
 }
+
+// Appended columns follow the complete modern message projection.
+type appendedRow struct {
+	row   rowScanner
+	extra []any
+}
+
+func (r appendedRow) Scan(dest ...any) error { return r.row.Scan(append(dest, r.extra...)...) }

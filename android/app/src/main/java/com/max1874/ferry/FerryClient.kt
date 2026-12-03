@@ -30,6 +30,10 @@ interface FerryService {
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
+    suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
+        messages(endpoint, token, after, afterRetraction, afterEdit)
+    suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange =
+        throw FerryProtocolException("Favorites are unavailable on this server.")
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
@@ -138,6 +142,17 @@ class FerryClient(
             endpoint.url("/api/v1/settings/access"), if (body == null) "GET" else "PUT", token, body,
         ))
     }
+
+    override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {
+        FerryJson.requireId(id)
+        val change = FerryJson.favorite(jsonRequest(endpoint.url("/api/v1/messages/$id/favorite"), "PUT", token, FerryJson.favoriteBody(favorite)))
+        if (change.id != id || change.favorite != favorite) throw FerryProtocolException("Favorite response does not match the request")
+        return change
+    }
+
+    override suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
+        FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages",
+            "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&after_favorite=$afterFavorite&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
 
     override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
         require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0)
