@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
@@ -57,6 +58,7 @@ data class FerryUiState(
     val currentDevice: FerryDevice? = null,
     val access: AccessPanel? = null,
     val devices: DevicesPanel? = null,
+    val serverStorage: ServerStorage? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
     val display: DisplayOptions = DisplayOptions(),
@@ -84,6 +86,8 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
+    internal val canReadStorage: Boolean get() = !locked && display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
+        currentDevice != null && access == null && devices == null && bulkRecall == null
     val canAddFiles: Boolean get() = !locked && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
         get() = !locked && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
@@ -133,6 +137,9 @@ class FerryViewModel(
     private var selectionJob: Job? = null
     private var dragGrant: Closeable? = null
     private var sessionJob: Job? = null
+    private var storageHeaderVisible = false
+    private var nextStorageRead = 0L
+    private var storageJob: Job? = null
     private var devicesJob: Job? = null
     private var devicesRevision = 0L
     private var accessJob: Job? = null
@@ -678,6 +685,7 @@ class FerryViewModel(
             }
             mutableState.update { it.copy(display = value, settingsMessage = null,
                 images = if (old.automaticImages && !value.automaticImages) emptyMap() else it.images) }
+            if (!value.showStorageIndicator) stopStorageRead(clear = true)
             if (old.alias != value.alias || old.photo != value.photo || old.aliasConfigured != value.aliasConfigured || old.photoConfigured != value.photoConfigured) shareProfile()
         } catch (error: Exception) {
             mutableState.update { it.copy(settingsMessage = readable(error)) }
@@ -859,6 +867,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || state.locked || state.currentDevice == null || state.devices != null) return
         closeSettings()
+        stopStorageRead(clear = true)
         mutableState.update { it.copy(devices = DevicesPanel()) }
         refreshDevices()
     }
@@ -902,6 +911,7 @@ class FerryViewModel(
         val state = mutableState.value
         if (!active || state.locked || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
         closeDevices()
+        stopStorageRead(clear = true)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
         if (!accessWriting) requestAccess()
         if (!fileLimitWriting) requestFileLimit()
@@ -1074,6 +1084,7 @@ class FerryViewModel(
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
         generation++
+        stopStorageRead(clear = true)
         closeDevices()
         lockRevision++
         lockJob?.cancel(); lockJob = null
@@ -1209,6 +1220,7 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
+            stopStorageRead(clear = true)
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
@@ -1251,6 +1263,8 @@ class FerryViewModel(
     private fun invalidateSession() {
         generation++
         sessionGeneration++
+        stopStorageRead(clear = true)
+        nextStorageRead = 0L
         closeDevices()
         readingPosition = null
         pendingPick?.takeIf { it.kind == PickKind.Save }?.let { pendingPickUris?.firstOrNull()?.let(contentStore::delete) }
@@ -1287,11 +1301,55 @@ class FerryViewModel(
         mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false) }
     }
 
+    internal fun setStorageHeaderVisible(visible: Boolean) {
+        storageHeaderVisible = visible
+        if (visible) {
+            if (mutableState.value.serverStorage != null && elapsedMillis() >= nextStorageRead) {
+                mutableState.update { it.copy(serverStorage = null) }
+            }
+            readStorageIfDue()
+        } else stopStorageRead(clear = false)
+    }
+
+    private fun stopStorageRead(clear: Boolean) {
+        val job = storageJob
+        storageJob = null
+        job?.cancel()
+        if (clear) mutableState.update { it.copy(serverStorage = null) }
+    }
+
+    /** One optional read per minute, including failed/canceled attempts, driven by foreground feed wakeups. */
+    private fun readStorageIfDue() {
+        fun allowed() = active && storageHeaderVisible && mutableState.value.canReadStorage
+        if (!allowed() || storageJob != null || elapsedMillis() < nextStorageRead) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val current = generation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun live() = storageJob === owner && current == generation && allowed()
+            try {
+                if (!live()) return@launch
+                nextStorageRead = elapsedMillis() + 60_000L
+                val sample = try { withTimeoutOrNull(10_000) { service.serverStorage(server, credential) } }
+                    catch (error: CancellationException) { throw error }
+                    catch (_: Exception) { null }
+                // Missing, invalid or failed measurements stay unknown and never change conversation status.
+                if (live()) mutableState.update { it.copy(serverStorage = sample) }
+            } finally {
+                if (storageJob === owner) storageJob = null
+            }
+        }
+        storageJob = job
+        job.start()
+    }
+
     private fun startPolling() {
         if (!active || mutableState.value.locked || pollJob != null || endpoint == null || token == null) return
         val current = generation
         pollJob = scope.launch {
             while (current == generation) {
+                readStorageIfDue()
                 if (refresh(current)) yield() else delay(2_000)
             }
         }
@@ -1384,6 +1442,7 @@ class FerryViewModel(
 
     private fun handle(error: Exception, current: Long, authenticated: Boolean) {
         if (current != generation || error is CancellationException) return
+        stopStorageRead(clear = true)
         if (authenticated && isUnauthorized(error)) {
             val oldEndpoint = endpoint
             val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)

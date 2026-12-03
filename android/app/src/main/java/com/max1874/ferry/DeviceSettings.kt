@@ -70,6 +70,10 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         SettingsChoice("Theme", display.theme, ThemeChoice.entries) { model.updateDisplay(display.copy(theme = it)) }
         SettingsChoice("Message text size", display.size, MessageSize.entries) { model.updateDisplay(display.copy(size = it)) }
         SettingsChoice("Timeline spacing", display.spacing, Spacing.entries) { model.updateDisplay(display.copy(spacing = it)) }
+        CheckOption("Show storage indicator", display.showStorageIndicator) { model.updateDisplay(display.copy(showStorageIndicator = it)) }
+        SettingsChoice("Indicator style", display.storageStyle, StorageStyle.entries, enabled = display.showStorageIndicator, labelFor = { it.label }) {
+            model.updateDisplay(display.copy(storageStyle = it))
+        }
         Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
         AppearancePreview(display)
     }

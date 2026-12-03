@@ -46,6 +46,12 @@ struct SettingsView: View {
                     Text("Large").tag(LocalPreferences.TextSize.large)
                 }
                 Picker("Timeline spacing", selection: prefs.$compact) { Text("Comfortable").tag(false); Text("Compact").tag(true) }
+                Toggle("Show storage indicator", isOn: prefs.$showStorageIndicator)
+                Picker("Indicator style", selection: prefs.$storageStyle) {
+                    Text("Ring (default)").tag(StorageIndicatorStyle.ring)
+                    Text("Continuous line").tag(StorageIndicatorStyle.line)
+                    Text("Segments").tag(StorageIndicatorStyle.segments)
+                }.disabled(!prefs.showStorageIndicator)
                 Text("Interface language: English").font(.footnote).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)
@@ -91,7 +97,6 @@ struct SettingsView: View {
             } header: {
                 SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
             }
-            Section("Server") { NavigationLink { DevicesView(model: model) } label: { Label("Devices", systemImage: "iphone.and.arrow.forward") } }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")

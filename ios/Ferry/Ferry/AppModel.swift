@@ -92,6 +92,10 @@ final class AppModel {
     private var downloadTasks: [UUID: Task<TransferFile, Error>] = [:]
     private var previewTasks: [String: Task<Data, Error>] = [:]
     private var pollTask: Task<Void, Never>?
+    private let storageClock = ContinuousClock()
+    private var storageNotBefore: ContinuousClock.Instant?
+    private var lastStorage: ServerStorage?
+    private static let storageInterval: Duration = .seconds(60)
     private var sendTask: Task<MessagePayload, Error>?
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
@@ -511,6 +515,7 @@ final class AppModel {
     func lockNow() {
         guard localLock.enabled else { return }
         localLock.close()
+        lastStorage = nil
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); prepareTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }
@@ -636,6 +641,42 @@ final class AppModel {
         try await foreground { try await $0.devices(endpoint: $1, token: $2) }
     }
 
+    var storageSession: UUID? {
+        phase == .connected && currentDevice != nil && isActive && !localLock.locked ? generation : nil
+    }
+
+    var serverStorage: ServerStorage? {
+        guard storageSession != nil, let storageNotBefore, storageClock.now < storageNotBefore else { return nil }
+        return lastStorage
+    }
+
+    // A session owns the one-minute budget and the read itself. Reserve before awaiting so reopening the
+    // view or failed requests cannot make it probe repeatedly. The read is not the asking view's child:
+    // SwiftUI starts and cancels the menu's task twice as it presents, and the copy that stays waits for
+    // the reservation, so a read cancelled with its view would leave the meter unknown for a minute.
+    func refreshServerStorageIfDue(session: UUID) async throws -> ContinuousClock.Instant {
+        try Task.checkCancellation()
+        guard storageSession == session else { throw CancellationError() }
+        let now = storageClock.now
+        if let storageNotBefore, now < storageNotBefore { return storageNotBefore }
+        let reservation = now.advanced(by: Self.storageInterval)
+        storageNotBefore = reservation; lastStorage = nil
+        let sample: ServerStorage? = try? await Task {
+            try await self.foreground { client, endpoint, token in
+                guard self.storageSession == session else { throw CancellationError() }
+                // An optional storage failure is an unknown reading, not a conversation failure:
+                // swallowed here, before `foreground` could treat a 401 as a revoked session.
+                return try? await client.serverStorage(endpoint: endpoint, token: token)
+            }
+        }.value
+        guard storageSession == session, storageNotBefore == reservation else { throw CancellationError() }
+        lastStorage = sample
+        let next = storageClock.now.advanced(by: Self.storageInterval)
+        storageNotBefore = next
+        try Task.checkCancellation()
+        return next
+    }
+
     func readFileLimit() async throws -> Int64 {
         let current = generation
         if let pending = fileLimitWrite {
@@ -678,6 +719,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        lastStorage = nil; storageNotBefore = nil
         pollTask?.cancel()
         pollTask = nil
         sendTask?.cancel()

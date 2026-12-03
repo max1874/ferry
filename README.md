@@ -136,6 +136,8 @@ In the current source, transfers stream through disk and Settings offers a per-f
 
 Devices in the current source also shows how long ago each device last authenticated with the server ("Last seen 3 minutes ago"). "Not seen since the server update" means the server has no time for it yet; neither is an online/offline indicator. See [Device last seen](docs/device-presence.md).
 
+The current Web source shows server storage in the sidebar, using a ring by default. Hover, focus or tap it for available and total space. Settings can switch to a line or segments, or hide the indicator and stop its checks. The reading covers the attachment volume, including other files on it. See [Server storage indicator](docs/server-storage.md).
+
 ## Upgrade and back up
 
 For live recall, upgrade the server before updating native clients. Older clients may retain already loaded messages until reloaded or reconnected.

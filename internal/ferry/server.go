@@ -60,6 +60,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	s := &server{store: store, logger: options.Logger, now: now, links: downloadLinks{entries: map[[32]byte]downloadLink{}}}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/session", s.session)
+	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)

@@ -82,6 +82,23 @@ paths:
                   max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/server/storage:
+    get:
+      description: Writable available space and total capacity on the attachment volume, for the server account. No filesystem path is exposed.
+      responses:
+        "200":
+          description: Current attachment-volume capacity; never cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available_bytes, total_bytes]
+                properties:
+                  available_bytes: { type: integer, format: int64, minimum: 0 }
+                  total_bytes: { type: integer, format: int64, minimum: 1 }
+                additionalProperties: false
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { description: Capacity could not be determined (storage_unavailable). }
   /api/v1/settings/access:
     get:
       responses:

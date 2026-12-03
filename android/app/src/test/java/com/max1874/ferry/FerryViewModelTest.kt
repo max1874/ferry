@@ -993,6 +993,49 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun storageReadsHaveOneBudgetAcrossVisibilityFailuresAndCancellation() = runTest {
+        val service = FakeService().apply {
+            joinResult = { AccessClaim(device(), "token") }
+            storageResult = { ServerStorage(25, 100) }
+        }
+        val model = FerryViewModel(service, MemoryCredentials(), MemorySettings(), MemoryContentStore(), "Android", this,
+            StandardTestDispatcher(testScheduler), elapsedMillis = { testScheduler.currentTime })
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        assertEquals(0, service.storageCalls)
+        model.setStorageHeaderVisible(true)
+        runCurrent()
+        assertEquals(ServerStorage(25, 100), model.state.value.serverStorage)
+        model.setStorageHeaderVisible(false)
+        model.setStorageHeaderVisible(true)
+        runCurrent()
+        assertEquals(1, service.storageCalls)
+        service.storageResult = { throw FerryApiException(404, "not_found", "optional endpoint") }
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, service.storageCalls)
+        assertNull(model.state.value.serverStorage)
+        assertEquals(ConnectionPhase.CONNECTED, model.state.value.phase)
+        model.openSettings()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, service.storageCalls)
+        model.closeSettings()
+        lateinit var late: Continuation<ServerStorage>
+        service.storageResult = { suspendCoroutine { late = it } }
+        model.setStorageHeaderVisible(true)
+        runCurrent()
+        assertEquals(3, service.storageCalls)
+        model.setActive(false)
+        model.setActive(true)
+        late.resume(ServerStorage(1, 100))
+        runCurrent()
+        assertNull(model.state.value.serverStorage)
+        assertEquals(3, service.storageCalls)
+        model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(content: ContentStore, service: FakeService = FakeService()): FerryViewModel {
@@ -1042,6 +1085,9 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var storageCalls = 0
+        var storageResult: suspend () -> ServerStorage = { error("storage unavailable") }
+        override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage { storageCalls++; return storageResult() }
         var devicesResult: suspend () -> List<FerryDevice> = { emptyList() }
         override suspend fun devices(endpoint: ServerEndpoint, token: String) = devicesResult()
         var sessionInfoResult: (suspend () -> SessionInfo)? = null

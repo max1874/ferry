@@ -10,6 +10,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.theme") var theme: Theme = .system
     @AppStorage("ferry.display.text") var textSize: TextSize = .standard
     @AppStorage("ferry.display.compact") var compact = false
+    @AppStorage("ferry.display.serverStorage") var showStorageIndicator = true
+    @AppStorage("ferry.display.serverStorageStyle") var storageStyle: StorageIndicatorStyle = .ring
     @AppStorage("ferry.display.autoImages") var autoImages = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true

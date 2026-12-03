@@ -156,6 +156,31 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.messages.last?.senderPhoto, "fedcba9876543210")
     }
 
+    func testStorageBudgetSurvivesForegroundChangesAndOptionalFailureDoesNotDisconnect() async throws {
+        let service = StorageReadingService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let session = try XCTUnwrap(model.storageSession)
+        let deadline = try await model.refreshServerStorageIfDue(session: session)
+        XCTAssertEqual(service.reads, 1)
+        XCTAssertNil(model.serverStorage)
+        XCTAssertEqual(model.phase, .connected)
+        model.setActive(false)
+        XCTAssertNil(model.storageSession)
+        model.setActive(true)
+        let unchanged = try await model.refreshServerStorageIfDue(session: session)
+        XCTAssertEqual(deadline, unchanged)
+        XCTAssertEqual(service.reads, 1)
+
+        model.disconnect()
+        service.fails = false
+        await model.connect()
+        _ = try await model.refreshServerStorageIfDue(session: XCTUnwrap(model.storageSession))
+        XCTAssertEqual(service.reads, 2)
+        XCTAssertEqual(model.serverStorage?.percentUsed, 100) // Zero available bytes is a valid reading.
+    }
+
     func testReopenedAccessSettingsWaitForTheSubmittedWriteWithoutReplayingIt() async throws {
         let service = AccessSettingsService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1155,6 +1180,8 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage { throw FerryClient.ClientError.invalidResponse }
+
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] { throw FerryClient.ClientError.invalidResponse }
 
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws { throw FerryClient.ClientError.invalidResponse }
@@ -1191,6 +1218,7 @@ private class BaseService: FerryServicing {
         AccessClaim(device: device, token: "token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
+    func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage { throw FerryClient.ClientError.invalidResponse }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)
     }
@@ -1209,6 +1237,17 @@ private class BaseService: FerryServicing {
     // only exists as an extension default cannot be overridden.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
+    }
+}
+
+@MainActor
+private final class StorageReadingService: BaseService {
+    var reads = 0
+    var fails = true
+    override func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage {
+        reads += 1
+        if fails { throw FerryClient.ClientError.unauthorized }
+        return try JSONDecoder().decode(ServerStorage.self, from: Data(#"{"available_bytes":0,"total_bytes":100}"#.utf8))
     }
 }
 

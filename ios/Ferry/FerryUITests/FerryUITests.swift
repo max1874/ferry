@@ -14,9 +14,7 @@ final class FerryUITests: XCTestCase {
         replace(app.secureTextFields["access-password"], with: password)
         app.buttons["connect-device"].tap()
 
-        let currentDevice = app.staticTexts["current-device"]
-        XCTAssertTrue(currentDevice.waitForExistence(timeout: 10))
-        XCTAssertEqual(currentDevice.label, "iPhone 17 Pro")
+        assertCurrentDevice("iPhone 17 Pro", in: app)
 
         let input = app.textViews["message-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 3))
@@ -39,9 +37,7 @@ final class FerryUITests: XCTestCase {
         replace(app.secureTextFields["access-password"], with: password)
         app.buttons["connect-device"].tap()
 
-        let currentDevice = app.staticTexts["current-device"]
-        XCTAssertTrue(currentDevice.waitForExistence(timeout: 10))
-        XCTAssertEqual(currentDevice.label, "iPhone UI Test")
+        assertCurrentDevice("iPhone UI Test", in: app)
         let input = app.textViews["message-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 3))
         input.tap()
@@ -60,6 +56,16 @@ final class FerryUITests: XCTestCase {
 
         XCTAssertTrue(app.secureTextFields["access-password"].waitForExistence(timeout: 30))
         XCTAssertEqual(app.descendants(matching: .any)["access-error"].label, "This device is no longer connected.")
+    }
+
+    private func assertCurrentDevice(_ name: String, in app: XCUIApplication) {
+        let menu = app.buttons["open-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let profile = app.buttons["current-device"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 3))
+        XCTAssertEqual(profile.value as? String, name)
+        app.buttons["close-menu"].tap()
     }
 
     private func replace(_ field: XCUIElement, with value: String) {

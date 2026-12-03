@@ -39,7 +39,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
@@ -48,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +61,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -84,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -227,7 +235,8 @@ private fun TimelineScreen(
     }
     val batch = state.bulkRecall
     var confirmDisconnect by remember { mutableStateOf(false) }
-    var serverMenu by remember { mutableStateOf(false) }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false }, title = { Text("Change server?") },
         text = { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") },
@@ -235,6 +244,8 @@ private fun TimelineScreen(
         dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
     )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    LifecycleResumeEffect(drawer) { onPauseOrDispose { scope.launch { drawer.close() } } }
     var previousCount by remember { mutableStateOf(if (restored == null) 0 else state.messages.size) }
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
@@ -271,6 +282,9 @@ private fun TimelineScreen(
             dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
         )
     }
+    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
+        NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } }, changeServer = { if (state.files.isNotEmpty() || state.preparingFile) confirmDisconnect = true else model.disconnect() })
+    }) {
     Column(Modifier.fillMaxSize().imePadding()) {
         // One minimum height for both bars, so the list does not move when selection starts.
         Row(
@@ -278,40 +292,13 @@ private fun TimelineScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batch == null) {
-                Text("Ferry", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val device = state.currentDevice
-                        SenderAvatar(device?.let { SenderProfile(it.id, it.photo, it.displayName) }, state.display,
-                            state.senderPhotos, 28.dp, model::requestSenderPhoto)
-                        val localName = if (state.display.aliasConfigured) state.display.alias.ifBlank { device?.name ?: "Android" }
-                            else device?.displayName ?: device?.name ?: "Android"
-                        Text(localName,
-                            style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
+                    StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
                 }
+                Text("Ferry", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (state.messages.isNotEmpty()) {
                     TextButton(onClick = model::startRecallSelection,
                         enabled = state.recalling.isEmpty() && !state.isSending && !state.preparingFile) { Text("Select") }
-                }
-                Box {
-                    OutlinedButton(onClick = { serverMenu = true }) { Text("More") }
-                    DropdownMenu(expanded = serverMenu, onDismissRequest = { serverMenu = false }) {
-                        DropdownMenuItem(text = { Text("Devices") }, onClick = {
-                            serverMenu = false
-                            model.openDevices()
-                        })
-                        DropdownMenuItem(text = { Text("Settings") }, onClick = {
-                            serverMenu = false
-                            model.openSettings()
-                        })
-                        DropdownMenuItem(text = { Text("Change server") }, onClick = {
-                            serverMenu = false
-                            if (state.files.isNotEmpty() || state.preparingFile) confirmDisconnect = true
-                            else model.disconnect()
-                        })
-                    }
                 }
             } else {
                 val stopping = batch.phase == BulkRecallPhase.STOPPING
@@ -376,6 +363,7 @@ private fun TimelineScreen(
             }
         }
     }
+}
 }
 
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"

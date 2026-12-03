@@ -111,6 +111,15 @@ object FerryJson {
         if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
     }
 
+    fun serverStorage(bytes: ByteArray): ServerStorage = decode(bytes) {
+        fun integer(key: String): Long = when (val raw = it.get(key)) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            else -> throw FerryProtocolException("Invalid server storage measurement")
+        }
+        ServerStorage(integer("available_bytes"), integer("total_bytes"))
+    }
+
     fun fileLimit(bytes: ByteArray): Long = decode(bytes, ::fileLimit)
 
     private fun fileLimit(root: JSONObject): Long {
