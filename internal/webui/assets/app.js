@@ -55,13 +55,15 @@ const messageImages = new Map();
 const pendingImages = new WeakMap();
 const imageRequests = new Map();
 const coveredFigures = new Set();
+const galleryFiles = new WeakMap();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
+    if (!entry.isIntersecting || !entry.target.isConnected || entry.target.closest('[hidden], details:not([open])')) continue;
     imageObserver.unobserve(entry.target);
-    loadMessageImage(entry.target);
+    if (imageGallery || document.hidden) coveredFigures.add(entry.target);
+    else loadMessageImage(entry.target);
   }
 }, { rootMargin: "400px" });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
@@ -224,6 +226,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  imageGallery?.close();
   favorites.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
   editCursor = 0;
@@ -446,6 +449,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (view !== activeView) imageGallery?.close();
   if (!localGate.open) return;
   if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }
   if (view !== "timeline") closeEditor();
@@ -1158,6 +1162,7 @@ function displayFile(body, message) {
     else imageObserver.observe(figure);
   }
   const eligible = canPreviewImage(message.file.media_type, message.file.size);
+  if (eligible) galleryFiles.set(body, message);
   if (eligible && preferences.images === 'auto') return preview(false);
   body.append(fileCard(message));
   if (eligible) {
@@ -1218,7 +1223,7 @@ async function loadMessageImage(figure) {
       if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
     });
     image.setAttribute('aria-haspopup', 'dialog');
-    image.addEventListener('click', () => openViewer(objectURL, message));
+    image.addEventListener('click', () => openMessageGallery(image));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
@@ -1270,36 +1275,33 @@ async function readImagePreview(message, signal) {
   return blob;
 }
 
-function openViewer(source, message) {
-  if (!localGate.open || document.hidden) return;
-  const overlay = document.createElement("div");
-  overlay.className = "viewer";
-  overlay.dataset.messageId = message.id;
-  overlay.setAttribute("role", "dialog");
-  overlay.setAttribute("aria-label", message.file.name);
-  const image = document.createElement("img");
-  image.src = source;
-  image.alt = message.file.name;
-  // Rendering the image inline replaced the file card, which was the only way
-  // to save it; the viewer carries that back rather than leaving the reader to
-  // find the browser's own context menu. It saves the original, not the preview.
-  const save = document.createElement("button");
-  save.type = "button";
-  save.className = "viewer-save";
-  save.textContent = "Save";
-  save.addEventListener("click", (event) => {
-    event.stopPropagation();
-    downloadMessageFile(message, save);
+function openMessageGallery(trigger) {
+  const root = trigger.closest('#messages, #search-results, #favorites-results, #timeline-filter-results');
+  if (!root || document.hidden || !currentDevice || !localGate.open || !trigger.isConnected || trigger.closest('[hidden], details:not([open])') || document.querySelector('.viewer')) return;
+  // Result bodies are mounted only after their view admits the original. Never
+  // resolve a result through the timeline or expand it through its batch ID.
+  const entries = [];
+  for (const body of root.querySelectorAll('article.message > .message-body')) {
+    const message = galleryFiles.get(body);
+    if (message && !retracted.has(message.id) && !body.closest('[hidden], details:not([open])')) entries.push({body, message});
+  }
+  const initial = entries.findIndex(({body}) => body.contains(trigger));
+  if (initial < 0) return;
+  // The modal covers the feed. Don't race the gallery with background figure reads.
+  for (const request of imageRequests.values()) request.abort();
+  imageGallery = showImageGallery({origin: root, entries, initial, trigger, automatic: preferences.images === 'auto',
+    cached: ({body}) => messageImages.get(body.querySelector('.message-image')),
+    download: downloadMessageFile,
+    async read(message, controller) {
+      const timer = setTimeout(() => controller.abort(new DOMException('Image request timed out.', 'TimeoutError')), IMAGE_LOAD_TIMEOUT_MS);
+      try { return await readImagePreview(message, controller.signal); }
+      finally { clearTimeout(timer); }
+    },
+    onClose() {
+      imageGallery = null;
+      resumeUncoveredFigures();
+    },
   });
-  overlay.append(image, save);
-  const dismiss = (event) => {
-    if (event.type === "keydown" && event.key !== "Escape") return;
-    overlay.remove();
-    document.removeEventListener("keydown", dismiss);
-  };
-  overlay.addEventListener("click", dismiss);
-  document.addEventListener("keydown", dismiss);
-  document.body.append(overlay);
 }
 
 // Local profile inspection only. It never joins a message gallery.
@@ -1868,6 +1870,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
+  if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id);
   if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   if (id === 'show-favorites') {
@@ -2295,3 +2298,5 @@ function focusTimelineMessage(id) {
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
 }
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeUncoveredFigures(); });

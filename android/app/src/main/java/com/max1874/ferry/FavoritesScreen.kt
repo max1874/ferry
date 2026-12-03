@@ -38,6 +38,7 @@ internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: F
 internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     BackHandler(onBack = model::closeFavorites)
     val rows = timelineEntries(state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }, state.display.groupFiles)
+    GallerySurface(state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }, state, model, save) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -52,4 +53,6 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (
             }
         }
     }
+}
+
 }

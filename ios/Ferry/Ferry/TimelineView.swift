@@ -50,6 +50,7 @@ struct TimelineView: View {
     @State private var showingFavorites = false
     @State private var selectingText: String?
     @State private var collapsedGroups: Set<String> = []
+    @State private var galleryID: String?
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -204,6 +205,10 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
+            .environment(\.openGallery, GalleryAction { galleryID = $0 })
+            .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
+                ImageGallery(model: model, entries: GalleryIndex.eligible(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).filter { !collapsedGroups.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID)
+            }
             .environment(\.selectText, SelectTextAction { composerFocused = false; selectingText = $0 })
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
                 if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text) }
@@ -221,7 +226,7 @@ struct TimelineView: View {
                     clearPendingPaste()
                 }
             } message: { _ in Text("Only Send publishes it. The existing draft stays unchanged when you queue a file.") }
-            .onChange(of: model.sessionID) { clearPendingPaste(); selectingText = nil; showingFavorites = false }
+            .onChange(of: model.sessionID) { clearPendingPaste(); selectingText = nil; showingFavorites = false; galleryID = nil }
             .onChange(of: model.draft) { if pendingPaste != nil { clearPendingPaste() } }
             .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
             .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }

@@ -23,7 +23,7 @@ struct MessageRow: View {
     @State private var copied = false
     @State private var favoriteRemoval: FavoriteRemoval?
     @Environment(\.selectText) private var selectText
-    @State private var viewing = false
+    @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
     @State private var previewRequested = false
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
@@ -96,7 +96,7 @@ struct MessageRow: View {
                             } else { Image(uiImage: decoded).resizable().scaledToFit().frame(maxWidth: 260, maxHeight: 320) }
                         }
                             .clipShape(.rect(cornerRadius: 18))
-                            .onTapGesture { viewing = true }
+                            .onTapGesture { gallery?.open(message.id) }
                             .accessibilityIdentifier("message-image")
                             .accessibilityLabel(file.name)
                     case .some(.none):
@@ -162,11 +162,7 @@ struct MessageRow: View {
         .modifier(FileSavePresentation(save: saving))
         .onChange(of: prefs.autoImages) { previewRequested = false }
         .accessibilityElement(children: .contain)
-        .fullScreenCover(isPresented: $viewing) {
-            if case .some(.some(let decoded)) = image {
-                ImageViewer(image: decoded, name: message.file?.name ?? "image", load: loadFile)
-            }
-        }
+
     }
 
     /// Selection is a toolbar mode; a message menu acts only on this message.
@@ -232,31 +228,5 @@ private struct FileCard: View {
             if save.busy { ProgressView() }
         }
         .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
-    }
-}
-
-private struct ImageViewer: View {
-    let image: UIImage
-    let name: String
-    let load: () async -> TransferFile?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            Image(uiImage: image).resizable().scaledToFit()
-        }
-        .onTapGesture { dismiss() }
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 12) {
-                // Saves the bytes the sender uploaded, not a re-encode of the
-                // decoded UIImage, so the file keeps its original format.
-                SaveControl(name: name, load: load)
-                Button("Close", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).buttonStyle(.glass)
-            }
-            .padding(20)
-        }
-        .preferredColorScheme(.dark)
     }
 }

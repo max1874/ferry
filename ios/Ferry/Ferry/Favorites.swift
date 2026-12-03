@@ -41,6 +41,7 @@ struct FavoriteControl: View {
 
 struct FavoritesView: View {
     let model: AppModel
+    @State private var galleryID: String?
     @Environment(\.dismiss) private var dismiss
     var prefs = LocalPreferences()
     private var rows: [MessagePayload] { model.messages.filter { model.isFavorite($0.id) }.reversed() }
@@ -57,7 +58,12 @@ struct FavoritesView: View {
                             selection: nil, toggleSelection: {})
                     }
                 }.frame(maxWidth: 760).padding(18).frame(maxWidth: .infinity)
-            }.navigationTitle("Favorites").navigationBarTitleDisplayMode(.inline)
+            }
+                .environment(\.openGallery, GalleryAction { galleryID = $0 })
+                .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
+                    ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID)
+                }
+                .navigationTitle("Favorites").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }

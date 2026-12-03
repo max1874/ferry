@@ -321,6 +321,7 @@ private fun TimelineScreen(
             dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
         )
     }
+    GallerySurface(state.messages, state, model, onDownload) {
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
         NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } })
     }) {
@@ -399,6 +400,8 @@ private fun TimelineScreen(
         }
     }
 }
+}
+
 }
 
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
@@ -575,6 +578,7 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
 private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolved: Boolean,
                             onLoad: () -> Unit, downloading: Boolean, downloadBusy: Boolean,
                             onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, tile: Boolean = false) {
+    val openGallery = LocalGallery.current
     var viewing by remember(message.id) { mutableStateOf(false) }
     when {
         bitmap != null -> {
@@ -583,7 +587,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
                 contentDescription = message.file.name,
                 contentScale = if (tile) ContentScale.Crop else ContentScale.Fit,
                 modifier = (if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp))
-                    .clip(RoundedCornerShape(18.dp)).clickable(enabled = interactive) { viewing = true },
+                    .clip(RoundedCornerShape(18.dp)).clickable(enabled = interactive) { if (openGallery != null) openGallery(message.id) else viewing = true },
             )
             if (viewing) {
                 Dialog(onDismissRequest = { viewing = false }) {
