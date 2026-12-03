@@ -46,7 +46,7 @@ struct FilteredTimeline: View {
             }
             .prefetchHistory(toward: .more, available: loaded && before > 0 && job == nil && locating == nil && galleryID == nil && model.isActive, identity: revision) { load(more: true) }
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
-                ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID)
+                ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID).playbackBar(model.playback)
             }
             .navigationTitle("Filter by type").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }

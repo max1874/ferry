@@ -809,7 +809,7 @@ class FerryViewModel(
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
             val old = mutableState.value.display
             settings.display = value
-            if (!value.inlineMedia) { playbackJob?.cancel(); playbackJob = null }
+            if (!value.inlineMedia || !value.playBar) { playbackJob?.cancel(); playbackJob = null }
             if (old.linkCards != value.linkCards || old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }

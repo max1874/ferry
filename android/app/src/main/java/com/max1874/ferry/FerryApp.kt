@@ -126,10 +126,12 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
-    PlaybackHost(bar = false, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
+    PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            NowPlayingBar(model)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.locked) {
                     OpeningScreen(state, model)
                 } else if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
@@ -159,6 +161,8 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         }
     }
 }
+}
+
 }
 
 }

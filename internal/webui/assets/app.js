@@ -1977,6 +1977,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
+  if(id==='play-bar'){FerryMedia.check();return;}
   if(id==='show-media-players')FerryMedia.stop();
   if (id === 'images' || id === 'group-files') imageGallery?.close();
   favorites.preferenceChanged(id); messageSearch.preferenceChanged(id); timelineFilter.preferenceChanged(id);

@@ -92,6 +92,8 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             model.updateDisplay(display.copy(automaticImages = it))
         }
         Text("Images over 8 MiB remain downloads.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
+        Text("Keep playing while scrolling or changing screens inside Ferry. Turning this off keeps playback with its visible row.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Inline audio and video players", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
         Text("Playback starts only when you tap Play and stops when Ferry leaves the foreground. MKV remains a download.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Show link previews", display.linkCards) {

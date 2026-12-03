@@ -88,7 +88,7 @@ internal class InlinePlaybackController(private val scope: CoroutineScope, priva
 
     /** The play bar preference. Off, playback stays with the row that started it, as before the bar. Turning it off
      * ends playback, since it is changed on a screen where no row shows it. */
-    var bar by mutableStateOf(false)
+    var bar by mutableStateOf(true)
         private set
     fun showBar(value: Boolean) { if (bar && !value) stop(); bar = value }
 
@@ -139,6 +139,36 @@ internal fun PlaybackHost(bar: Boolean, inline: Boolean = true, content: @Compos
     SideEffect { controller.showBar(bar); controller.showInline(inline) }
     CompositionLocalProvider(LocalInlinePlayback provides controller, content = content)
 }
+
+/** The same blue in light and dark themes; white text keeps AA contrast on it. */
+private val playBarBlue = Color(0xFF0066CC)
+
+/** Above every screen's top bar while an attachment opens or plays, whichever screen is shown. Paused playback
+ * keeps it, so it can resume; it goes when playback ends, is closed or the player is ended for another reason.
+ * Full-screen dialogs that cover it (Search) show their own copy. */
+@Composable
+internal fun NowPlayingBar(model: FerryViewModel) {
+    val controller = LocalInlinePlayback.current?.takeIf { it.bar } ?: return
+    val active = controller.current ?: return
+    val name = active.message.file.name
+    val white = Color.White
+    CompositionLocalProvider(LocalContentColor provides white) {
+        // A full-width strip at the top of the screen, above the screen's own top bar.
+        Row(Modifier.fillMaxWidth().background(playBarBlue).padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.semantics { contentDescription = "Now playing: $name" })
+                PlaybackControls(active, onBlue = true)
+            }
+            IconButton({ controller.stop(active) }, modifier = Modifier.semantics { contentDescription = "Close $name" }) {
+                StrokeIcon(closeIconPaths, white, size = 22.dp)
+            }
+        }
+    }
+}
+
+private val closeIconPaths = listOf("M6 6l12 12", "M18 6L6 18")
 
 /** The audio bar's controls: Play/Pause, seek and time. [NowPlayingBar] shows them all; a row has Play/Pause
  * in its file bar ([MediaPlayButton]) and only seek and time below it ([toggle] false). */

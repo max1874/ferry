@@ -26,7 +26,9 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
             val submit = { keyboard?.hide(); model.search() }
             val rows = timelineEntries(panel.hits, state.display.groupFiles)
             GallerySurface(panel.hits, state, model, save, PreviewSurface.Search) {
-                Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    NowPlayingBar(model)
+                    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         TextButton(model::closeSearch) { Text("Back to timeline") }
@@ -59,6 +61,7 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
                         if (panel.nextBefore != 0L) item { OutlinedButton({ model.search(more = true) }, enabled = !panel.busy) { Text("Load more") } }
                     }
                 }
+            }
             }
         }
     }

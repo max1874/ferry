@@ -4,7 +4,12 @@ import Foundation
 import Observation
 import SwiftUI
 
-// One foreground transport across message surfaces; inline playback ends with its owning row.
+// There is only one transport across chat, Search, Favorites and every other screen. A message's
+// player belongs to the message, not to the row that started it: rows of a lazy list can scroll away
+// and be released, and the user can move to Settings, Devices or a sheet, while the play bar carries
+// the controls. AppModel ends it with the session, timeline, recall, background, camera or recording.
+// A composer preview is its own owner kind: it still ends with its row and never shows the bar. So
+// does every player while the play bar is turned off in Settings: then `row` names the row that owns it.
 @MainActor @Observable final class AttachmentPlayback {
     struct Owner: Equatable { let messageID: String; var local = false; var row: UUID? = nil }
     enum Phase { case idle, opening, playing(AVPlayer), failed }
@@ -24,6 +29,15 @@ import SwiftUI
     @ObservationIgnored private var endFailure: NSObjectProtocol?
     @ObservationIgnored private var endReached: NSObjectProtocol?
     @ObservationIgnored private var clock: (player: AVPlayer, token: Any)?
+
+    /// Opening, playing or paused, for a sent attachment. Finished playback hides it until played again.
+    var showsBar: Bool {
+        guard let owner, !owner.local, owner.row == nil, !ended else { return false }
+        switch phase {
+        case .opening, .playing: return true
+        case .idle, .failed: return false
+        }
+    }
 
     func open(_ source: Owner, title: String = "", message: MessagePayload? = nil, ticket: @escaping @MainActor () async throws -> URL) {
         if owner == source { guard case .failed = phase else { return } }
@@ -144,7 +158,7 @@ struct AttachmentPlayer: View {
     @State private var row = UUID()
 
     /// Without the bar (a preview, or the bar turned off), playback belongs to this row and ends with it.
-    private var rowBound: Bool { true }
+    private var rowBound: Bool { localPreview || !prefs.playBar }
     private var source: AttachmentPlayback.Owner { .init(messageID: messageID, local: localPreview, row: rowBound ? row : nil) }
     private var eligible: Bool { active && visible }
 
@@ -262,13 +276,13 @@ private struct SeekTrack: View {
                     })
             }
             .frame(height: 28)
-            Text(verbatim: "\(PlaybackClock.clock(shown)) / \(PlaybackClock.clock(duration))")
+            Text(verbatim: "\(PlaybackBar.clock(shown)) / \(PlaybackBar.clock(duration))")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 8)
         .accessibilityElement()
         .accessibilityLabel("Seek in \(name)")
-        .accessibilityValue("\(PlaybackClock.clock(shown)) of \(PlaybackClock.clock(duration))")
+        .accessibilityValue("\(PlaybackBar.clock(shown)) of \(PlaybackBar.clock(duration))")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: playback.seek(to: playback.elapsed + 10)
@@ -279,10 +293,72 @@ private struct SeekTrack: View {
     }
 }
 
-private enum PlaybackClock {
-    static func clock(_ seconds: Double) -> String {
+/// A strip above the shown screen's own top bar while a sent attachment opens or plays: Play/Pause, name, seek,
+/// time and Close. The same blue in light and dark mode, with white content.
+struct PlaybackBar: View {
+    let playback: AttachmentPlayback
+    @State private var scrubbing: Double?
+    static let blue = Color(.sRGB, red: 0, green: 0.4, blue: 0.8) // #0066CC
+
+    private var ready: Bool { if case .playing = playback.phase { return true }; return false }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(playback.playing ? "Pause" : "Play", systemImage: playback.playing ? "pause.fill" : "play.fill") { playback.toggle() }
+                .labelStyle(.iconOnly).font(.title3).frame(width: 36, height: 36)
+                .disabled(!ready)
+                .accessibilityLabel("\(playback.playing ? "Pause" : "Play") \(playback.title)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: playback.title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                if ready && playback.duration > 0 {
+                    Slider(value: Binding(get: { scrubbing ?? min(playback.elapsed, playback.duration) }, set: { scrubbing = $0 }),
+                           in: 0...playback.duration, onEditingChanged: { editing in
+                        if !editing, let target = scrubbing { playback.seek(to: target); scrubbing = nil }
+                    })
+                    .tint(.white).accessibilityLabel("Seek in \(playback.title)")
+                } else if !ready {
+                    Text("Opening…").font(.caption)
+                }
+            }
+            if ready && playback.duration > 0 {
+                Text(verbatim: "\(Self.clock(scrubbing ?? playback.elapsed)) / \(Self.clock(playback.duration))")
+                    .font(.caption.monospacedDigit())
+            }
+            Button("Close player", systemImage: "xmark") { playback.stop() }
+                .labelStyle(.iconOnly).frame(width: 32, height: 32)
+                .accessibilityLabel("Close \(playback.title)")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+        .background(Self.blue, ignoresSafeAreaEdges: [])
+        .environment(\.colorScheme, .dark) // Light-on-dark system controls on the blue.
+        .accessibilityElement(children: .contain).accessibilityLabel("Now playing")
+        .accessibilityIdentifier("play-bar")
+    }
+
+    fileprivate static func clock(_ seconds: Double) -> String {
         let total = seconds.isFinite ? Int(max(0, seconds)) : 0
         return "\(total / 60):" + String(format: "%02d", total % 60)
+    }
+}
+
+extension View {
+    /// The play bar above this view's own top bar, unless turned off in Settings. Sheets over the app apply it
+    /// again, since they cover it.
+    func playbackBar(_ playback: AttachmentPlayback) -> some View { modifier(PlaybackBarSlot(playback: playback)) }
+}
+
+private struct PlaybackBarSlot: ViewModifier {
+    let playback: AttachmentPlayback
+    var prefs = LocalPreferences()
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            if prefs.playBar && playback.showsBar { PlaybackBar(playback: playback) }
+            content
+        }
     }
 }
 
