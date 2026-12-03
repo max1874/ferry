@@ -25,3 +25,11 @@ Use **Select messages** (or **Select**) to enter bulk selection. Opening a conte
 Open the group header or background menu for a group action; open a file's own menu to act on only that file. The group action applies to the members represented in that view when you open it, including the represented members of a collapsed group. It does not silently add newly arrived files or hidden siblings.
 
 **Save group** downloads one ZIP of those originals, up to 200 files, without a chat transcript. **Favorite group** adds missing stars. **Unfavorite group** and **Delete group** ask once with the affected count. Cancelling changes nothing; removing stars keeps the files. In bulk selection, the group checkbox indicates none, some or all selected, and individual checkboxes let you adjust the set. If an operation is incomplete, review the reported files before retrying.
+
+## Save one file and preview images
+
+Use a file's download/save action to keep its original bytes and filename. On Web, the browser handles the download; on iOS, use the system save flow to choose where the original goes. An image preview and its Save action have different purposes: saving always uses the original, including HEIC/HEIF, rather than the displayed JPEG rendering.
+
+**Inline images** can preview automatically or wait for **Tap to preview**. Previewing is limited to eligible images up to 8 MiB; larger or unsupported images stay available as downloads. The Web app uses a server-rendered JPEG to display HEIC/HEIF, while the uploaded file remains unchanged. Native image support depends on the device. Loading and failure are visible; use Retry or download the original if a preview cannot be shown.
+
+A browser download starting does not prove it reached disk. Check the browser or system download result. Keep the page or app open while a foreground save is being prepared; cancelling or a session change must not turn a partial transfer into a reported success.
