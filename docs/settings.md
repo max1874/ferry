@@ -52,3 +52,9 @@ This is a local interface gate, not content encryption. It neither revokes devic
 Acceptance: set a password, reopen Ferry, reject a wrong password and unlock with the right one. Change/remove only after current-password verification. Repeat with Web over LAN HTTP, where the worker must derive the same verifier as WebCrypto. Switching Web tabs must retain the session without a password and with one configured, and an ongoing batch must continue. Leaving the document still closes the gate: make delayed Session, message, preview and upload responses finish while locked and verify they cannot reveal data; unlocking starts a fresh read.
 
 The lock notice also records the contract for later token and notification features: creating or revoking API tokens must request the local password again, and notification previews must remain hidden while a local password is set. Those controls are not introduced by this feature.
+
+## Profile photo framing
+
+Before sharing a new photo, the editor can move its crop, zoom and rotate it. Before Save, Cancel discards the edit without changing the current profile. A submitted Save belongs to its session; closing a view cannot undo a change already accepted by the server. Save publishes only a small raster result; it does not keep or upload the full source. The Web crop also supports arrow keys (Shift for larger moves), resets and arbitrary angles. Selection, decode and Save belong to the current session and Settings visit; locking, backgrounding or leaving discards the editor. Source dimensions are checked before decoding and decoded dimensions are checked again.
+
+Acceptance: a nonsquare photo can be positioned, zoomed, rotated and reset without exposing blank corners; Cancel preserves the previous server photo, Save shares the chosen crop, and a delayed decode cannot reopen an editor after a session/view change.

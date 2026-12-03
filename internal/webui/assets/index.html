@@ -21,6 +21,7 @@
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/photo-crop.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -319,6 +320,32 @@
         <p class="preferences-notice" id="preferences-status" role="status"></p>
       </div>
     </main>
+        <dialog id="photo-editor" aria-labelledby="crop-title">
+          <h2 id="crop-title">Edit profile photo</h2>
+          <p id="crop-hint">Drag the photo or use the arrow keys to position it.</p>
+          <div id="crop-stage" tabindex="0" role="application" aria-label="Photo position" aria-describedby="crop-hint" autofocus>
+            <canvas id="crop-preview" width="192" height="192" aria-hidden="true"></canvas>
+            <span class="crop-frame" aria-hidden="true"></span>
+          </div>
+          <div class="crop-tools">
+            <label for="crop-zoom">Zoom</label>
+            <input id="crop-zoom" type="range" min="100" max="300" step="10" value="100"><span id="crop-zoom-value" aria-hidden="true"></span>
+            <label for="crop-angle">Angle</label>
+            <input id="crop-angle" type="range" min="-180" max="180" step="1" value="0"><span id="crop-angle-value" aria-hidden="true"></span>
+          </div>
+          <p id="crop-status" role="status"></p>
+          <div class="crop-actions">
+            <div class="crop-pair">
+              <button class="secondary" id="crop-rotate" type="button" aria-label="Rotate clockwise by 90 degrees">↻ 90°</button>
+              <button class="secondary" id="crop-reset" type="button">Reset</button>
+            </div>
+            <div class="crop-pair">
+              <button class="secondary" id="crop-cancel" type="button">Cancel</button>
+              <button class="primary" id="crop-save" type="button" disabled>Save</button>
+            </div>
+          </div>
+        </dialog>
+
     <dialog class="app-confirm" id="app-confirm-dialog" role="alertdialog" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message">
       <h2 id="app-confirm-title"></h2>
       <p id="app-confirm-message"></p>

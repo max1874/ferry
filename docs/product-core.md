@@ -69,6 +69,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: an optional local password gates a client separately from the server join password. Native apps protect app-switcher snapshots while configured; Android also blocks screenshots. Native apps lock when they leave the foreground ([Local app lock](settings.md#local-app-lock)).
 
+- **Decided (Max, 2026-11-30)**: profile photo framing supports move, zoom, rotation and reset before Save. Cancel changes no shared profile, and only the small resulting raster is published ([Photo framing](settings.md#profile-photo-framing)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, presence, read receipts and "typing" indicators.

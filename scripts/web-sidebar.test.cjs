@@ -589,16 +589,19 @@ test('local profiles autosave the latest edit, survive sync failures and expand 
   await page.locator('#retry-profile').click();
   await retried;
 
-  // Selecting a photo produces the local raster; sharing it does not change the
+  // The normal crop produces the local raster; sharing it does not change the
   // picture inspected by the user, and Close restores the preview button's focus.
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 192;
     const drawing = canvas.getContext('2d'); drawing.fillStyle = '#236fbb'; drawing.fillRect(0, 0, 256, 192);
     return canvas.toDataURL('image/png').split(',')[1];
   });
-  const photoSaved = page.waitForResponse(response => response.url().endsWith(`/devices/${id}/photo`) && response.request().method() === 'PUT' && response.ok());
   await page.locator('#profile-photo').setInputFiles({name: 'profile.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64')});
+  await page.locator('#photo-editor').waitFor();
+  const photoSaved = page.waitForResponse(response => response.url().endsWith(`/devices/${id}/photo`) && response.request().method() === 'PUT' && response.ok());
+  await page.locator('#crop-save').click();
   await photoSaved;
+  await page.locator('#photo-editor').waitFor({state: 'hidden'});
   const photo = await page.evaluate(() => JSON.parse(localStorage.getItem('ferry.web.v1.profile-photo')));
   assert.ok(photo.startsWith('data:image/png;base64,'));
   assert.equal(await page.locator('#sidebar-photo').getAttribute('src'), photo);
