@@ -14,7 +14,11 @@ enum class DeviceKind(val wire: String) {
     }
 }
 
-data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String)
+data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String,
+    val photo: String? = null, val displayName: String? = null)
+data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
+class DevicePhoto(val bytes: ByteArray, val revision: String?)
+data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false)
 
 data class FerryFile(
     val name: String,
@@ -33,6 +37,7 @@ sealed interface FerryMessage {
     val senderKind: DeviceKind
     val createdAt: String
     val isCurrentDevice: Boolean
+    val profile: SenderProfile?
 
     data class Text(
         override val id: String,
@@ -42,6 +47,7 @@ sealed interface FerryMessage {
         override val createdAt: String,
         val text: String,
         override val isCurrentDevice: Boolean = false,
+        override val profile: SenderProfile? = null,
     ) : FerryMessage
 
     data class File(
@@ -52,11 +58,12 @@ sealed interface FerryMessage {
         override val createdAt: String,
         val file: FerryFile,
         override val isCurrentDevice: Boolean = false,
+        override val profile: SenderProfile? = null,
     ) : FerryMessage
 }
 
 data class AccessClaim(val device: FerryDevice, val token: String)
-data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES)
+data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures())
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0)
 
@@ -142,7 +149,34 @@ object FerryJson {
         val name = requiredString(value, "name")
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
-        return FerryDevice(id, name, DeviceKind.decode(requiredString(value, "kind")), createdAt)
+        return FerryDevice(id, name, DeviceKind.decode(requiredString(value, "kind")), createdAt,
+            photo = photoRevision(value.opt("photo") as? String), displayName = optionalName(value, "display_name"))
+    }
+
+    private val photoPattern = Regex("^[0-9a-f]{16}$")
+    internal fun photoRevision(value: String?): String? = value?.trim('"')?.takeIf(photoPattern::matches)
+    private fun optionalName(value: JSONObject, key: String): String? = (value.opt(key) as? String)?.trim()
+        ?.takeIf { it.isNotEmpty() && validProfileName(it) }
+    private fun senderProfile(value: JSONObject): SenderProfile? {
+        val id = (value.opt("sender_id") as? String)?.takeIf(idPattern::matches) ?: return null
+        return SenderProfile(id, photoRevision(value.opt("sender_photo") as? String), optionalName(value, "sender_display_name"))
+    }
+    // Session/Join keep the connection identity. Shared profile fields come
+    // from the matching row in the authenticated Devices envelope.
+    fun deviceProfile(bytes: ByteArray, id: String): FerryDevice = decode(bytes) { root ->
+        requireId(id)
+        val values = root.getJSONArray("devices")
+        val own = (0 until values.length()).asSequence().map(values::getJSONObject)
+            .singleOrNull { it.opt("id") == id }
+            ?: throw FerryProtocolException("This device is not in the current profile list.")
+        device(own)
+    }
+
+    fun photoRevisionBody(bytes: ByteArray): String = decode(bytes) {
+        photoRevision(requiredString(it, "photo")) ?: throw FerryProtocolException("Invalid photo revision")
+    }
+    fun displayNameBody(bytes: ByteArray): String = decode(bytes) {
+        optionalName(it, "display_name") ?: throw FerryProtocolException("Invalid display name")
     }
 
     private fun message(value: JSONObject): FerryMessage {
@@ -160,7 +194,7 @@ object FerryJson {
         return when (requiredString(value, "kind")) {
             "text" -> {
                 if (!hasText || hasFile) throw FerryProtocolException("Text message payload does not match kind")
-                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine)
+                FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine, senderProfile(value))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -172,7 +206,7 @@ object FerryJson {
                 FerryMessage.File(
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
-                    mine,
+                    mine, senderProfile(value),
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")
@@ -185,7 +219,7 @@ object FerryJson {
         return result
     }
 
-    private fun requireId(value: String) {
+    internal fun requireId(value: String) {
         if (!idPattern.matches(value)) throw FerryProtocolException("Invalid Ferry ID")
     }
 

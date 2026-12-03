@@ -5,7 +5,6 @@ struct Device: Codable, Equatable, Sendable {
     let id: String
     let name: String
     let createdAt: String
-
     enum CodingKeys: String, CodingKey { case id, name, createdAt = "created_at" }
 }
 
@@ -31,6 +30,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let senderName: String
     let createdAt: String
     let isCurrentDevice: Bool
+    private(set) var senderID: String?
+    private(set) var senderDisplayName: String?
+    private(set) var senderPhoto: String?
     let text: String?
     let file: FileInfo?
 
@@ -39,6 +41,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         case senderName = "sender_name"
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
+        case senderID = "sender_id", senderDisplayName = "sender_display_name", senderPhoto = "sender_photo"
     }
 
     init(from decoder: Decoder) throws {
@@ -49,16 +52,38 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         senderName = try values.decode(String.self, forKey: .senderName)
         createdAt = try values.decode(String.self, forKey: .createdAt)
         isCurrentDevice = try values.decodeIfPresent(Bool.self, forKey: .isCurrentDevice) ?? false
+        senderID = (try? values.decode(String.self, forKey: .senderID)).flatMap { ProfileIdentity.validID($0) ? $0 : nil }
+        senderDisplayName = try? values.decode(String.self, forKey: .senderDisplayName)
+        senderPhoto = (try? values.decode(String.self, forKey: .senderPhoto)).flatMap { ProfileIdentity.validPhoto($0) ? $0 : nil }
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
             throw DecodingError.dataCorrupted(.init(codingPath: values.codingPath, debugDescription: "Message payload does not match kind"))
         }
     }
+
+    func withSenderProfile(id: String, name: String?, photo: String?) -> Self {
+        var message = self
+        message.senderID = id
+        message.senderDisplayName = name
+        message.senderPhoto = photo
+        return message
+    }
 }
 
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
-struct SessionPayload: Decodable, Sendable { let device: Device; var max_file_bytes: Int64? = nil }
+struct SessionPayload: Decodable, Sendable {
+    let device: Device
+    var max_file_bytes: Int64? = nil
+    var senderNames = false
+    var senderPhotos = false
+    enum CodingKeys: String, CodingKey { case device, max_file_bytes }
+}
+
+nonisolated enum ProfileIdentity {
+    static func validID(_ value: String) -> Bool { value.wholeMatch(of: /[0-9a-f]{32}/) != nil }
+    static func validPhoto(_ value: String) -> Bool { value.wholeMatch(of: /[0-9a-f]{16}/) != nil }
+}
 
 nonisolated struct FerryAPIError: LocalizedError, Sendable {
     let status: Int

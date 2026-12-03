@@ -1,0 +1,56 @@
+// These keys belong to this browser only. Profile changes use the authenticated
+// profile controls separately; none of these preferences are sent to the Server.
+const browserSettings = (() => {
+  const prefix = 'ferry.web.v1.';
+  const defaults = {theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter'};
+  const values = {...defaults};
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  let changed = () => {};
+  const control = id => document.getElementById(id);
+  const notice = text => { document.getElementById('preferences-status').textContent = text; };
+  const valid = (id, value) => typeof value === 'string' && Array.from(control(id).options).some(option => option.value === value);
+
+  function apply(id, value) {
+    const previous = values[id];
+    values[id] = value;
+    control(id).value = value;
+    if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
+    if (id === 'text-size') document.documentElement.dataset.textSize = value;
+    if (id === 'density') document.documentElement.dataset.density = value;
+    if (previous !== value) changed(id, value);
+  }
+  function load(id) {
+    let value = defaults[id];
+    try {
+      const raw = localStorage.getItem(prefix + id);
+      if (raw !== null) {
+        const saved = JSON.parse(raw);
+        if (!valid(id, saved)) throw new Error();
+        value = saved;
+      }
+    } catch { notice('Some local preferences could not be read.'); }
+    apply(id, value);
+  }
+  function save(id, value) {
+    try {
+      if (!valid(id, value)) throw new Error();
+      if (value === defaults[id]) localStorage.removeItem(prefix + id);
+      else localStorage.setItem(prefix + id, JSON.stringify(value));
+      apply(id, value);
+      notice('Saved in this browser.');
+    } catch { apply(id, values[id]); notice('This preference could not be saved in this browser.'); }
+  }
+  function bind(onChange) {
+    changed = onChange;
+    for (const id of Object.keys(defaults)) {
+      load(id);
+      control(id).addEventListener('change', () => save(id, control(id).value));
+    }
+    dark.addEventListener('change', () => { if (values.theme === 'system') apply('theme', 'system'); });
+    window.addEventListener('storage', event => {
+      if (event.storageArea !== localStorage) return;
+      for (const id of Object.keys(defaults)) if (event.key === null || event.key === prefix + id) load(id);
+    });
+  }
+  return {values, bind};
+})();

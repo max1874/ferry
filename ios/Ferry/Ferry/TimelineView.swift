@@ -26,6 +26,7 @@ enum JumpToLatest {
 
 struct TimelineView: View {
     @Bindable var model: AppModel
+    var prefs = LocalPreferences()
     @State private var importingFile = false
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
@@ -41,13 +42,14 @@ struct TimelineView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 22) {
+                    LazyVStack(spacing: prefs.timelineSpacing) {
                         if model.messages.isEmpty {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
                         ForEach(model.messages) { message in
                             MessageRow(message: message, image: model.images[message.id],
+                                       senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },
                                        recalling: model.retracting.contains(message.id),
@@ -138,8 +140,11 @@ struct TimelineView: View {
                                 .disabled(count == 0).accessibilityIdentifier("recall-selected")
                         }
                     } else {
-                        Label(model.currentDevice?.name ?? "Device", systemImage: "iphone")
-                            .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
+                        HStack(spacing: 6) {
+                            LocalProfileAvatar(photo: prefs.photo, size: 24)
+                            Text(prefs.alias.isEmpty ? (model.currentDevice?.name ?? "Device") : prefs.alias)
+                        }
+                        .font(.subheadline.weight(.semibold)).accessibilityIdentifier("current-device")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {

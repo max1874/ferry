@@ -82,6 +82,20 @@ class FerryClientTest {
             .exceptionOrNull() is FerryProtocolException)
     }
 
+    @Test fun profilePhotosUseTheRasterBodyAndAuthenticatedDeviceRoute() = runBlocking {
+        val revision = "0123456789abcdef"
+        val connection = FakeConnection(200, """{"photo":"$revision"}""".toByteArray(), "application/json")
+        val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+            assertEquals("/api/v1/devices/$id/photo", url.path)
+            connection
+        })
+        val png = byteArrayOf(1, 2, 3)
+        assertEquals(revision, client.setDevicePhoto(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", id, png))
+        assertEquals("image/png", connection.getRequestProperty("Content-Type"))
+        assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+        assertTrue(png.contentEquals(connection.sent.toByteArray()))
+    }
+
     @Test fun authenticatedDownloadWritesOnlyTheDeclaredPayload() {
         val connection = FakeConnection(200, "hello".toByteArray(), "application/octet-stream")
         val store = MemoryContentStore()

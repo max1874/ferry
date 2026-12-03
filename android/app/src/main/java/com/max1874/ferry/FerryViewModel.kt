@@ -51,6 +51,13 @@ data class FerryUiState(
     val access: AccessPanel? = null,
     val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
+    val display: DisplayOptions = DisplayOptions(),
+    val features: ServerFeatures = ServerFeatures(),
+    val settingsMessage: String? = null,
+    val photoBusy: Boolean = false,
+    val profileBusy: Boolean = false,
+    val profileError: String? = null,
+    val senderPhotos: Map<String, Bitmap?> = emptyMap(),
     val messages: List<FerryMessage> = emptyList(),
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
     val files: List<QueuedFile> = emptyList(),
@@ -83,10 +90,13 @@ class FerryViewModel(
     private val externalScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
+    private val restoredDisplay = runCatching { settings.display }
     private val mutableState = MutableStateFlow(
         FerryUiState(
             serverAddress = settings.origin.orEmpty(),
             deviceName = settings.deviceName?.takeIf { it.isNotBlank() } ?: defaultDeviceName,
+            display = restoredDisplay.getOrDefault(DisplayOptions()),
+            settingsMessage = restoredDisplay.exceptionOrNull()?.let { "Could not read display settings: ${it.message}" },
         ),
     )
     val state: StateFlow<FerryUiState> = mutableState.asStateFlow()
@@ -114,6 +124,12 @@ class FerryViewModel(
     private var sessionInfoLoaded = false
     private var imageLane = Mutex()
     private val imageJobs = mutableMapOf<String, Job>()
+    private var photoTicket: String? = null
+    private var photoRevision = 0L
+    private var photoJob: Job? = null
+    private var profileRevision = 0L
+    private var profileJob: Job? = null
+    private val loadingSenderPhotos = mutableSetOf<String>()
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
     private var sendJob: Job? = null
@@ -357,7 +373,7 @@ class FerryViewModel(
                 if (snapshot.files.isEmpty()) {
                     val message = service.sendText(parsed, credential, snapshot.draft)
                     if (current != generation) return@launch
-                    append(message)
+                    append(ownReceipt(message))
                     if (sentDraftRevision == draftRevision) updateDraft("")
                 } else {
                     // The queue as it was when Send was pressed, in order. A queued text draft stays unsent.
@@ -369,7 +385,7 @@ class FerryViewModel(
                         }
                         val message = service.sendFile(parsed, credential, entry.file, mutableState.value.maxFileBytes)
                         if (current != generation) return@launch
-                        append(message)
+                        append(ownReceipt(message))
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
                         entry.file.droppedFile?.close()
                     }
@@ -505,8 +521,8 @@ class FerryViewModel(
     // Fetches one image attachment. A message that already resolved -- decoded
     // or failed -- is never fetched again, and a response that outlives its
     // session is dropped instead of entering the timeline that replaced it.
-    fun loadImage(message: FerryMessage.File) {
-        if (!message.file.canPreviewInline) return
+    fun loadImage(message: FerryMessage.File, explicitlyRequested: Boolean = false) {
+        if (!active || (!explicitlyRequested && !mutableState.value.display.automaticImages) || !message.file.canPreviewInline) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         if (mutableState.value.images.containsKey(message.id)) return
@@ -516,7 +532,7 @@ class FerryViewModel(
             try {
                 // Only one encoded image and one decode may be in flight at a time.
                 imageLane.withLock {
-                    if (current != generation || message.id in retracted) return@withLock
+                    if (current != generation || message.id in retracted || (!explicitlyRequested && !mutableState.value.display.automaticImages)) return@withLock
                     val decoded = try {
                         val bytes = service.attachment(parsed, credential, message.file)
                         withContext(ioDispatcher) { decodeInlinePreview(bytes) }
@@ -525,7 +541,7 @@ class FerryViewModel(
                     } catch (_: Exception) {
                         null
                     }
-                    if (current != generation || message.id in retracted) return@withLock
+                    if (current != generation || message.id in retracted || (!explicitlyRequested && !mutableState.value.display.automaticImages)) return@withLock
                     mutableState.update { state ->
                         val images = LinkedHashMap(state.images).apply { put(message.id, decoded) }
                         var bytes = images.values.sumOf { it?.allocationByteCount?.toLong() ?: 0L }
@@ -589,6 +605,163 @@ class FerryViewModel(
         }
     }
 
+    fun updateDisplay(value: DisplayOptions) {
+        if (!active || mutableState.value.access == null) return
+        try {
+            require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
+            val old = mutableState.value.display
+            settings.display = value
+            if (old.automaticImages && !value.automaticImages) {
+                loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
+                loadingImages.clear()
+            }
+            mutableState.update { it.copy(display = value, settingsMessage = null,
+                images = if (old.automaticImages && !value.automaticImages) emptyMap() else it.images) }
+            if (old.alias != value.alias || old.photo != value.photo || old.aliasConfigured != value.aliasConfigured || old.photoConfigured != value.photoConfigured) shareProfile()
+        } catch (error: Exception) {
+            mutableState.update { it.copy(settingsMessage = readable(error)) }
+        }
+    }
+
+    fun beginHeaderPhotoPick(): String? {
+        if (!active || mutableState.value.access == null) return null
+        return java.util.UUID.randomUUID().toString().also { photoTicket = it }
+    }
+
+    fun finishHeaderPhotoPick(ticket: String?, uri: String?) {
+        if (ticket == null || ticket != photoTicket) return
+        photoTicket = null
+        if (uri == null || mutableState.value.access == null) return
+        val current = generation
+        val request = ++photoRevision
+        photoJob?.cancel()
+        mutableState.update { it.copy(photoBusy = true, settingsMessage = null) }
+        photoJob = scope.launch {
+            try {
+                val photo = withContext(ioDispatcher) {
+                    contentStore.open(uri).use { input ->
+                        val source = headerPhotoSource(input)
+                        try { centeredHeaderPhoto(source) } finally { source.recycle() }
+                    }
+                }
+                if (current == generation && request == photoRevision && mutableState.value.access != null) {
+                    updateDisplay(mutableState.value.display.copy(photo = photo, photoConfigured = true))
+                }
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (current == generation && request == photoRevision) mutableState.update { it.copy(settingsMessage = readable(error)) }
+            } finally {
+                if (current == generation && request == photoRevision) mutableState.update { it.copy(photoBusy = false) }
+            }
+        }
+    }
+
+    fun removeHeaderPhoto() {
+        photoRevision++
+        photoJob?.cancel(); photoTicket = null
+        mutableState.update { it.copy(photoBusy = false) }
+        updateDisplay(mutableState.value.display.copy(photo = null, photoConfigured = true))
+    }
+
+    fun retryProfile() = shareProfile()
+
+    private fun shareProfile() {
+        val snapshot = mutableState.value
+        if (!snapshot.display.profileConfigured || (!snapshot.features.senderNames && !snapshot.features.senderPhotos)) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val device = snapshot.currentDevice?.id ?: return
+        profileRevision++
+        if (profileJob?.isActive == true) return
+        val current = generation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            mutableState.update { it.copy(profileBusy = true, profileError = null) }
+            try {
+                var applied = -1L
+                while (current == generation && applied != profileRevision) {
+                    val version = profileRevision
+                    val display = mutableState.value.display
+                    try {
+                        // Read before writing: a prior attempt may have committed before its reply was lost.
+                        var remote = service.deviceProfile(server, credential, device)
+                        if (current != generation) return@launch
+                        if (snapshot.features.senderNames && display.aliasConfigured && remote.displayName.orEmpty() != display.alias) {
+                            val name = if (display.alias.isEmpty()) { service.removeDisplayName(server, credential, device); null }
+                                else service.setDisplayName(server, credential, device, display.alias)
+                            remote = remote.copy(displayName = name)
+                        }
+                        if (current != generation) return@launch
+                        if (snapshot.features.senderPhotos && display.photoConfigured) {
+                            val local = display.photo?.let { java.util.Base64.getDecoder().decode(it) }
+                            val photo = try { service.devicePhoto(server, credential, device) }
+                                catch (error: FerryApiException) { if (error.status == 404) null else throw error }
+                            if (current != generation) return@launch
+                            val revision = when {
+                                local == null && photo == null -> null
+                                local == null -> { service.removeDevicePhoto(server, credential, device); null }
+                                photo != null && local.contentEquals(photo.bytes) -> photo.revision
+                                else -> service.setDevicePhoto(server, credential, device, local)
+                            }
+                            remote = remote.copy(photo = revision)
+                        }
+                        if (current != generation) return@launch
+                        mutableState.update { it.copy(currentDevice = remote, profileError = null) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (current != generation) return@launch
+                        if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                        mutableState.update { it.copy(profileError = "Saved on this device, but the shared profile was not confirmed: ${readable(error)}") }
+                        if (version == profileRevision) break
+                    }
+                    applied = version
+                }
+            } finally {
+                if (current == generation) mutableState.update { it.copy(profileBusy = false) }
+                if (profileJob === currentCoroutineContext()[Job]) profileJob = null
+            }
+        }
+        profileJob = job
+        job.start()
+    }
+
+    fun requestSenderPhoto(device: String, revision: String) {
+        val key = "$device:$revision"
+        val snapshot = mutableState.value
+        if (!active || !snapshot.features.senderPhotos || snapshot.senderPhotos.containsKey(key) || !loadingSenderPhotos.add(key)) return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val current = generation
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                imageLane.withLock {
+                    if (current != generation) return@withLock
+                    val bitmap = try {
+                        val photo = service.devicePhoto(server, credential, device)
+                        // An older row asks with the revision it was sent under; the device's current photo is the one to show.
+                        withContext(ioDispatcher) {
+                            val source = headerPhotoSource(photo.bytes.inputStream())
+                            try { decodeHeaderPhoto(centeredHeaderPhoto(source)) } finally { source.recycle() }
+                        }
+                    } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+                    if (current == generation) mutableState.update { state ->
+                        val photos = LinkedHashMap(state.senderPhotos).apply { put(key, bitmap) }
+                        while (photos.size > 64) photos.remove(photos.keys.first())
+                        state.copy(senderPhotos = photos)
+                    }
+                }
+            } finally {
+                if (imageJobs[key] === currentCoroutineContext()[Job]) {
+                    imageJobs.remove(key)
+                    loadingSenderPhotos.remove(key)
+                }
+            }
+        }
+        imageJobs[key] = job
+        job.start()
+    }
+
     fun openSettings() {
         val state = mutableState.value
         if (!active || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
@@ -598,6 +771,9 @@ class FerryViewModel(
     }
 
     fun closeSettings() {
+        photoRevision++
+        photoJob?.cancel(); photoJob = null; photoTicket = null
+        mutableState.update { it.copy(photoBusy = false) }
         // A submitted write belongs to the session; closing the screen does not undo it.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
@@ -729,7 +905,9 @@ class FerryViewModel(
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         sessionInfoLoaded = true
-                        if (revision == fileLimitRevision) mutableState.update { it.copy(maxFileBytes = session.maxFileBytes) }
+                        mutableState.update { it.copy(features = session.features,
+                            maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
+                        shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
                         return@launch
@@ -757,6 +935,7 @@ class FerryViewModel(
             FerryUiState(
                 serverAddress = it.serverAddress,
                 deviceName = it.deviceName,
+                display = it.display,
                 statusMessage = removalError?.let {
                     "Disconnected for now, but the saved credential could not be removed: ${readable(it)}"
                 },
@@ -771,7 +950,8 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
-            closeSettings()
+            cancelSharedPasswordRemoval()
+            // Settings can remain underneath the system photo picker; secret fields clear on pause.
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
             stopUploads()
             if (mutableState.value.bulkRecall?.busy == true) cancelBulkRecall()
@@ -788,6 +968,7 @@ class FerryViewModel(
             it.copy(
                 currentDevice = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
+                features = ServerFeatures(),
                 messages = emptyList(),
                 files = emptyList(),
                 draft = "",
@@ -808,6 +989,10 @@ class FerryViewModel(
         imageJobs.clear()
         // A non-cooperative old provider must not hold the next session's preview queue.
         imageLane = Mutex()
+        profileRevision++
+        profileJob?.cancel(); profileJob = null
+        loadingSenderPhotos.clear()
+        mutableState.update { it.copy(senderPhotos = emptyMap(), profileBusy = false, profileError = null) }
         accessWriting = false
         fileLimitWriting = false
         fileLimitRevision++
@@ -853,7 +1038,8 @@ class FerryViewModel(
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
-                            maxFileBytes = session.maxFileBytes, statusMessage = null) }
+                            maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
+                        shareProfile()
                         refresh(current)
                         startPolling()
                         return@launch
@@ -896,11 +1082,32 @@ class FerryViewModel(
         }
     }
 
+    // Legacy POST receipts omit profile metadata; keep the authenticated device's known profile
+    // until the modern feed supplies the server's current name/photo for this message.
+    private fun ownReceipt(message: FerryMessage): FerryMessage {
+        val state = mutableState.value
+        val device = state.currentDevice ?: return message
+        val alreadyRead = state.messages.firstOrNull { it.id == message.id }?.profile
+        return message.withProfile(message.profile ?: alreadyRead ?: SenderProfile(device.id, device.photo, device.displayName))
+    }
+
+    private fun FerryMessage.withProfile(profile: SenderProfile?): FerryMessage = when (this) {
+        is FerryMessage.Text -> copy(profile = profile)
+        is FerryMessage.File -> copy(profile = profile)
+    }
+
     private fun append(message: FerryMessage) {
         if (message.id in retracted) return
         mutableState.update { state ->
-            if (state.messages.any { it.id == message.id }) state
-            else state.copy(messages = (state.messages + message).sortedBy { it.sequence })
+            val old = state.messages.find { it.id == message.id }
+            when {
+                old == null -> state.copy(messages = (state.messages + message).sortedBy { it.sequence })
+                old.sequence != message.sequence -> state
+                else -> {
+                    val updated = old.withProfile(message.profile ?: old.profile)
+                    if (updated == old) state else state.copy(messages = state.messages.map { if (it.id == updated.id) updated else it })
+                }
+            }
         }
     }
 

@@ -6,6 +6,9 @@ protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
@@ -46,9 +49,55 @@ struct FerryClient: FerryServicing {
     }
 
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
-        let payload: SessionPayload = try await json(endpoint: endpoint, path: "/api/v1/session", token: token)
+        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/session"), token: token)
+        let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
+        var payload: SessionPayload = try decode(data, response, authenticated: true)
         guard payload.max_file_bytes.map(FileLimitFormat.valid) ?? true else { throw ClientError.invalidResponse }
+        let headers = response as? HTTPURLResponse
+        payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
+        payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
         return payload
+    }
+
+    func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws {
+        guard ProfileIdentity.validID(device) else { throw ClientError.invalidResponse }
+        let body = try name.map { try JSONSerialization.data(withJSONObject: ["name": $0]) }
+        let data = try await profileWrite(endpoint: endpoint, token: token, path: "/api/v1/devices/\(device)/name", body: body, type: "application/json")
+        if let name {
+            struct Receipt: Decodable { let display_name: String }
+            guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.display_name == name else { throw ClientError.invalidResponse }
+        }
+    }
+
+    func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws {
+        guard ProfileIdentity.validID(device), (jpeg?.count ?? 0) <= 256 << 10 else { throw ClientError.invalidResponse }
+        let data = try await profileWrite(endpoint: endpoint, token: token, path: "/api/v1/devices/\(device)/photo", body: jpeg, type: "image/jpeg")
+        if jpeg != nil {
+            struct Receipt: Decodable { let photo: String }
+            guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data), ProfileIdentity.validPhoto(receipt.photo) else { throw ClientError.invalidResponse }
+        }
+    }
+
+    func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data {
+        guard ProfileIdentity.validID(device) else { throw ClientError.invalidResponse }
+        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices/\(device)/photo"), token: token)
+        let file = try await ForegroundHTTP.fetch(request, session: session, name: "photo", limit: 256 << 10)
+        return try withExtendedLifetime(file) { try Data(contentsOf: file.url) }
+    }
+
+    private func profileWrite(endpoint: ServerEndpoint, token: String, path: String, body: Data?, type: String) async throws -> Data {
+        var request = ForegroundHTTP.request(endpoint.url(path: path), token: token)
+        request.httpMethod = body == nil ? "DELETE" : "PUT"
+        request.httpBody = body
+        if body != nil { request.setValue(type, forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
+        guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
+        guard http.statusCode == (body == nil ? 204 : 200) else {
+            if http.statusCode == 401 { throw ClientError.unauthorized }
+            let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data)
+            throw FerryAPIError(status: http.statusCode, code: envelope?.error.code ?? "", message: envelope?.error.message ?? "Profile could not be updated.")
+        }
+        return data
     }
 
     /// nil reads the policy; an explicitly empty password removes the shared join barrier.

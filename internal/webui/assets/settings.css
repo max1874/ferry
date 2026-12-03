@@ -1,4 +1,4 @@
-.settings-page .access-settings:first-of-type { margin-top: 0; }
+.settings-page .devices-head + .access-settings { margin-top: 0; }
 .settings-page .settings-intro { margin-top: 10px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .settings-actions button { min-height: 44px; }
@@ -7,3 +7,20 @@
 .file-limit-fields label:first-child { flex: 1; min-width: 0; }
 .settings-page select { min-height: 48px; max-width: 100%; padding: 0 14px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 16px; }
 #file-limit-slider { min-height: 32px; padding: 0; accent-color: var(--contrast); }
+
+:root[data-theme="light"] { color-scheme: light; color: #111; background: #fff; --base: #fff; --raised: #fff; --soft: #f4f4f4; --hover: #ebebeb; --border: #e7e7e7; --focus-border: #bdbdbd; --muted: #707070; --faint: #999; --contrast: #0a0a0a; --on-contrast: #fff; }
+:root[data-theme="dark"] { color-scheme: dark; color: #f2f2f2; background: #050505; --base: #050505; --raised: #141414; --soft: #141414; --hover: #202020; --border: #292929; --focus-border: #4a4a4a; --muted: #a3a3a3; --faint: #777; --contrast: #f3f3f3; --on-contrast: #080808; }
+[data-theme="dark"] .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
+[data-theme="dark"] :is(#recall-result.error, .recall-failure) { color: #ff7167; }
+[data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
+.file-title { font-size: 15px; }
+.device-connection-name { color: var(--muted); font-weight: 400; }
+:root[data-text-size="small"] :is(.message-text, .file-title) { font-size: 13px; }
+:root[data-text-size="large"] :is(.message-text, .file-title) { font-size: 19px; }
+:root[data-density="compact"] .messages { gap: 6px; }
+:root[data-density="compact"] .message-body:not(.has-image) { padding: 5px 12px; }
+.profile-photo-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+:root { --profile-radius: 20.833333%; }
+#profile-preview { border-radius: var(--profile-radius); object-fit: cover; }
+.sender-photo { display: block; width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
+.preview-image { margin-top: 8px; }

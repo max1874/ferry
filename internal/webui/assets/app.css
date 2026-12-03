@@ -325,9 +325,6 @@ textarea:disabled { color: var(--faint); }
     --contrast: #f3f3f3;
     --on-contrast: #080808;
   }
-  .composer { box-shadow: 0 8px 32px rgba(0, 0, 0, .35); }
-  #recall-result.error, .recall-failure { color: #ff7167; }
-  .form-error, .footnote.error, .connect-copy .connect-note.error { color: #ff7167 !important; }
 }
 
 /* The icon rail: the toggle takes the brand's place, labels stay as accessible names. */

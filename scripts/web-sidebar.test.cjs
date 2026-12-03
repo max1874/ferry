@@ -356,3 +356,98 @@ test('a lost Settings write response requires a fresh read and is never replayed
   assert.equal(writes, 1);
   assert.deepEqual(errors, []);
 });
+
+test('local profiles autosave the latest edit, survive sync failures and expand their saved photo', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join();
+  // A browser with no local profile must not erase a profile already on its device.
+  const id = await page.evaluate(async () => {
+    const headers = {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`};
+    const {device} = await (await fetch('/api/v1/session', {headers})).json();
+    const response = await fetch(`/api/v1/devices/${device.id}/name`, {
+      method: 'PUT', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify({name: 'Existing profile'}),
+    });
+    if (!response.ok) throw new Error('Could not seed the existing profile');
+    return device.id;
+  });
+  let removals = 0;
+  page.on('request', request => { if (request.method() === 'DELETE' && request.url().endsWith(`/devices/${id}/name`)) removals++; });
+  await page.reload();
+  await page.locator('#sidebar-name').filter({hasText: 'Existing profile'}).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.profile-name')), null);
+  assert.equal(removals, 0);
+  await page.locator('#profile-button').click();
+  const name = page.locator('#profile-name');
+  assert.equal(await name.inputValue(), 'Existing profile');
+  assert.equal(await page.locator('#save-profile-name').count(), 0);
+
+  const nameRoute = `**/api/v1/devices/${id}/name`;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let captured = false;
+  await page.route(nameRoute, async route => {
+    if (route.request().method() !== 'PUT' || captured) return route.continue();
+    captured = true;
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({response});
+  });
+  const nameSaved = value => page.waitForResponse(response => response.url().endsWith(`/devices/${id}/name`) &&
+    response.request().method() === 'PUT' && response.request().postDataJSON().name === value && response.ok());
+  try {
+    const earlierSent = page.waitForRequest(request => request.url().endsWith(`/devices/${id}/name`) && request.method() === 'PUT');
+    await name.fill('Earlier draft');
+    await earlierSent;
+    const latestSaved = nameSaved('Latest name');
+    await name.fill('Latest name');
+    assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.profile-name')), '"Latest name"');
+    assert.equal(await page.locator('#sidebar-name').innerText(), 'Latest name');
+    assert.equal(await name.isEnabled(), true, 'The local name remains editable while an earlier server reply is delayed');
+    release();
+    await latestSaved;
+    assert.equal(await name.inputValue(), 'Latest name', 'The older receipt must not replace a newer local edit');
+  } finally { release(); }
+  await page.unroute(nameRoute);
+
+  await page.route(nameRoute, route => route.request().method() === 'PUT' ? route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({error: {code: 'test_failure', message: 'Profile sync unavailable'}}),
+  }) : route.continue());
+  await name.fill('Kept locally');
+  await page.locator('#profile-status').filter({hasText: 'Profile sync unavailable'}).waitFor();
+  assert.equal(await name.inputValue(), 'Kept locally');
+  assert.equal(await page.locator('#sidebar-name').innerText(), 'Kept locally');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.profile-name')), '"Kept locally"');
+  await page.unroute(nameRoute);
+  const retried = nameSaved('Kept locally');
+  await page.locator('#retry-profile').click();
+  await retried;
+
+  // Selecting a photo produces the local raster; sharing it does not change the
+  // picture inspected by the user, and Close restores the preview button's focus.
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 192;
+    const drawing = canvas.getContext('2d'); drawing.fillStyle = '#236fbb'; drawing.fillRect(0, 0, 256, 192);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const photoSaved = page.waitForResponse(response => response.url().endsWith(`/devices/${id}/photo`) && response.request().method() === 'PUT' && response.ok());
+  await page.locator('#profile-photo').setInputFiles({name: 'profile.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64')});
+  await photoSaved;
+  const photo = await page.evaluate(() => JSON.parse(localStorage.getItem('ferry.web.v1.profile-photo')));
+  assert.ok(photo.startsWith('data:image/png;base64,'));
+  assert.equal(await page.locator('#sidebar-photo').getAttribute('src'), photo);
+  await page.locator('#expand-profile-photo').click();
+  const viewer = page.locator('.profile-viewer');
+  await viewer.waitFor();
+  assert.equal(await viewer.locator('img').getAttribute('src'), photo);
+  await viewer.getByRole('button', {name: 'Close', exact: true}).click();
+  await viewer.waitFor({state: 'detached'});
+  assert.ok(await page.locator('#expand-profile-photo').evaluate(element => element === document.activeElement));
+
+  await page.reload();
+  await page.locator('#sidebar-name').filter({hasText: 'Kept locally'}).waitFor();
+  assert.equal(await page.locator('#sidebar-photo').getAttribute('src'), photo);
+  await page.locator('#profile-button').click();
+  assert.equal(await name.inputValue(), 'Kept locally');
+  assert.equal(await page.locator('#profile-preview').getAttribute('src'), photo);
+  assert.deepEqual(errors, []);
+});

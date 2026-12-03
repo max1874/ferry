@@ -44,6 +44,14 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
     private(set) var maxFileBytes: Int64 = SelectedFile.maximumBytes
+    private(set) var supportsSenderNames = false
+    private(set) var supportsSenderPhotos = false
+    private(set) var profileShareIssue: String?
+    private(set) var senderPhotos: [String: UIImage?] = [:]
+    private var senderPhotoTasks: [String: Task<Data, Error>] = [:]
+    private var profileSyncTask: Task<Void, Never>?
+    private var profileNameDirty = false
+    private var profilePhotoDirty = false
     private(set) var messages: [MessagePayload] = []
     /// Files waiting for Send, in the order one Send uploads them. Only a
     /// confirmed upload leaves the queue.
@@ -168,7 +176,7 @@ final class AppModel {
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
-                append([message])
+                append([ownReceipt(message)])
                 if sentDraftRevision == draftRevision { draft = "" }
             } else {
                 for id in sending {
@@ -179,7 +187,7 @@ final class AppModel {
                     sendTask = task
                     let message = try await task.value
                     guard current == generation else { return }
-                    append([message])
+                    append([ownReceipt(message)])
                     files.removeAll { $0.id == id }
                 }
             }
@@ -476,6 +484,7 @@ final class AppModel {
             prepareTask?.cancel()
             downloadTasks.values.forEach { $0.cancel() }
             previewTasks.values.forEach { $0.cancel() }
+            senderPhotoTasks.values.forEach { $0.cancel() }
             if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
     }
@@ -521,6 +530,67 @@ final class AppModel {
             if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
             else { sendError = error.localizedDescription }
             return nil
+        }
+    }
+
+    func shareProfile(photo: Bool = true, name: Bool = true) {
+        guard currentDevice != nil, isActive else { return }
+        profilePhotoDirty = profilePhotoDirty || (photo && supportsSenderPhotos)
+        profileNameDirty = profileNameDirty || (name && supportsSenderNames)
+        guard profilePhotoDirty || profileNameDirty else { return }
+        guard profileSyncTask == nil else { return }
+        let current = generation
+        profileSyncTask = Task {
+            defer {
+                if current == generation {
+                    profileSyncTask = nil
+                    if profileNameDirty || profilePhotoDirty { shareProfile(photo: false, name: false) }
+                }
+            }
+            while current == generation, isActive, !Task.isCancelled, let device = currentDevice,
+                  profileNameDirty || profilePhotoDirty {
+                let name = profileNameDirty, photo = profilePhotoDirty
+                profileNameDirty = false; profilePhotoDirty = false
+                do {
+                    if name {
+                        let alias = (defaults.string(forKey: LocalPreferences.aliasKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        try await foreground { try await $0.setDeviceName(endpoint: $1, token: $2, device: device.id, name: alias.isEmpty ? nil : alias) }
+                    }
+                    if photo {
+                        let bytes = defaults.data(forKey: LocalPreferences.photoKey).flatMap { $0.isEmpty ? nil : $0 }
+                        try await foreground { try await $0.setDevicePhoto(endpoint: $1, token: $2, device: device.id, jpeg: bytes) }
+                    }
+                    guard current == generation else { return }
+                    profileShareIssue = nil
+                } catch {
+                    guard current == generation, isActive, !Task.isCancelled else { return }
+                    profileShareIssue = "Saved on this device, but the server profile was not updated: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func senderPhoto(for message: MessagePayload) -> UIImage? {
+        guard let id = message.senderID, let revision = message.senderPhoto else { return nil }
+        return senderPhotos[id + ":" + revision] ?? nil
+    }
+
+    func loadSenderPhoto(for message: MessagePayload) async {
+        guard isActive, supportsSenderPhotos, let id = message.senderID, let revision = message.senderPhoto,
+              let endpoint, let token else { return }
+        let key = id + ":" + revision, current = generation
+        guard senderPhotos[key] == nil, senderPhotoTasks[key] == nil else { return }
+        let task = Task { [client] in try await client.devicePhoto(endpoint: endpoint, token: token, device: id) }
+        senderPhotoTasks[key] = task
+        defer { if current == generation { senderPhotoTasks[key] = nil } }
+        do {
+            let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            let image = await ImageSample.decodeInBackground(data, maxPixel: 96)
+            guard current == generation, isActive, !Task.isCancelled else { return }
+            senderPhotos[key] = image.map { UIImage(cgImage: $0) }
+        } catch {
+            guard current == generation, isActive, !Task.isCancelled else { return }
+            senderPhotos[key] = UIImage?.none
         }
     }
 
@@ -576,6 +646,9 @@ final class AppModel {
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]
         previewTasks.values.forEach { $0.cancel() }; previewTasks = [:]
         maxFileBytes = SelectedFile.maximumBytes
+        supportsSenderNames = false; supportsSenderPhotos = false
+        profileSyncTask?.cancel(); profileSyncTask = nil; profileNameDirty = false; profilePhotoDirty = false
+        senderPhotoTasks.values.forEach { $0.cancel() }; senderPhotoTasks = [:]; senderPhotos = [:]; profileShareIssue = nil
         self.endpoint = endpoint
         self.token = token
         sessionConfirmed = false
@@ -604,6 +677,9 @@ final class AppModel {
             sessionConfirmed = true
             currentDevice = info.device
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
+            supportsSenderNames = info.senderNames; supportsSenderPhotos = info.senderPhotos
+            shareProfile(photo: defaults.object(forKey: LocalPreferences.photoKey) != nil,
+                         name: defaults.object(forKey: LocalPreferences.aliasKey) != nil)
             phase = .connected
             statusMessage = nil
             await refreshMessages(generation: current)
@@ -658,13 +734,31 @@ final class AppModel {
         return false
     }
 
+    private func ownReceipt(_ message: MessagePayload) -> MessagePayload {
+        guard message.senderID == nil, let device = currentDevice, ProfileIdentity.validID(device.id) else { return message }
+        let previous = messages.first { $0.id == message.id && $0.senderID == device.id }
+            ?? messages.last { $0.senderID == device.id }
+        return message.withSenderProfile(id: device.id, name: previous?.senderDisplayName, photo: previous?.senderPhoto)
+    }
+
     private func append(_ incoming: [MessagePayload]) {
-        guard !incoming.isEmpty else { return }
-        let fresh = incoming.filter { message in
-            guard messageStates[message.id] == nil else { return false }
-            messageStates[message.id] = .visible
-            return true
-        }.sorted { $0.sequence < $1.sequence }
+        var fresh: [MessagePayload] = []
+        for message in incoming {
+            switch messageStates[message.id] {
+            case nil:
+                messageStates[message.id] = .visible
+                fresh.append(message)
+            case .visible:
+                // Seen again (a send confirmation, then the poll): keep the profile the feed carries.
+                guard let id = message.senderID,
+                      let index = messages.firstIndex(where: { $0.id == message.id }),
+                      messages[index].sequence == message.sequence else { continue }
+                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
+            case .retracted:
+                continue
+            }
+        }
+        fresh.sort { $0.sequence < $1.sequence }
         guard let first = fresh.first else { return }
         // A send confirmation can reach us before a poll with older messages.
         let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false

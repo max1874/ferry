@@ -80,10 +80,14 @@ object FerryCipher {
 interface SettingsStore {
     var origin: String?
     var deviceName: String?
+    var display: DisplayOptions
 }
 
 class AndroidSettingsStore(context: Context) : SettingsStore {
     private val preferences = context.getSharedPreferences("ferry.settings", Context.MODE_PRIVATE)
+    override var display: DisplayOptions
+        get() = preferences.getString("display", null)?.let(DisplayOptions::decode) ?: DisplayOptions()
+        set(value) { check(preferences.edit().putString("display", value.encode()).commit()) { "Could not save display settings." } }
     override var origin: String?
         get() = preferences.getString("origin", null)
         set(value) { preferences.edit().putString("origin", value).apply() }

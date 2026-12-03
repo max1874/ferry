@@ -38,6 +38,31 @@ class FerryJsonTest {
         assertThrows(FerryProtocolException::class.java) { FerryJson.message(redirected.toByteArray()) }
     }
 
+    @Test fun optionalProfilesAndLocalDisplayOptionsRemainBackwardCompatible() {
+        val device = """{"id":"$id1","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"}"""
+        val session = FerryJson.session("""{"device":$device}""".toByteArray())
+        assertEquals(null, session.displayName)
+        assertEquals(null, session.photo)
+        val own = JSONObject(device).put("display_name", "Desk").put("photo", "0123456789abcdef")
+        val peer = JSONObject(device).put("id", id2).put("display_name", "Other device")
+        val parsed = FerryJson.deviceProfile("""{"devices":[$peer,$own]}""".toByteArray(), id1)
+        assertEquals("Desk", parsed.displayName)
+        assertEquals("0123456789abcdef", parsed.photo)
+        assertThrows(FerryProtocolException::class.java) {
+            FerryJson.deviceProfile("""{"devices":[$peer]}""".toByteArray(), id1)
+        }
+        val message = """{"id":"$id1","sequence":1,"sender_name":"Pixel","sender_kind":"android","created_at":"2026-08-30T10:00:00Z","kind":"text","text":"hello","sender_id":"$id2","sender_display_name":"Desk","sender_photo":"0123456789abcdef"}"""
+        assertEquals(SenderProfile(id2, "0123456789abcdef", "Desk"), FerryJson.message(message.toByteArray()).profile)
+        val malformed = JSONObject(message).put("sender_id", "bad").toString().toByteArray()
+        assertEquals(null, FerryJson.message(malformed).profile)
+        val prefs = DisplayOptions(alias = "Desk", theme = ThemeChoice.Dark, size = MessageSize.Large, spacing = Spacing.Compact,
+            automaticImages = false, aliasConfigured = true)
+        assertEquals(prefs, DisplayOptions.decode(prefs.encode()))
+        assertEquals(DisplayOptions(), DisplayOptions.decode("{}"))
+        assertTrue(validProfileName("é".repeat(32)))
+        assertTrue(!validProfileName("é".repeat(33)))
+    }
+
     @Test fun convertsMalformedErrorBodiesToBoundedGenericError() {
         val error = FerryJson.error("not-json".toByteArray(), 502)
         assertEquals(502, error.status)

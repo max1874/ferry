@@ -1,10 +1,64 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     let model: AppModel
+    var prefs = LocalPreferences()
+    @State private var aliasDraft = ""
+    @State private var pickingPhoto = false
+    @State private var photoError: String?
 
     var body: some View {
         Form {
+            Section {
+                LocalProfileAvatar(photo: prefs.photo, size: 96)
+                    .frame(maxWidth: .infinity).padding(.vertical, 4)
+                TextField("Display name", text: Binding(get: { aliasDraft }, set: { aliasDraft = LocalPreferences.boundedName($0) }))
+                Button("Save display name") { prefs.alias = aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines); model.shareProfile(photo: false) }
+                    .disabled(aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines) == prefs.alias)
+                Button("Choose profile photo from Files") { pickingPhoto = true }
+                if !prefs.photo.isEmpty { Button("Remove photo") { prefs.photo = Data(); model.shareProfile(name: false) } }
+                if let photoError { Text(photoError).foregroundStyle(.red) }
+                if let issue = model.profileShareIssue {
+                    Text(issue).foregroundStyle(.red)
+                    Button("Retry sharing profile") { model.shareProfile() }
+                }
+                if model.currentDevice != nil && (!model.supportsSenderNames || !model.supportsSenderPhotos) {
+                    Text("This server does not support sharing every profile setting yet. Your choices are saved on this device.").font(.footnote)
+                }
+            } header: {
+                SettingsGroupHeader(group: "Profile & appearance", scope: "This device", section: "Local profile")
+            } footer: {
+                Text("Your display name and photo are shared beside this device’s messages when the server supports them. The original device name stays visible. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
+            }
+            Section("Appearance") {
+                Picker("Theme", selection: prefs.$theme) {
+                    Text("System").tag(LocalPreferences.Theme.system)
+                    Text("Light").tag(LocalPreferences.Theme.light)
+                    Text("Dark").tag(LocalPreferences.Theme.dark)
+                }
+                Picker("Message text size", selection: prefs.$textSize) {
+                    Text("Small").tag(LocalPreferences.TextSize.small)
+                    Text("Standard").tag(LocalPreferences.TextSize.standard)
+                    Text("Large").tag(LocalPreferences.TextSize.large)
+                }
+                Picker("Timeline spacing", selection: prefs.$compact) { Text("Comfortable").tag(false); Text("Compact").tag(true) }
+                Text("Interface language: English").font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Preview").font(.caption).foregroundStyle(.secondary)
+                    VStack(spacing: prefs.timelineSpacing) {
+                        SettingsPreviewMessage(text: "Meet at the ferry?", mine: false)
+                        SettingsPreviewMessage(text: "See you at the pier.", mine: true)
+                    }.font(prefs.textSize.font)
+                }.padding(.vertical, 6)
+            }
+            Section {
+                Picker("Inline images", selection: prefs.$autoImages) {
+                    Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
+                }
+            } header: {
+                SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
+            } footer: { Text("Images over 8 MiB remain downloads. Links are shown as addresses.") }
             Section {
                 AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
@@ -22,6 +76,31 @@ struct SettingsView: View {
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")
+        .onAppear { aliasDraft = prefs.alias }
+        .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
+            do {
+                prefs.photo = try ImageSample.profilePhoto(ImageSample.profilePhotoSource(result.get()))
+                photoError = nil; model.shareProfile(name: false)
+            } catch { photoError = "Photo not saved. \(error.localizedDescription)" }
+        }
+    }
+}
+
+/// The source Settings preview uses the same two sender shapes and spacing as its message bubbles.
+private struct SettingsPreviewMessage: View {
+    let text: String
+    let mine: Bool
+
+    var body: some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6,
+                                           bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20)
+        Text(text)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(mine ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground), in: shape)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5).allowsHitTesting(false) }
+            .padding(mine ? .leading : .trailing, 44)
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 

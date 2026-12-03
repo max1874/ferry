@@ -53,6 +53,9 @@ paths:
       responses:
         "201":
           description: Device connected; token is returned once for origin-scoped client storage.
+          headers:
+            X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
+            X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessClaim" }
@@ -66,6 +69,9 @@ paths:
       responses:
         "200":
           description: Current authenticated device.
+          headers:
+            X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
+            X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
             application/json:
               schema:
@@ -152,7 +158,7 @@ paths:
                 properties:
                   devices:
                     type: array
-                    items: { $ref: "#/components/schemas/Device" }
+                    items: { $ref: "#/components/schemas/ListedDevice" }
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/devices/{device_id}:
@@ -168,6 +174,93 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/v1/devices/{device_id}/name:
+    parameters:
+      - name: device_id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    put:
+      description: Sets the current device's shared profile name. Other devices can read it through the device list and modern messages; the connection name is unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, description: Trimmed, nonempty, valid UTF-8 without control characters; at most 64 UTF-8 bytes. }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Saved display name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [display_name]
+                properties:
+                  display_name: { type: string }
+                additionalProperties: false
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+    delete:
+      description: Removes only the current device's shared name, restoring the connection-name fallback. Idempotent.
+      responses:
+        "204": { description: Name removed. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /api/v1/devices/{device_id}/photo:
+    parameters:
+      - name: device_id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    get:
+      description: Any connected device may read a shared photo. The ETag is its content revision.
+      responses:
+        "200":
+          description: Original validated photo bytes.
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      description: Sets only the current device's photo. Send raw JPEG, PNG or static WebP bytes, at most 256 KiB and 1024 by 1024 pixels; Content-Type must match the bytes.
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        "200":
+          description: Content revision used by devices and modern messages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [photo]
+                properties:
+                  photo: { type: string, pattern: "^[0-9a-f]{16}$" }
+                additionalProperties: false
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+    delete:
+      description: Removes only the current device's photo. Idempotent.
+      responses:
+        "204": { description: Photo removed. }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /api/v1/messages:
     get:
       description: |
@@ -353,6 +446,17 @@ components:
         kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }
       additionalProperties: false
+    ListedDevice:
+      type: object
+      required: [id, name, kind, created_at]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        created_at: { type: string, format: date-time }
+        display_name: { type: string, description: Optional shared profile name; at most 64 UTF-8 bytes. }
+        photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Content revision for the device photo. }
+      additionalProperties: false
     DeviceKind:
       type: string
       enum: [iphone, ipad, mac, android, windows, browser]
@@ -475,11 +579,30 @@ components:
         sender_kind: { $ref: "#/components/schemas/DeviceKind" }
         created_at: { type: string, format: date-time }
         is_current_device: { type: boolean, description: True when the requesting device sent this message. }
+        sender_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Sending device identity when known. }
+        sender_display_name: { type: string, description: Current shared profile name; sender_name stays the original connection name. }
+        sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
         file: { $ref: "#/components/schemas/ModernFileInfo" }
+      additionalProperties: false
+    ModernTextMessage:
+      type: object
+      required: [id, sequence, kind, sender_name, sender_kind, created_at, text]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        sequence: { type: integer, minimum: 1 }
+        kind: { const: text }
+        sender_name: { type: string }
+        sender_kind: { $ref: "#/components/schemas/DeviceKind" }
+        created_at: { type: string, format: date-time }
+        is_current_device: { type: boolean, description: True when the requesting device sent this message. }
+        sender_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Sending device identity when known. }
+        sender_display_name: { type: string, description: Current shared profile name; sender_name stays the original connection name. }
+        sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
+        text: { type: string }
       additionalProperties: false
     ModernMessage:
       oneOf:
-        - $ref: "#/components/schemas/TextMessage"
+        - $ref: "#/components/schemas/ModernTextMessage"
         - $ref: "#/components/schemas/ModernFileMessage"
       discriminator:
         propertyName: kind
