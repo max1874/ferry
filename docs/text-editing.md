@@ -8,7 +8,7 @@ Edit opens a draft. Cancel discards it; Save is the only publishing action. Text
 
 Each save includes the exact version that was opened or explicitly reviewed. If another device changes the text first, the server returns a conflict instead of overwriting it. The editor preserves the draft, shows the latest posted text and requires **Use this version** (or the native review action) before another Save. Reviewing does not publish. An uncertain response is never retried automatically.
 
-Clients poll edits independently from newly posted messages and deletions. They apply only newer versions, so a delayed successful response cannot replace a newer edit. Deleted messages do not reappear. On Web, deletion while editing keeps a separate read-only draft for copying without replacing the unsent composer draft. Native clients report that the edited message is unavailable.
+Clients poll edits independently from newly posted messages and deletions. They apply only newer versions, so a delayed successful response cannot replace a newer edit. Deleted messages do not reappear. Deletion while editing reports that the message was deleted and keeps the draft readable for copying, without replacing the unsent composer draft.
 
 ## Compatibility and acceptance
 

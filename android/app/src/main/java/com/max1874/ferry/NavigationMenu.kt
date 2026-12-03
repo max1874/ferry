@@ -12,6 +12,9 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 internal val menuIconPaths = listOf("M4 6h16", "M4 12h16", "M4 18h16")
@@ -35,7 +38,9 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
             NavigationDrawerItem({ Text("Change server") }, selected = false,
                 onClick = { if (state.canChangeServer) { close(); model.beginServerChange() } },
                 icon = { StrokeIcon(serverIconPaths, LocalContentColor.current, size = 18.dp) },
-                modifier = Modifier.padding(horizontal = 12.dp))
+                // The drawer item has no enabled state; show and announce it unavailable while busy.
+                modifier = Modifier.padding(horizontal = 12.dp).alpha(if (state.canChangeServer) 1f else 0.38f)
+                    .semantics { if (!state.canChangeServer) disabled() })
         }
     }
 }

@@ -2,7 +2,7 @@
 
 > English | [简体中文](large-files.zh-Hans.md)
 
-**Decided (Xalalau, 2026-12-02)**: Ferry streams file bodies between HTTP connections and disk instead of holding a complete upload or download in application memory. The default per-file limit is **512 MiB**, configurable from **1 byte to 56 GiB** in Settings on Web, Android and iOS. The UI labels binary units B, KB, MB and GB (1 KB = 1024 B).
+**Decided (Max, 2026-11-30)**: Ferry streams file bodies between HTTP connections and disk instead of holding a complete upload or download in application memory. The default per-file limit is **512 MiB**, configurable from **1 byte to 56 GiB** in Settings on Web, Android and iOS. The UI labels binary units B, KB, MB and GB (1 KB = 1024 B).
 
 ## Boundaries
 

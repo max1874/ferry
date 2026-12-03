@@ -6,7 +6,7 @@ async function decodeProfilePhoto(file) {
   const header = rasterHeader(bytes);
   const fits = size => size && size.width > 0 && size.height > 0 && Math.max(size.width, size.height) <= 4096;
   if (!fits(header)) throw new Error('Choose a PNG or JPEG up to 4096 pixels on each side.');
-  const bitmap = await createImageBitmap(new Blob([bytes], {type: header.type}));
+  const bitmap = await createImageBitmap(new Blob([bytes], {type: header.type}), {imageOrientation: 'from-image'});
   if (!fits(bitmap)) { bitmap.close(); throw new Error('The decoded photo is too large.'); }
   return bitmap;
 }
@@ -21,7 +21,6 @@ function createPhotoCrop({readBase, save, notice}) {
   const active = () => !choose.disabled && !choose.closest('[hidden]');
 
   function discard() {
-    if (picker) picker = {stale:true};
     if (!draft) return false;
     draft.bitmap?.close();
     draft = drag = null;
@@ -134,6 +133,8 @@ function createPhotoCrop({readBase, save, notice}) {
     finally { $('crop-cancel').disabled = false; if (draft === current) setReady(true); }
   });
 
+  // A pick outlives the page being hidden: mobile browsers hide it behind the system chooser.
+  // The base comparison is what rejects a pick made under other settings or another session.
   choose.addEventListener('click', () => {
     if (!active() || dialog.open) return;
     try { picker = {base:readBase()}; input.click(); }
@@ -148,7 +149,7 @@ function createPhotoCrop({readBase, save, notice}) {
     let visit;
     try {
       const base = readBase();
-      if (selection && (selection.stale || selection.base !== base)) throw new Error('Local settings changed; choose the photo again.');
+      if (selection && selection.base !== base) throw new Error('Local settings changed; choose the photo again.');
       visit = draft = {base, bitmap:null};
       center(); setReady(false);
       status.textContent = 'Opening photo…';

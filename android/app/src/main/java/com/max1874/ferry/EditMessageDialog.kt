@@ -14,20 +14,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
+/** [latest] is null once the message was deleted: the draft stays readable for copying. */
 @Composable
-internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text, supported: Boolean, status: String?, model: FerryViewModel) {
+internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, supported: Boolean, status: String?, model: FerryViewModel) {
     AlertDialog(
         onDismissRequest = model::cancelEdit,
+        // A stray tap outside must not discard the draft; Back and Cancel still close it.
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text("Edit message") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving,
+                OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving || latest == null,
                     label = { Text("Message text") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
-                edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (latest == null) Text("This message was deleted. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
+                else edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 edit.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (!supported) Text("Editing is unavailable on this server. Your draft has been kept.")
-                if (!edit.saving && latest.editSequence > edit.base) {
+                if (latest != null && !edit.saving && latest.editSequence > edit.base) {
                     Text("Latest version · ${latest.editLabel ?: "Edited"}", style = MaterialTheme.typography.labelLarge)
                     Box(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) { Text(latest.text) }
                     Text("Compare this with your draft. Using this version as the base keeps your text and does not save it yet.")
@@ -38,7 +43,7 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text, sup
                 }
             }
         },
-        confirmButton = { TextButton(model::saveEdit, enabled = supported && edit.canSave(latest)) { Text(if (edit.saving) "Saving…" else "Save") } },
-        dismissButton = { TextButton(model::cancelEdit, enabled = !edit.saving) { Text("Cancel") } },
+        confirmButton = { TextButton(model::saveEdit, enabled = latest != null && supported && edit.canSave(latest)) { Text(if (edit.saving) "Saving…" else "Save") } },
+        dismissButton = { TextButton(model::cancelEdit, enabled = !edit.saving) { Text(if (latest == null) "Close" else "Cancel") } },
     )
 }

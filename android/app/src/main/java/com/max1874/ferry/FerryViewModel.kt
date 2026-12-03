@@ -52,7 +52,7 @@ data class FerryUiState(
     val deviceName: String,
     val password: String = "",
     val draft: String = "",
-    val pasteOffer: String? = null,
+    val pasteOffer: PasteOffer? = null,
     val lockConfigured: Boolean = false,
     val locked: Boolean = false,
     val lockBusy: Boolean = false,
@@ -95,7 +95,7 @@ data class FerryUiState(
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> messages.find { it.id == editor.id } as? FerryMessage.Text }
     internal val canReadStorage: Boolean get() = !locked && display.showStorageIndicator && phase == ConnectionPhase.CONNECTED &&
         currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null && edit == null
-    val canChangeServer: Boolean get() = !locked && currentDevice != null && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
+    val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
     val canAddFiles: Boolean get() = !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
@@ -289,20 +289,27 @@ class FerryViewModel(
         }
     }
 
-    /** Only explicit Paste calls this; ordinary typing and IME edits keep their text draft. */
-    fun longPaste(text: String): Boolean {
-        if (!active || mutableState.value.locked) return true
-        if (!mutableState.value.display.offerTextFile || !exceedsMessageLimit(text)) return false
-        if (!canPrepare(1)) return true
+    /**
+     * Only explicit Paste calls this; ordinary typing and IME edits keep their text draft.
+     * False leaves the paste to the field, so a paste that cannot become a file is never lost.
+     */
+    fun longPaste(text: String, start: Int, end: Int): Boolean {
+        if (mutableState.value.locked) return true
+        if (!active || !mutableState.value.display.offerTextFile || !exceedsMessageLimit(text) || !canPrepare(1)) return false
         if (mutableState.value.display.paste == PasteChoice.Queue) queueText(text)
-        else mutableState.update { it.copy(pasteOffer = text) }
+        else mutableState.update { it.copy(pasteOffer = PasteOffer(text, it.draft, start, end)) }
         return true
     }
 
+    /** Declining is the ordinary paste, over the selection it was made on, unless the draft has moved on. */
     fun finishPaste(queue: Boolean) {
-        val text = mutableState.value.pasteOffer ?: return
+        val offer = mutableState.value.pasteOffer ?: return
         mutableState.update { it.copy(pasteOffer = null) }
-        if (queue && active && canPrepare(1)) queueText(text)
+        if (!active) return
+        if (queue && canPrepare(1)) queueText(offer.text)
+        else if (!queue && mutableState.value.draft == offer.draft) {
+            updateDraft(offer.draft.replaceRange(offer.start, offer.end, offer.text))
+        }
     }
 
     private fun queueText(text: String) {
@@ -666,8 +673,8 @@ class FerryViewModel(
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
             state.copy(messages = messages, images = state.images - id, bulkRecall = batch,
-                edit = state.edit?.takeUnless { it.id == id },
-                sendError = if (state.edit?.id == id) "The message was deleted. The editor was closed." else state.sendError)
+                // Keep a deleted message's draft readable for copying, as iOS and Web do.
+                edit = state.edit?.let { if (it.id == id) it.copy(saving = false, conflict = false, error = null) else it })
         }
     }
 
@@ -925,7 +932,8 @@ class FerryViewModel(
                     if (current != generation) return@withLock
                     val bitmap = try {
                         val photo = service.devicePhoto(server, credential, device)
-                        if (photo.revision != revision) null else withContext(ioDispatcher) {
+                        // An older row asks with the revision it was sent under; the device's current photo is the one to show.
+                        withContext(ioDispatcher) {
                             val source = headerPhotoSource(photo.bytes.inputStream())
                             try { decodeHeaderPhoto(centeredHeaderPhoto(source)) } finally { source.recycle() }
                         }
@@ -1162,11 +1170,11 @@ class FerryViewModel(
     }
 
     fun lockNow() {
-        if (mutableState.value.lockConfigured) sealOpening(keepOpening = false)
+        if (mutableState.value.lockConfigured) sealOpening()
     }
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
-    private fun sealOpening(keepOpening: Boolean) {
+    private fun sealOpening() {
         generation++
         cancelServerChange()
         suspendEdit()
@@ -1189,7 +1197,7 @@ class FerryViewModel(
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
-        mutableState.update { state -> state.copy(locked = state.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
+        mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
             photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, downloadingMessageId = null,
@@ -1293,9 +1301,14 @@ class FerryViewModel(
         }
     }
 
-    fun cancelServerChange() {
+    private fun pauseServerChange() {
         serverChangeRevision++
         serverChangeJob?.cancel(); serverChangeJob = null
+        mutableState.update { it.copy(serverChange = it.serverChange?.copy(password = "", connecting = false)) }
+    }
+
+    fun cancelServerChange() {
+        pauseServerChange()
         mutableState.update { it.copy(serverChange = null) }
     }
 
@@ -1366,12 +1379,12 @@ class FerryViewModel(
         }
     }
 
-    fun setActive(value: Boolean, keepOpening: Boolean = false) {
+    fun setActive(value: Boolean) {
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
                 mutableState.update { it.copy(lockConfigured = true) }
-                sealOpening(keepOpening = false)
+                sealOpening()
             }
             if (mutableState.value.locked) return
             finishPickerIfReady()
@@ -1381,14 +1394,15 @@ class FerryViewModel(
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
         } else {
-            cancelServerChange()
+            // Leaving to copy a new address keeps the change screen; its join and password do not survive.
+            if (mutableState.value.lockConfigured) cancelServerChange() else pauseServerChange()
             suspendEdit()
             stopStorageRead(clear = true)
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
             mutableState.update { it.copy(lockBusy = false, lockError = null) }
-            if (mutableState.value.lockConfigured) sealOpening(keepOpening)
+            if (mutableState.value.lockConfigured) sealOpening()
             finishPaste(false)
             cancelSharedPasswordRemoval()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.

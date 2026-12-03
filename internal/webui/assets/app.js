@@ -538,8 +538,11 @@ function updateComposer() {
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
   composerControls.disabled = Boolean(sendProgress);
+  const typing = document.activeElement === textInput;
   textInput.disabled = count > 0;
   sendButton.disabled = Boolean(sendProgress) || sendingText || (!count && !textInput.value.trim());
+  // A paste that queues a file disables the field it came from; Send is the next step.
+  if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
   updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
 }
 
@@ -556,7 +559,8 @@ function formatSize(bytes) {
 }
 
 function renderMessage(message) {
-  if (!localGate.open || document.hidden) return;
+  // A hidden tab still renders what a poll already fetched: the cursor moves past it.
+  if (!localGate.open) return;
   if (retracted.has(message.id)) return;
   if (rendered.has(message.id)) { receiveEdit(message); return; }
   rendered.add(message.id);
@@ -578,7 +582,6 @@ function renderMessage(message) {
   sourceIcon.setAttribute("aria-hidden", "true");
   const sender = document.createElement("span");
   sender.className = "sender";
-  sender.textContent = message.sender_display_name || message.sender_name;
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
@@ -787,7 +790,8 @@ function recoverDeletedEdit(id) {
 
 async function saveEdit(e) {
   const {message} = e;
-  const current = () => e === editor && !e.deleted && localGate.open && !document.hidden && e.generation === authGeneration && messageData.get(message.id) === message;
+  // Not tied to visibility: a response that lands while the tab is hidden must still finish the save.
+  const current = () => e === editor && !e.deleted && localGate.open && e.generation === authGeneration && messageData.get(message.id) === message;
   if (!current() || e.request || !supportsEdit || e.conflict || editVersion(message) !== e.base ||
       !e.input.value.trim() || e.input.value === message.text || new TextEncoder().encode(e.input.value).byteLength > 65536) return;
   e.request = new AbortController();
@@ -828,7 +832,7 @@ async function saveEdit(e) {
     if (current()) e.note = `Could not confirm the edit: ${error.name === 'AbortError' ? 'request interrupted; check the posted text before trying again.' : error.message}`;
   } finally {
     clearTimeout(timer);
-    if (current()) { e.request = null; refreshEditor(); }
+    if (e === editor) { e.request = null; refreshEditor(); }
   }
 }
 
@@ -1092,7 +1096,7 @@ function imageAttachment(message) {
 // an answer has to be queued again or it stays a loading placeholder for good.
 async function loadMessageImage(figure) {
   const message = pendingImages.get(figure);
-  if (!localGate.open || document.hidden || !figure.isConnected || !message || retracted.has(message.id)) return;
+  if (!localGate.open || !figure.isConnected || !message || retracted.has(message.id)) return;
   const generation = authGeneration;
   const authSignal = authController.signal;
   const request = new AbortController();
@@ -1139,7 +1143,7 @@ async function loadMessageImage(figure) {
 }
 
 function retryMessageImage(figure) {
-  if (localGate.open && !document.hidden && figure.isConnected) imageObserver.observe(figure);
+  if (localGate.open && figure.isConnected) imageObserver.observe(figure);
 }
 
 // The bubble tightened its padding for an image; a card needs it back.
@@ -1368,7 +1372,8 @@ async function readMessages() {
     if (generation !== authGeneration) return;
     // Sending and receiving obey the same rule, including travel during a Send.
     const follow = followsNewest();
-    const place = editScrollPlace();
+    // Measuring every row forces layout: only polls that carry edits need the reading place.
+    const place = payload.edited_messages?.length ? editScrollPlace() : null;
     supportsEdit = Number.isSafeInteger(payload.next_edit_cursor) && payload.next_edit_cursor >= 0 && Array.isArray(payload.edited_messages);
     for (const button of messagesElement.querySelectorAll('.edit-action')) button.hidden = !supportsEdit;
     for (const id of payload.retracted_ids || []) removeMessage(id);
@@ -1673,13 +1678,17 @@ function renderDevices(devices, serverTime) {
       }
       deviceList.append(row);
     }
-    const name = row.querySelector(".device-name");
-    if (device.display_name) {
-      const person = document.createElement("span"), connection = document.createElement("span");
-      person.className = "device-display-name"; person.textContent = device.display_name;
-      connection.className = "device-connection-name"; connection.textContent = device.name;
-      name.replaceChildren(person, " ", connection);
-    } else name.textContent = device.name;
+    const name = row.querySelector(".device-name"), label = `${device.display_name ?? ""}\n${device.name}`;
+    // The list sits in a live region: rewrite a name only when it changed.
+    if (name.dataset.label !== label) {
+      name.dataset.label = label;
+      if (device.display_name) {
+        const person = document.createElement("span"), connection = document.createElement("span");
+        person.className = "device-display-name"; person.textContent = device.display_name;
+        connection.className = "device-connection-name"; connection.textContent = device.name;
+        name.replaceChildren(person, " ", connection);
+      } else name.textContent = device.name;
+    }
     deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
   }
   for (const row of rows.values()) row.remove();
@@ -1721,7 +1730,8 @@ const profiles = createProfileSettings({
   },
 });
 const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
-document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); });
+// Devices stops its reads while hidden; coming back resumes them.
+document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
   if (id === "storage-enabled" || id === "storage-style") sidebarLayout.footer.appearance();
   if (id === "images") for (const message of messageData.values()) {
@@ -1927,14 +1937,15 @@ textInput.addEventListener("input", () => {
 
 textInput.addEventListener("paste", async (event) => {
   if (event.defaultPrevented || !event.cancelable) return;
-  const visit = confirmationVisit, generation = authGeneration;
-  const live = () => confirmationIsCurrent(visit, generation) && !sendProgress && !textInput.disabled && !textInput.readOnly;
-  if (!live()) { event.preventDefault(); return; }
   const image = pastedImage(event);
   if (image) { event.preventDefault(); stageAttachments([image]); return; }
   if (!preferences["offer-long-paste"]) return;
   const text = event.clipboardData?.getData("text/plain");
   if (!text || new Blob([text]).size <= 65536) return;
+  const visit = confirmationVisit, generation = authGeneration;
+  const live = () => confirmationIsCurrent(visit, generation) && !sendProgress && !textInput.disabled && !textInput.readOnly;
+  // Anything this view cannot offer stays an ordinary paste.
+  if (!live()) return;
   // Read only the data carried by this explicit Paste; never re-read the clipboard.
   event.preventDefault();
   if (preferences["long-paste"] === "ask") {

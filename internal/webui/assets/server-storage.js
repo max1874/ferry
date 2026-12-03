@@ -28,15 +28,17 @@ function createStoragePoll({session, visible, request, paint, now = () => perfor
     if (sample || known) paint(sample);
     known = !!sample;
   }
-  function invalidate() {
+  function cancel() {
     if (pending) { clearTimeout(pending.timer); pending.controller.abort(); pending = null; }
-    display(null);
   }
+  function invalidate() { cancel(); display(null); }
   function clear() { invalidate(); owner = null; due = 0; }
   async function sync() {
     const identity = session();
     if (identity !== owner) { invalidate(); owner = identity; due = 0; }
-    if (!identity || !visible()) { invalidate(); return; }
+    if (!identity) { invalidate(); return; }
+    // Hidden or offline keeps the last sample, as the native apps do; an interrupted read retries on return.
+    if (!visible()) { if (pending) { cancel(); due = 0; } return; }
     if (pending || now() < due) return;
     due = now() + 60_000;
     const read = pending = {controller: new AbortController(), timer: null};
