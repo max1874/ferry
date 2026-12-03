@@ -191,6 +191,7 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
         case file(URL)
         case pasted(Data)
         case dropped(DroppedFile)
+        case snapshot(TransferFile, isVoiceRecording: Bool)
     }
 
     let contents: Contents
@@ -221,7 +222,22 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
         mediaType = UTType(filenameExtension: copy.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
     }
 
+    nonisolated init(snapshot: TransferFile, size: Int64, isVoiceRecording: Bool = false) {
+        contents = .snapshot(snapshot, isVoiceRecording: isVoiceRecording)
+        name = snapshot.url.lastPathComponent
+        self.size = size
+        mediaType = isVoiceRecording ? "audio/mp4" : (UTType(filenameExtension: snapshot.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+    }
+
+    nonisolated var voicePreviewURL: URL? {
+        if case .snapshot(let file, true) = contents { file.url } else { nil }
+    }
+
     nonisolated var url: URL? {
-        if case .file(let url) = contents { url } else { nil }
+        switch contents {
+        case .file(let url): url
+        case .snapshot(let file, _): file.url
+        default: nil
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.max1874.ferry
 
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.IOException
@@ -14,10 +15,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 
-/** One private disk snapshot, owned by its queue entry. Only one send can run at once. */
-class DroppedFile internal constructor(private val channel: FileChannel) : Closeable {
+/** One private disk snapshot, owned by the selected attachment. Only one send can run at once. */
+class DroppedFile internal constructor(private val channel: FileChannel, internal val voicePreview: FileDescriptor? = null) : Closeable {
     fun open(): InputStream = object : FilterInputStream(Channels.newInputStream(channel.position(0))) {
-        // The queue entry (not an individual upload attempt) owns the descriptor, including on retry.
+        // The selection (not an individual upload attempt) owns the descriptor, including on retry.
         override fun close() = Unit
     }
 
@@ -27,21 +28,21 @@ class DroppedFile internal constructor(private val channel: FileChannel) : Close
 internal fun directoryType(type: String?) = type == android.provider.DocumentsContract.Document.MIME_TYPE_DIR ||
     type == "inode/directory" || type?.startsWith("vnd.android.cursor.dir/") == true
 
-/**
- * Copies a dropped item while the drag's read grant is held: the grant ends with the drop, long
- * before Send. Checked against the server's limit before and while copying, so no excess byte
- * reaches the disk.
- */
 internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File, limit: Long = FerryJson.MAX_FILE_BYTES): SelectedContent {
-    require(limit in 1..FerryJson.MAX_FILE_BYTES)
     val metadata = describe(uri)
     require(!directoryType(metadata.mediaType)) { "Drop a file, not a directory." }
-    checkUploadSize(metadata.size, limit, metadata.name)
+    return metadata.diskSnapshot(cacheDir, limit) { openForDrop(uri) }
+}
+
+/** [limit]: the server's maximum file size, checked before and while copying so no excess byte reaches the disk. */
+internal suspend fun SelectedContent.diskSnapshot(cacheDir: File, limit: Long, source: suspend () -> InputStream): SelectedContent {
+    require(limit in 1..FerryJson.MAX_FILE_BYTES)
+    checkUploadSize(size, limit, name)
     val context = currentCoroutineContext()
     context.ensureActive()
     val path = Files.createTempFile(cacheDir.toPath(), "ferry-drop-", ".tmp")
     // Unlink before writing any user bytes. Even process death reclaims the disk snapshot;
-    // no cleanup sweep can race another activity's live queue.
+    // no cleanup sweep can race another activity's live selection.
     val channel = try { FileChannel.open(path, READ, WRITE) } catch (error: IOException) {
         Files.deleteIfExists(path)
         throw error
@@ -49,17 +50,14 @@ internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File, limit: 
     var handedOff = false
     try {
         Files.delete(path)
-        val total = openForDrop(uri).use { input ->
+        val total = source().use { input ->
             // A provider pipe may ignore thread interruption. Closing its read end unblocks the copy.
             withBlockingCancellation(input::close) {
-                runInterruptible {
-                    input.copyUploadTo(Channels.newOutputStream(channel), metadata.size, limit, metadata.name, context)
-                }
+                runInterruptible { input.copyUploadTo(Channels.newOutputStream(channel), size, limit, name, context) }
             }
         }
         context.ensureActive()
-        require(metadata.size == null || metadata.size == total) { "The dropped file’s size changed. Drop it again." }
-        return metadata.copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
+        return copy(size = total, droppedFile = DroppedFile(channel)).also { handedOff = true }
     } finally {
         if (!handedOff) channel.close()
     }

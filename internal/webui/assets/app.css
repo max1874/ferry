@@ -230,8 +230,8 @@ body.compact-sidebar { --content-left: 56px; }
 #composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
 #attachment-queue { display: flex; flex-wrap: wrap; align-items: center; max-height: min(192px, 30vh); overflow-y: auto; margin: 0; padding: 6px 3px 0; list-style: none; }
 .composer:focus-within { border-color: var(--focus-border); }
-.composer-row { display: flex; align-items: center; gap: 8px; }
-.attachment-picker { position: relative; flex: 0 0 auto; }
+.composer-row { position: relative; display: flex; align-items: center; gap: 8px; }
+.attachment-picker { flex: 0 0 auto; }
 .attach, .send { width: 40px; height: 40px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
 .attach { background: var(--soft); }
 .attach:hover { background: var(--hover); }
@@ -262,7 +262,7 @@ textarea:disabled { color: var(--faint); }
 .footnote:empty { visibility: hidden; }
 .footnote.error { color: #c52c20; }
 
-.attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: 248px; padding: 7px; color: inherit; background: var(--raised); background: color-mix(in srgb, var(--raised) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
+.attachment-menu { position: absolute; z-index: 20; bottom: calc(100% + 12px); left: 0; width: min(248px, 100%); padding: 7px; color: inherit; background: var(--raised); background: color-mix(in srgb, var(--raised) 92%, transparent); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .15); backdrop-filter: blur(22px); }
 .attachment-menu > button { width: 100%; display: flex; align-items: center; gap: 11px; padding: 10px; color: inherit; text-align: left; background: transparent; border: 0; border-radius: 12px; cursor: pointer; }
 .attachment-menu > button:hover, .attachment-menu > button:focus-visible { background: var(--soft); outline: none; }
 .attachment-menu-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 11px; color: inherit; background: var(--soft); }
@@ -631,6 +631,14 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .play-bar-go { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
 .play-bar-go:hover { background: rgb(255 255 255 / .16); }
 .play-bar-go:disabled { opacity: .6; cursor: default; }
+
+.composer.is-recording .composer-row { display: none; }
+#voice-controls { min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
+#voice-state { font-size: 13px; font-weight: 600; }
+#voice-state::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; background: #d74a43; }
+#voice-time { font-size: 13px; font-variant-numeric: tabular-nums; }
+#voice-controls button { min-height: 36px; }
+#voice-preview { display: block; width: min(300px, 100%); height: 40px; margin: 0 0 6px; }
 
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }

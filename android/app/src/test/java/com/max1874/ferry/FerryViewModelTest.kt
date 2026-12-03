@@ -1275,6 +1275,181 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun recordingQueuesOnlyOnStopAndOnlyExplicitSendConsumesIt() = runTest {
+        val content = MemoryContentStore()
+        val attempts = mutableListOf<String>(); val payloads = mutableListOf<String>()
+        val peer = FakeService().apply { sendFileResult = { selected ->
+            attempts += selected.name
+            if (selected.mediaType == "audio/mp4") {
+                payloads += selected.open(content).bufferedReader().use { it.readText() }
+                if (payloads.size == 1) error("unconfirmed")
+            }
+            textMessage(attempts.size)
+        } }
+        val model = connectedComposer(content, peer)
+        model.updateDraft("keep text"); model.pick("old"); runCurrent()
+        model.requestVoice(); val ticket = model.state.value.voice!!.ticket
+        model.requestVoice(); model.send(); runCurrent()
+        assertEquals(ticket, model.state.value.voice!!.ticket); assertTrue(attempts.isEmpty())
+        val output = VoiceFile(temp.root)
+        java.io.FileOutputStream(output.fd).use { stream ->
+            stream.write("stand-in for encoded bytes".toByteArray())
+            var closes = 0
+            model.voicePermission(ticket, true) { object : VoiceCapture {
+                override fun finish() = output.take()
+                override fun close() { closes++; output.close() }
+            } }
+            model.voicePermission(ticket, true) { error("duplicate start") }
+            model.send(); runCurrent(); assertTrue(attempts.isEmpty())
+            assertTrue(temp.root.listFiles()!!.isEmpty()) // No named audio file, even while recording.
+            model.finishVoice(ticket); model.finishVoice(ticket); runCurrent()
+            assertEquals(1, closes); assertTrue(attempts.isEmpty()); assertNull(model.state.value.voice)
+            val (original, voice) = model.state.value.files
+            assertEquals("old", original.file.uri); assertTrue(voice.file.name.endsWith(".m4a"))
+            assertEquals("audio/mp4", voice.file.mediaType); assertEquals("keep text", model.state.value.draft)
+            model.send(); runCurrent(); assertEquals(voice.id, model.state.value.files.single().id)
+            assertEquals("unconfirmed", model.state.value.files.single().error)
+            model.send(); runCurrent(); assertTrue(model.state.value.files.isEmpty())
+            assertEquals(listOf(original.file.name, voice.file.name, voice.file.name), attempts)
+            assertEquals(List(2) { "stand-in for encoded bytes" }, payloads)
+            assertTrue(runCatching { voice.file.open(content) }.exceptionOrNull() is ClosedChannelException)
+            assertEquals("keep text", model.state.value.draft)
+        }
+        model.disconnect()
+    }
+
+    @Test fun permissionAndRecorderCallbacksCannotRestartOrAffectAnotherTake() = runTest {
+        val model = connectedComposer(MemoryContentStore())
+        model.requestVoice(); val stale = model.state.value.voice!!.ticket
+        model.disconnect(); model.connect(); runCurrent()
+        model.updateDraft("private"); model.pick("keep"); runCurrent()
+        val files = model.state.value.files
+        model.requestVoice(); val denied = model.state.value.voice!!.ticket
+        var starts = 0; var releases = 0; var finishes = 0
+        var lateError: (() -> Unit)? = null
+        val open: (() -> Unit) -> VoiceCapture = { report ->
+            starts++; lateError = report
+            object : VoiceCapture {
+                override fun finish(): SelectedContent { finishes++; error("no valid frames") }
+                override fun close() { releases++ }
+            }
+        }
+        model.voicePermission(stale, true, open); model.voicePermission(denied, false, open)
+        assertEquals(0, starts); assertNull(model.state.value.voice); assertTrue(model.state.value.sendError!!.contains("permission"))
+        fun begin(): Long {
+            model.requestVoice(); val t = model.state.value.voice!!.ticket
+            model.voicePermission(t, true, open); return t
+        }
+        val canceled = begin(); val oldCallback = lateError!!; model.discardVoice(canceled)
+        val live = begin(); oldCallback(); model.finishVoice(canceled)
+        assertEquals(live, model.state.value.voice!!.ticket)
+        model.finishVoice(live); assertTrue(model.state.value.sendError!!.contains("No usable audio"))
+        begin(); lateError!!(); assertNull(model.state.value.voice)
+        begin(); model.openSearch(); assertNull(model.state.value.voice); model.closeSearch()
+        begin(); model.setActive(false); model.setActive(true); runCurrent(); assertNull(model.state.value.voice)
+        begin(); model.openSettings(); model.changeLock("", "secret"); runCurrent(); model.closeSettings()
+        begin(); model.setActive(false); model.setActive(true); assertTrue(model.state.value.locked)
+        lateError!!(); assertEquals(7, starts); assertEquals(starts, releases); assertEquals(1, finishes)
+        assertEquals(files, model.state.value.files); assertEquals("private", model.state.value.draft)
+        model.disconnect()
+    }
+
+    @Test fun durationLimitStagesOnceWithoutSendingAndFullQueueDoesNotRequestTheMic() = runTest {
+        val peer = FakeService(); val model = connectedComposer(MemoryContentStore(), peer)
+        model.pick(*Array(MAX_QUEUED_FILES - 1) { "queued$it" }); runCurrent()
+        model.requestVoice(); val ticket = model.state.value.voice!!.ticket
+        var closes = 0
+        model.voicePermission(ticket, true) { object : VoiceCapture {
+            override fun finish() = SelectedContent("", "Voice.m4a", "audio/mp4", 10)
+            override fun close() { closes++ }
+        } }
+        advanceTimeBy(VOICE_LIMIT_MS - 1); runCurrent(); assertTrue(model.state.value.voice!!.recording)
+        advanceTimeBy(1); runCurrent(); assertEquals(1, closes)
+        assertEquals(MAX_QUEUED_FILES, model.state.value.files.size); assertEquals("Voice.m4a", model.state.value.files.last().file.name)
+        model.requestVoice(); assertNull(model.state.value.voice); model.disconnect()
+    }
+
+    @Test fun emptyVoiceFileCannotBeStagedAndClosingReclaimsItsDescriptor() {
+        val output = VoiceFile(temp.root); val fd = output.fd
+        assertTrue(runCatching { output.take() }.isFailure); output.close()
+        assertTrue(!fd.valid()); assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun confirmedPhotoWaitsForForegroundAndExplicitSendRetriesOnlyTheImmutableSnapshot() = runTest {
+        val content = MemoryContentStore()
+        val jpeg = byteArrayOf(-1, -40, -1, 12, 34)
+        val attempts = mutableListOf<String>()
+        val peer = FakeService().apply { sendFileResult = { file ->
+            attempts += file.mediaType
+            if (file.mediaType == "image/jpeg") {
+                assertTrue(file.open(content).use { it.readBytes() }.contentEquals(jpeg))
+                if (attempts.size == 2) error("unconfirmed")
+            }
+            textMessage(attempts.size)
+        } }
+        val model = connectedComposer(content, peer)
+        model.updateDraft("keep this"); model.pick("existing"); runCurrent()
+        var revoked = 0
+        val shot = model.startCamera { CameraFiles(temp.root).create(CameraKind.Photo) { revoked++ } }!!
+        model.requestVoice(); model.send(); model.clearFiles(); runCurrent()
+        assertNull(model.state.value.voice); assertTrue(attempts.isEmpty()); assertTrue(!model.state.value.canAddFiles)
+        model.setActive(false)
+        java.io.RandomAccessFile(shot.file, "rw").use { cameraFd ->
+            cameraFd.write(jpeg)
+            model.cameraResult(shot.ticket, true); model.cameraResult(shot.ticket, false)
+            assertEquals(1, revoked); assertTrue(!shot.file.exists()); runCurrent()
+            assertEquals("existing", model.state.value.files.single().file.uri)
+            // An open camera FD outlives URI revocation. It must not edit either upload attempt.
+            cameraFd.seek(0); cameraFd.write(ByteArray(jpeg.size))
+            model.setActive(true); runCurrent()
+            val queued = model.state.value.files.last()
+            assertTrue(queued.file.name.endsWith(".jpg")); assertNull(model.state.value.cameraTicket)
+            assertTrue(attempts.isEmpty()); model.send(); runCurrent()
+            assertEquals(queued.id, model.state.value.files.single().id); assertEquals("unconfirmed", model.state.value.files.single().error)
+            model.send(); runCurrent(); assertTrue(model.state.value.files.isEmpty())
+            assertTrue(runCatching { queued.file.open(content) }.exceptionOrNull() is ClosedChannelException)
+        }
+        assertEquals(listOf("application/octet-stream", "image/jpeg", "image/jpeg"), attempts)
+        assertEquals("keep this", model.state.value.draft); model.disconnect()
+    }
+
+    @Test fun cameraReturnKeepsOpeningLockAcrossPauseAndRebindAndQueuesOnlyAfterUnlock() = runTest {
+        val peer = FakeService().apply { joinResult = { AccessClaim(device(), "token") } }
+        val model = model(peer, this); model.start(); model.updateServerAddress("http://ferry.local"); model.connect(); runCurrent()
+        model.openSettings(); model.changeLock("", "local"); runCurrent(); model.closeSettings()
+        model.updateDraft("private"); model.pick("prior"); runCurrent()
+        val shot = model.startCamera { CameraFiles(temp.root).create(CameraKind.Video) {} }!!
+        model.cameraLaunched(shot.ticket); assertTrue(model.state.value.locked) // Even in multi-window without onStop.
+        model.setActive(false)
+        assertEquals(shot.ticket, model.awaitingCameraTicket) // New Activity rebinds this exact key; no relaunch.
+        shot.file.writeBytes(byteArrayOf(0, 0, 0, 16) + "ftypiso6".toByteArray() + ByteArray(4))
+        model.cameraResult(shot.ticket, true); assertNull(model.awaitingCameraTicket); runCurrent()
+        model.setActive(true); model.unlock("wrong"); runCurrent()
+        assertTrue(model.state.value.locked); assertEquals("prior", model.state.value.files.single().file.uri)
+        model.unlock("local"); runCurrent(); model.cameraResult(shot.ticket, true)
+        assertEquals(listOf("application/octet-stream", "video/mp4"), model.state.value.files.map { it.file.mediaType })
+        assertTrue(model.state.value.files.last().file.name.endsWith(".mp4")); assertTrue(peer.fileWrites.isEmpty())
+        assertEquals("private", model.state.value.draft); model.disconnect()
+    }
+
+    @Test fun canceledLateAndInterruptedCameraRequestsCannotConsumeOrClearTheNextTicket() = runTest {
+        val model = connectedComposer(MemoryContentStore()); model.updateDraft("keep"); model.pick("before"); runCurrent()
+        val revoked = mutableListOf<java.io.File>()
+        fun take() = model.startCamera { CameraFiles(temp.root).create(CameraKind.Photo, revoked::add) }!!
+        val canceled = take(); canceled.file.writeText("partial"); model.cameraResult(canceled.ticket, false)
+        assertTrue(!canceled.file.exists()); assertNull(model.state.value.sendError)
+        val old = take(); model.openSearch(); model.closeSearch(); assertTrue(!old.file.exists())
+        assertEquals("before", model.state.value.files.single().file.uri); assertEquals("keep", model.state.value.draft)
+        val copying = take(); copying.file.writeBytes(byteArrayOf(-1, -40, -1, 0)); model.cameraResult(copying.ticket, true)
+        model.disconnect(); model.connect(); runCurrent() // IO dispatched for the old session cannot append.
+        model.updateDraft("new"); val live = take()
+        for (stale in listOf(canceled, old, copying)) model.cameraResult(stale.ticket, true)
+        assertEquals(live.ticket, model.awaitingCameraTicket); assertTrue(live.file.exists()); assertTrue(model.state.value.files.isEmpty())
+        assertEquals("new", model.state.value.draft); model.disconnect()
+        assertEquals(listOf(canceled.file, old.file, copying.file, live.file), revoked)
+        assertTrue(temp.root.walk().none { it.isFile })
+    }
+
     @Test fun delayedFavoriteWriteCannotRestoreAStarRemovedByAnotherDevice() = runTest {
         val row = textMessage(1)
         val pending = CompletableDeferred<FavoriteChange>()
@@ -1453,6 +1628,7 @@ class FerryViewModelTest {
             FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
         }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
+        val fileWrites = mutableListOf<SelectedContent>()
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
@@ -1482,7 +1658,7 @@ class FerryViewModelTest {
             retractResult(id)
         }
         override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
-        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long) = sendFileResult(file)
+        override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage { fileWrites += file; return sendFileResult(file) }
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {

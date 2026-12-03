@@ -114,7 +114,7 @@ private val darkScheme = darkColorScheme(primary = ferryBlue, background = Color
 private val lightScheme = lightColorScheme(primary = Color(0xFF0066CC), background = Color(0xFFFAFAFA), surface = Color.White)
 
 @Composable
-internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState) {
+internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState, onCamera: (CameraKind) -> Unit) {
     val dark = when (state.display.theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
         ThemeChoice.Light -> false
@@ -147,10 +147,12 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         dropTargetVisible = dropTargetVisible,
                         onPickPhoto = { pickers.launch(PickKind.Photos) },
                         onPickFile = { pickers.launch(PickKind.Files) },
+                        onCamera = onCamera,
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     ) }
                 }
                 if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
+                if (!state.locked) state.voice?.let { VoiceDialog(it, model) }
                 if (!state.locked) state.export?.let { ExportDialog(it, model, { pickers.launch(PickKind.Folder) }, pickers::launchExport) }
                 if (!state.locked) state.search?.takeUnless { it.filter }?.let { SearchDialog(it, state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) } }
                 if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
@@ -281,6 +283,7 @@ private fun TimelineScreen(
     dropTargetVisible: Boolean,
     onPickPhoto: () -> Unit,
     onPickFile: () -> Unit,
+    onCamera: (CameraKind) -> Unit,
     onDownload: (String, FerryFile) -> Unit,
 ) {
     val filtered = state.search?.takeIf { it.filter }
@@ -428,7 +431,7 @@ private fun TimelineScreen(
         if (batch == null && dropTargetVisible) {
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
-        if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile) }
+        if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
         else if (batch != null) Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
             if (batch.attemptSize == 0) {
@@ -708,7 +711,7 @@ private fun CopyButton(value: String, enabled: Boolean = true) {
 }
 
 @Composable
-private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit) {
+private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     if (state.pasteOffer != null) AlertDialog(
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
@@ -734,7 +737,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     "Sending ${state.files.first().file.name}…" else "${state.files.size} queued",
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (state.isSending) TextButton(onClick = model::stopUploads, enabled = !state.stoppingUploads) { Text("Stop") }
-                else TextButton(onClick = model::clearFiles, enabled = !state.preparingFile) { Text("Clear all") }
+                else TextButton(onClick = model::clearFiles, enabled = !state.capturing && !state.preparingFile) { Text("Clear all") }
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                 items(state.files, key = { it.id }) { entry ->
@@ -744,7 +747,10 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             Text(entry.file.size?.let(::byteCount) ?: "Unknown size", style = MaterialTheme.typography.bodySmall)
                             entry.error?.let { ErrorText(it) }
                         }
-                        TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.isSending && !state.preparingFile) { Text("Remove") }
+                        entry.file.droppedFile?.voicePreview?.let { fd ->
+                            if (!state.isSending && !state.capturing) VoicePreviewButton(entry.file.name, fd)
+                        }
+                        TextButton(onClick = { model.removeFile(entry.id) }, enabled = !state.capturing && !state.isSending && !state.preparingFile) { Text("Remove") }
                     }
                 }
             }
@@ -763,6 +769,9 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                 }
                 MessageInput(state, model, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
+                val canCapture = state.captureEligible && !state.capturing
+                CameraButton(canCapture, onCamera)
+                VoiceButton(canCapture, model::requestVoice)
                 val retry = state.files.firstOrNull()?.error != null && !state.isSending
                 Button(
                     onClick = model::send,
@@ -782,6 +791,23 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 7.dp),
         )
+    }
+}
+
+private val cameraIcon = listOf("M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z",
+    "M16 13a4 4 0 1 1-8 0a4 4 0 1 1 8 0z")
+
+@Composable
+private fun CameraButton(enabled: Boolean, capture: (CameraKind) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.size(48.dp).semantics {
+            contentDescription = "Camera"
+        }) { StrokeIcon(cameraIcon, LocalContentColor.current, size = 22.dp) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem({ Text("Take photo") }, { open = false; capture(CameraKind.Photo) }, enabled = enabled)
+            DropdownMenuItem({ Text("Record video") }, { open = false; capture(CameraKind.Video) }, enabled = enabled)
+        }
     }
 }
 

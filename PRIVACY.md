@@ -18,6 +18,13 @@ Ferry does not require a cloud account or collect your shared messages and files
 
 Ordinary message and file transfers use the Server address you enter. Ferry does not read your clipboard in the background and does not contain analytics, advertising or crash-reporting SDKs. Optional publisher requests are described separately below.
 
+## Voice and camera capture
+
+Microphone or camera permission is requested only after you start a capture. A completed take stays in the local outgoing queue until you press Send. Discarding it does not upload it. Capture runs in the foreground and pending results are bound to the current capture and session. Ferry does not automatically add captures to the photo library. Camera files may contain metadata.
+
+On the Web, an unsupported or insecure recording environment uses the system audio picker instead; the photo/video picker may also offer capture. The operating system controls what those pickers provide. Ferry's server does not transcribe recordings, and uploads remain subject to the ordinary file-size limit.
+
+
 ## What the Ferry Server stores
 
 The Server stores what is needed to show the shared timeline:
