@@ -1,5 +1,6 @@
 package com.max1874.ferry
 
+import android.app.Activity
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -69,6 +70,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -81,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.view.WindowCompat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -95,6 +98,16 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         ThemeChoice.System -> isSystemInDarkTheme()
         ThemeChoice.Light -> false
         ThemeChoice.Dark -> true
+    }
+    // enableEdgeToEdge picks the bar icons from the system theme; follow the app's instead.
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
     }
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -398,7 +411,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                     Spacer(Modifier.width(6.dp))
                 }
                 val sender = if (mine && display.aliasConfigured) display.alias.ifBlank { currentDevice?.name ?: message.senderName }
-                    else message.profile?.displayName ?: message.senderName
+                    else message.profile?.displayName?.let { "$it · ${message.senderName}" } ?: message.senderName
                 Text("$sender · ${formatTime(message.createdAt)}", Modifier.weight(1f, fill = false),
                      maxLines = 1, overflow = TextOverflow.Ellipsis,
                      style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -578,7 +591,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
         text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Your existing draft stays.") },
         confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
-        dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Keep as text") } },
     )
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }

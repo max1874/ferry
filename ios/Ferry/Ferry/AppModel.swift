@@ -780,18 +780,28 @@ final class AppModel {
     }
 
     private func append(_ incoming: [MessagePayload]) {
-        var inserted = false
+        var fresh: [MessagePayload] = []
         for message in incoming {
-            guard messageStates[message.id] != .retracted else { continue }
-            if let index = messages.firstIndex(where: { $0.id == message.id }) {
-                guard message.sequence == messages[index].sequence, let id = message.senderID else { continue }
-                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
-            } else {
+            switch messageStates[message.id] {
+            case nil:
                 messageStates[message.id] = .visible
-                messages.append(message); inserted = true
+                fresh.append(message)
+            case .visible:
+                // Seen again (a send confirmation, then the poll): keep the profile the feed carries.
+                guard let id = message.senderID,
+                      let index = messages.firstIndex(where: { $0.id == message.id }),
+                      messages[index].sequence == message.sequence else { continue }
+                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
+            case .retracted:
+                continue
             }
         }
-        if inserted { messages.sort { $0.sequence < $1.sequence } }
+        fresh.sort { $0.sequence < $1.sequence }
+        guard let first = fresh.first else { return }
+        // A send confirmation can reach us before a poll with older messages.
+        let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false
+        messages.append(contentsOf: fresh)
+        if overlaps { messages.sort { $0.sequence < $1.sequence } }
     }
 
     private func handle(_ error: Error, generation current: UUID) {

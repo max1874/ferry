@@ -2,7 +2,7 @@
 
 > [English](large-files.md) | 简体中文
 
-**Decided（Xalalau，2026-12-02）**：Ferry 在 HTTP 连接与磁盘之间流式传输文件，不将整个上传或下载保存在应用内存中。默认单文件上限为 **512 MiB**，可在 Web、Android 和 iOS 的 Settings 中设为 **1 字节至 56 GiB**。界面使用 B、KB、MB、GB 标签，按二进制换算（1 KB = 1024 B）。
+**Decided（Max，2026-11-30）**：Ferry 在 HTTP 连接与磁盘之间流式传输文件，不将整个上传或下载保存在应用内存中。默认单文件上限为 **512 MiB**，可在 Web、Android 和 iOS 的 Settings 中设为 **1 字节至 56 GiB**。界面使用 B、KB、MB、GB 标签，按二进制换算（1 KB = 1024 B）。
 
 ## 边界
 
