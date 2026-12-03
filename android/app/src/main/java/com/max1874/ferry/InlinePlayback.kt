@@ -152,6 +152,9 @@ internal fun NowPlayingBar(model: FerryViewModel) {
     val active = controller.current ?: return
     val name = active.message.file.name
     val white = Color.White
+    val scope = rememberCoroutineScope()
+    var revealing by remember(active) { mutableStateOf(false) }
+    var issue by remember(active) { mutableStateOf<String?>(null) }
     CompositionLocalProvider(LocalContentColor provides white) {
         // A full-width strip at the top of the screen, above the screen's own top bar.
         Row(Modifier.fillMaxWidth().background(playBarBlue).padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -159,7 +162,19 @@ internal fun NowPlayingBar(model: FerryViewModel) {
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.semantics { contentDescription = "Now playing: $name" })
+                issue?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 PlaybackControls(active, onBlue = true)
+            }
+            // Back to the playing message in the chat, from any screen.
+            IconButton({
+                if (!revealing) { revealing = true; issue = null; scope.launch {
+                    try { if (!model.revealMessage(active.message)) issue = "The message is unavailable in this session." }
+                    catch (error: CancellationException) { throw error }
+                    catch (error: Exception) { issue = error.message ?: "Could not open the message." }
+                    finally { revealing = false }
+                } }
+            }, enabled = !revealing, modifier = Modifier.semantics { contentDescription = "Go to message: $name" }) {
+                StrokeIcon(goToMessageIconPaths, white, size = 22.dp)
             }
             IconButton({ controller.stop(active) }, modifier = Modifier.semantics { contentDescription = "Close $name" }) {
                 StrokeIcon(closeIconPaths, white, size = 22.dp)
@@ -168,6 +183,7 @@ internal fun NowPlayingBar(model: FerryViewModel) {
     }
 }
 
+private val goToMessageIconPaths = listOf("M9 14l-4-4 4-4", "M5 10h11a4 4 0 1 1 0 8h-1")
 private val closeIconPaths = listOf("M6 6l12 12", "M18 6L6 18")
 
 /** The audio bar's controls: Play/Pause, seek and time. [NowPlayingBar] shows them all; a row has Play/Pause

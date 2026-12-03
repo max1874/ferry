@@ -127,3 +127,9 @@ Playback and saving are separate actions. Listening to a complete file is not re
 **Close** stops playback and removes the bar; the bar also goes away when playback finishes. Starting another file replaces the current player. Locking, disconnecting, leaving the app, hiding the Web page or deleting the playing original ends the session.
 
 Turning Play bar off stops the persistent player. Subsequent inline playback stops when you leave its view; on Android and iOS it also stops when that message leaves the screen. This is a foreground playback feature, not a background media service.
+
+## Return to the playing message
+
+Choose **Go to message** in the play bar to return from the current in-app view to the exact attachment being played. It loads earlier chat pages when necessary and reveals the original without restarting the player. The target is the stored message, not a filename match, so two files with the same name remain distinct.
+
+Navigation keeps the active playback position and does not send or replace your draft. If the original is no longer available, Ferry reports that outcome instead of jumping to another item. Changes of session or a stopped player cancel an outstanding jump.

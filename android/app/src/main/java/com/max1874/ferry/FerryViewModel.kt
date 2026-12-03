@@ -2284,6 +2284,37 @@ class FerryViewModel(
     }
 
 
+    private var revealRequest = 0L
+
+    /** Validate the exact original before leaving a result view; a recall always wins. */
+    suspend fun revealMessage(message: FerryMessage): Boolean {
+        val server = endpoint ?: return false
+        val credential = token ?: return false
+        fun allowed() = active && !state.value.locked && state.value.currentDevice != null &&
+            state.value.bulkRecall == null && message.id !in retracted
+        if (!allowed()) return false
+        if (state.value.export?.busy == true) throw FerryProtocolException("Stop the export before opening its message.")
+        val current = generation
+        try {
+            val live = service.liveMessage(server, credential, message.id, message.sequence)
+                ?: throw FerryProtocolException("That message is no longer available.")
+            currentCoroutineContext().ensureActive()
+            if (current != generation || !allowed()) return false
+            append(live)
+        } catch (error: FerryApiException) {
+            if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+            throw error
+        }
+        if (current != generation || !allowed()) return false
+        if (state.value.access != null) closeSettings()
+        if (state.value.devices != null) closeDevices()
+        cancelServerChange()
+        closeFavorites(); closeSearch(); closeExport()
+        mutableState.update { it.copy(reveal = SearchJump(message.id, ++revealRequest)) }
+        return true
+    }
+
+
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()
         if (name.isEmpty() || name.toByteArray(Charsets.UTF_8).size > 64 || name.any(Char::isISOControl)) {

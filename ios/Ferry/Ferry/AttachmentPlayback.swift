@@ -19,6 +19,8 @@ import SwiftUI
     private(set) var title = ""
     /// The sent message playing, for the bar's Go to message.
     private(set) var message: MessagePayload?
+    /// Go to message, for the chat to handle once.
+    private(set) var reveal: PlaybackReveal?
     private(set) var elapsed: Double = 0
     private(set) var duration: Double = 0
     private(set) var playing = false
@@ -68,8 +70,16 @@ import SwiftUI
         if let clock { clock.player.removeTimeObserver(clock.token); self.clock = nil }
         if case .playing(let player) = phase { player.pause(); player.replaceCurrentItem(with: nil) }
         owner = nil; phase = .idle
-        title = ""; message = nil; elapsed = 0; duration = 0; playing = false; ended = false
+        title = ""; message = nil; reveal = nil; elapsed = 0; duration = 0; playing = false; ended = false
     }
+
+    /// The bar's Go to message.
+    func requestReveal() {
+        guard showsBar, let message else { return }
+        reveal = PlaybackReveal(message: message)
+    }
+
+    func finishReveal(_ request: PlaybackReveal) { if reveal == request { reveal = nil } }
 
     /// The bar's Play/Pause. The time observer confirms the state once playback starts or stops.
     func toggle() {
@@ -135,6 +145,12 @@ import SwiftUI
         phase = .playing(player)
         player.play()
     }
+}
+
+/// One tap on the bar's Go to message.
+struct PlaybackReveal: Equatable {
+    let message: MessagePayload
+    let token = UUID()
 }
 
 struct AttachmentPlayer: View {
@@ -324,6 +340,11 @@ struct PlaybackBar: View {
                 Text(verbatim: "\(Self.clock(scrubbing ?? playback.elapsed)) / \(Self.clock(playback.duration))")
                     .font(.caption.monospacedDigit())
             }
+            // Back to the playing message in the chat, from any screen or sheet.
+            Button("Go to message", systemImage: "arrow.uturn.backward") { playback.requestReveal() }
+                .labelStyle(.iconOnly).frame(width: 32, height: 32)
+                .disabled(playback.message == nil)
+                .accessibilityLabel("Go to message: \(playback.title)")
             Button("Close player", systemImage: "xmark") { playback.stop() }
                 .labelStyle(.iconOnly).frame(width: 32, height: 32)
                 .accessibilityLabel("Close \(playback.title)")

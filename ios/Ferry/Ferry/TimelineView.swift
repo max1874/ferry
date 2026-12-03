@@ -59,6 +59,8 @@ struct TimelineView: View {
     @State private var topBlock: String?
     @State private var earlierJob: Task<Void, Never>?
     @State private var earlierIssue: String?
+    @State private var revealJob: Task<Void, Never>?
+    @State private var revealRevision = UUID()
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -174,24 +176,34 @@ struct TimelineView: View {
                 }
                 // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
+                .safeAreaInset(edge: .top) {
+                    if readingID != nil {
+                        Button("Back to latest", systemImage: "arrow.down") {
+                            readingID = nil; followingNewest = true
+                            if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }.buttonStyle(.glass)
+                    }
+                }
+                .onChange(of: model.playback.reveal) { _, request in
+                    guard let request else { return }
+                    model.playback.finishReveal(request)
+                    revealPlaying(request.message, proxy: proxy)
+                }
                 .safeAreaInset(edge: .bottom) { composer }
                 .sheet(isPresented: $showingFilter, onDismiss: {
                     guard let target = pendingJump else { return }
-                    pendingJump = nil; followingNewest = false
-                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
-                    readingID = target.id
+                    pendingJump = nil
+                    reveal(target, proxy: proxy)
                 }) { FilteredTimeline(model: model) { pendingJump = $0 }.playbackBar(model.playback) }
                 .sheet(isPresented: $showingSearch, onDismiss: {
                     guard let target = pendingJump else { return }
-                    pendingJump = nil; followingNewest = false
-                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
-                    readingID = target.id
+                    pendingJump = nil
+                    reveal(target, proxy: proxy)
                 }) { HistoryBrowser(model: model) { pendingJump = $0 }.playbackBar(model.playback) }
                 .sheet(isPresented: $showingFavorites, onDismiss: {
                     guard let target = pendingJump else { return }
-                    pendingJump = nil; followingNewest = false
-                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
-                    readingID = target.id
+                    pendingJump = nil
+                    reveal(target, proxy: proxy)
                 }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0 }.playbackBar(model.playback) }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
@@ -273,7 +285,7 @@ struct TimelineView: View {
                     clearPendingPaste()
                 }
             } message: { _ in Text("Only Send publishes it. The existing draft stays unchanged when you queue a file.") }
-            .onChange(of: model.sessionID) { clearPendingPaste(); selectingText = nil; showingFavorites = false; galleryID = nil }
+            .onChange(of: model.sessionID) { clearPendingPaste(); selectingText = nil; showingFavorites = false; galleryID = nil; revealJob?.cancel() }
             .onChange(of: model.draft) { if pendingPaste != nil { clearPendingPaste() } }
             .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
             .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }
@@ -307,6 +319,38 @@ struct TimelineView: View {
             guard !items.isEmpty else { return }
             pickedPhotos = []
             model.addPhotos(items)
+        }
+    }
+
+    /// Realize the containing lazy block first, then the row's onChange centers the exact member.
+    private func reveal(_ message: MessagePayload, proxy: ScrollViewProxy) {
+        earlierJob?.cancel(); composerFocused = false; followingNewest = false
+        if let batch = message.batchID { collapsedGroups.remove("batch:" + batch) }
+        readingID = message.id
+        if let block = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).first(where: { $0.members.contains { $0.id == message.id } }) {
+            proxy.scrollTo(block.id, anchor: .center)
+        }
+    }
+
+    /// The persistent bar returns from navigation or browsing to the exact sent attachment.
+    private func revealPlaying(_ message: MessagePayload, proxy: ScrollViewProxy) {
+        guard model.recallSelection == nil, model.isActive, !model.localLock.locked else { return }
+        revealJob?.cancel(); revealRevision = UUID()
+        let revision = revealRevision, session = model.sessionID
+        menuChoice = nil; path = []; showingMenu = false; galleryID = nil; selectingText = nil; editingMessage = nil
+        showingExport = false; model.groups.finishSave(saved: false)
+        revealJob = Task {
+            defer { if revision == revealRevision { revealJob = nil } }
+            do {
+                let original = try await model.locate(message)
+                guard !Task.isCancelled, revision == revealRevision, session == model.sessionID, model.isActive else { return }
+                if showingSearch || showingFavorites || showingFilter {
+                    pendingJump = original
+                    showingSearch = false; showingFavorites = false; showingFilter = false
+                } else { reveal(original, proxy: proxy) }
+            } catch {
+                if !Task.isCancelled, revision == revealRevision, session == model.sessionID { model.fileImportFailed(error) }
+            }
         }
     }
 
