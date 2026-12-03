@@ -22,7 +22,8 @@
 #storage-meter:not([data-known]) circle { stroke-dasharray: 3 3; }
 #storage-meter:not([data-known]) :is(.storage-line, .storage-segments i) { background: repeating-linear-gradient(115deg, var(--storage-track) 0 2px, transparent 2px 4px); }
 .server-popover { grid-area: var(--storage-anchor, logo); bottom: calc(100% + 6px); }
-.server-popover.privacy { grid-area: info; }
+/* Above the title, so the notice never covers the server name. */
+.server-popover.privacy { grid-row: title-start / info-end; grid-column: title; }
 [data-storage-style="segments"] .server-popover:not(.privacy) { left: auto; right: 0; }
 [data-storage-style="segments"] .server-popover:not(.privacy)::after { right: 16px; left: auto; }
 #storage-details strong { font-size: 13px; }

@@ -46,6 +46,7 @@ struct TimelineView: View {
     @State private var path: [Destination] = []
     @State private var showingMenu = false
     @State private var menuChoice: MenuChoice?
+    @State private var confirmingChangeServer = false
 
     private func handlePaste(_ paste: LongTextPaste) {
         if prefs.askBeforeQueue {
@@ -59,6 +60,11 @@ struct TimelineView: View {
 
     private func clearPendingPaste() {
         pendingPaste = nil; pasteSession = nil; pasteDraft = nil; decidingPaste = false
+    }
+
+    private var longPasteHandler: ((LongTextPaste) -> Void)? {
+        guard prefs.offerTextFile else { return nil }
+        return { paste in handlePaste(paste) }
     }
 
     var body: some View {
@@ -178,6 +184,10 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
+            .alert("Change server?", isPresented: $confirmingChangeServer) {
+                Button("Change", role: .destructive) { model.disconnect() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {
                     if pasteDecisionIsCurrent { model.queueTextFile(paste.text) }
@@ -232,7 +242,8 @@ struct TimelineView: View {
         switch choice {
         case .devices: path.append(.devices)
         case .settings: path.append(.settings)
-        case .changeServer: model.disconnect()
+        case .changeServer:
+            if model.draft.isEmpty && model.files.isEmpty { model.disconnect() } else { confirmingChangeServer = true }
         }
     }
 
@@ -284,7 +295,7 @@ struct TimelineView: View {
                     attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: prefs.offerTextFile ? handlePaste : nil)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend).accessibilityIdentifier("send-message")

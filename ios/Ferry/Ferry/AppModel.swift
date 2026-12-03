@@ -650,8 +650,10 @@ final class AppModel {
         return lastStorage
     }
 
-    // The view owns cancellation, but a session owns the one-minute budget. Reserve before awaiting
-    // so reopening the view, failed requests and canceled requests cannot make it probe repeatedly.
+    // A session owns the one-minute budget and the read itself. Reserve before awaiting so reopening the
+    // view or failed requests cannot make it probe repeatedly. The read is not the asking view's child:
+    // SwiftUI starts and cancels the menu's task twice as it presents, and the copy that stays waits for
+    // the reservation, so a read cancelled with its view would leave the meter unknown for a minute.
     func refreshServerStorageIfDue(session: UUID) async throws -> ContinuousClock.Instant {
         try Task.checkCancellation()
         guard storageSession == session else { throw CancellationError() }
@@ -659,15 +661,19 @@ final class AppModel {
         if let storageNotBefore, now < storageNotBefore { return storageNotBefore }
         let reservation = now.advanced(by: Self.storageInterval)
         storageNotBefore = reservation; lastStorage = nil
-        let sample: ServerStorage? = try await foreground { client, endpoint, token in
-            guard self.storageSession == session else { throw CancellationError() }
-            // An optional storage failure is an unknown reading, not a conversation failure.
-            return try? await client.serverStorage(endpoint: endpoint, token: token)
-        }
-        guard !Task.isCancelled, storageSession == session, storageNotBefore == reservation else { throw CancellationError() }
+        let sample: ServerStorage? = try? await Task {
+            try await self.foreground { client, endpoint, token in
+                guard self.storageSession == session else { throw CancellationError() }
+                // An optional storage failure is an unknown reading, not a conversation failure:
+                // swallowed here, before `foreground` could treat a 401 as a revoked session.
+                return try? await client.serverStorage(endpoint: endpoint, token: token)
+            }
+        }.value
+        guard storageSession == session, storageNotBefore == reservation else { throw CancellationError() }
         lastStorage = sample
         let next = storageClock.now.advanced(by: Self.storageInterval)
         storageNotBefore = next
+        try Task.checkCancellation()
         return next
     }
 
@@ -820,18 +826,28 @@ final class AppModel {
     }
 
     private func append(_ incoming: [MessagePayload]) {
-        var inserted = false
+        var fresh: [MessagePayload] = []
         for message in incoming {
-            guard messageStates[message.id] != .retracted else { continue }
-            if let index = messages.firstIndex(where: { $0.id == message.id }) {
-                guard message.sequence == messages[index].sequence, let id = message.senderID else { continue }
-                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
-            } else {
+            switch messageStates[message.id] {
+            case nil:
                 messageStates[message.id] = .visible
-                messages.append(message); inserted = true
+                fresh.append(message)
+            case .visible:
+                // Seen again (a send confirmation, then the poll): keep the profile the feed carries.
+                guard let id = message.senderID,
+                      let index = messages.firstIndex(where: { $0.id == message.id }),
+                      messages[index].sequence == message.sequence else { continue }
+                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
+            case .retracted:
+                continue
             }
         }
-        if inserted { messages.sort { $0.sequence < $1.sequence } }
+        fresh.sort { $0.sequence < $1.sequence }
+        guard let first = fresh.first else { return }
+        // A send confirmation can reach us before a poll with older messages.
+        let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false
+        messages.append(contentsOf: fresh)
+        if overlaps { messages.sort { $0.sequence < $1.sequence } }
     }
 
     private func handle(_ error: Error, generation current: UUID) {

@@ -49,7 +49,7 @@ data class FerryUiState(
     val deviceName: String,
     val password: String = "",
     val draft: String = "",
-    val pasteOffer: String? = null,
+    val pasteOffer: PasteOffer? = null,
     val lockConfigured: Boolean = false,
     val locked: Boolean = false,
     val lockBusy: Boolean = false,
@@ -274,20 +274,27 @@ class FerryViewModel(
         }
     }
 
-    /** Only explicit Paste calls this; ordinary typing and IME edits keep their text draft. */
-    fun longPaste(text: String): Boolean {
-        if (!active || mutableState.value.locked) return true
-        if (!mutableState.value.display.offerTextFile || !exceedsMessageLimit(text)) return false
-        if (!canPrepare(1)) return true
+    /**
+     * Only explicit Paste calls this; ordinary typing and IME edits keep their text draft.
+     * False leaves the paste to the field, so a paste that cannot become a file is never lost.
+     */
+    fun longPaste(text: String, start: Int, end: Int): Boolean {
+        if (mutableState.value.locked) return true
+        if (!active || !mutableState.value.display.offerTextFile || !exceedsMessageLimit(text) || !canPrepare(1)) return false
         if (mutableState.value.display.paste == PasteChoice.Queue) queueText(text)
-        else mutableState.update { it.copy(pasteOffer = text) }
+        else mutableState.update { it.copy(pasteOffer = PasteOffer(text, it.draft, start, end)) }
         return true
     }
 
+    /** Declining is the ordinary paste, over the selection it was made on, unless the draft has moved on. */
     fun finishPaste(queue: Boolean) {
-        val text = mutableState.value.pasteOffer ?: return
+        val offer = mutableState.value.pasteOffer ?: return
         mutableState.update { it.copy(pasteOffer = null) }
-        if (queue && active && canPrepare(1)) queueText(text)
+        if (!active) return
+        if (queue && canPrepare(1)) queueText(offer.text)
+        else if (!queue && mutableState.value.draft == offer.draft) {
+            updateDraft(offer.draft.replaceRange(offer.start, offer.end, offer.text))
+        }
     }
 
     private fun queueText(text: String) {
@@ -833,7 +840,8 @@ class FerryViewModel(
                     if (current != generation) return@withLock
                     val bitmap = try {
                         val photo = service.devicePhoto(server, credential, device)
-                        if (photo.revision != revision) null else withContext(ioDispatcher) {
+                        // An older row asks with the revision it was sent under; the device's current photo is the one to show.
+                        withContext(ioDispatcher) {
                             val source = headerPhotoSource(photo.bytes.inputStream())
                             try { decodeHeaderPhoto(centeredHeaderPhoto(source)) } finally { source.recycle() }
                         }
@@ -1070,11 +1078,11 @@ class FerryViewModel(
     }
 
     fun lockNow() {
-        if (mutableState.value.lockConfigured) sealOpening(keepOpening = false)
+        if (mutableState.value.lockConfigured) sealOpening()
     }
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
-    private fun sealOpening(keepOpening: Boolean) {
+    private fun sealOpening() {
         generation++
         stopStorageRead(clear = true)
         closeDevices()
@@ -1094,7 +1102,7 @@ class FerryViewModel(
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
-        mutableState.update { state -> state.copy(locked = state.locked || !keepOpening, password = "", lockError = null, lockBusy = false,
+        mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
             photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, downloadingMessageId = null,
@@ -1197,12 +1205,12 @@ class FerryViewModel(
         }
     }
 
-    fun setActive(value: Boolean, keepOpening: Boolean = false) {
+    fun setActive(value: Boolean) {
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
                 mutableState.update { it.copy(lockConfigured = true) }
-                sealOpening(keepOpening = false)
+                sealOpening()
             }
             if (mutableState.value.locked) return
             finishPickerIfReady()
@@ -1217,7 +1225,7 @@ class FerryViewModel(
             mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
             mutableState.update { it.copy(lockBusy = false, lockError = null) }
-            if (mutableState.value.lockConfigured) sealOpening(keepOpening)
+            if (mutableState.value.lockConfigured) sealOpening()
             finishPaste(false)
             cancelSharedPasswordRemoval()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
