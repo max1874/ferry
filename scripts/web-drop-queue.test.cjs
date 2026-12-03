@@ -70,6 +70,40 @@ const text = (name, contents = name) => ({name, mimeType: 'text/plain', buffer: 
 const row = (page, value) => page.locator('article.message').filter({hasText: value});
 const queued = page => page.locator('#attachment-queue .file-name');
 
+async function assertEditorLayout(page) {
+  const m = await page.locator('.message-editor').evaluate(form => {
+    const box = element => element.getBoundingClientRect();
+    const visible = element => box(element).width > 0 && box(element).height > 0 && getComputedStyle(element).visibility !== 'hidden';
+    const input = form.querySelector('textarea');
+    const buttons = Array.from(form.querySelectorAll('button')).filter(visible);
+    const actions = buttons[0].parentElement;
+    let previous = actions.previousElementSibling;
+    while (previous && !visible(previous)) previous = previous.previousElementSibling;
+    const font = element => { const s = getComputedStyle(element); return [s.fontFamily, s.fontSize, s.lineHeight]; };
+    const composer = document.querySelector('#text'), frame = box(form), width = document.documentElement.clientWidth;
+    return {
+      width, theme: document.documentElement.dataset.theme, gap: box(actions).top - box(previous).bottom,
+      font: font(input), composerFont: font(composer), messageFont: font(form.closest('article')?.querySelector('.message-text') || composer),
+      bounded: document.documentElement.scrollWidth <= width + 1 && frame.left >= -1 && frame.right <= width + 1 &&
+        [input, ...buttons].every(element => box(element).left >= frame.left && box(element).right <= frame.right + 1),
+      buttons: buttons.map(button => {
+        const s = getComputedStyle(button), b = box(button);
+        return {label: button.textContent, disabled: button.disabled, opacity: Number(s.opacity), radius: parseFloat(s.borderTopLeftRadius), height: b.height, width: b.width};
+      }),
+    };
+  });
+  const context = `${m.theme} at ${m.width}px`;
+  assert.ok(m.gap >= 7.9, `${context}: controls need 8px of space after the preceding content; got ${m.gap}px`);
+  assert.ok(m.bounded, `${context}: editor fields and controls must fit without horizontal overflow`);
+  assert.deepEqual(m.font, m.composerFont, `${context}: editing must retain the composer's text metrics`);
+  assert.deepEqual(m.font, m.messageFont, `${context}: editing must retain the message's text metrics`);
+  assert.ok(m.buttons.length >= 2, `${context}: the editor has visible actions`);
+  for (const button of m.buttons) {
+    assert.ok(button.radius >= Math.min(button.height, button.width) / 2 - .1, `${context}: ${button.label} needs a pill-shaped outline`);
+    if (button.disabled) assert.ok(button.opacity < m.buttons.find(other => !other.disabled).opacity, `${context}: ${button.label} must visibly dim when disabled`);
+  }
+}
+
 test('a dropped file waits for Send and arrives with its bytes', async t => {
   const {page, peer, errors} = await startFixture(t);
   const file = {name: 'drop.txt', text: 'Ferry drag test\n'};
@@ -267,5 +301,111 @@ test('long Paste asks or queues a .txt without sending and preserves Keep as tex
   await queued(page).waitFor();
   assert.ok(!await page.locator('#app-confirm-dialog').isVisible());
   assert.equal(uploads, 1, 'Direct queueing is still not sending');
+  assert.deepEqual(errors, []);
+});
+
+test('editing another device text preserves drafts and requires explicit conflict review', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await page.locator('#text').fill('Original shared text');
+  await page.locator('#send').click();
+  await row(peer, 'Original shared text').waitFor();
+  const id = await row(page, 'Original shared text').getAttribute('data-message-id');
+  const here = page.locator(`[data-message-id="${id}"]`);
+  const there = peer.locator(`[data-message-id="${id}"]`);
+  let writes = 0;
+  page.on('request', request => { if (request.method() === 'PUT' && request.url().endsWith(`/messages/${id}/text`)) writes++; });
+
+  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  for (const width of [1280, 320]) for (const theme of ['light', 'dark']) {
+    await page.setViewportSize({width, height: 840});
+    await page.emulateMedia({colorScheme: theme});
+    await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
+    assert.equal(await here.locator('.edit-status').isVisible(), false);
+    await assertEditorLayout(page);
+  }
+  await page.setViewportSize({width: 1280, height: 840});
+  await page.emulateMedia({colorScheme: 'light'});
+  await here.getByRole('textbox', {name: 'Edited text'}).fill('Cancelled draft');
+  await here.getByRole('button', {name: 'Cancel', exact: true}).click();
+  assert.equal(writes, 0);
+  assert.equal(await here.locator('.message-text').innerText(), 'Original shared text');
+
+  // Hold only this reader's edit feed so its Save reaches a real stale-version
+  // conflict. Returning an empty page models a client that has not caught up.
+  await page.route('**/api/v1/messages?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    return route.fulfill({json: {messages: [], retracted_ids: [], edited_messages: [],
+      next_cursor: Number(query.get('after')), next_retraction_cursor: Number(query.get('after_retraction')),
+      next_edit_cursor: Number(query.get('after_edit'))}});
+  });
+  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  await here.getByRole('textbox', {name: 'Edited text'}).fill('My retained edit');
+  await there.getByRole('button', {name: 'Edit', exact: true}).click();
+  await there.getByRole('textbox', {name: 'Edited text'}).fill('Peer saved first');
+  await there.getByRole('button', {name: 'Save', exact: true}).click();
+  await there.locator('.message-text').filter({hasText: 'Peer saved first'}).waitFor();
+  const conflict = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409);
+  await here.getByRole('button', {name: 'Save', exact: true}).click();
+  await conflict;
+  await here.locator('.edit-status').filter({hasText: 'Waiting for the latest version'}).waitFor();
+  assert.equal(writes, 1);
+  assert.equal(await here.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'My retained edit');
+  assert.equal(await here.getByRole('button', {name: 'Save', exact: true}).isDisabled(), true);
+  await page.unroute('**/api/v1/messages?*');
+  await here.locator('.edit-latest').filter({hasText: 'Peer saved first'}).waitFor();
+  await assertEditorLayout(page);
+  await here.getByRole('button', {name: 'Use this version'}).click();
+  assert.equal(writes, 1, 'Review must not publish the draft');
+  assert.equal(await here.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'My retained edit');
+  await here.getByRole('button', {name: 'Save', exact: true}).click();
+  await there.locator('.message-text').filter({hasText: 'My retained edit'}).waitFor();
+  assert.equal(writes, 2);
+  assert.equal(await here.locator('.message-editor').count(), 0);
+  assert.equal(await here.locator('.edited-by').isVisible(), true);
+  assert.deepEqual(errors, []);
+});
+
+test('a late edit reply cannot replace a newer edit and deletion preserves the unsent drafts', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await page.locator('#text').fill('Text to revise');
+  await page.locator('#send').click();
+  await row(peer, 'Text to revise').waitFor();
+  const id = await row(page, 'Text to revise').getAttribute('data-message-id');
+  const here = page.locator(`[data-message-id="${id}"]`);
+  const there = peer.locator(`[data-message-id="${id}"]`);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route(`**/api/v1/messages/${id}/text`, async route => {
+    const response = await route.fetch(); // The save commits; only its receipt is delayed.
+    await held;
+    try { await route.fulfill({response}); } catch { /* teardown can abort it */ }
+  });
+  await page.locator('#text').fill('Independent unsent composer draft');
+  await here.getByRole('button', {name: 'Edit', exact: true}).click();
+  await here.getByRole('textbox', {name: 'Edited text'}).fill('First saved edit');
+  await here.getByRole('button', {name: 'Save', exact: true}).click();
+  await there.locator('.message-text').filter({hasText: 'First saved edit'}).waitFor();
+  await there.getByRole('button', {name: 'Edit', exact: true}).click();
+  await there.getByRole('textbox', {name: 'Edited text'}).fill('Newer peer edit');
+  await there.getByRole('button', {name: 'Save', exact: true}).click();
+  await here.locator('.message-text').filter({hasText: 'Newer peer edit'}).waitFor();
+  release();
+  await here.locator('.edit-latest').filter({hasText: 'Newer peer edit'}).waitFor();
+  assert.equal(await here.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'First saved edit');
+  assert.equal(await here.locator('.message-text').innerText(), 'Newer peer edit');
+
+  await there.getByRole('button', {name: 'Delete', exact: true}).click();
+  await peer.locator('#app-confirm-accept').click();
+  await here.waitFor({state: 'detached'});
+  const recovery = page.locator('.edit-recovery');
+  await recovery.waitFor();
+  assert.equal(await recovery.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'First saved edit');
+  assert.equal(await recovery.getByRole('button', {name: 'Save', exact: true}).isVisible(), false);
+  assert.equal(await recovery.getByRole('button', {name: 'Copy draft'}).isVisible(), true);
+  await assertEditorLayout(page);
+  assert.equal(await page.locator('#text').inputValue(), 'Independent unsent composer draft');
+  assert.equal(await queued(page).count(), 0);
+  await recovery.getByRole('button', {name: 'Close', exact: true}).click();
   assert.deepEqual(errors, []);
 });

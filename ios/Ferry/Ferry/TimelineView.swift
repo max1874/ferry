@@ -39,6 +39,7 @@ struct TimelineView: View {
     @State private var confirmingRecall = false
     @State private var dropTargeted = false
     @Environment(\.scenePhase) private var scenePhase
+    @State private var editingMessage: MessagePayload?
     @State private var pendingPaste: LongTextPaste?
     @State private var pasteSession: UUID?
     @State private var pasteDraft: String?
@@ -81,7 +82,7 @@ struct TimelineView: View {
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },
                                        recalling: model.retracting.contains(message.id),
-                                       recall: { await model.retract(message) },
+                                       recall: { await model.retract(message) }, edit: model.supportsTextEdits ? { editingMessage = message } : nil,
                                        selection: model.recallSelection,
                                        toggleSelection: { model.toggleRecallSelection(message.id) })
                                 .id(message.id)
@@ -183,6 +184,7 @@ struct TimelineView: View {
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
+            .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {
                     if pasteDecisionIsCurrent { model.queueTextFile(paste.text) }

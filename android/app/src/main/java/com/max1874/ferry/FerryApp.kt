@@ -137,6 +137,9 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     ) }
                 }
+                if (!state.locked) state.edit?.let { edit ->
+                    EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
+                }
                 if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
@@ -358,6 +361,8 @@ private fun TimelineScreen(
                         images = state.images, onLoadImage = model::loadImage,
                         display = state.display, currentDevice = state.currentDevice, senderPhotos = state.senderPhotos, onLoadSenderPhoto = model::requestSenderPhoto,
                         recalling = message.id in state.recalling, onRecall = { model.recall(message) },
+                        editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile,
+                        onEdit = { model.beginEdit(message.id) },
                         selection = batch, onToggleSelection = { model.toggleRecallSelection(message.id) })
                 }
             }
@@ -398,7 +403,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                        onDownload: (String, FerryFile) -> Unit,
                        images: Map<String, Bitmap?>, onLoadImage: (FerryMessage.File, Boolean) -> Unit,
                        display: DisplayOptions, currentDevice: FerryDevice?, senderPhotos: Map<String, Bitmap?>, onLoadSenderPhoto: (String, String) -> Unit,
-                       recalling: Boolean, onRecall: () -> Unit,
+                       recalling: Boolean, onRecall: () -> Unit, editable: Boolean, onEdit: () -> Unit,
                        selection: BulkRecall?, onToggleSelection: () -> Unit) {
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall && selection == null) {
@@ -457,11 +462,17 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                     }
                 }
             }
+            (message as? FerryMessage.Text)?.editLabel?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             failure?.let { ErrorText(it) }
             // The offset puts the outer glyph on the content's edge. While selecting, the row keeps its
             // place, hidden and disabled, so bubbles do not move.
             Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp).alpha(if (interactive) 1f else 0f)) {
-                if (message is FerryMessage.Text) CopyButton(message.text, enabled = interactive)
+                if (message is FerryMessage.Text) {
+                    CopyButton(message.text, enabled = interactive)
+                    if (editable) ActionButton(editIconPaths, "Edit", enabled = interactive && !recalling, onClick = onEdit)
+                }
                 ActionButton(recallIconPaths, if (recalling) "Deleting…" else "Delete", enabled = interactive && !recalling) {
                     confirmingRecall = true
                 }
@@ -491,6 +502,7 @@ private fun SelectionSlot(selected: Boolean, enabled: Boolean) {
     }
 }
 
+private val editIconPaths = listOf("M16 3l5 5", "M4 15 16 3l5 5L9 20l-6 1z")
 private val SelectionSlotSize = 32.dp
 
 // Compact like ChatGPT's action row: 18dp glyphs on a 36dp pitch, below

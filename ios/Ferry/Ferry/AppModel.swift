@@ -95,6 +95,10 @@ final class AppModel {
     private var sessionConfirmed = false
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
+    private(set) var supportsTextEdits = false
+    private var editCursor: Int64 = 0
+    private var pendingEdits: [String: MessagePayload] = [:]
+    private var editTasks: [String: Task<MessagePayload, Error>] = [:]
     private enum MessageState: Equatable { case visible, retracted }
     private var messageStates: [String: MessageState] = [:]
     private(set) var retracting: Set<String> = []
@@ -324,6 +328,7 @@ final class AppModel {
         messageStates[id] = .retracted
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
+        pendingEdits[id] = nil
         // A recalled item leaves the selection with its row. Outside a running
         // batch, selection ends once nothing is left to act on.
         if var selection = recallSelection {
@@ -582,7 +587,7 @@ final class AppModel {
         guard localLock.enabled else { return }
         cancelServerChange()
         localLock.close()
-        lastStorage = nil
+        lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
         sendTask?.cancel(); prepareTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }
@@ -810,6 +815,8 @@ final class AppModel {
         loadingImages = []
         cursor = 0
         retractionCursor = 0
+        editCursor = 0; pendingEdits = [:]; supportsTextEdits = false
+        editTasks.values.forEach { $0.cancel() }; editTasks = [:]
         messageStates = [:]
         retracting = []
         recallSelection = nil
@@ -868,13 +875,16 @@ final class AppModel {
     private func refreshMessages(generation current: UUID) async -> Bool {
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         do {
-            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor)
+            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor)
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
-            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor)
+            supportsTextEdits = page.supportsEdits
+            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor)
             page.retractedIDs.forEach(removeMessage)
             append(page.messages)
+            append(page.edits, allowInsert: false)
             cursor = max(cursor, page.nextCursor)
             retractionCursor = max(retractionCursor, page.nextRetractionCursor)
+            editCursor = max(editCursor, page.nextEditCursor)
             phase = .connected
             statusMessage = nil
             return more
@@ -886,6 +896,8 @@ final class AppModel {
         return false
     }
 
+    /// Legacy POST receipts omit profiles. Local preferences already supply this device's own
+    /// choices; retain its last known shared profile until the modern feed confirms this row.
     private func ownReceipt(_ message: MessagePayload) -> MessagePayload {
         guard message.senderID == nil, let device = currentDevice, ProfileIdentity.validID(device.id) else { return message }
         let previous = messages.first { $0.id == message.id && $0.senderID == device.id }
@@ -893,19 +905,32 @@ final class AppModel {
         return message.withSenderProfile(id: device.id, name: previous?.senderDisplayName, photo: previous?.senderPhoto)
     }
 
-    private func append(_ incoming: [MessagePayload]) {
+    /// Edits update a row in place. Older polls and upload receipts cannot overwrite a newer version;
+    /// deletion tombstones always win. An edit received before its original waits for that timeline row.
+    private func append(_ incoming: [MessagePayload], allowInsert: Bool = true) {
         var fresh: [MessagePayload] = []
         for message in incoming {
             switch messageStates[message.id] {
-            case nil:
+            case nil where allowInsert:
+                let pending = pendingEdits.removeValue(forKey: message.id)
                 messageStates[message.id] = .visible
-                fresh.append(message)
+                fresh.append(pending.flatMap { $0.sequence == message.sequence && $0.editSequence > message.editSequence ? $0 : nil } ?? message)
+            case nil:
+                if message.editSequence > (pendingEdits[message.id]?.editSequence ?? -1) { pendingEdits[message.id] = message }
             case .visible:
-                // Seen again (a send confirmation, then the poll): keep the profile the feed carries.
-                guard let id = message.senderID,
-                      let index = messages.firstIndex(where: { $0.id == message.id }),
-                      messages[index].sequence == message.sequence else { continue }
-                messages[index] = messages[index].withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
+                // Seen again (a send confirmation, a poll, an edit receipt): keep the newest text.
+                guard let index = messages.firstIndex(where: { $0.id == message.id }) else { continue }
+                let old = messages[index]
+                guard message.sequence == old.sequence else { continue }
+                var newest = message.editSequence > old.editSequence ? message : old
+                // A feed read can refresh a profile without changing the text's edit sequence.
+                // Conversely, a legacy receipt cannot erase an already known shared profile.
+                if let id = message.senderID {
+                    newest = newest.withSenderProfile(id: id, name: message.senderDisplayName, photo: message.senderPhoto)
+                } else if let id = old.senderID {
+                    newest = newest.withSenderProfile(id: id, name: old.senderDisplayName, photo: old.senderPhoto)
+                }
+                messages[index] = newest
             case .retracted:
                 continue
             }
@@ -916,6 +941,47 @@ final class AppModel {
         let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false
         messages.append(contentsOf: fresh)
         if overlaps { messages.sort { $0.sequence < $1.sequence } }
+    }
+
+    func editText(_ original: MessagePayload, text: String) async throws {
+        try Task.checkCancellation()
+        guard isActive, !localLock.locked, original.kind == .text, let endpoint, let token else { throw CancellationError() }
+        guard supportsTextEdits else { throw TransferIssue("This server does not support text editing yet.") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else {
+            throw TransferIssue("Enter text up to 64 KiB.")
+        }
+        guard messageStates[original.id] != .retracted else { throw TransferIssue("This message was deleted.") }
+        if let latest = messages.first(where: { $0.id == original.id }), latest.editSequence != original.editSequence {
+            throw FerryAPIError(status: 409, code: "edit_conflict", message: "Another device edited this message.")
+        }
+        guard editTasks[original.id] == nil else { throw TransferIssue("Wait for the current edit to finish.") }
+        let current = generation
+        // A submitted edit remains owned by the session when its sheet disappears; it is never replayed.
+        let task = Task { [client] in try await client.editText(endpoint: endpoint, token: token, original: original, text: text) }
+        editTasks[original.id] = task
+        defer { if current == generation { editTasks[original.id] = nil } }
+        do {
+            let receipt = try await task.value
+            guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
+            guard receipt.id == original.id, receipt.sequence == original.sequence, receipt.kind == .text,
+                  receipt.text == text, receipt.editSequence > original.editSequence else { throw FerryClient.ClientError.invalidResponse }
+            guard messageStates[original.id] != .retracted else { throw TransferIssue("This message was deleted.") }
+            append([receipt], allowInsert: false)
+            try Task.checkCancellation()
+        } catch {
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            throw error
+        }
+    }
+
+    func latestText(for original: MessagePayload) async throws -> MessagePayload {
+        guard let latest = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: original.sequence) }),
+              latest.id == original.id, latest.kind == .text, messageStates[original.id] != .retracted else {
+            throw TransferIssue("This message was deleted.")
+        }
+        append([latest], allowInsert: false)
+        return messages.first(where: { $0.id == latest.id && $0.editSequence >= latest.editSequence }) ?? latest
     }
 
     private func handle(_ error: Error, generation current: UUID) {

@@ -173,6 +173,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		fileLimitSchema,
 		deviceNamesSchema,
 		devicePhotosSchema,
+		editsSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -687,32 +688,11 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at`
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `
-        SELECT `+modernMessageColumns+`
-        FROM messages m
-        WHERE sequence > ?
-        ORDER BY sequence ASC
-        LIMIT ?
-    `, after, limit)
-	if err != nil {
-		return nil, after, fmt.Errorf("query messages: %w", err)
+	messages, err := s.queryModernMessages(ctx, selectModernMessage+`WHERE m.sequence > ? ORDER BY m.sequence LIMIT ?`, after, limit)
+	if len(messages) > 0 {
+		after = messages[len(messages)-1].Sequence
 	}
-	defer rows.Close()
-
-	messages := make([]Message, 0)
-	nextCursor := after
-	for rows.Next() {
-		message, _, err := scanModernMessage(rows)
-		if err != nil {
-			return nil, after, err
-		}
-		messages = append(messages, message)
-		nextCursor = message.Sequence
-	}
-	if err := rows.Err(); err != nil {
-		return nil, after, fmt.Errorf("iterate messages: %w", err)
-	}
-	return messages, nextCursor, nil
+	return messages, after, err
 }
 
 // Retractions have their own cursor so removing an old message cannot be
