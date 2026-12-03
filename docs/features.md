@@ -101,3 +101,13 @@ A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the ser
 Keep the native app in the foreground. If you stop a save, shared history changes, or the connection fails, treat the partial output as incomplete and request a fresh export. A browser handing a download to its download manager cannot tell Ferry whether the file reached disk. Check the browser/system result before relying on the archive.
 
 The Web individual-download list shows 25 attachments per page, with Previous/Next and the transcript listed separately. Paging does not limit a full export. Hovering an eligible small PNG/JPEG may show a bounded thumbnail; saving still returns the original. The separately prepared browser transcript is limited to 32 MiB. Full ZIP supports up to 100,000 attachments and the server's 40-minute transfer limit; use incremental folder export or the CLI for larger work.
+
+## Optional link previews
+
+Link previews start **off**, in **Address only** mode, on each installation. The original address remains usable. Turn on link previews in Settings only after reviewing the disclosure: visible links can cause **your Ferry server to contact the linked site**. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
+
+Cards use published titles, descriptions and, where eligible, a small same-site image. Unsupported pages, redirects, unavailable sites or unhelpful metadata can leave only the original address. Ferry does not invent a title to make a failed preview look complete.
+
+YouTube video previews have a separate switch and also start off. When enabled, the server can fetch public video details and the client can fetch the thumbnail directly from YouTube; the thumbnail request reveals the viewer's IP address and video ID. On Web, **only activating the thumbnail** loads the embedded privacy-enhanced player. That player contacts YouTube and may receive the Ferry origin according to its request/referrer policy. A video that works on YouTube may still refuse embedded playback.
+
+Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices affect this installation, not other devices. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.

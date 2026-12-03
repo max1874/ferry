@@ -14,6 +14,8 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.serverStorageStyle") var storageStyle: StorageIndicatorStyle = .ring
     @AppStorage("ferry.display.groupFiles") var groupFiles = true
     @AppStorage("ferry.display.favorites") var favorites = true
+    @AppStorage("ferry.display.linkCards") var linkCards = false
+    @AppStorage("ferry.display.autoYouTubeThumbnails") var autoYouTubeThumbnails = false
     @AppStorage("ferry.display.autoImages") var autoImages = true
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true

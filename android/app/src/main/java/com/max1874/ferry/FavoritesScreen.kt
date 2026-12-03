@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -38,7 +39,7 @@ internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: F
 internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     BackHandler(onBack = model::closeFavorites)
     val rows = timelineEntries(state.favoriteRows, state.display.groupFiles)
-    GallerySurface(state.favoriteRows, state, model, save) {
+    GallerySurface(state.favoriteRows, state, model, save, PreviewSurface.Favorites) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -49,7 +50,7 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (
             if (state.favoritePage.loading && rows.isEmpty()) Text("Loading favorites…")
             if (rows.isEmpty() && state.favoritePage.before == 0L) Text("No favorites yet. Star a message in the timeline to find it here.")
             state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
-            LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
                 items(rows, key = { it.key }) { TimelineEntryRow(it, state, model, save) }
                 if (state.favoritePage.before != 0L) item {
                     state.favoritePage.error?.let { ErrorText(it) }

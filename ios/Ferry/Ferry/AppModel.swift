@@ -89,6 +89,8 @@ final class AppModel {
     private var exportTask: Task<String, Error>?
     private var exportZIPTask: Task<TransferFile, Error>?
     var exporting: Bool { exportTask != nil || exportZIPTask != nil }
+    private(set) var previewMemory = LinkPreviewMemory()
+    private let previewReads = PreviewReadLane()
     let groups = GroupActions()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -359,6 +361,7 @@ final class AppModel {
     }
 
     private func removeMessage(_ id: String) {
+        previewMemory.forget(id)
         messageStates[id] = .retracted
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
@@ -627,6 +630,7 @@ final class AppModel {
         localLock.close()
         foregroundJobs.values.forEach { $0() }
         earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
+        previewMemory = LinkPreviewMemory()
         groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
@@ -843,6 +847,7 @@ final class AppModel {
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
+        previewMemory = LinkPreviewMemory()
         groups.reset()
         cancelServerChange()
         pollTask?.cancel()
@@ -1126,6 +1131,20 @@ final class AppModel {
         exportZIPTask = task
         defer { if current == generation { exportZIPTask = nil } }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    func linkPreview(for message: MessagePayload, url: String, session: UUID) async throws -> LinkPreviewPayload {
+        let result = try await foreground { client, endpoint, token in
+            try await self.previewReads.read {
+                guard session == self.generation, self.isActive, !self.localLock.locked, !self.plainFeed,
+                      self.defaults.bool(forKey: "ferry.display.linkCards"),
+                      !self.retracting.contains(message.id), self.isCurrentHit(message) else { throw CancellationError() }
+                return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
+            }
+        }
+        guard session == generation, defaults.bool(forKey: "ferry.display.linkCards"),
+              !retracting.contains(message.id), isCurrentHit(message) else { throw CancellationError() }
+        return result
     }
 
     func loadEarlier() async throws {

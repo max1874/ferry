@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -24,13 +25,13 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
             val keyboard = LocalSoftwareKeyboardController.current
             val submit = { keyboard?.hide(); model.search() }
             val rows = timelineEntries(panel.hits, state.display.groupFiles)
-            GallerySurface(panel.hits, state, model, save) {
+            GallerySurface(panel.hits, state, model, save, PreviewSurface.Search) {
                 Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Search history", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         TextButton(model::closeSearch) { Text("Back to timeline") }
                     }
-                    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
+                    LazyColumn(Modifier.fillMaxWidth().layoutBounds(LocalPreviewViewport.current!!), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
                         item {
                             OutlinedTextField(panel.query.text, { model.updateSearch(panel.query.copy(text = it)) },
                                 label = { Text("Text, URL or filename") }, singleLine = true, modifier = Modifier.fillMaxWidth(),

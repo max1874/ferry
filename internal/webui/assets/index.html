@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
+    <meta http-equiv="x-dns-prefetch-control" content="off">
     <title>Ferry</title>
     <link rel="icon" type="image/png" sizes="64x64" href="/ferry-icon-64.png">
     <link rel="apple-touch-icon" sizes="256x256" href="/ferry-icon-256.png">
@@ -38,6 +39,8 @@
   <script src="/timeline-pager.js" defer></script>
   <script src="/timeline-filter.js" defer></script>
   <script src="/export.js" defer></script>
+  <script src="/link-preview.js" defer></script>
+  <script src="/site-preview.js" defer></script>
   <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
@@ -429,6 +432,14 @@
             <div class="settings-fields">
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
               <p id="images-hint">Images over 8 MiB are download-only.</p>
+              <label class="settings-choice">Supported links<select id="links" aria-describedby="preview-note"><option value="address">Address only (default)</option><option value="card">Automatic previews</option></select></label>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="preview-note">Show YouTube video previews</label></div>
+              <div class="panel-copy">
+                <p id="preview-note">Enabling automatic previews makes your Ferry server contact linked sites. Those sites receive your server’s IP address and the requested path and query.</p>
+                <details class="settings-detail"><summary>Video previews and privacy</summary>
+                  <p>YouTube video previews are a separate choice. Your browser loads thumbnails from i.ytimg.com, which receives your IP address and video ID. The YouTube player loads only when you choose Play and can receive your Ferry origin as its referrer.</p>
+                </details>
+              </div>
             </div>
           </section>
           <section class="access-settings settings-split" aria-labelledby="composer-title">

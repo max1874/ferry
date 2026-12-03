@@ -183,6 +183,8 @@ class FerryViewModel(
     private var fileLimitWriting = false
     private var fileLimitRevision = 0L
     private var sessionInfoJob: Job? = null
+    private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
+    private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
     private var imageLane = Mutex()
     private val imageJobs = mutableMapOf<String, Job>()
     private var photoTicket: String? = null
@@ -692,6 +694,7 @@ class FerryViewModel(
     }
 
     private fun removeMessage(id: String) {
+        metadata.forget(id); videoImages.forget(id)
         favoriteJobs.remove(id)?.cancel()
         retracted.add(id)
         pendingEdits.remove(id)
@@ -802,6 +805,7 @@ class FerryViewModel(
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
             val old = mutableState.value.display
             settings.display = value
+            if (old.linkCards != value.linkCards || old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
                 loadingImages.clear()
@@ -1205,6 +1209,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        metadata.clear(); videoImages.clear()
         stopExport()
         mutableState.update { it.copy(export = null) }
         cancelHistoryPages()
@@ -1502,6 +1507,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        metadata.clear(); videoImages.clear()
         stopExport()
         mutableState.update { it.copy(export = null) }
         cancelHistoryPages()
@@ -2204,6 +2210,41 @@ class FerryViewModel(
             }
         }
     }
+
+    private fun FerryUiState.owns(surface: PreviewSurface, message: FerryMessage): Boolean = activePreviewSurface == surface && when (surface) {
+        PreviewSurface.Timeline -> message in messages
+        PreviewSurface.Favorites -> message in favoriteRows
+        PreviewSurface.Search -> message in search?.hits.orEmpty() // Search already invalidates recalled and superseded versions.
+    }
+
+    private suspend fun <T> loadLinkPart(memory: PreviewMemory<T>, message: FerryMessage.Text, url: String,
+        surface: PreviewSurface, visible: () -> Boolean, fetch: suspend (MessageLink, () -> Boolean) -> T): T? {
+        val current = generation
+        val link = messageLinks(message.text).firstOrNull { it.url == url } ?: throw CancellationException("Link changed")
+        fun live() = active && current == generation && visible() && state.value.let {
+            link.enabled(it.display) && message.id !in it.recalling && it.owns(surface, message)
+        }
+        return memory.load(message, url, ::live) { fetch(link, ::live) }
+    }
+
+    internal suspend fun loadLinkPreview(message: FerryMessage.Text, url: String, surface: PreviewSurface = PreviewSurface.Timeline,
+        visible: () -> Boolean = { true }): LinkPreview? {
+        val current = generation
+        if (state.value.legacyFeed) return null // An older server reads no link metadata; the address stays a link.
+        return loadLinkPart(metadata, message, url, surface, visible) { _, live ->
+            try { service.linkPreview(checkNotNull(endpoint), checkNotNull(token), message.id, url) }
+            catch (error: FerryApiException) {
+                currentCoroutineContext().ensureActive()
+                if (live() && isUnauthorized(error)) handle(error, current, authenticated = true)
+                throw error
+            }
+        }
+    }
+
+    internal suspend fun loadVideoThumbnail(message: FerryMessage.Text, url: String, surface: PreviewSurface,
+        visible: () -> Boolean, load: suspend (YouTubeVideo) -> Bitmap): Bitmap? =
+        loadLinkPart(videoImages, message, url, surface, visible) { link, _ -> load(checkNotNull(link.video)) }
+
 
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()

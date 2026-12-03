@@ -74,12 +74,12 @@ struct MessageRow: View {
             Group {
                 if let text = message.text {
                     if mine {
-                        Text(text).font(prefs.textSize.font)
+                        linkedText(text).font(prefs.textSize.font)
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
                             .accessibilityIdentifier("message-text")
                     } else {
-                        Text(text).font(prefs.textSize.font).frame(maxWidth: .infinity, alignment: .leading)
+                        linkedText(text).font(prefs.textSize.font).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("message-text")
                     }
                 } else if isImage, let file = message.file {
@@ -164,6 +164,15 @@ struct MessageRow: View {
         .onChange(of: prefs.autoImages) { previewRequested = false }
         .accessibilityElement(children: .contain)
 
+    }
+
+    private func linkedText(_ text: String) -> some View {
+        let session = model.sessionID
+        let linked = model.previewMemory.linked(text, previews: prefs.linkCards && !model.plainFeed, videos: prefs.autoYouTubeThumbnails)
+        return LinkedChatText(linked: linked, mine: mine, message: message, memory: model.previewMemory,
+                              active: model.isActive && !model.localLock.locked && selection == nil && !recalling,
+                              loadPreview: { try await model.linkPreview(for: message, url: $0, session: session) })
+            .id(message.editSequence)
     }
 
     /// Selection is a toolbar mode; a message menu acts only on this message.

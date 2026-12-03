@@ -15,6 +15,7 @@ protocol FerryServicing {
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
     func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
@@ -238,6 +239,17 @@ struct FerryClient: FerryServicing {
         return page
     }
 
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
+        guard ArchivePage.validID(id), url.utf8.count <= 4096 else { throw ClientError.invalidResponse }
+        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/\(id)/link-preview"), token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["url": url])
+        // Bound the envelope (including base64) on the wire, even without Content-Length.
+        let response = try await ForegroundHTTP.fetch(request, session: session, name: "preview", limit: 384 << 10)
+        return try withExtendedLifetime(response) { try JSONDecoder().decode(LinkPreviewPayload.self, from: Data(contentsOf: response.url)) }
+    }
+
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         guard before >= 0 else { throw ClientError.invalidResponse }
         let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline"),
@@ -352,6 +364,9 @@ extension FerryServicing {
     }
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
         try await message(endpoint: endpoint, token: token, sequence: sequence)
+    }
+    func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
+        throw FerryClient.ClientError.invalidResponse
     }
     func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile {
         throw TransferIssue("ZIP export is unavailable on this server.")

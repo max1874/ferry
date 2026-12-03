@@ -301,6 +301,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  FerryLinkPreview.reset();
   exportManager.reset();
   resetTimelineFilter(); restoreChatPosition = null;
   historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
@@ -485,6 +486,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   profiles.reset();
   supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
+  FerryLinkPreview.reset();
   exportManager.reset(); exportPage.hidden=true;
   authController.abort();
   authController = new AbortController();
@@ -572,6 +574,7 @@ function selectView(view) {
     localGate.clearPasswords();
   }
   favorites.viewChanged();
+  syncLinkPreviews();
   syncFilterControls();
   historyMotion.sync();
   updateJumpToBottom();
@@ -585,6 +588,7 @@ function showApp(device, maxFileBytes, headers) {
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
+  FerryLinkPreview.reset();
   exportManager.reset(); exportPage.hidden=true;
   authController.abort();
   authController = new AbortController();
@@ -804,6 +808,7 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
+  FerryLinkPreview.forget(id);
   const removedRow = rendered.get(id);
   contextActions.removed(removedRow?.article);
   recoverDeletedEdit(id);
@@ -831,7 +836,7 @@ function editVersion(message) {
 }
 
 function paintEditedText(article, message) {
-  article.querySelector('.message-text').textContent = message.text;
+  renderPreviewText(article.querySelector('.message-body'), message);
   article.querySelector('.recall-choice')?.setAttribute('aria-label', `Select message from ${message.sender_name}: ${message.text.slice(0, 80)}`);
   const marker = article.querySelector('.edited-by');
   marker.hidden = !editVersion(message);
@@ -855,6 +860,7 @@ function receiveEdit(version, creationCursor = cursor) {
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
+  FerryLinkPreview.forget(message.id);
   Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article) paintEditedText(article, message);
@@ -1421,9 +1427,10 @@ function openMessageGallery(trigger) {
     },
     onClose() {
       imageGallery = null;
-      resumeUncoveredFigures();
+      resumeUncoveredFigures(); syncLinkPreviews();
     },
   });
+  syncLinkPreviews();
 }
 
 // Local profile inspection only. It never joins a message gallery.
@@ -1441,13 +1448,13 @@ function openProfileViewer(source, name, trigger) {
   overlay.append(close);
   const dismiss = () => {
     overlay.close();
-    overlay.remove();
+    overlay.remove(); syncLinkPreviews();
     if (localGate.open && trigger.isConnected && !trigger.closest('[hidden]')) trigger.focus({preventScroll: true});
   };
   overlay.addEventListener('click', dismiss);
   overlay.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
   document.querySelector('#app-shell').append(overlay);
-  overlay.showModal();
+  overlay.showModal(); syncLinkPreviews();
 }
 
 function actionButton(label, paths) {
@@ -1977,6 +1984,10 @@ browserSettings.bind(id => {
     if (message.kind !== "file") continue;
     const body = messagesElement.querySelector(`[data-message-id="${message.id}"] .message-body`);
     if (body) displayFile(body, message);
+  }
+  if (id === 'links' || id === 'auto-youtube-thumbnails') {
+    for (const {message,body} of rendered.values()) if(message.kind==='text') renderPreviewText(body,message);
+    syncLinkPreviews();
   }
   resizeComposer();
 });
@@ -2535,6 +2546,7 @@ function syncTimelineSurface() {
   if (wasHidden && !composerShell.hidden) resizeComposer();
   updateHistoryControls(); updateJumpToBottom(); renderRecallToolbar();
   for (const [figure,request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
+  syncLinkPreviews();
 }
 function changeFilter(kind) {
   if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') || kind && !Object.hasOwn(TYPE_FILTERS,kind)) {
@@ -2553,3 +2565,25 @@ function changeFilter(kind) {
   if (!kind) {restoreChatPosition?.();restoreChatPosition=null;}
   historyMotion.sync();
 }
+
+// Address-only is the default. The visible surface owns preview requests.
+function syncLinkPreviews() {
+  let root=null;
+  if(currentDevice && localGate.open && !document.hidden && !document.querySelector('.viewer')){
+    if(!conversationElement.hidden)root=messagesElement.hidden?document.querySelector('#timeline-filter-results'):messagesElement;
+    else if(!searchPage.hidden)root=document.querySelector('#search-results');
+    else if(!favoritesPage.hidden)root=document.querySelector('#favorites-results');
+  }
+  FerryLinkPreview.setActiveView(preferences.links==='card'?root:null);
+}
+function renderPreviewText(body,message){
+  renderMessageLinks(body,message,preferences,async(url,signal)=>{
+    const response=await authenticatedFetch('/api/v1/messages/'+encodeURIComponent(message.id)+'/link-preview',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url}),cache:'no-store',signal,
+    });
+    signal.throwIfAborted();
+    if(response.status===401)showAccess('This device is no longer connected.');
+    return response;
+  });
+}
+document.addEventListener('visibilitychange',syncLinkPreviews);
