@@ -1,19 +1,9 @@
 package com.max1874.ferry
 
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.ReceiveContentListener
-import androidx.compose.foundation.content.TransferableContent
-import androidx.compose.foundation.content.contentReceiver
-import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
@@ -40,9 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -62,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -70,8 +58,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -95,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -105,47 +93,7 @@ private val darkScheme = darkColorScheme(primary = ferryBlue, background = Color
 private val lightScheme = lightColorScheme(primary = Color(0xFF0066CC), background = Color(0xFFFAFAFA), surface = Color.White)
 
 @Composable
-fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean = false) {
-    val state by model.state.collectAsStateWithLifecycle()
-    var pendingDownloadId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingDownloadName by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingDownloadType by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingDownloadSize by rememberSaveable { mutableStateOf<Long?>(null) }
-    var pendingDownloadUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var photoTicket by rememberSaveable { mutableStateOf<String?>(null) }
-    var fileTicket by rememberSaveable { mutableStateOf<String?>(null) }
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_QUEUED_FILES)) { uris ->
-        model.finishFilePick(photoTicket, uris.map { it.takeIf { uri -> uri.scheme == "content" }?.toString() })
-        photoTicket = null
-    }
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        model.finishFilePick(fileTicket, uris.map { it.takeIf { uri -> uri.scheme == "content" }?.toString() })
-        fileTicket = null
-    }
-    val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val pendingId = pendingDownloadId
-        val pendingName = pendingDownloadName
-        val pendingType = pendingDownloadType
-        val pendingSize = pendingDownloadSize
-        val pendingUrl = pendingDownloadUrl
-        pendingDownloadId = null
-        pendingDownloadName = null
-        pendingDownloadType = null
-        pendingDownloadSize = null
-        pendingDownloadUrl = null
-        if (result.resultCode == Activity.RESULT_OK && pendingId != null && pendingName != null &&
-            pendingType != null && pendingSize != null && pendingUrl != null
-        ) {
-            result.data?.data?.let {
-                model.download(FerryFile(pendingName, pendingType, pendingSize, pendingUrl), pendingId, it.toString())
-            }
-        }
-    }
-    var profileTicket by rememberSaveable { mutableStateOf<String?>(null) }
-    val profilePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        model.finishHeaderPhotoPick(profileTicket, uri?.takeIf { it.scheme == "content" }?.toString())
-        profileTicket = null
-    }
+internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState) {
     val dark = when (state.display.theme) {
         ThemeChoice.System -> isSystemInDarkTheme()
         ThemeChoice.Light -> false
@@ -164,42 +112,21 @@ fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean = false) {
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
+                if (state.locked) {
+                    OpeningScreen(state, model)
+                } else if (state.phase == ConnectionPhase.SETUP || state.phase == ConnectionPhase.CONNECTING) {
                     SetupScreen(state, model)
                 } else {
                     TimelineScreen(
                         state = state,
                         model = model,
                         dropTargetVisible = dropTargetVisible,
-                        onPickPhoto = {
-                            photoTicket = model.beginFilePick()
-                            photoPicker.launch(PickVisualMediaRequest.Builder()
-                                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                .setOrderedSelection(true).build())
-                        },
-                        onPickFile = {
-                            fileTicket = model.beginFilePick()
-                            filePicker.launch(arrayOf("*/*"))
-                        },
-                        onDownload = { id, file ->
-                            pendingDownloadId = id
-                            pendingDownloadName = file.name
-                            pendingDownloadType = file.mediaType
-                            pendingDownloadSize = file.size
-                            pendingDownloadUrl = file.downloadUrl
-                            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                                type = file.mediaType.ifBlank { "application/octet-stream" }
-                                putExtra(Intent.EXTRA_TITLE, file.name)
-                            }
-                            createDocument.launch(intent)
-                        },
+                        onPickPhoto = { pickers.launch(PickKind.Photos) },
+                        onPickFile = { pickers.launch(PickKind.Files) },
+                        onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     )
                 }
-                if (state.access != null) SettingsScreen(state, model, onPickPhoto = {
-                    profileTicket = model.beginHeaderPhotoPick()
-                    if (profileTicket != null) profilePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                })
+                if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
             }
         }
     }
@@ -242,7 +169,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
         )
         if (state.serverAddress.trim().startsWith("http://")) {
             Text(
@@ -289,7 +216,14 @@ private fun TimelineScreen(
     onPickFile: () -> Unit,
     onDownload: (String, FerryFile) -> Unit,
 ) {
-    val listState = rememberLazyListState()
+    val restored = remember { model.readingPosition }
+    val listState = rememberLazyListState(restored?.index ?: 0, restored?.offset ?: 0)
+    val device = state.currentDevice?.id
+    val origin = state.serverAddress
+    DisposableEffect(listState, device, origin) {
+        onDispose { model.rememberReadingPosition(device, origin,
+            ReadingPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward)) }
+    }
     val batch = state.bulkRecall
     var confirmDisconnect by remember { mutableStateOf(false) }
     var serverMenu by remember { mutableStateOf(false) }
@@ -300,15 +234,19 @@ private fun TimelineScreen(
         dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
     )
     BackHandler(enabled = batch != null, onBack = model::cancelBulkRecall)
-    var previousCount by remember { mutableStateOf(0) }
+    var previousCount by remember { mutableStateOf(if (restored == null) 0 else state.messages.size) }
     val awayFromNewest by remember(listState) {
         derivedStateOf { listState.layoutInfo.let { JumpToLatest.away(it.visibleItemsInfo.lastOrNull()?.index, it.totalItemsCount) } }
     }
     // Read when the reader's own scroll ends, so a row that grows after it was placed
     // (an image loading) does not count as leaving the bottom.
-    var atBottom by remember(listState) { mutableStateOf(true) }
+    var atBottom by remember(listState) { mutableStateOf(restored?.atBottom ?: true) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collect { if (!it) atBottom = !listState.canScrollForward }
+        var first = true
+        snapshotFlow { listState.isScrollInProgress }.collect {
+            if (first && restored != null) first = false
+            else { first = false; if (!it) atBottom = !listState.canScrollForward }
+        }
     }
     // Decided against the layout from before the new rows; the request applies in the
     // measure that adds them, instead of animating after they were placed out of view.
@@ -629,7 +567,7 @@ private fun CopyableText(value: String, modifier: Modifier, textSize: Int) {
 
 // The clipboard is written only from this button. Android 12 and newer show
 // the user a toast whenever an app reads the clipboard, so Ferry never reads
-// it; putting a message on the clipboard needs no permission and no prompt.
+// it here; the message editor reads it only for an explicit Paste command.
 @Composable
 private fun CopyButton(value: String, enabled: Boolean = true) {
     val clipboard = LocalClipboardManager.current
@@ -646,38 +584,15 @@ private fun CopyButton(value: String, enabled: Boolean = true) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    // The value-based text field never offers Paste for an image, so this field
-    // owns its text and reports each edit to the model. The model writes back
-    // only to empty it, after a send or a session reset.
-    val draftField = rememberTextFieldState(state.draft)
-    LaunchedEffect(draftField) {
-        snapshotFlow { draftField.text.toString() }.collect { if (it != model.state.value.draft) model.updateDraft(it) }
-    }
-    LaunchedEffect(state.draft) {
-        if (state.draft.isEmpty() && model.state.value.draft.isEmpty() && draftField.text.isNotEmpty()) draftField.clearText()
-    }
-    // A pasted or keyboard-inserted image joins the queue, as a picked photo would; text that
-    // came with it is dropped, as on the Web. Paste keeps one bounded in-memory image, so it is
-    // accepted only into an empty queue. TimelineDropHost handles platform drops before they
-    // reach this receiver.
-    val imageReceiver = remember(model) {
-        object : ReceiveContentListener {
-            override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
-                if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
-                if (model.state.value.files.isNotEmpty() || !model.state.value.canAddFiles) return transferableContent
-                val clip = transferableContent.clipEntry.clipData
-                val uri = (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).uri } ?: return transferableContent
-                val declared = (0 until clip.description.mimeTypeCount).map(clip.description::getMimeType)
-                    .firstOrNull { it.startsWith("image/") && !it.contains('*') }
-                model.pasteContent(uri.toString(), declared)
-                return null
-            }
-        }
-    }
+    if (state.pasteOffer != null) AlertDialog(
+        onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
+        text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Your existing draft stays.") },
+        confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
+        dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Keep as text") } },
+    )
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
         state.statusMessage?.let {
@@ -723,13 +638,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                OutlinedTextField(
-                    state = draftField,
-                    placeholder = { Text("Message Ferry") },
-                    enabled = state.files.isEmpty(),
-                    lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
-                    modifier = Modifier.weight(1f).contentReceiver(imageReceiver),
-                )
+                MessageInput(state, model, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 val retry = state.files.firstOrNull()?.error != null && !state.isSending
                 Button(

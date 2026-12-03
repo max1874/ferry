@@ -8,7 +8,10 @@ struct FerryApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
-                .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active) }
+                .onChange(of: scenePhase) { _, phase in
+                    model.setActive(phase == .active)
+                    if phase == .background { model.didBackground() }
+                }
         }
     }
 }

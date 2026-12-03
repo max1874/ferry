@@ -2,7 +2,7 @@
 
 > English | [简体中文](settings.zh-Hans.md)
 
-**Decided (Xalalau, 2026-12-02)**: give Web, Android and iOS a dedicated Settings screen. The first control is the existing server-wide shared access password. Web moves it out of Devices; native clients can manage the same setting without opening a browser.
+**Decided (Max, 2026-11-30)**: give Web, Android and iOS a dedicated Settings screen. The first control is the existing server-wide shared access password. Web moves it out of Devices; native clients can manage the same setting without opening a browser.
 
 Settings keeps the source design's section groups, responsive columns and control styling, exposing only the controls available in each porting stage. Native local preferences are available before connecting; server settings require a connected session.
 
@@ -27,7 +27,7 @@ Reads and confirmation prompts belong to the current screen and session. Leaving
 
 ## Local preferences and shared profile
 
-**Decided (Xalalau, 2026-12-02)**: theme, text size, spacing and automatic/tap-to-preview image choices belong to the current browser or native installation. Web also chooses Enter or Ctrl/Command+Enter to send; Shift+Enter inserts a line. Changing these values never changes another device or sends preferences to the server. Web tabs in the same browser follow their shared local preference keys. Failed persistence is visible.
+**Decided (Max, 2026-11-30)**: theme, text size, spacing and automatic/tap-to-preview image choices belong to the current browser or native installation. Web also chooses Enter or Ctrl/Command+Enter to send; Shift+Enter inserts a line. Changing these values never changes another device or sends preferences to the server. Web tabs in the same browser follow their shared local preference keys. Failed persistence is visible.
 
 Profile name and photo are saved locally and explicitly shared as the current device's identity when the server supports it. A blank shared display name restores the device name. The original device name and stored message sender remain intact. Photos are resized before sharing; removing a profile photo returns to the device icon. A new installation must not erase an existing server profile without a user action. On an unsupported server, Web and native clients keep local profile editing available and state that the name and photo are not being shared.
 
@@ -36,3 +36,19 @@ The Web name field saves locally as the user types, without a separate Save name
 This step keeps links as addresses and makes no preview requests. Link-preview choices arrive with the later renderer, with previews off by default and a clear notice that enabling them contacts linked sites. Sender-run grouping is also a later feature; profiles use the existing message metadata here.
 
 Acceptance: change presentation preferences on one client and confirm another is unchanged; reload and confirm persistence. Change a profile and read a message on another modern client; its display name/photo must be shared while the original legacy feed fields stay unchanged. In Web, type a name, save a photo and verify the sidebar and reload retain both; failed or unsupported sync must leave local editing usable with an explicit notice. Switch image preference without clearing the draft, selection or timeline. Remove a name/photo and verify the fallback. Failed or stale profile writes must not show a successful sync or overwrite a newer edit or another session.
+
+## Long text pasted as a file
+
+**Decided (Max, 2026-11-30)**: an explicit paste over 64 KiB of UTF-8 text can offer a .txt attachment. The local preference asks first by default, can queue directly, or can disable the offer to retain ordinary paste. Asking offers **Queue .txt file** or **Keep as text**; it never sends. Choosing a file preserves the existing text draft. Keeping text inserts it at the original selection. A changed draft, session, view or setting invalidates a pending decision. Clipboard contents are taken only from that Paste event. Android keyboard images keep their existing attachment path.
+
+Acceptance: short text pastes normally; long text queues with exact UTF-8 bytes only after the chosen action; the queue reaches the server only after Send. Keeping text preserves insertion position and newlines. Switching views or replacing the draft while a choice is open must not insert stale data. Image paste still queues an image.
+
+## Local app lock
+
+**Decided (Max, 2026-11-30)**: an optional local password gates this browser or native installation when opening Ferry. It is separate from the server's shared join password. Each screen uses one local password field; changing or removing an existing lock first proves the current password. Native apps lock in background. Web keeps the current session and ongoing sends when switching tabs, with or without a local password; background polling pauses and password-setting drafts clear. Leaving the document closes the Web gate, and returning requires the configured password again. The Android locked screen is protected from screenshots/app-switcher capture. Local password fields do not use Android autofill; the shared join password retains it.
+
+This is a local interface gate, not content encryption. It neither revokes device/API tokens nor removes notification previews already delivered by the operating system. Web retains unsent drafts and attachments behind the gate; an interrupted transfer requires checking the timeline before retrying because a lost response cannot undo a server save. Native apps keep the text draft and queued files behind the lock; on Android a send in flight when the app leaves the foreground stops and reports "Send interrupted", so check the timeline before retrying. Old unlock results, requests and prompts cannot open or repaint a later locked session.
+
+Acceptance: set a password, reopen Ferry, reject a wrong password and unlock with the right one. Change/remove only after current-password verification. Repeat with Web over LAN HTTP, where the worker must derive the same verifier as WebCrypto. Switching Web tabs must retain the session without a password and with one configured, and an ongoing batch must continue. Leaving the document still closes the gate: make delayed Session, message, preview and upload responses finish while locked and verify they cannot reveal data; unlocking starts a fresh read.
+
+The lock notice also records the contract for later token and notification features: creating or revoking API tokens must request the local password again, and notification previews must remain hidden while a local password is set. Those controls are not introduced by this feature.

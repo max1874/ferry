@@ -37,6 +37,30 @@ struct TimelineView: View {
     @State private var previousCount = 0
     @State private var confirmingRecall = false
     @State private var dropTargeted = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pendingPaste: LongTextPaste?
+    @State private var pasteSession: UUID?
+    @State private var pasteDraft: String?
+    @State private var decidingPaste = false
+
+    private func handlePaste(_ paste: LongTextPaste) {
+        if prefs.askBeforeQueue {
+            pendingPaste = paste; pasteSession = model.sessionID; pasteDraft = model.draft; decidingPaste = true
+        } else { model.queueTextFile(paste.text) }
+    }
+
+    private var pasteDecisionIsCurrent: Bool {
+        pasteSession == model.sessionID && pasteDraft == model.draft && prefs.offerTextFile && prefs.askBeforeQueue
+    }
+
+    private func clearPendingPaste() {
+        pendingPaste = nil; pasteSession = nil; pasteDraft = nil; decidingPaste = false
+    }
+
+    private var longPasteHandler: ((LongTextPaste) -> Void)? {
+        guard prefs.offerTextFile else { return nil }
+        return { paste in handlePaste(paste) }
+    }
 
     var body: some View {
         NavigationStack {
@@ -154,6 +178,22 @@ struct TimelineView: View {
                     }
                 }
             }
+            .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
+                Button("Queue .txt") {
+                    if pasteDecisionIsCurrent { model.queueTextFile(paste.text) }
+                    clearPendingPaste()
+                }
+                Button("Keep as text", role: .cancel) {
+                    if pasteDecisionIsCurrent { paste.keepAsText() }
+                    clearPendingPaste()
+                }
+            } message: { _ in Text("Only Send publishes it. The existing draft stays unchanged when you queue a file.") }
+            .onChange(of: model.sessionID) { clearPendingPaste() }
+            .onChange(of: model.draft) { if pendingPaste != nil { clearPendingPaste() } }
+            .onChange(of: prefs.offerTextFile) { clearPendingPaste() }
+            .onChange(of: prefs.askBeforeQueue) { clearPendingPaste() }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { clearPendingPaste() } }
+            .onDisappear { clearPendingPaste() }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { Task { await model.recallSelected() } }
@@ -231,7 +271,7 @@ struct TimelineView: View {
                     attachMenu
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty,
-                                 onPasteImage: { model.pasteImage($0) })
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend).accessibilityIdentifier("send-message")

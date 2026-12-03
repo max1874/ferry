@@ -357,6 +357,173 @@ test('a lost Settings write response requires a fresh read and is never replayed
   assert.deepEqual(errors, []);
 });
 
+test('the local lock works over HTTP, survives reopening, and keeps its password off the server', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join(), apiRequests = [], workers = [];
+  const first = 'local-opening-\u00e9', replacement = 'changed-opening-\u00e9';
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/')) apiRequests.push(request.postData() || '');
+    if (new URL(request.url()).pathname === '/lock-worker.js') workers.push(request.url());
+  });
+  // Loopback HTTP is treated as secure by browsers; force the LAN HTTP path.
+  await page.addInitScript(() => Object.defineProperty(crypto, 'subtle', {value: undefined}));
+  await page.reload(); await page.locator('#composer').waitFor();
+  const token = await page.evaluate(() => localStorage.getItem('ferry_device_token'));
+  await page.locator('#settings-button').click();
+  const status = page.locator('#lock-status'), field = page.locator('#lock-new');
+  assert.equal(await page.locator('#lock-settings input[type=password]:visible').count(), 1);
+  await field.fill(first); await page.locator('#lock-save').click();
+  await status.filter({hasText: 'Local password saved.'}).waitFor();
+  assert.ok(workers.length, 'LAN HTTP derives the verifier in the worker');
+  assert.ok(!(await page.evaluate(() => localStorage.getItem('ferry.local-lock.v1'))).includes(first));
+
+  await page.reload(); await page.locator('#local-gate').waitFor();
+  assert.ok(await page.locator('#app-shell').evaluate(el => el.hidden && el.inert));
+  const lockedRequests = apiRequests.length;
+  await delay(1700); // More than one poll interval, with the shell still locked.
+  assert.equal(apiRequests.length, lockedRequests);
+  async function unlock(password, success) {
+    await page.locator('#unlock-password').fill(password);
+    await page.locator('#unlock-form button').click();
+    await (success ? page.locator('#app-shell') : page.locator('#unlock-error').filter({hasText: 'Could not unlock'})).waitFor();
+  }
+  await unlock('wrong', false);
+  assert.ok(!await page.locator('#app-shell').isVisible());
+  await unlock(first, true); await page.locator('#composer').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry_device_token')), token);
+  await page.locator('#settings-button').click();
+  await field.fill(replacement); await page.locator('#lock-save').click();
+  assert.equal(await page.locator('#lock-label').innerText(), 'Current local password');
+  assert.equal(await field.inputValue(), '', 'The single field switches from replacement to proof');
+  await field.fill('wrong'); await page.locator('#lock-save').click();
+  await status.filter({hasText: 'Could not change the lock.'}).waitFor();
+  await field.fill(first); await page.locator('#lock-save').click();
+  await status.filter({hasText: 'Local password saved.'}).waitFor();
+  await page.reload(); await page.locator('#local-gate').waitFor();
+  await unlock(first, false); await unlock(replacement, true);
+  await page.locator('#composer').waitFor();
+  await page.locator('#settings-button').click();
+  await page.locator('#settings-page').waitFor();
+  await page.locator('#lock-disable').click();
+  await field.fill(replacement); await page.locator('#lock-save').click();
+  await status.filter({hasText: 'Local app lock removed.'}).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.local-lock.v1')), null);
+  await page.reload(); await page.locator('#composer').waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry_device_token')), token);
+  assert.ok(!apiRequests.some(body => body.includes(first) || body.includes(replacement)));
+  assert.deepEqual(errors, []);
+});
+
+test('tab switches retain sends and pagehide guards stale responses before the next unlock', async t => {
+  const {join, errors} = await startFixture(t);
+  const page = await join(), password = 'background-opening';
+  async function background(hidden) {
+    await page.evaluate(hidden => {
+      Object.defineProperty(document, 'hidden', {value: hidden, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  }
+  async function transition(type) {
+    await page.evaluate(type => window.dispatchEvent(new PageTransitionEvent(type, {persisted: true})), type);
+  }
+  let sessions = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/v1/session') sessions++; });
+  await page.locator('#text').fill('Keep this draft without a local password');
+  await background(true);
+  assert.ok(await page.locator('#app-shell').evaluate(el => !el.hidden && !el.inert));
+  await background(false);
+  assert.equal(await page.locator('#text').inputValue(), 'Keep this draft without a local password');
+  assert.equal(sessions, 0, 'Hiding without a password must not reset the server session');
+  await page.locator('#settings-button').click();
+  await page.locator('#lock-new').fill(password); await page.locator('#lock-save').click();
+  await page.locator('#lock-status').filter({hasText: 'Local password saved.'}).waitFor();
+  await page.locator('#timeline-button').click();
+  const token = await page.evaluate(() => localStorage.getItem('ferry_device_token'));
+  // Hold responses even after their signal aborts, including after a new
+  // session starts. A cancellation alone is not sufficient to guard the UI.
+  await page.evaluate(() => {
+    window.held = [];
+    window.realFetch = window.fetch.bind(window);
+    window.holdRequests = true;
+    window.fetch = (url, options = {}) => {
+      const pathname = new URL(url, location.href).pathname;
+      if (window.holdRequests && (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/file' ||
+          pathname.endsWith('/preview') || pathname === '/api/v1/session')) {
+        return new Promise(resolve => window.held.push({pathname, signal: options.signal, resolve}));
+      }
+      return window.realFetch(url, options);
+    };
+  });
+  await page.waitForFunction(() => window.held.some(value => value.pathname === '/api/v1/messages'));
+  await page.evaluate(() => window.held.find(value => value.pathname === '/api/v1/messages').resolve(Response.json({
+    messages: [{id: 'held-image', sequence: 1, kind: 'file', sender_name: 'Other device', sender_kind: 'browser',
+      created_at: new Date().toISOString(), file: {name: 'photo.png', size: 1, media_type: 'image/png', download_url: '/api/v1/files/held-image'}}],
+    next_cursor: 1, retracted_ids: [], next_retraction_cursor: 0,
+  })));
+  await page.waitForFunction(() => window.held.some(value => value.pathname.endsWith('/preview')));
+  await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/messages').length >= 2);
+  await page.locator('#file').setInputFiles([
+    {name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('Continue this batch')},
+    {name: 'unsent.txt', mimeType: 'text/plain', buffer: Buffer.from('Retain this queue')},
+  ]);
+  await page.locator('#send').click();
+  await page.waitForFunction(() => window.held.some(value => value.pathname === '/api/v1/messages/file'));
+  await background(true);
+  assert.ok(await page.locator('#app-shell').evaluate(el => !el.hidden && !el.inert));
+  assert.ok(await page.evaluate(() => !window.held.find(value => value.pathname === '/api/v1/messages/file').signal.aborted));
+  const count = await page.evaluate(() => window.held.length);
+  await delay(1700);
+  assert.equal(await page.evaluate(() => window.held.length), count, 'Polling stays suspended while hidden');
+  await page.evaluate(() => window.held.find(value => value.pathname === '/api/v1/messages/file').resolve(Response.json({id: 'first-upload'})));
+  await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/messages/file').length === 2);
+  assert.equal(await page.locator('#attachment-queue .file-chip').count(), 1, 'The batch advances while the tab is hidden');
+  await background(false);
+  assert.ok(await page.locator('#local-gate').evaluate(el => el.hidden));
+  assert.equal(sessions, 0, 'Returning to an unlocked tab must not reset the server session');
+
+  await transition('pagehide');
+  assert.ok(await page.locator('#app-shell').evaluate(el => el.hidden && el.inert));
+  assert.ok(await page.evaluate(() => window.held.every(value => value.signal.aborted)));
+  await page.evaluate(() => {
+    for (const value of window.held) value.resolve(Response.json({
+      id: 'late-upload', messages: [{id: 'late-text', sequence: 2, kind: 'text', text: 'Must not repaint', sender_name: 'Other device', created_at: new Date().toISOString()}],
+      next_cursor: 2, retracted_ids: [], next_retraction_cursor: 0,
+    }));
+  });
+  assert.equal(await page.locator('#messages article').count(), 0);
+  assert.equal(await page.locator('#attachment-queue .file-chip').count(), 1, 'An unconfirmed send stays queued');
+  await transition('pageshow'); await page.locator('#local-gate').waitFor();
+  async function unlock() {
+    await page.locator('#unlock-password').fill(password); await page.locator('#unlock-form button').click();
+    // The held Session response keeps every child view hidden, so the shell
+    // has no layout box yet. Verify the local gate separately; the composer
+    // must become visible only after the current Session is released below.
+    await page.waitForFunction(() => {
+      const shell = document.querySelector('#app-shell');
+      return document.querySelector('#local-gate').hidden && !shell.hidden && !shell.inert;
+    });
+    assert.ok(!await page.locator('#composer').isVisible(), 'The composer waits for the current server session');
+  }
+  await unlock();
+  await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/session').length === 1);
+  await transition('pagehide'); await transition('pageshow'); await page.locator('#local-gate').waitFor();
+  await unlock();
+  await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/session').length === 2);
+  await page.evaluate(async () => {
+    const [old, current] = window.held.filter(value => value.pathname === '/api/v1/session');
+    if (!old.signal.aborted || current.signal.aborted) throw new Error('Session cancellation did not follow the gate');
+    old.resolve(Response.json({device: {id: 'stale-device', name: 'Stale'}, max_file_bytes: 1}));
+    window.holdRequests = false;
+    current.resolve(await window.realFetch('/api/v1/session', {headers: {Authorization: `Bearer ${localStorage.getItem('ferry_device_token')}`}}));
+  });
+  await page.locator('#composer').waitFor();
+  assert.equal(await page.locator('#messages article').count(), 0, 'Neither stale feed nor fake upload is rendered');
+  assert.equal(await page.locator('#attachment-queue .file-chip').count(), 1);
+  await page.locator('#status').filter({hasText: 'Check the timeline before sending'}).waitFor();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry_device_token')), token);
+  assert.deepEqual(errors, []);
+});
+
 test('local profiles autosave the latest edit, survive sync failures and expand their saved photo', async t => {
   const {join, errors} = await startFixture(t);
   const page = await join();

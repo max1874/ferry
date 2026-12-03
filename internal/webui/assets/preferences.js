@@ -2,18 +2,20 @@
 // profile controls separately; none of these preferences are sent to the Server.
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
-  const defaults = {theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter'};
+  const defaults = {theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask'};
   const values = {...defaults};
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let changed = () => {};
   const control = id => document.getElementById(id);
   const notice = text => { document.getElementById('preferences-status').textContent = text; };
-  const valid = (id, value) => typeof value === 'string' && Array.from(control(id).options).some(option => option.value === value);
+  const valid = (id, value) => typeof defaults[id] === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && Array.from(control(id).options).some(option => option.value === value);
 
   function apply(id, value) {
     const previous = values[id];
     values[id] = value;
-    control(id).value = value;
+    if (typeof value === 'boolean') control(id).checked = value;
+    else control(id).value = value;
+    if (id === 'offer-long-paste') control('long-paste').disabled = !value;
     if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
     if (id === 'text-size') document.documentElement.dataset.textSize = value;
     if (id === 'density') document.documentElement.dataset.density = value;
@@ -44,7 +46,7 @@ const browserSettings = (() => {
     changed = onChange;
     for (const id of Object.keys(defaults)) {
       load(id);
-      control(id).addEventListener('change', () => save(id, control(id).value));
+      control(id).addEventListener('change', () => save(id, typeof defaults[id] === 'boolean' ? control(id).checked : control(id).value));
     }
     dark.addEventListener('change', () => { if (values.theme === 'system') apply('theme', 'system'); });
     window.addEventListener('storage', event => {

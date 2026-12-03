@@ -19,9 +19,22 @@
     <script src="/raster-header.js" defer></script>
     <script src="/preferences.js" defer></script>
     <script src="/profile-settings.js" defer></script>
+    <script src="/local-lock.js" defer></script>
+    <script src="/local-gate.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
+    <section class="access" id="local-gate" aria-labelledby="unlock-title" hidden>
+      <form class="access-card" id="unlock-form">
+        <h1 id="unlock-title">Unlock Ferry</h1>
+        <p>Enter this browser’s local app password.</p>
+        <label>Local password<input id="unlock-password" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <button class="primary" type="submit">Unlock</button>
+        <output class="form-error" id="unlock-error" role="alert"></output>
+      </form>
+    </section>
+    <noscript><p>JavaScript is required to open Ferry.</p></noscript>
+    <div id="app-shell" hidden inert>
     <aside class="sidebar" id="sidebar" aria-label="Ferry navigation" hidden>
       <div class="sidebar-top">
         <div class="sidebar-header">
@@ -230,6 +243,11 @@
           <section class="access-settings settings-split" aria-labelledby="composer-title">
             <h3 id="composer-title">Writing and sending</h3>
             <div class="settings-fields">
+              <div class="settings-checks"><label><input id="offer-long-paste" type="checkbox" checked>Offer .txt for long pasted text</label></div>
+              <div class="panel-copy">
+                <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>
+                <p id="paste-hint">Pasting never sends.</p>
+              </div>
               <div class="panel-copy">
                 <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
                 <p id="keyboard-hint">Shift+Enter always adds a line.</p>
@@ -241,6 +259,25 @@
           <header class="settings-group-head"><h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2></header>
           <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
             <h3 id="authentication-title">Authentication</h3>
+            <form class="settings-split" id="lock-settings" aria-labelledby="local-lock-title">
+              <div class="panel-copy">
+                <h4 id="local-lock-title">Local app lock</h4>
+                <p>Locks this browser only, without encryption. Clearing site data removes the lock.</p>
+              </div>
+              <div class="settings-fields">
+                <p id="lock-state"></p>
+                <div class="password-row">
+                  <label><span id="lock-label">Local password</span><input id="lock-new" type="password" autocomplete="new-password" aria-describedby="lock-state" maxlength="256" required disabled></label>
+                  <button class="secondary" id="lock-disable" type="button" hidden>Remove</button>
+                  <button class="secondary" id="lock-cancel" type="button" hidden>Cancel</button>
+                </div>
+                <div class="settings-buttons">
+                  <button class="secondary" id="lock-save" type="submit" disabled>Set local password</button>
+                </div>
+                <output id="lock-status" role="status"></output>
+                <details class="settings-detail"><summary>Local password scope</summary><p>Required when you open Ferry. Your local password never goes to the server.</p><p>When token and notification features are available, creating or revoking tokens will ask for this local password again, and notification previews will stay hidden while a local password is set.</p></details>
+              </div>
+            </form>
             <form class="settings-split" id="shared-access-settings" aria-labelledby="access-password-title">
               <div class="panel-copy">
                 <h4 id="access-password-title">Shared access password</h4>
@@ -290,5 +327,6 @@
         <button class="secondary" id="app-confirm-accept" type="button"></button>
       </div>
     </dialog>
+    </div>
   </body>
 </html>

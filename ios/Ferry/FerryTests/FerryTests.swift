@@ -528,6 +528,23 @@ final class FerryTests: XCTestCase {
         }
     }
 
+    func testLongPasteQueuesExactUTF8BytesWithoutSendingOrReplacingTheDraft() async throws {
+        let service = QueueSendingService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        let pasted = String(repeating: "é\n", count: 22_000)
+        model.draft = "existing draft"
+        model.queueTextFile(pasted)
+        let file = try XCTUnwrap(model.selectedFile)
+        guard case .pasted(let bytes) = file.contents else { return XCTFail("Expected pasted UTF-8 bytes") }
+        XCTAssertEqual(bytes, Data(pasted.utf8))
+        XCTAssertEqual(file.mediaType, "text/plain")
+        XCTAssertTrue(file.name.hasSuffix(".txt"))
+        XCTAssertEqual(model.draft, "existing draft")
+        XCTAssertTrue(service.sent.isEmpty)
+    }
+
     func testQueuedFilesUploadInOrderAndKeepTheTextDraft() async throws {
         let service = QueueSendingService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -949,8 +966,10 @@ final class FerryTests: XCTestCase {
                 for mask in 0..<8 {
                     let service = RecallService(messages: [rows[2]])
                     let model = makeModel(client: service, credentials: MemoryCredentials())
-                    model.setActive(false)
+                    // Connect while active (an inactive app does not connect), then stop the poll so
+                    // the test chooses the next page.
                     await model.connect()
+                    model.setActive(false)
                     let recalled = (0..<3).filter { mask & (1 << $0) != 0 }.map { rows[$0].id }
                     let arrivals = (order + order).map { rows[$0] } + [rows[3]]
                     service.nextPage = MessagesPage(messages: arrivals, nextCursor: 4, retractedIDs: recalled)

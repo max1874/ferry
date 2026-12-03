@@ -60,7 +60,22 @@ struct SettingsView: View {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads. Links are shown as addresses.") }
             Section {
-                AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices.") {
+                Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)
+                if prefs.offerTextFile {
+                    Picker("Pasted text over 64 KiB", selection: prefs.$askBeforeQueue) {
+                        Text("Ask before queuing a .txt").tag(true)
+                        Text("Queue a .txt directly").tag(false)
+                    }
+                }
+            } header: { Text("Writing and sending") }
+            footer: { Text("Pasting never sends. Choosing a file keeps the existing draft.") }
+            Section {
+                AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
+                    LocalLockControls(lock: model.localLock)
+                    Text("When token management and notifications are added, creating or revoking tokens will require this password again, and notification previews will be hidden whenever the lock is enabled.")
+                        .font(.footnote)
+                }
+                AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
                     else { Text("Connect to a server to manage access.").font(.footnote) }
                     Text("Changing this password does not disconnect devices already connected.").font(.footnote)
@@ -305,6 +320,115 @@ private struct FileLimitControls: View {
                 let current = try await model.readFileLimit()
                 return (current, Self.changed)
             } catch { throw TransferIssue("\(Self.changed) \(error.localizedDescription)") }
+        }
+    }
+}
+
+private struct LocalLockControls: View {
+    let lock: LocalLock
+    private enum Step { case edit, authorizeChange(String), authorizeRemoval }
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var step = Step.edit
+    @State private var entry = ""
+    @State private var feedback = ""
+    @State private var operation: Task<Void, Never>?
+
+    private var needsCurrent: Bool { if case .edit = step { false } else { true } }
+    private var removing: Bool { if case .authorizeRemoval = step { true } else { false } }
+    private var label: String { needsCurrent ? "Current local password" : "New local password" }
+    private var blankReplacement: Bool { entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                SecureField(label, text: $entry, prompt: lock.enabled ? Text(verbatim: "********") : nil)
+                    .textContentType(needsCurrent ? .password : .newPassword)
+                if lock.enabled {
+                    Button("Remove", role: .destructive, action: remove)
+                        .disabled(removing && entry.isEmpty).accessibilityLabel("Remove local password")
+                }
+            }
+            if !removing {
+                Button(lock.enabled ? "Change local password" : "Set local password", action: change)
+                    .disabled(needsCurrent ? entry.isEmpty : blankReplacement)
+            }
+            if needsCurrent { Button("Cancel", role: .cancel) { reset() } }
+            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+        }
+        .buttonStyle(.borderless).disabled(operation != nil)
+        .onDisappear { reset() }
+        .onChange(of: scenePhase) { _, phase in if phase == .background { reset() } }
+    }
+
+    private func change() {
+        switch step {
+        case .edit:
+            guard !blankReplacement else { return }
+            if lock.enabled { step = .authorizeChange(entry); entry = ""; feedback = "Enter your current password to confirm the change." }
+            else { apply(current: "", replacement: entry) }
+        case .authorizeChange(let replacement):
+            if !entry.isEmpty { apply(current: entry, replacement: replacement) }
+        case .authorizeRemoval: break
+        }
+    }
+
+    private func remove() {
+        guard lock.enabled else { return }
+        if removing {
+            if !entry.isEmpty { apply(current: entry, replacement: nil) }
+        } else { step = .authorizeRemoval; entry = ""; feedback = "Enter your current password to remove the local lock." }
+    }
+
+    private func apply(current: String, replacement: String?) {
+        guard operation == nil else { return }
+        entry = ""; step = .edit; feedback = ""
+        operation = Task {
+            do {
+                try Task.checkCancellation()
+                try await lock.configure(current: current, replacement: replacement)
+                try Task.checkCancellation()
+                feedback = lock.enabled ? "Local lock enabled." : "Local lock disabled."
+            } catch {
+                guard !Task.isCancelled else { return }
+                feedback = error.localizedDescription
+            }
+            operation = nil
+        }
+    }
+
+    private func reset() {
+        operation?.cancel(); operation = nil; step = .edit; entry = ""; feedback = ""
+    }
+}
+
+
+struct UnlockView: View {
+    let model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var password = ""
+    @State private var errorText = ""
+    @State private var operation: Task<Void, Never>?
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Label("FerryDrop is locked", systemImage: "lock.fill").font(.title2.bold())
+            SecureField("Local password", text: $password).textFieldStyle(.roundedBorder).onSubmit(unlock)
+            if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
+            Button("Unlock", action: unlock).buttonStyle(.glassProminent).disabled(password.isEmpty || operation != nil)
+        }
+        .frame(maxWidth: 360).padding(24)
+        .onDisappear { reset() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { reset() } }
+    }
+    private func reset() { operation?.cancel(); operation = nil; password = ""; errorText = "" }
+    private func unlock() {
+        guard operation == nil, !password.isEmpty else { return }
+        let value = password; password = ""; errorText = ""
+        operation = Task {
+            defer { operation = nil }
+            do { try await model.localLock.unlock(value) }
+            catch { if !Task.isCancelled { errorText = error.localizedDescription } }
         }
     }
 }

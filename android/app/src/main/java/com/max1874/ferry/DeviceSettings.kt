@@ -81,7 +81,14 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         }
         Text("Images over 8 MiB remain downloads. Links are shown as addresses; link previews are not available in this version.",
             style = MaterialTheme.typography.bodySmall)
-
+        HorizontalDivider()
+        SettingsSectionTitle("Writing and sending")
+        CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
+        if (display.offerTextFile) SettingsChoice("Pasted text over 64 KiB", display.paste, PasteChoice.entries,
+            labelFor = { if (it == PasteChoice.Ask) "Ask before queuing a .txt" else "Queue a .txt directly" }) {
+            model.updateDisplay(display.copy(paste = it))
+        }
+        Text("Pasting never sends. Choosing a file keeps the existing draft.", style = MaterialTheme.typography.bodySmall)
     }
 }
 

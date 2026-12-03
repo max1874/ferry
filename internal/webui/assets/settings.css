@@ -24,3 +24,6 @@
 #profile-preview { border-radius: var(--profile-radius); object-fit: cover; }
 .sender-photo { display: block; width: 20px; height: 20px; border-radius: 50%; object-fit: cover; }
 .preview-image { margin-top: 8px; }
+#app-confirm-accept.non-destructive { color: var(--on-contrast); background: var(--contrast); border-color: var(--contrast); }
+.access-settings .settings-check { display: flex; align-items: center; gap: 10px; }
+.access-settings .settings-check input { width: 18px; min-height: 18px; flex: none; accent-color: var(--contrast); }

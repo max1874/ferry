@@ -203,3 +203,69 @@ test('losing the session clears the queue, and a late upload cannot change the n
   assert.equal(uploads, 1);
   assert.deepEqual(errors, []);
 });
+
+
+test('long Paste asks or queues a .txt without sending and preserves Keep as text insertion', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const long = 'Ferry Ω\r\n'.repeat(10000);
+  let uploads = 0;
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/api/v1/messages/file')) uploads++; });
+  async function paste(value) {
+    await page.locator('#text').evaluate((input, text) => {
+      const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', text);
+      input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}));
+    }, value);
+  }
+  const nativeTextPaste = await page.locator('#text').evaluate(input => {
+    const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', 'short text');
+    const event = new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true});
+    input.dispatchEvent(event);
+    return !event.defaultPrevented;
+  });
+  assert.equal(nativeTextPaste, true, 'Short text keeps the browser Paste path');
+  await page.locator('#text').evaluate(input => {
+    const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII='), ch => ch.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], 'paste-image.png', {type: 'image/png'}));
+    input.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}));
+  });
+  await queued(page).filter({hasText: 'paste-image.png'}).waitFor();
+  assert.equal(uploads, 0, 'Pasted images also wait for Send');
+  await page.locator('#attachment-queue .remove-file').click();
+  await page.locator('#text').fill('prefixsuffix');
+  await page.locator('#text').evaluate(input => input.setSelectionRange(6, 6));
+  await paste(long);
+  await page.locator('#app-confirm-dialog').waitFor();
+  await page.locator('#app-confirm-cancel').click();
+  await page.waitForFunction(() => document.querySelector('#text').value.length > 65536);
+  assert.equal(await page.locator('#text').inputValue(), 'prefix' + long.replace(/\r\n?/g, '\n') + 'suffix');
+  assert.equal(await queued(page).count(), 0);
+  assert.equal(uploads, 0);
+
+  await page.locator('#text').fill('Keep the existing draft');
+  await paste(long);
+  await page.locator('#app-confirm-dialog').waitFor();
+  await page.locator('#app-confirm-accept').click();
+  await queued(page).waitFor();
+  const filename = await queued(page).innerText();
+  assert.match(filename, /^Pasted-.*\.txt$/);
+  assert.equal(await page.locator('#text').inputValue(), 'Keep the existing draft');
+  assert.equal(uploads, 0);
+  await page.locator('#send').click();
+  await row(peer, filename).waitFor();
+  const downloading = peer.waitForEvent('download');
+  await row(peer, filename).getByRole('button', {name: new RegExp(filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}).click();
+  const saved = await downloading;
+  assert.equal(await readFile(await saved.path(), 'utf8'), long);
+  assert.equal(uploads, 1);
+  assert.equal(await page.locator('#text').inputValue(), 'Keep the existing draft');
+
+  await page.locator('#settings-button').click();
+  await page.locator('#long-paste').selectOption('queue');
+  await page.locator('#timeline-button').click();
+  await paste(long);
+  await queued(page).waitFor();
+  assert.ok(!await page.locator('#app-confirm-dialog').isVisible());
+  assert.equal(uploads, 1, 'Direct queueing is still not sending');
+  assert.deepEqual(errors, []);
+});
