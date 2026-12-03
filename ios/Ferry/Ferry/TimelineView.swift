@@ -49,7 +49,7 @@ struct TimelineView: View {
                         ForEach(model.messages) { message in
                             MessageRow(message: message, image: model.images[message.id],
                                        loadImage: { await model.loadImage(for: message) },
-                                       loadFile: { await model.fileData(for: message) },
+                                       loadFile: { await model.fileDownload(for: message) },
                                        recalling: model.retracting.contains(message.id),
                                        recall: { await model.retract(message) },
                                        selection: model.recallSelection,

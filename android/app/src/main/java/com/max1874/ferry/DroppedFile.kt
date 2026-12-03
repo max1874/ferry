@@ -5,7 +5,6 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -30,14 +29,14 @@ internal fun directoryType(type: String?) = type == android.provider.DocumentsCo
 
 /**
  * Copies a dropped item while the drag's read grant is held: the grant ends with the drop, long
- * before Send. Checked against the 64 MB limit before and while copying, so no excess byte reaches
- * the disk.
+ * before Send. Checked against the server's limit before and while copying, so no excess byte
+ * reaches the disk.
  */
-internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): SelectedContent {
+internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File, limit: Long = FerryJson.MAX_FILE_BYTES): SelectedContent {
+    require(limit in 1..FerryJson.MAX_FILE_BYTES)
     val metadata = describe(uri)
     require(!directoryType(metadata.mediaType)) { "Drop a file, not a directory." }
-    fun tooLarge(): Nothing = throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-    if (metadata.size != null && metadata.size !in 0..FerryJson.MAX_FILE_BYTES) tooLarge()
+    checkUploadSize(metadata.size, limit, metadata.name)
     val context = currentCoroutineContext()
     context.ensureActive()
     val path = Files.createTempFile(cacheDir.toPath(), "ferry-drop-", ".tmp")
@@ -54,20 +53,7 @@ internal suspend fun ContentStore.stageDrop(uri: String, cacheDir: File): Select
             // A provider pipe may ignore thread interruption. Closing its read end unblocks the copy.
             withBlockingCancellation(input::close) {
                 runInterruptible {
-                    val chunk = ByteArray(64 * 1024)
-                    val buffer = ByteBuffer.wrap(chunk)
-                    var copied = 0L
-                    while (true) {
-                        context.ensureActive()
-                        val count = input.read(chunk)
-                        if (count < 0) break
-                        copied += count
-                        if (copied > FerryJson.MAX_FILE_BYTES) tooLarge()
-                        buffer.clear()
-                        buffer.limit(count)
-                        while (buffer.hasRemaining()) channel.write(buffer)
-                    }
-                    copied
+                    input.copyUploadTo(Channels.newOutputStream(channel), metadata.size, limit, metadata.name, context)
                 }
             }
         }

@@ -11,6 +11,11 @@ struct SettingsView: View {
                     else { Text("Connect to a server to manage access.").font(.footnote) }
                     Text("Changing this password does not disconnect devices already connected.").font(.footnote)
                 }
+                AuthenticationGroup(title: "Maximum file size", purpose: "Applies to every device on this server") {
+                    if model.currentDevice != nil { FileLimitControls(model: model, session: model.sessionID) }
+                    else { Text("Connect to a server to manage the maximum file size.").font(.footnote) }
+                    Text("Existing files remain available. Transfers run while Ferry is open.").font(.footnote)
+                }
             } header: {
                 SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
             }
@@ -123,6 +128,104 @@ private struct SharedAccessControls: View {
                 required = nil; password = ""; feedback = error is CancellationError ? "" : error.localizedDescription
             }
             operation = nil
+        }
+    }
+}
+
+/// The server-wide maximum file size. The slider and the field edit one draft; only Save writes, against the value
+/// this device last read from the server, so two devices never silently overwrite each other.
+private struct FileLimitControls: View {
+    static let changed = "The maximum file size was changed on another device. Review it and save again."
+    let model: AppModel
+    let session: UUID
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var ready = false
+    @State private var number = ""
+    @State private var unit = FileLimitFormat.Unit.megabytes
+    @State private var feedback = ""
+    @State private var operation: Task<Void, Never>?
+    /// Only the newest read or save may change these controls; leaving or backgrounding retires it.
+    @State private var generation = UUID()
+
+    private var draft: Int64? { FileLimitFormat.parse(number, unit: unit) }
+
+    var body: some View {
+        controls.disabled(operation != nil)
+            .onAppear { request(nil) }
+            .onDisappear { reset() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { reset() }
+                else if phase == .active && !ready { request(nil) }
+            }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Current limit: \(FileLimitFormat.formatLimit(model.maxFileBytes)) per file")
+            if ready {
+                Slider(value: Binding(get: { FileLimitFormat.fraction(for: draft ?? model.maxFileBytes) },
+                                      set: { show(FileLimitFormat.bytes(at: $0)) }), in: 0...1)
+                    .accessibilityLabel("Maximum file size")
+                    .accessibilityValue(draft.map { FileLimitFormat.formatLimit($0) } ?? "Invalid size")
+                HStack {
+                    TextField("Size", text: $number)
+                        .keyboardType(.numbersAndPunctuation) // A "." in every locale; the field never takes ",".
+                        .accessibilityLabel("Maximum file size number")
+                    Picker("Unit", selection: $unit) {
+                        ForEach(FileLimitFormat.Unit.allCases) { unit in Text(unit.rawValue).tag(unit) }
+                    }.labelsHidden()
+                    Button("Save") { if let draft { request(draft) } }.disabled(draft == nil)
+                }
+                if draft == nil { Text(FileLimitFormat.rangeMessage).font(.footnote).foregroundStyle(.red) }
+            } else if operation != nil { ProgressView("Reading maximum file size…") }
+            else { Button("Read maximum file size") { request(nil) } }
+            if !feedback.isEmpty { Text(feedback).font(.footnote) }
+        }.buttonStyle(.borderless)
+    }
+
+    private func show(_ bytes: Int64) {
+        let field = FileLimitFormat.editable(bytes)
+        number = field.text; unit = field.unit
+    }
+
+    private func reset() {
+        operation?.cancel(); operation = nil; generation = UUID()
+        ready = false; number = ""; feedback = ""
+    }
+
+    /// nil reads the server's value; a size saves it against the value last read (`AppModel.maxFileBytes`).
+    private func request(_ value: Int64?) {
+        guard operation == nil, value == nil || ready else { return }
+        let ticket = UUID()
+        generation = ticket; feedback = ""
+        operation = Task {
+            defer { if generation == ticket { operation = nil } }
+            do {
+                try Task.checkCancellation()
+                guard session == model.sessionID else { throw CancellationError() }
+                let result: (bytes: Int64, note: String)
+                if let value { result = try await save(value) }
+                else { let bytes = try await model.readFileLimit(); result = (bytes, "") }
+                guard generation == ticket, !Task.isCancelled else { return }
+                ready = true; show(result.bytes); feedback = result.note
+            } catch {
+                guard generation == ticket, !Task.isCancelled else { return }
+                if value == nil { ready = false } // A failed save keeps the draft for another try.
+                feedback = error.localizedDescription
+            }
+        }
+    }
+
+    /// After a conflict nothing changed: show what the server holds now and let the user decide again.
+    private func save(_ value: Int64) async throws -> (bytes: Int64, note: String) {
+        do {
+            let saved = try await model.saveFileLimit(value)
+            return (saved, "Saved on server.")
+        } catch let conflict as FerryAPIError where conflict.code == "file_limit_changed" {
+            do {
+                let current = try await model.readFileLimit()
+                return (current, Self.changed)
+            } catch { throw TransferIssue("\(Self.changed) \(error.localizedDescription)") }
         }
     }
 }

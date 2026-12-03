@@ -9,7 +9,7 @@ struct Device: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey { case id, name, createdAt = "created_at" }
 }
 
-struct FileInfo: Codable, Equatable, Sendable {
+nonisolated struct FileInfo: Codable, Equatable, Sendable {
     let name: String
     let mediaType: String
     let size: Int64
@@ -22,7 +22,7 @@ struct FileInfo: Codable, Equatable, Sendable {
     }
 }
 
-struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
+nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case text, file }
 
     let id: String
@@ -58,7 +58,14 @@ struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct AccessClaim: Decodable, Sendable { let device: Device; let token: String }
-struct SessionPayload: Decodable, Sendable { let device: Device }
+struct SessionPayload: Decodable, Sendable { let device: Device; var max_file_bytes: Int64? = nil }
+
+nonisolated struct FerryAPIError: LocalizedError, Sendable {
+    let status: Int
+    let code: String
+    let message: String
+    var errorDescription: String? { message }
+}
 struct AccessPolicy: Decodable, Sendable { let password_required: Bool }
 struct MessagesPage: Decodable, Sendable {
     static let limit = 200
@@ -100,7 +107,7 @@ struct APIErrorEnvelope: Decodable, Sendable {
     let error: Detail
 }
 
-struct SelectedFile: Identifiable, Equatable, Sendable {
+nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     nonisolated static let maximumBytes: Int64 = 64 << 20
 
     /// Each queue entry is its own, even for the same file picked twice.

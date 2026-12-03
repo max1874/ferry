@@ -4,9 +4,10 @@ import UniformTypeIdentifiers
 
 struct MessageRow: View {
     let message: MessagePayload
+    @Environment(\.scenePhase) private var scenePhase
     let image: UIImage??
     let loadImage: () async -> Void
-    let loadFile: () async -> Data?
+    let loadFile: () async -> TransferFile?
     let recalling: Bool
     let recall: () async -> Void
     /// `nil` outside selection mode.
@@ -18,7 +19,7 @@ struct MessageRow: View {
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
-    private var isImage: Bool { message.file?.mediaType.hasPrefix("image/") == true }
+    private var isImage: Bool { message.file?.canPreview == true }
 
     private var mine: Bool { message.isCurrentDevice }
 
@@ -84,7 +85,7 @@ struct MessageRow: View {
                         RoundedRectangle(cornerRadius: 18).fill(.quaternary)
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
-                            .task { await loadImage() }
+                            .task(id: scenePhase) { if scenePhase == .active { await loadImage() } }
                     }
                 } else if let file = message.file {
                     FileCard(file: file, load: loadFile)
@@ -166,7 +167,7 @@ struct MessageRow: View {
 
 private struct FileCard: View {
     let file: FileInfo
-    let load: () async -> Data?
+    let load: () async -> TransferFile?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -187,7 +188,7 @@ private struct FileCard: View {
 private struct ImageViewer: View {
     let image: UIImage
     let name: String
-    let load: () async -> Data?
+    let load: () async -> TransferFile?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -210,48 +211,38 @@ private struct ImageViewer: View {
     }
 }
 
-/// Fetches the attachment on demand and hands it to the system exporter. The
-/// bytes live only until the export finishes, so saving a large file does not
-/// grow the session's footprint.
+/// The native document picker copies the completed disk file; its owner keeps it alive until dismissal.
 private struct SaveControl: View {
     let name: String
-    let load: () async -> Data?
-    @State private var exporting = false
-    @State private var document: ExportedFile?
-    @State private var saving = false
+    let load: () async -> TransferFile?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var document: TransferFile?
+    @State private var operation: Task<Void, Never>?
+    @State private var ticket = UUID()
 
     var body: some View {
-        Button(saving ? "Saving…" : "Save", systemImage: "square.and.arrow.down") {
-            saving = true
-            Task {
-                defer { saving = false }
-                guard let data = await load() else { return }
-                document = ExportedFile(data: data)
-                exporting = true
+        Button(operation != nil ? "Saving…" : "Save", systemImage: "square.and.arrow.down") {
+            let current = UUID(); ticket = current
+            operation = Task {
+                defer { if ticket == current { operation = nil } }
+                guard let file = await load(), !Task.isCancelled, ticket == current else { return }
+                document = file
             }
         }
         .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
-        .disabled(saving).accessibilityIdentifier("save-file")
-        .fileExporter(isPresented: $exporting, document: document,
-                      contentTypes: ExportedFile.writableContentTypes, defaultFilename: name) { _ in
-            document = nil
+        .disabled(operation != nil).accessibilityIdentifier("save-file")
+        .sheet(item: $document) { file in FileExport(file: file) }
+        .onDisappear { operation?.cancel(); operation = nil; ticket = UUID(); document = nil }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { operation?.cancel(); operation = nil; ticket = UUID(); document = nil }
         }
     }
 }
 
-private struct ExportedFile: FileDocument {
-    // Export opaque original bytes. The original filename supplies the extension;
-    // the exporter uses this document's supported types instead of inferring a format.
-    static var readableContentTypes: [UTType] { [.data] }
-    let data: Data
-
-    init(data: Data) { self.data = data }
-
-    init(configuration: ReadConfiguration) throws {
-        data = configuration.file.regularFileContents ?? Data()
+private struct FileExport: UIViewControllerRepresentable {
+    let file: TransferFile
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
     }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
-    }
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }

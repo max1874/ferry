@@ -51,7 +51,7 @@ final class FerryTests: XCTestCase {
         let session = URLSession(configuration: configuration())
         let client = FerryClient(session: session)
         URLStub.handler = { request in
-            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8080/api/v1/messages?after=7&limit=200&after_retraction=0")
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8080/api/v1/messages?after=7&limit=200&after_retraction=0&after_edit=0")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token")
             return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
         }
@@ -264,7 +264,7 @@ final class FerryTests: XCTestCase {
         model.selectFile(fileURL)
 
         XCTAssertNil(model.selectedFile)
-        XCTAssertEqual(model.sendError, "Files must be 64 MB or smaller.")
+        XCTAssertEqual(model.sendError, TransferIO.overLimit(fileURL.lastPathComponent, limit: SelectedFile.maximumBytes).localizedDescription)
     }
 
     func testSendFailureSurvivesAHealthyMessagePoll() async throws {
@@ -389,7 +389,7 @@ final class FerryTests: XCTestCase {
         let fileURL = FileManager.default.temporaryDirectory.appending(path: "bypass-\(UUID().uuidString).bin")
         FileManager.default.createFile(atPath: fileURL.path, contents: nil)
         let handle = try FileHandle(forWritingTo: fileURL)
-        try handle.truncate(atOffset: UInt64(SelectedFile.maximumBytes + 1))
+        try handle.truncate(atOffset: 1)
         try handle.close()
         defer { try? FileManager.default.removeItem(at: fileURL) }
         let client = FerryClient(session: URLSession(configuration: configuration()))
@@ -405,7 +405,7 @@ final class FerryTests: XCTestCase {
             )
             XCTFail("Expected the actual byte count to be rejected")
         } catch {
-            XCTAssertEqual(error as? FerryClient.ClientError, .rejected("Files must be 64 MB or smaller."))
+            XCTAssertEqual(error.localizedDescription, "File is larger than declared.")
         }
     }
 
@@ -422,28 +422,69 @@ final class FerryTests: XCTestCase {
         XCTAssertEqual(model.draft, "kept")
 
         let client = FerryClient(session: URLSession(configuration: configuration()))
+        let selected = try XCTUnwrap(model.selectedFile)
+        let multipart = try await client.multipartBody(selected, boundary: "Fixture")
+        let body = try withExtendedLifetime(multipart) { try Data(contentsOf: multipart.url) }
+        let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
+        XCTAssertNotNil(body.range(of: header))
         URLStub.handler = { request in
-            let stream = try XCTUnwrap(request.httpBodyStream)
-            stream.open()
-            defer { stream.close() }
-            var body = Data()
-            var buffer = [UInt8](repeating: 0, count: 1024)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                body.append(buffer, count: count)
-            }
-            let header = Data("filename=\"image.png\"\r\nContent-Type: image/png\r\n\r\n".utf8) + Self.onePixelPNG
-            XCTAssertNotNil(body.range(of: header))
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
             let response = Data("""
             {"id":"m1","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
-             "file":{"name":"image.png","media_type":"image/png","size":68,"download_url":"/api/v1/files/f1"}}
+             "file":{"name":"image.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}}
             """.utf8)
             return (HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!, response)
         }
         let message = try await client.sendFile(endpoint: ServerEndpoint("http://127.0.0.1:8080"), token: "token",
                                                 file: try XCTUnwrap(model.selectedFile))
         XCTAssertEqual(message.file?.mediaType, "image/png")
+    }
+
+    func testDiskDownloadChecksActualLengthWithoutContentLength() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        let endpoint = try ServerEndpoint("http://127.0.0.1:8080")
+        let file = FileInfo(name: "bytes.bin", mediaType: "application/octet-stream", size: 3, downloadURL: "/api/v1/files/f1")
+        for count in [3, 2, 4] {
+            URLStub.handler = { request in
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token")
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(repeating: 7, count: count))
+            }
+            do {
+                var result: TransferFile? = try await client.download(endpoint: endpoint, token: "token", file: file)
+                XCTAssertEqual(count, 3, "A short or oversized response must not become an exported file")
+                let url = try XCTUnwrap(result).url
+                XCTAssertEqual(try Data(contentsOf: url), Data(repeating: 7, count: 3))
+                result = nil
+                XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            } catch { XCTAssertNotEqual(count, 3) }
+        }
+    }
+
+    func testFileLimitSaveIncludesExpectedValueAndPreservesConflict() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        URLStub.handler = { request in
+            XCTAssertEqual(request.httpMethod, "PUT")
+            XCTAssertEqual(request.url?.path, "/api/v1/settings/file-limit")
+            let stream = try XCTUnwrap(request.httpBodyStream)
+            stream.open(); defer { stream.close() }
+            var body = Data(), buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }; body.append(buffer, count: count)
+            }
+            let values = try JSONSerialization.jsonObject(with: body) as? [String: Int64]
+            XCTAssertEqual(values, ["max_file_bytes": 1024, "expected_max_file_bytes": 512])
+            let conflict = Data(#"{"error":{"code":"file_limit_changed","message":"changed elsewhere"}}"#.utf8)
+            return (HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!, conflict)
+        }
+        do {
+            _ = try await client.setFileLimit(endpoint: ServerEndpoint("http://127.0.0.1:8080"), token: "token", bytes: 1024, expected: 512)
+            XCTFail("Expected a conflict")
+        } catch let error as FerryAPIError {
+            XCTAssertEqual(error.status, 409)
+            XCTAssertEqual(error.code, "file_limit_changed")
+        }
     }
 
     func testQueuedFilesUploadInOrderAndKeepTheTextDraft() async throws {
@@ -547,6 +588,8 @@ final class FerryTests: XCTestCase {
     /// copy (or its download from iCloud), and the queue keeps the order chosen.
     func testPickedItemsJoinTheQueueInSelectionOrderHoweverLongEachTakes() async throws {
         let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
         model.draft = "kept"
 
         let accepted = model.prepareFiles(count: 3) { index in
@@ -618,6 +661,8 @@ final class FerryTests: XCTestCase {
 
     func testStopPreparingKeepsWhatIsQueuedAndAddsNothingMore() async throws {
         let model = makeModel(client: QueueSendingService(), credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
         let items = HeldItems(from: 1)
         XCTAssertTrue(model.prepareFiles(count: 3) { try await items.load($0) })
         await waitUntil { items.isWaiting }
@@ -741,7 +786,7 @@ final class FerryTests: XCTestCase {
         await model.connect()
         let message = try decodeImageMessage()
 
-        let data = await model.fileData(for: message)
+        let data = await model.fileDownload(for: message)
 
         XCTAssertNil(data)
         XCTAssertEqual(model.sendError, FerryClient.ClientError.invalidResponse.errorDescription)
@@ -754,7 +799,7 @@ final class FerryTests: XCTestCase {
         await model.connect()
         let message = try decodeImageMessage()
 
-        let save = Task { await model.fileData(for: message) }
+        let save = Task { await model.fileDownload(for: message) }
         await waitUntil { service.isLoading }
         model.disconnect()
         service.release()
@@ -984,7 +1029,7 @@ final class FerryTests: XCTestCase {
     private func decodeImageMessage() throws -> MessagePayload {
         let data = Data("""
         {"id":"m1","sequence":1,"kind":"file","sender_name":"Phone","created_at":"2026-08-30T00:00:00Z",
-         "file":{"name":"shot.png","media_type":"image/png","size":68,"download_url":"/api/v1/files/f1"}}
+         "file":{"name":"shot.png","media_type":"image/png","size":70,"download_url":"/api/v1/files/f1"}}
         """.utf8)
         return try JSONDecoder().decode(MessagePayload.self, from: data)
     }
@@ -1050,6 +1095,17 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
+        SessionPayload(device: try await currentDevice(endpoint: endpoint, token: token))
+    }
+    func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64 { throw FerryClient.ClientError.invalidResponse }
+    func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64 { throw FerryClient.ClientError.invalidResponse }
+    func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile {
+        let data = try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+        let owned = try TransferFile(name: file.name), output = try owned.create()
+        defer { try? output.close() }; try output.write(contentsOf: data)
+        return owned
+    }
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
         throw FerryClient.ClientError.invalidResponse
     }
@@ -1076,6 +1132,12 @@ private class BaseService: FerryServicing {
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload { fatalError() }
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
         throw FerryClient.ClientError.invalidResponse
+    }
+    func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile {
+        let data = try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+        let owned = try TransferFile(name: file.name), output = try owned.create()
+        defer { try? output.close() }; try output.write(contentsOf: data)
+        return owned
     }
     // Declared here, not inherited from the protocol extension: a member that
     // only exists as an extension default cannot be overridden.
@@ -1255,7 +1317,9 @@ private final class DelayedAuthenticationService: FerryServicing {
         AccessClaim(device: newDevice, token: "new-token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
-        await withCheckedContinuation { continuation in
+        // Only the stored token's check is held; the new connection's own check answers at once.
+        guard token == "old-token" else { return newDevice }
+        return await withCheckedContinuation { continuation in
             self.continuation = continuation
             isWaiting = true
         }

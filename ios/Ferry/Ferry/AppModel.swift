@@ -43,6 +43,7 @@ final class AppModel {
     var draft = "" { didSet { draftRevision &+= 1 } }
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
+    private(set) var maxFileBytes: Int64 = SelectedFile.maximumBytes
     private(set) var messages: [MessagePayload] = []
     /// Files waiting for Send, in the order one Send uploads them. Only a
     /// confirmed upload leaves the queue.
@@ -66,17 +67,21 @@ final class AppModel {
     private let defaults: UserDefaults
     private var endpoint: ServerEndpoint?
     private var token: String?
+    private var sessionConfirmed = false
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
     private enum MessageState: Equatable { case visible, retracted }
     private var messageStates: [String: MessageState] = [:]
     private(set) var retracting: Set<String> = []
+    private var fileLimitWrite: (id: UUID, task: Task<Int64, Error>)?
     private var accessWrite: (id: UUID, task: Task<AccessPolicy, Error>)?
     private var generation = UUID() {
-        didSet { accessWrite?.task.cancel(); accessWrite = nil }
+        didSet { accessWrite?.task.cancel(); accessWrite = nil; fileLimitWrite?.task.cancel(); fileLimitWrite = nil }
     }
     var sessionID: UUID { generation }
     private var loadingImages: Set<String> = []
+    private var downloadTasks: [UUID: Task<TransferFile, Error>] = [:]
+    private var previewTasks: [String: Task<Data, Error>] = [:]
     private var pollTask: Task<Void, Never>?
     private var sendTask: Task<MessagePayload, Error>?
     private var prepareTask: Task<Void, Never>?
@@ -95,7 +100,7 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        sessionConfirmed && !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
@@ -134,9 +139,8 @@ final class AppModel {
             do { try credentials.save(token: claim.token, for: endpoint.origin) }
             catch { credentialWarning = error.localizedDescription }
             accessPassword = ""
-            phase = .connected
-            await refreshMessages(generation: current)
-            startPolling()
+            // The legacy join receipt stays device/token; the session advertises the upload limit.
+            await authenticate(generation: current)
         } catch { handle(error, generation: current) }
     }
 
@@ -170,6 +174,7 @@ final class AppModel {
                 for id in sending {
                     guard current == generation, !Task.isCancelled else { return }
                     guard let file = files.first(where: { $0.id == id }) else { continue }
+                    guard file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
                     let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file) }
                     sendTask = task
                     let message = try await task.value
@@ -330,7 +335,7 @@ final class AppModel {
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .nameKey])
             let size = Int64(values.fileSize ?? 0)
-            guard size <= SelectedFile.maximumBytes else { throw FerryClient.ClientError.rejected("Files must be 64 MB or smaller.") }
+            guard (0...maxFileBytes).contains(size) else { throw TransferIO.overLimit(url.lastPathComponent, limit: maxFileBytes) }
             files.append(SelectedFile(url: url, name: values.name ?? url.lastPathComponent, size: size))
             sendError = nil
         } catch { sendError = error.localizedDescription }
@@ -340,8 +345,8 @@ final class AppModel {
     /// file, so sending, removing and the size limit stay one path.
     func pasteImage(_ image: PastedImage) {
         guard canQueue(1) else { return }
-        guard Int64(image.data.count) <= SelectedFile.maximumBytes else {
-            sendError = "Files must be 64 MB or smaller."
+        guard Int64(image.data.count) <= min(maxFileBytes, TransferIO.pasteLimit) else {
+            sendError = TransferIO.overLimit("Pasted image", limit: min(maxFileBytes, TransferIO.pasteLimit)).localizedDescription
             return
         }
         files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
@@ -352,7 +357,8 @@ final class AppModel {
     /// Returns whether the drop was accepted; nothing is sent until Send.
     func drop(_ providers: [NSItemProvider]) -> Bool {
         guard currentDevice != nil, recallSelection == nil else { return false }
-        return prepareFiles(count: providers.count) { index in try await DropIntake.load(providers[index]) }
+        let limit = maxFileBytes
+        return prepareFiles(count: providers.count) { index in try await DropIntake.load(providers[index], limit: limit) }
     }
 
     /// Copies `count` dropped or picked items into the queue one at a time, so
@@ -372,6 +378,7 @@ final class AppModel {
                     // A copy finishing after a disconnect or a new session is discarded with its file.
                     guard current == generation else { return }
                     try Task.checkCancellation()
+                    guard file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
                     files.append(file)
                 } catch {
                     guard current == generation else { return }
@@ -455,7 +462,7 @@ final class AppModel {
     func setActive(_ active: Bool) {
         isActive = active
         if active {
-            if phase == .connected || phase == .offline { startPolling() }
+            if token != nil && phase != .setup { startPolling() }
             else { Task { await start() } }
         } else {
             pollTask?.cancel()
@@ -466,6 +473,9 @@ final class AppModel {
                 sendError = "Send interrupted. Check the timeline before retrying the remaining files."
             }
             sendTask?.cancel()
+            prepareTask?.cancel()
+            downloadTasks.values.forEach { $0.cancel() }
+            previewTasks.values.forEach { $0.cancel() }
             if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
     }
@@ -475,40 +485,83 @@ final class AppModel {
     /// a response that outlives its session is discarded rather than written
     /// into the timeline that replaced it.
     func loadImage(for message: MessagePayload) async {
-        guard let file = message.file, file.mediaType.hasPrefix("image/") else { return }
+        guard let file = message.file, file.canPreview, isActive else { return }
         guard images[message.id] == nil, !loadingImages.contains(message.id) else { return }
         guard let endpoint, let token else { return }
         let current = generation
         loadingImages.insert(message.id)
-        defer { loadingImages.remove(message.id) }
+        defer { if current == generation { loadingImages.remove(message.id); previewTasks[message.id] = nil } }
         do {
-            let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
-            guard current == generation, messageStates[message.id] != .retracted else { return }
-            images[message.id] = UIImage(data: data)
+            let task = Task { [client] in try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL) }
+            previewTasks[message.id] = task
+            let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            guard data.count <= FileInfo.previewLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
+            let decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600)
+            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
+            images[message.id] = decoded.map { UIImage(cgImage: $0) }
         } catch {
-            guard current == generation, messageStates[message.id] != .retracted else { return }
+            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
             images[message.id] = UIImage?.none
         }
     }
 
-    /// Attachment bytes for saving. Unlike `loadImage` this is not cached: a
-    /// file is fetched when the user asks to save it and released with the
-    /// export, so a 64 MB attachment does not sit in memory for the session.
-    func fileData(for message: MessagePayload) async -> Data? {
-        guard let file = message.file, let endpoint, let token else { return nil }
+    /// A disk-backed download remains alive only while the native exporter owns it.
+    func fileDownload(for message: MessagePayload) async -> TransferFile? {
+        guard isActive, let file = message.file, let endpoint, let token else { return nil }
+        let current = generation, ticket = UUID()
+        let task = Task { [client] in try await client.download(endpoint: endpoint, token: token, file: file) }
+        downloadTasks[ticket] = task
+        defer { if current == generation { downloadTasks[ticket] = nil } }
+        do {
+            let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            guard current == generation, isActive, !Task.isCancelled, messageStates[message.id] != .retracted else { return nil }
+            return result
+        } catch {
+            guard current == generation, isActive, !Task.isCancelled else { return nil }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            else { sendError = error.localizedDescription }
+            return nil
+        }
+    }
+
+    func readFileLimit() async throws -> Int64 {
+        let current = generation
+        if let pending = fileLimitWrite {
+            _ = await pending.task.result
+            guard current == generation else { throw CancellationError() }
+            if fileLimitWrite?.id == pending.id { fileLimitWrite = nil }
+        }
+        let value = try await foreground { try await $0.fileLimit(endpoint: $1, token: $2) }
+        maxFileBytes = value
+        return value
+    }
+
+    func saveFileLimit(_ bytes: Int64) async throws -> Int64 {
+        try Task.checkCancellation()
+        guard fileLimitWrite == nil else { throw TransferIssue("Wait for the maximum file size change to finish.") }
+        let expected = maxFileBytes, current = generation, id = UUID()
+        let task = Task { try await self.foreground { try await $0.setFileLimit(endpoint: $1, token: $2, bytes: bytes, expected: expected) } }
+        fileLimitWrite = (id, task)
+        defer { if fileLimitWrite?.id == id { fileLimitWrite = nil } }
+        let value = try await task.value
+        guard current == generation else { throw CancellationError() }
+        maxFileBytes = value
+        try Task.checkCancellation()
+        return value
+    }
+
+    private func foreground<T: Sendable>(_ request: @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        guard isActive, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
         let current = generation
         do {
-            let data = try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL)
-            guard current == generation, messageStates[message.id] != .retracted else { return nil }
-            return data
+            let result = try await request(client, endpoint, token)
+            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            return result
         } catch {
-            guard current == generation else { return nil }
-            if error as? FerryClient.ClientError == .unauthorized {
-                handle(error, generation: current)
-            } else {
-                sendError = error.localizedDescription
-            }
-            return nil
+            guard current == generation, isActive, !Task.isCancelled else { throw CancellationError() }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            throw error
         }
     }
 
@@ -520,8 +573,12 @@ final class AppModel {
         prepareTask?.cancel()
         prepareTask = nil
         generation = UUID()
+        downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]
+        previewTasks.values.forEach { $0.cancel() }; previewTasks = [:]
+        maxFileBytes = SelectedFile.maximumBytes
         self.endpoint = endpoint
         self.token = token
+        sessionConfirmed = false
         currentDevice = nil
         messages = []
         images = [:]
@@ -542,9 +599,11 @@ final class AppModel {
     private func authenticate(generation current: UUID) async {
         guard let endpoint, let token else { return }
         do {
-            let device = try await client.currentDevice(endpoint: endpoint, token: token)
+            let info = try await client.sessionInfo(endpoint: endpoint, token: token)
             guard current == generation else { return }
-            currentDevice = device
+            sessionConfirmed = true
+            currentDevice = info.device
+            maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
             phase = .connected
             statusMessage = nil
             await refreshMessages(generation: current)
@@ -553,7 +612,10 @@ final class AppModel {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
-        } catch { handle(error, generation: current) }
+        } catch {
+            handle(error, generation: current)
+            if current == generation { startPolling() }
+        }
     }
 
     private func startPolling() {
@@ -561,7 +623,13 @@ final class AppModel {
         let current = generation
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let more = await self?.refreshMessages(generation: current) else { return }
+                guard let self else { return }
+                if !sessionConfirmed {
+                    await authenticate(generation: current)
+                    if !sessionConfirmed { try? await Task.sleep(for: .seconds(2)) }
+                    continue
+                }
+                let more = await refreshMessages(generation: current)
                 if more { await Task.yield() }
                 else { try? await Task.sleep(for: .seconds(2)) }
             }

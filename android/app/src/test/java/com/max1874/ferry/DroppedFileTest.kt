@@ -30,11 +30,11 @@ class DroppedFileTest {
     }
 
     @Test fun unknownSizeAdmitsTheExactLimitAndRejectsOneByteMore() = runTest {
-        val limit = FerryJson.MAX_FILE_BYTES
+        val limit = 128L * 1024
         val store = Source("application/octet-stream", null) { Zeros(limit) }
-        store.stageDrop(uri, temp.root).droppedFile!!.use { assertTrue(temp.root.listFiles()!!.isEmpty()) }
+        store.stageDrop(uri, temp.root, limit).droppedFile!!.use { assertTrue(temp.root.listFiles()!!.isEmpty()) }
         val over = Source("application/octet-stream", null) { Zeros(limit + 1) }
-        assertEquals(413, (runCatching { over.stageDrop(uri, temp.root) }.exceptionOrNull() as FerryApiException).status)
+        assertEquals(413, (runCatching { over.stageDrop(uri, temp.root, limit) }.exceptionOrNull() as FerryApiException).status)
         assertTrue(temp.root.listFiles()!!.isEmpty())
     }
 

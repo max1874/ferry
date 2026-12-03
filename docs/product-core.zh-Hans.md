@@ -60,6 +60,7 @@
 - **Decided（Max，2026-12-01）**：主流浏览器中只有 Safari 能显示 HEIC 和 HEIF 照片，但 Web 端照样能预览：Server 在第一次查看时把它转成 JPEG，存在原件旁边，直到消息被撤回。只有预览使用这份 JPEG；下载或保存得到的仍是原件。
 - **Decided（Max，2026-11-30）**：Web 消息删除使用统一标为 Delete 的 Ferry 确认框，焦点先放在 Cancel，Escape 可取消并返回焦点。待确认操作不能跨越会话或视图变化，也不能悄悄套用到已改变的选择。原生下拉框样式保留浏览器行为和系统回退；首批实际控件随 Settings 加入（见 [Web 确认框与原生选择器](web-dialogs.zh-Hans.md)）。
 - **Decided（Max，2026-11-30）**：Web、Android 和 iOS 都提供独立的 **Settings** 页面。共享访问密码影响加入此服务器的新设备，不是本机应用锁。留空密码框不会取消保护；移除密码需要单独确认。打开 Settings 保留聊天草稿，未知状态或旧会话的响应不能显示为保存成功（见 [Settings](settings.zh-Hans.md)）。
+- **Decided（Max，2026-11-30）**：文件通过磁盘流式传输，服务器统一上限为 1 字节至 56 GiB，默认 512 MiB，各客户端的 Settings 都提供滑块与数值输入。图片预览和 Android 键盘粘贴保留各自明确的内存限制；已发布客户端继续使用字段封闭的 64 MiB 消息流（见[大文件](large-files.zh-Hans.md)）。
 - **Recommended**：UI 学习 ChatGPT 的清晰层级、留白和 composer 结构，不复制其商标、文案或品牌资产。
 - **Recommended**：隐私优先于“魔法感”；任何自动同步能力以后必须显式开启并解释边界。
 

@@ -28,6 +28,9 @@ data class SelectedContent(
     fun open(store: ContentStore): InputStream = droppedFile?.open() ?: bytes?.inputStream() ?: store.open(uri)
 }
 
+// Clipboard snapshots remain bounded even when the server admits large streamed files.
+internal const val MAX_PASTED_IMAGE_BYTES = 16L shl 20
+
 interface ContentStore {
     suspend fun describe(uri: String): SelectedContent
     fun open(uri: String): InputStream
@@ -42,17 +45,17 @@ interface ContentStore {
      */
     suspend fun snapshot(uri: String): SelectedContent {
         val described = describe(uri)
-        // Near the 64 MB limit the buffer and its copy can exhaust the heap;
-        // that is an Error, which the caller's Exception handler would miss.
+        fun tooLarge(): Nothing = throw FerryApiException(413, "payload_too_large",
+            "Images above 16 MiB cannot be pasted. Attach the image from Files instead.")
+        if (described.size != null && described.size > MAX_PASTED_IMAGE_BYTES) tooLarge()
         val bytes = try { open(uri).use { input ->
             val buffer = ByteArrayOutputStream()
             val chunk = ByteArray(256 * 1024)
             while (true) {
                 val count = input.read(chunk)
                 if (count < 0) break
-                if (buffer.size() + count > FerryJson.MAX_FILE_BYTES) {
-                    throw FerryApiException(413, "payload_too_large", "Files must be 64 MB or smaller.")
-                }
+                currentCoroutineContext().ensureActive()
+                if (buffer.size().toLong() + count > MAX_PASTED_IMAGE_BYTES) tooLarge()
                 buffer.write(chunk, 0, count)
             }
             buffer.toByteArray()

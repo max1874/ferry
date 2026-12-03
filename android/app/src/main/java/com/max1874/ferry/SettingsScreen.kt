@@ -113,6 +113,7 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel) {
                         }
 
                         HorizontalDivider()
+                        FileLimitSettings(state, model)
                     }
                 }
             }

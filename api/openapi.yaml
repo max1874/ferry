@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Ferry API
-  version: 0.5.0
+  version: 0.6.0
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -70,9 +70,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [device]
+                required: [device, max_file_bytes]
                 properties:
                   device: { $ref: "#/components/schemas/Device" }
+                  max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/settings/access:
@@ -103,6 +104,39 @@ paths:
               schema: { $ref: "#/components/schemas/AccessStatus" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /api/v1/settings/file-limit:
+    get:
+      responses:
+        "200":
+          description: Server-wide maximum file size.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileLimitSetting" }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      description: Any connected device can change the maximum. The expected value prevents overwriting a newer setting. Uploads already in progress keep the limit captured when they began.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [max_file_bytes, expected_max_file_bytes]
+              properties:
+                max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+                expected_max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Updated maximum file size.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileLimitSetting" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { description: The current maximum differs from expected_max_file_bytes (file_limit_changed). }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/devices:
@@ -141,8 +175,10 @@ paths:
         keep exactly the fields below. File messages over 64 MiB, the released Android
         app's limit, are left out before limit applies, so a page never fails to decode
         and a run of them cannot end a sync early; retractions are not filtered. New
-        message fields, kinds or larger files reach newer clients through their own
-        route or opt-in parameter, not through this feed.
+        message fields and larger files reach newer clients only when after_edit is
+        present. That opt-in returns ModernMessagePage. Edit capability fields are
+        absent until text editing is implemented. Cursors echo their request value
+        when their page is empty.
       parameters:
         - name: after
           in: query
@@ -151,6 +187,10 @@ paths:
           in: query
           description: Independent retraction cursor; continue until both pages are shorter than limit.
           schema: { type: integer, minimum: 0, default: 0 }
+        - name: after_edit
+          in: query
+          description: Opts in to the modern feed, which includes files above 64 MiB. Pass 0 initially. Must occur exactly once if present.
+          schema: { type: integer, format: int64, minimum: 0 }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
@@ -160,18 +200,10 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
-                properties:
-                  messages:
-                    type: array
-                    items: { $ref: "#/components/schemas/Message" }
-                  next_cursor: { type: integer, minimum: 0 }
-                  retracted_ids:
-                    type: array
-                    items: { type: string, pattern: '^[0-9a-f]{32}$' }
-                  next_retraction_cursor: { type: integer, minimum: 0 }
-                additionalProperties: false
+                oneOf:
+                  - $ref: "#/components/schemas/LegacyMessagePage"
+                  - $ref: "#/components/schemas/ModernMessagePage"
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}:
     delete:
@@ -233,14 +265,14 @@ paths:
                 file:
                   type: string
                   contentMediaType: application/octet-stream
-                  description: At most 67,108,864 bytes.
+                  description: At most the current server max_file_bytes (default 536870912, configurable up to 60129542144 bytes). The server streams exactly one complete file part and rejects extra fields or parts.
               additionalProperties: false
       responses:
         "201":
           description: Created file message
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/FileMessage" }
+              schema: { $ref: "#/components/schemas/ModernFileMessage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -383,6 +415,72 @@ components:
       oneOf:
         - $ref: "#/components/schemas/TextMessage"
         - $ref: "#/components/schemas/FileMessage"
+      discriminator:
+        propertyName: kind
+    FileLimitBytes:
+      type: integer
+      format: int64
+      minimum: 1
+      maximum: 60129542144
+      default: 536870912
+    FileLimitSetting:
+      type: object
+      required: [max_file_bytes]
+      properties:
+        max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+      additionalProperties: false
+    LegacyMessagePage:
+      type: object
+      required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/Message" }
+        next_cursor: { type: integer, minimum: 0 }
+        retracted_ids:
+          type: array
+          items: { type: string, pattern: '^[0-9a-f]{32}$' }
+        next_retraction_cursor: { type: integer, minimum: 0 }
+      additionalProperties: false
+    ModernMessagePage:
+      type: object
+      required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/ModernMessage" }
+        next_cursor: { type: integer, minimum: 0 }
+        retracted_ids:
+          type: array
+          items: { type: string, pattern: '^[0-9a-f]{32}$' }
+        next_retraction_cursor: { type: integer, minimum: 0 }
+      additionalProperties: false
+    ModernFileInfo:
+      type: object
+      required: [name, media_type, size, download_url]
+      properties:
+        name: { type: string }
+        media_type: { type: string }
+        size: { type: integer, minimum: 0, maximum: 60129542144 }
+        download_url: { type: string }
+      additionalProperties: false
+    ModernFileMessage:
+      type: object
+      required: [id, sequence, kind, sender_name, sender_kind, created_at, file]
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        sequence: { type: integer, minimum: 1 }
+        kind: { const: file }
+        sender_name: { type: string }
+        sender_kind: { $ref: "#/components/schemas/DeviceKind" }
+        created_at: { type: string, format: date-time }
+        is_current_device: { type: boolean, description: True when the requesting device sent this message. }
+        file: { $ref: "#/components/schemas/ModernFileInfo" }
+      additionalProperties: false
+    ModernMessage:
+      oneOf:
+        - $ref: "#/components/schemas/TextMessage"
+        - $ref: "#/components/schemas/ModernFileMessage"
       discriminator:
         propertyName: kind
     Error:
