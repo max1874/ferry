@@ -306,9 +306,10 @@ private fun TimelineScreen(
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
-        if (index >= 0) { listState.scrollToItem(index); model.revealed(reveal.request) }
+        if (index >= 0) { listState.scrollToItem(index + if (!state.legacyFeed && state.timelinePage.before != 0L) 1 else 0); model.revealed(reveal.request) }
     }
-    val count = rows.size
+    val historyHead = if (!state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
+    val count = rows.size + historyHead
     val follow = batch == null &&
         JumpToLatest.follows(previousCount, count, atBottom)
     SideEffect {
@@ -341,7 +342,7 @@ private fun TimelineScreen(
                 IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                     StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
                 }
-                if (state.features.search) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
+                if (!state.legacyFeed && (state.features.search || state.timelinePage.before != null)) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
                     StrokeIcon(searchIconPaths, LocalContentColor.current, size = 22.dp)
                 }
                 if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
@@ -367,8 +368,8 @@ private fun TimelineScreen(
         if (state.messages.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Ready to ferry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (!state.legacyFeed && state.timelinePage.before == null) "Loading history…" else "Ready to ferry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(if (!state.legacyFeed && state.timelinePage.before == null) state.statusMessage ?: "Reading the newest messages. Send will be ready when the snapshot is confirmed." else "Send text or a file to your other devices.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -378,11 +379,17 @@ private fun TimelineScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
+                if (historyHead != 0) item(key = "history:older") {
+                    Column {
+                        state.timelinePage.error?.let { ErrorText(it) }
+                        OutlinedButton(model::loadMoreHistory, enabled = !state.timelinePage.loading) { Text(if (state.timelinePage.error == null) "Load older messages" else "Retry history") }
+                    }
+                }
                 items(rows, key = { it.key }) { row -> TimelineEntryRow(row, state, model, onDownload) }
             }
             // Return to the newest message without sending the draft.
             if (awayFromNewest) SmallFloatingActionButton(
-                onClick = { atBottom = true; listState.requestScrollToItem(rows.lastIndex) },
+                onClick = { atBottom = true; listState.requestScrollToItem(rows.lastIndex + historyHead) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,

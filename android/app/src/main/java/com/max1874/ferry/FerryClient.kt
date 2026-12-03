@@ -30,6 +30,9 @@ interface FerryService {
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
+    suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage = throw PagingUnavailable(plainFeed = true)
+    suspend fun plainFeed(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage =
+        messages(endpoint, token, after, afterRetraction)
     suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
         throw FerryProtocolException("Search is unavailable on this server.")
     suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long): FerryMessage? =
@@ -152,12 +155,20 @@ class FerryClient(
         ))
     }
 
+    override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long): HistoryPage {
+        require(before >= 0)
+        val query = "history=${kind.wire}&limit=${FerryJson.HISTORY_LIMIT}" + if (before == 0L) "" else "&before=$before"
+        return FerryJson.history(jsonRequest(endpoint.url("/api/v1/messages", query), "GET", token, responseLimit = FerryJson.MAX_HISTORY_BYTES), kind, before)
+    }
+    override suspend fun plainFeed(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long): MessagesPage =
+        FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "after=$after&after_retraction=$afterRetraction&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
+
     override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
         FerryJson.searchPage(jsonRequest(endpoint.url("/api/v1/search", query.parameters(before)), "GET", token, responseLimit = FerryJson.MAX_HISTORY_BYTES), before)
 
     override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long): FerryMessage? {
         FerryJson.requireId(id); require(sequence > 0)
-        val page = FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "after=${sequence - 1}&after_edit=0&limit=1"), "GET", token))
+        val page = FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "live_only=1&after=${sequence - 1}&after_edit=0&limit=1"), "GET", token))
         return page.messages.singleOrNull { it.id == id && it.sequence == sequence && id !in page.retractedIds }
     }
 
@@ -170,13 +181,13 @@ class FerryClient(
 
     override suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
         FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages",
-            "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&after_favorite=$afterFavorite&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
+            "live_only=1&after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&after_favorite=$afterFavorite&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
 
     override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
         require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0)
         return FerryJson.messages(
             jsonRequest(
-                endpoint.url("/api/v1/messages", "after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"),
+                endpoint.url("/api/v1/messages", "live_only=1&after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"),
                 "GET",
                 token,
             ),

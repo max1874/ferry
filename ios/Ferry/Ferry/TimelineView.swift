@@ -54,6 +54,9 @@ struct TimelineView: View {
     @State private var showingSearch = false
     @State private var pendingJump: MessagePayload?
     @State private var readingID: String?
+    @State private var topBlock: String?
+    @State private var earlierJob: Task<Void, Never>?
+    @State private var earlierIssue: String?
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -80,7 +83,12 @@ struct TimelineView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
-                        if model.messages.isEmpty {
+                        if (model.timelineBefore ?? 0) > 0 {
+                            Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
+                            if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
+                        }
+                        if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
+                        if model.messages.isEmpty && model.timelineBefore == 0 {
                             ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                                    description: Text("Send text or a file to your other devices."))
                         }
@@ -103,12 +111,16 @@ struct TimelineView: View {
                         }
                         }
                     }
+                    .scrollTargetLayout()
                     .frame(maxWidth: 760)
                     .padding(.horizontal, 18).padding(.vertical, 20)
                     .frame(maxWidth: .infinity)
                 }
                 // The message field is multi-line, so Return adds a line instead of
                 // closing the keyboard; dragging or tapping the timeline closes it.
+                .scrollPosition(id: $topBlock)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && model.isActive, identity: model.sessionID) { loadEarlier() }
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
                 // Dropped files join the queue; only Send publishes them.
@@ -141,7 +153,7 @@ struct TimelineView: View {
                     readerScrolling = moving
                 }
                 // Content growth also changes the bottom gap. Only the reader can pause following.
-                .task(id: model.recallSelection == nil ? model.messages.count : nil) {
+                .task(id: model.recallSelection == nil ? model.messages.last?.sequence : nil) {
                     let oldCount = previousCount, newCount = model.messages.count
                     previousCount = newCount
                     guard model.recallSelection == nil,
@@ -167,16 +179,22 @@ struct TimelineView: View {
                     if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
                     readingID = target.id
                 }) { HistoryBrowser(model: model) { pendingJump = $0 } }
+                .sheet(isPresented: $showingFavorites, onDismiss: {
+                    guard let target = pendingJump else { return }
+                    pendingJump = nil; followingNewest = false
+                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
+                    readingID = target.id
+                }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0 } }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
             .toolbar {
-                if model.recallSelection == nil {
+                if model.recallSelection == nil && !model.plainFeed {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }.labelStyle(.iconOnly)
                     }
                 }
-                if prefs.favorites && model.supportsFavorites && model.recallSelection == nil {
+                if prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
                             .labelStyle(.iconOnly)
@@ -231,7 +249,6 @@ struct TimelineView: View {
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
                 if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text) }
             }
-            .sheet(isPresented: $showingFavorites) { FavoritesView(model: model) }
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
@@ -251,7 +268,7 @@ struct TimelineView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { clearPendingPaste(); menuChoice = nil; showingMenu = false }
             }
-            .onDisappear { clearPendingPaste(); model.groups.leave(.timeline) }
+            .onDisappear { earlierJob?.cancel(); clearPendingPaste(); model.groups.leave(.timeline) }
             .confirmationDialog(recallQuestion(model.recallSelection?.ids.count ?? 0), isPresented: $confirmingRecall,
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { Task { await model.recallSelected() } }
@@ -278,6 +295,16 @@ struct TimelineView: View {
             guard !items.isEmpty else { return }
             pickedPhotos = []
             model.addPhotos(items)
+        }
+    }
+
+    private func loadEarlier() {
+        guard earlierJob == nil else { return }
+        followingNewest = false; earlierIssue = nil
+        earlierJob = Task {
+            defer { earlierJob = nil }
+            do { try await model.loadEarlier() }
+            catch { if !Task.isCancelled { earlierIssue = error.localizedDescription } }
         }
     }
 

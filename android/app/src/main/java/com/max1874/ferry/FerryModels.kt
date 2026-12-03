@@ -85,7 +85,8 @@ data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long? = null,
                         val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
 
-class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class PagingUnavailable(val plainFeed: Boolean = false) : FerryProtocolException("This server does not support paged history.")
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
 
 object FerryJson {
@@ -202,12 +203,24 @@ object FerryJson {
         return FavoriteChange(id, starred, sequence)
     }
 
+    fun history(bytes: ByteArray, kind: History, before: Long): HistoryPage = decode(bytes) { root ->
+        val rows = descendingPage(root, before)
+        fun cursor(key: String) = integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
+        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"))
+        if (rows.messages.any { it.sequence > page.nextCursor || (it as? FerryMessage.Text)?.editSequence?.let { version -> version > page.nextEditCursor } == true } ||
+            rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) })
+            throw FerryProtocolException("Invalid history snapshot")
+        page
+    }
+
     fun searchPage(bytes: ByteArray, before: Long): SearchPage = decode(bytes) { descendingPage(it, before) }
 
     private fun descendingPage(root: JSONObject, before: Long): SearchPage {
         // Old servers may ignore history= and return a perfectly valid *forward* page.
         if (!root.has("has_more") || !root.has("next_before") || !root.has("favorite_changes")) {
-            throw FerryProtocolException("This server does not support history search.")
+            val plain = root.has("messages") && root.has("next_cursor") && !root.has("has_more") && !root.has("next_before")
+            if (plain) messages(root.toString().toByteArray(Charsets.UTF_8)) // Validate the old envelope before opting into it.
+            throw PagingUnavailable(plainFeed = plain)
         }
         val rows = root.getJSONArray("messages")
         if (rows.length() > HISTORY_LIMIT) throw FerryProtocolException("Oversized history page")

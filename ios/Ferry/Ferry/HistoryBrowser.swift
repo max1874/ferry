@@ -21,27 +21,67 @@ nonisolated struct HistoryResults: Decodable, Sendable {
             upper = row.sequence
         }
         guard messages.count <= Self.limit, has_more ? (!messages.isEmpty && next_before == upper) : next_before == 0,
+              Set(favorite_changes.map(\.id)).count == favorite_changes.count,
               favorite_changes.allSatisfy({ ids.contains($0.id) && $0.sequence > 0 }) else { throw FerryClient.ClientError.invalidResponse }
     }
 }
 
+@MainActor struct FavoriteWindow {
+    private var ids = Set<String>()
+    private var headMark: Int64?
+    private(set) var before: Int64 = 0
+
+    func rows(in model: AppModel) -> [MessagePayload] {
+        guard let headMark else { return [] }
+        return model.favoriteRows(ids: ids, before: before, since: headMark)
+    }
+
+    mutating func apply(_ page: HistorySnapshot, requestedBefore: Int64, model: AppModel) {
+        let previousMark = headMark, head = requestedBefore == 0
+        let refresh = head && previousMark != nil
+        if refresh && page.results.has_more {
+            // Some rows were admitted by a newer live star, not by a page ID.
+            // Pin them before moving either the head mark or the seek cursor.
+            for row in rows(in: model) {
+                if row.sequence < page.results.next_before || (model.favorites[row.id]?.sequence ?? 0) > page.next_favorite_cursor {
+                    ids.insert(row.id)
+                } else {
+                    // Inside its range the refreshed head is authoritative; its
+                    // actual IDs are added below. Do not retain an omitted star.
+                    ids.remove(row.id)
+                }
+            }
+        } else if refresh { ids.removeAll() } // A complete head replaces membership.
+        ids.formUnion(page.results.messages.map(\.id))
+        if head { headMark = page.next_favorite_cursor }
+        if !refresh || !page.results.has_more || model.hasUnloadedStar(since: previousMark ?? 0) {
+            before = page.results.next_before
+        }
+    }
+}
+
+
 /// Search is a separate surface. It never changes the composition or chat cursors.
 struct HistoryBrowser: View {
     let model: AppModel
+    var favoritesOnly = false
     let jump: (MessagePayload) -> Void
     @Environment(\.dismiss) private var dismiss
     var prefs = LocalPreferences()
     @State private var term = ""
     @State private var kind = HistoryFilter.all
     @State private var hits: [MessagePayload] = []
-    @State private var before: Int64 = 0
+    @State private var searchBefore: Int64 = 0
+    @State private var favoriteWindow = FavoriteWindow()
+    private var before: Int64 { favoritesOnly ? favoriteWindow.before : searchBefore }
     @State private var searched = false
     @State private var issue = ""
     @State private var revision = UUID()
     @State private var job: Task<Void, Never>?
     @State private var galleryID: String?
     @State private var collapsed: Set<String> = []
-    private var rows: [MessagePayload] { hits.filter { model.isCurrentHit($0) } }
+    private var rows: [MessagePayload] { favoritesOnly ? favoriteWindow.rows(in: model) : hits.compactMap { model.currentHistoryRow($0) } }
+    private var surface: GroupSurface { favoritesOnly ? .favorites : .search }
     private var blocks: [TimelineBlock] { TimelineBlock.collect(rows, grouped: prefs.groupFiles) }
     private var valid: Bool { !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && term.utf8.count <= 256 }
 
@@ -49,7 +89,11 @@ struct HistoryBrowser: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    if favoritesOnly {
+                        Text("Shared across this Ferry server. Removing a star keeps the original message.").font(.callout)
+                        if !searched && job == nil { Button("Load favorites") { load(more: false) } }
+                        if searched && rows.isEmpty { Text("No favorites yet. Star a message to find it here.") }
+                    } else { VStack(alignment: .leading, spacing: 8) {
                         Text("Search all message history").font(.headline)
                         TextField("Message text, link or filename", text: $term)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
@@ -57,57 +101,72 @@ struct HistoryBrowser: View {
                         Button("Search", systemImage: "magnifyingglass") { load(more: false) }.disabled(!valid || job != nil)
                         if term.utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
                     }
+                    }
                     if !issue.isEmpty { Text(issue).foregroundStyle(.red) }
                     if job != nil { ProgressView("Loading…") }
-                    if searched && hits.isEmpty { Text("No matching messages.") }
-                    if rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
+                    if !favoritesOnly && searched && hits.isEmpty { Text("No matching messages.") }
+                    if !favoritesOnly && rows.count != hits.count { Text("Some results changed. Search again for current matches.") }
                     ForEach(blocks) { block in
-                        TimelineBlockView(block: block, model: model, collapsed: $collapsed, surface: .search, shown: { rows }) { message, grouped in
+                        TimelineBlockView(block: block, model: model, collapsed: $collapsed, surface: surface, shown: { rows }) { message, grouped in
                             VStack(alignment: .leading, spacing: 6) {
-                                MessageRow(model: model, message: message, inBatch: grouped, image: model.images[message.id],
+                                MessageRow(model: model, message: message, inBatch: grouped, history: true, image: model.images[message.id],
                                     senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                     loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
                                     recalling: model.retracting.contains(message.id), recall: { await model.retract(message) }, edit: nil,
                                     selection: nil, toggleSelection: {})
-                                Button("Go to message") { locate(message) }.font(.caption).disabled(job != nil)
+                                HStack {
+                                    Button("Go to message") { locate(message) }.font(.caption).disabled(job != nil)
+                                    if favoritesOnly { FavoriteControl(model: model, message: message).labelStyle(.iconOnly) }
+                                }
                             }
                         }
                     }
-                    if before > 0 { Button("More results") { load(more: true) }.disabled(job != nil) }
+                    if before > 0 { Button(favoritesOnly ? "More favorites" : "More results") { load(more: true) }.disabled(job != nil) }
                 }
                 .environment(\.openGallery, GalleryAction { galleryID = $0 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
-            .safeAreaInset(edge: .bottom) { GroupFeedback(model: model, surface: .search).padding(.horizontal, 12) }
-            .modifier(GroupActionPresentation(model: model, surface: .search))
+            .prefetchHistory(toward: .more, available: searched && before > 0 && job == nil && galleryID == nil && model.isActive, identity: revision) { load(more: true) }
+            .safeAreaInset(edge: .bottom) { GroupFeedback(model: model, surface: surface).padding(.horizontal, 12) }
+            .modifier(GroupActionPresentation(model: model, surface: surface))
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(blocks.filter { !collapsed.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID)
             }
-            .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(favoritesOnly ? "Favorites" : "Search").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
+            .onChange(of: model.unknownStarRevision, initial: true) { if favoritesOnly { load(more: false) } }
             .onChange(of: term) { reset() }
             .onChange(of: kind) { reset() }
             .onChange(of: model.sessionID) { dismiss() }
-            .onDisappear { reset(); model.groups.leave(.search); model.releaseHistoryRows() }
+            .onDisappear { reset(); model.groups.leave(surface); model.releaseHistoryRows() }
         }
     }
 
     private func reset() {
-        job?.cancel(); job = nil; revision = UUID(); hits = []; before = 0; searched = false; issue = ""; galleryID = nil; collapsed = []
+        job?.cancel(); job = nil; revision = UUID(); hits = []; searchBefore = 0; favoriteWindow = FavoriteWindow(); searched = false; issue = ""; galleryID = nil; collapsed = []
     }
     private func load(more: Bool) {
-        guard valid else { return }
-        if more { guard before > 0, job == nil else { return } } else { reset() }
+        guard favoritesOnly || valid else { return }
+        if more { guard before > 0, job == nil else { return } }
+        else if !(favoritesOnly && searched) { reset() }
+        guard job == nil else { return }
         let cursor = more ? before : 0, session = model.sessionID, current = revision, query = term, filter = kind
         issue = ""
         job = Task {
             defer { if current == revision { job = nil } }
             do {
-                let page = try await model.search(query, kind: filter, before: cursor)
-                guard !Task.isCancelled, session == model.sessionID, current == revision else { return }
-                var known = Set(hits.map(\.id))
-                hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })
-                before = page.next_before; searched = true
+                if favoritesOnly {
+                    let page = try await model.loadFavorites(before: cursor)
+                    guard !Task.isCancelled, session == model.sessionID, current == revision else { return }
+                    favoriteWindow.apply(page, requestedBefore: cursor, model: model)
+                } else {
+                    let page = try await model.search(query, kind: filter, before: cursor)
+                    guard !Task.isCancelled, session == model.sessionID, current == revision else { return }
+                    var known = Set(hits.map(\.id))
+                    hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })
+                    searchBefore = page.next_before
+                }
+                searched = true
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }

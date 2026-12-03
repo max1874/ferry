@@ -6,6 +6,7 @@ struct MessageRow: View {
     let model: AppModel
     let message: MessagePayload
     var inBatch = false
+    var history = false
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
     let image: UIImage??
@@ -129,8 +130,8 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
-        .contextMenu { if selection == nil { contextActions } }
-        .accessibilityActions { if selection == nil { contextActions } }
+        .contextMenu { if selection == nil && !history { contextActions } }
+        .accessibilityActions { if selection == nil && !history { contextActions } }
         .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
             Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
             Button("Cancel", role: .cancel) { }

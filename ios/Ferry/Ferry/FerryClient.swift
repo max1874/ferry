@@ -13,15 +13,18 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload?
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload?
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
@@ -33,12 +36,14 @@ struct FerryClient: FerryServicing {
         case unauthorized
         case rejected(String)
         case invalidResponse
+        case plainFeedOnly
 
         var errorDescription: String? {
             switch self {
             case .unauthorized: "This device is no longer connected."
             case .rejected(let message): message
             case .invalidResponse: "The Ferry Server returned an invalid response."
+            case .plainFeedOnly: "Update your Ferry server for paged history and search."
             }
         }
     }
@@ -62,6 +67,7 @@ struct FerryClient: FerryServicing {
         var payload: SessionPayload = try decode(data, response, authenticated: true)
         guard payload.max_file_bytes.map(FileLimitFormat.valid) ?? true else { throw ClientError.invalidResponse }
         let headers = response as? HTTPURLResponse
+        payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
         payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
         return payload
@@ -136,10 +142,16 @@ struct FerryClient: FerryServicing {
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage {
-        try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
-            query: [.init(name: "after", value: String(after)), .init(name: "limit", value: String(MessagesPage.limit)),
-                    .init(name: "after_retraction", value: String(afterRetraction)), .init(name: "after_edit", value: String(afterEdit)),
-                    .init(name: "after_favorite", value: String(afterFavorite))])
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction,
+                           afterEdit: afterEdit, afterFavorite: afterFavorite, liveOnly: false)
+    }
+
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage {
+        var query: [URLQueryItem] = [.init(name: "after", value: String(after)), .init(name: "limit", value: String(MessagesPage.limit)),
+            .init(name: "after_retraction", value: String(afterRetraction)), .init(name: "after_edit", value: String(afterEdit)),
+            .init(name: "after_favorite", value: String(afterFavorite))]
+        if liveOnly { query.append(.init(name: "live_only", value: "1")) }
+        return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)
     }
 
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
@@ -157,10 +169,15 @@ struct FerryClient: FerryServicing {
     }
 
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload? {
+        try await message(endpoint: endpoint, token: token, sequence: sequence, liveOnly: false)
+    }
+
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
         guard sequence > 0 else { throw ClientError.invalidResponse }
-        let page: MessagesPage = try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
-            query: [URLQueryItem(name: "after", value: String(max(0, sequence - 1))), URLQueryItem(name: "limit", value: "1"),
-                    URLQueryItem(name: "after_retraction", value: "0"), URLQueryItem(name: "after_edit", value: "0")])
+        var query: [URLQueryItem] = [.init(name: "after", value: String(max(0, sequence - 1))), .init(name: "limit", value: "1"),
+            .init(name: "after_retraction", value: "0"), .init(name: "after_edit", value: "0")]
+        if liveOnly { query.append(.init(name: "live_only", value: "1")) }
+        let page: MessagesPage = try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)
         return page.messages.first { $0.sequence == sequence }
     }
 
@@ -206,6 +223,25 @@ struct FerryClient: FerryServicing {
         let request = ForegroundHTTP.request(endpoint.url(path: file.downloadURL), token: token)
         return try await ForegroundHTTP.fetch(request, session: session, name: file.name,
                                               limit: TransferIO.fileLimit, expected: file.size)
+    }
+
+    func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
+        guard before >= 0 else { throw ClientError.invalidResponse }
+        let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline"),
+            .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))]
+        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages", queryItems: query), token: token)
+        let owner = try await ForegroundHTTP.fetch(request, session: session, name: "history", limit: 24 << 20)
+        let data = try withExtendedLifetime(owner) { try Data(contentsOf: owner.url) }
+        let snapshot: HistorySnapshot
+        do { snapshot = try JSONDecoder().decode(HistorySnapshot.self, from: data) }
+        catch DecodingError.keyNotFound(_, _) {
+            // Only a well-formed plain feed with neither snapshot key can select compatibility mode.
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["next_before"] == nil,
+               object["has_more"] == nil, (try? JSONDecoder().decode(MessagesPage.self, from: data)) != nil { throw ClientError.plainFeedOnly }
+            throw ClientError.invalidResponse
+        }
+        try snapshot.validate(before: before, favoritesOnly: favorites)
+        return snapshot
     }
 
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
@@ -296,6 +332,15 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit, afterFavorite: afterFavorite)
+    }
+    func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
+        try await message(endpoint: endpoint, token: token, sequence: sequence)
+    }
+    func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
+        throw FerryClient.ClientError.plainFeedOnly
+    }
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
         throw TransferIssue("Search is unavailable on this server.")
     }

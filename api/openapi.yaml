@@ -285,6 +285,11 @@ paths:
   /api/v1/messages:
     get:
       description: |
+        With history=timeline or history=favorites, return a newest-first HistoryPage
+        using an exclusive before cursor and a default page of 50 (maximum 100).
+        The page and its four forward-sync watermarks share one SQL snapshot.
+        Deleted maxima still bound forward polling; pending deletions are excluded.
+        Without X-Ferry-History: 1 on session, clients use the plain legacy feed.
         The feed the released apps (Ferry 1.0.5) read. Message, text and file objects
         keep exactly the fields below. File messages over 64 MiB, the released Android
         app's limit, are left out before limit applies, so a page never fails to decode
@@ -297,6 +302,9 @@ paths:
         value when their page is empty. Continue until all three pages are shorter
         than limit. after_favorite adds an independent favorite_changes stream and next_favorite_cursor; unstars are retained, replays do not allocate a version.
       parameters:
+        - { name: history, in: query, schema: { type: string, enum: [timeline, favorites] }, description: With this mode only before and limit are accepted. }
+        - { name: before, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: live_only, in: query, schema: { const: '1' }, description: Forward polling opt-in to omit pending deletion intents. Cannot accompany history. }
         - name: after
           in: query
           schema: { type: integer, minimum: 0, default: 0 }
@@ -324,6 +332,7 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/LegacyMessagePage"
                   - $ref: "#/components/schemas/ModernMessagePage"
+                  - $ref: "#/components/schemas/HistoryPage"
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}:
@@ -802,6 +811,19 @@ components:
         favorite_changes: { type: array, items: { $ref: "#/components/schemas/FavoriteChange" } }
         has_more: { type: boolean }
         next_before: { type: integer, format: int64, minimum: 0 }
+      additionalProperties: false
+    HistoryPage:
+      type: object
+      required: [messages, favorite_changes, has_more, next_before, next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor]
+      properties:
+        messages: { type: array, items: { $ref: "#/components/schemas/ModernMessage" } }
+        favorite_changes: { type: array, items: { $ref: "#/components/schemas/FavoriteChange" } }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64, minimum: 0 }
+        next_cursor: { type: integer, format: int64, minimum: 0 }
+        next_retraction_cursor: { type: integer, format: int64, minimum: 0 }
+        next_edit_cursor: { type: integer, format: int64, minimum: 0 }
+        next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
       additionalProperties: false
     Error:
       type: object

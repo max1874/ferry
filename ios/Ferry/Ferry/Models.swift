@@ -88,6 +88,7 @@ struct AccessClaim: Decodable, Sendable { let device: Device; let token: String 
 struct SessionPayload: Decodable, Sendable {
     let device: Device
     var max_file_bytes: Int64? = nil
+    var supportsHistory = false
     var senderNames = false
     var senderPhotos = false
     enum CodingKeys: String, CodingKey { case device, max_file_bytes }

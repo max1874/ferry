@@ -35,6 +35,7 @@
   <script src="/message-context.js" defer></script>
   <script src="/image-gallery.js" defer></script>
   <script src="/search.js" defer></script>
+  <script src="/timeline-pager.js" defer></script>
   <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
@@ -159,6 +160,12 @@
         <button class="revoke" id="recall-selected" type="button" disabled hidden>Delete</button>
       </div>
       <p class="sr-only" id="message-actions-hint">Right-click, hold, or press Enter or Shift+F10 for message actions. Use Select messages for multiple messages.</p>
+      <nav class="messages" id="history-paging" aria-label="Timeline history" hidden>
+        <div>
+          <button class="secondary" id="history-more" type="button" aria-controls="messages">Load older messages</button>
+          <span id="history-status" role="status"></span>
+        </div>
+      </nav>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
         <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>

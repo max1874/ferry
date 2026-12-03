@@ -66,7 +66,7 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 
 func (s *Store) favoriteChanges(ctx context.Context, after int64, limit int) ([]favoriteChange, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT message_id,favorite,sequence FROM message_favorites
- WHERE sequence>? ORDER BY sequence LIMIT ?`, after, limit)
+ WHERE sequence>? AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=message_favorites.message_id) ORDER BY sequence LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, after, err
 	}
