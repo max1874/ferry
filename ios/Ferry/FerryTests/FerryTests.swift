@@ -1155,6 +1155,8 @@ final class FerryTests: XCTestCase {
 // that forgets it is still a compile error.
 @MainActor
 extension FerryServicing {
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] { throw FerryClient.ClientError.invalidResponse }
+
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws { throw FerryClient.ClientError.invalidResponse }
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws { throw FerryClient.ClientError.invalidResponse }
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data { throw FerryClient.ClientError.invalidResponse }

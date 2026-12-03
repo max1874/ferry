@@ -6,6 +6,7 @@ protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice]
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
     func setDevicePhoto(endpoint: ServerEndpoint, token: String, device: String, jpeg: Data?) async throws
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
@@ -98,6 +99,15 @@ struct FerryClient: FerryServicing {
             throw FerryAPIError(status: http.statusCode, code: envelope?.error.code ?? "", message: envelope?.error.message ?? "Profile could not be updated.")
         }
         return data
+    }
+
+    func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] {
+        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices"), token: token)
+        let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
+        guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
+        if http.statusCode == 401 { throw ClientError.unauthorized }
+        guard http.statusCode == 200 else { throw TransferIssue("Devices are unavailable on this server.") }
+        return try DeviceJSON.list(data)
     }
 
     /// nil reads the policy; an explicitly empty password removes the shared join barrier.

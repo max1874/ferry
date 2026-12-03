@@ -82,6 +82,22 @@ class FerryClientTest {
             .exceptionOrNull() is FerryProtocolException)
     }
 
+    @Test fun devicesUseAuthenticatedListAndTolerateMissingOrMalformedLastSeen() = runBlocking {
+        val base = """{"id":"$id","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"}"""
+        for (seen in listOf(null, "not-a-time", "2026-08-30T10:05:00Z")) {
+            val device = JSONObject(base).apply { if (seen != null) put("last_seen_at", seen) }
+            val connection = FakeConnection(200, """{"devices":[$device]}""".toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+                assertEquals("/api/v1/devices", url.path)
+                connection
+            })
+            val devices = client.devices(ServerEndpoint.parse("http://10.0.0.2:42817"), "token")
+            assertEquals(if (seen == "not-a-time") null else seen, devices.single().lastSeenAt)
+            assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+            assertEquals("GET", connection.requestMethod)
+        }
+    }
+
     @Test fun profilePhotosUseTheRasterBodyAndAuthenticatedDeviceRoute() = runBlocking {
         val revision = "0123456789abcdef"
         val connection = FakeConnection(200, """{"photo":"$revision"}""".toByteArray(), "application/json")

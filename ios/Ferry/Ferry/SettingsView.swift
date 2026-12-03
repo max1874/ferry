@@ -91,6 +91,7 @@ struct SettingsView: View {
             } header: {
                 SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
             }
+            Section("Server") { NavigationLink { DevicesView(model: model) } label: { Label("Devices", systemImage: "iphone.and.arrow.forward") } }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")

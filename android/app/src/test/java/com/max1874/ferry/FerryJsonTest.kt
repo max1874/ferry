@@ -70,6 +70,23 @@ class FerryJsonTest {
         assertTrue(error.message!!.contains("502"))
     }
 
+    @Test fun devicePresenceUsesTheServerClockAndKeepsOlderListsCompatible() {
+        val device = JSONObject().put("id", id1).put("name", "Phone").put("kind", "iphone")
+            .put("created_at", "2000-01-01T00:00:00Z").put("last_seen_at", "2000-01-01T00:01:00Z")
+        val envelope = JSONObject().put("devices", org.json.JSONArray().put(device))
+        assertEquals(null, FerryJson.devices(envelope.toString().toByteArray()).single().lastSeen)
+        envelope.put("server_time", "2000-01-01T00:03:00Z")
+        val seen = FerryJson.devices(envelope.toString().toByteArray()).single().lastSeen
+        assertEquals(LastSeen.Ago(120_000L), seen)
+        assertEquals("Last seen 3 minutes ago", presenceText(seen, 60_000L))
+        device.put("last_seen_at", "2000-01-01T00:04:00Z")
+        assertEquals("Last seen just now", presenceText(FerryJson.devices(envelope.toString().toByteArray()).single().lastSeen, 0L))
+        device.remove("last_seen_at")
+        assertEquals(LastSeen.Unrecorded, FerryJson.devices(envelope.toString().toByteArray()).single().lastSeen)
+        envelope.put("server_time", "invalid")
+        assertThrows(FerryProtocolException::class.java) { FerryJson.devices(envelope.toString().toByteArray()) }
+    }
+
     @Test fun rejectsCredentialsThatDoNotMatchTheServerContract() {
         val device = """{"id":"$id1","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"}"""
         listOf("short", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPB").forEach { token ->

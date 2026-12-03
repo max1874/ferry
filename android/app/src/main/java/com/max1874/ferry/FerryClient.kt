@@ -18,6 +18,7 @@ interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
+    suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice>
     suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto
     suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String
     suspend fun removeDevicePhoto(endpoint: ServerEndpoint, token: String, id: String)
@@ -57,6 +58,9 @@ class FerryClient(
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features)
     }
+
+    override suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> =
+        FerryJson.devices(jsonRequest(endpoint.url("/api/v1/devices"), "GET", token))
 
     override suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto = withContext(dispatcher) {
         FerryJson.requireId(id)

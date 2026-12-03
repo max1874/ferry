@@ -15,7 +15,14 @@ enum class DeviceKind(val wire: String) {
 }
 
 data class FerryDevice(val id: String, val name: String, val kind: DeviceKind, val createdAt: String,
-    val photo: String? = null, val displayName: String? = null)
+    val photo: String? = null, val displayName: String? = null, val lastSeenAt: String? = null,
+    val lastSeen: LastSeen? = null)
+
+/** The device's age at the server's sample time; null when that server has no presence support. */
+sealed interface LastSeen {
+    data object Unrecorded : LastSeen
+    data class Ago(val millis: Long) : LastSeen
+}
 data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
 class DevicePhoto(val bytes: ByteArray, val revision: String?)
 data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false)
@@ -85,6 +92,21 @@ object FerryJson {
 
     fun session(bytes: ByteArray): FerryDevice = decode(bytes) { device(it.getJSONObject("device")) }
 
+    fun devices(bytes: ByteArray): List<FerryDevice> = decode(bytes) { root ->
+        val values = root.getJSONArray("devices")
+        val serverTime = if (root.has("server_time")) Instant.parse(requiredString(root, "server_time")) else null
+        List(values.length()) { index ->
+            val row = values.getJSONObject(index)
+            val device = device(row)
+            if (serverTime == null) device else device.copy(lastSeen =
+                if (!row.has("last_seen_at") || row.isNull("last_seen_at")) LastSeen.Unrecorded
+                else LastSeen.Ago(maxOf(0L, java.time.Duration.between(
+                    Instant.parse(requiredString(row, "last_seen_at")), serverTime).toMillis())))
+        }.also { list ->
+            if (list.distinctBy { it.id }.size != list.size) throw FerryProtocolException("Duplicate device in list")
+        }
+    }
+
     fun sessionFileLimit(bytes: ByteArray): Long = decode(bytes) {
         if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
     }
@@ -150,7 +172,8 @@ object FerryJson {
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
         return FerryDevice(id, name, DeviceKind.decode(requiredString(value, "kind")), createdAt,
-            photo = photoRevision(value.opt("photo") as? String), displayName = optionalName(value, "display_name"))
+            photo = photoRevision(value.opt("photo") as? String), displayName = optionalName(value, "display_name"),
+            lastSeenAt = (value.opt("last_seen_at") as? String)?.takeIf { runCatching { Instant.parse(it) }.isSuccess })
     }
 
     private val photoPattern = Regex("^[0-9a-f]{16}$")
