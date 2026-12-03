@@ -23,7 +23,7 @@ func TestHandlerServesIconAndReferencesItFromPage(t *testing.T) {
 			t.Errorf("page does not reference %q", reference)
 		}
 	}
-	if count := strings.Count(pageHTML, `class="brand-mark" src="/ferry-icon-64.png"`); count != 1 {
+	if count := strings.Count(pageHTML, `class="brand-mark" id="sidebar-photo" src="/ferry-icon-64.png"`); count != 1 {
 		t.Errorf("brand icon count = %d", count)
 	}
 	if count := strings.Count(pageHTML, `class="welcome-mark" src="/ferry-icon-256.png"`); count != 2 {
@@ -164,7 +164,8 @@ func TestDevicesSidebarItemNavigatesMainContentInsteadOfOpeningDialog(t *testing
 			t.Errorf("app.js does not contain Devices navigation contract %q", contract)
 		}
 	}
-	if strings.Contains(javascript, `.showModal()`) {
+	// The profile photo viewer is a modal of its own; Devices must not add another.
+	if strings.Count(javascript, `.showModal()`) > strings.Count(javascript, `overlay.showModal()`) {
 		t.Error("Devices navigation still opens a modal")
 	}
 

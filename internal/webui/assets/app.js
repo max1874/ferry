@@ -577,7 +577,6 @@ function renderMessage(message) {
   sourceIcon.setAttribute("aria-hidden", "true");
   const sender = document.createElement("span");
   sender.className = "sender";
-  sender.textContent = message.sender_display_name || message.sender_name;
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;

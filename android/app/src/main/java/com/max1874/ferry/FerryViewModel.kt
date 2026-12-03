@@ -739,7 +739,8 @@ class FerryViewModel(
                     if (current != generation) return@withLock
                     val bitmap = try {
                         val photo = service.devicePhoto(server, credential, device)
-                        if (photo.revision != revision) null else withContext(ioDispatcher) {
+                        // An older row asks with the revision it was sent under; the device's current photo is the one to show.
+                        withContext(ioDispatcher) {
                             val source = headerPhotoSource(photo.bytes.inputStream())
                             try { decodeHeaderPhoto(centeredHeaderPhoto(source)) } finally { source.recycle() }
                         }

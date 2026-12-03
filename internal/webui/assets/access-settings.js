@@ -28,7 +28,7 @@ function createAccessSettings({form, request, session, active, lostSession, read
   function render() {
     const busy = reading || pendingWrite?.session === session();
     input.disabled = busy || confirmed === null;
-    save.disabled = input.disabled || !input.value.length;
+    save.disabled = input.disabled || !input.value.trim();
     remove.disabled = busy || confirmed !== true;
     remove.hidden = confirmed !== true;
     input.placeholder = confirmed === true ? "********" : "";
@@ -84,6 +84,8 @@ function createAccessSettings({form, request, session, active, lostSession, read
   async function write(password, context) {
     if (!current(context)) return;
     const operation = {session: context.session};
+    // Disabling the focused control would drop keyboard focus to the page; it comes back when the write settles.
+    const hadFocus = form.contains(document.activeElement);
     pendingWrite = operation;
     status.textContent = 'Saving…';
     render();
@@ -111,7 +113,10 @@ function createAccessSettings({form, request, session, active, lostSession, read
       } finally {
         deadline.finish();
         if (pendingWrite === operation) pendingWrite = null;
-        if (current(context)) render();
+        if (current(context)) {
+          render();
+          if (hadFocus && !form.contains(document.activeElement)) (input.disabled ? retry : input).focus();
+        }
       }
     })();
     await operation.promise;
@@ -121,7 +126,7 @@ function createAccessSettings({form, request, session, active, lostSession, read
   retry.addEventListener('click', load);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (!confirming && !save.disabled && input.value.length) void write(input.value, owner());
+    if (!confirming && !save.disabled) void write(input.value, owner());
   });
   remove.addEventListener('click', async () => {
     if (remove.disabled || confirming) return;

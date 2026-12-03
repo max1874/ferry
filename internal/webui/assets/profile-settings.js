@@ -27,10 +27,15 @@ function createProfileSettings({form, request, session, device, active, capable,
     return dimensions?.type === 'image/png' && dimensions.width === 128 && dimensions.height === 128;
   }
   function render() {
+    const focused = document.activeElement;
     name.disabled = choose.disabled = !ready;
     remove.disabled = !ready || !shownPhoto();
     retry.hidden = !sharingError;
     retry.disabled = !!pending || !!queued;
+    // Remove and Retry disable themselves when pressed; keep keyboard focus in the profile.
+    if ((focused === remove || focused === retry) && (focused.disabled || focused.hidden)) {
+      if (!choose.disabled) choose.focus();
+    }
     const photo = shownPhoto();
     expand.disabled = !ready || !photo || failedPhoto === photo || !preview.complete || !preview.naturalWidth || preview.getAttribute('src') !== photo;
   }
@@ -100,7 +105,8 @@ function createProfileSettings({form, request, session, device, active, capable,
   }
   function decorate(message, icon, label) {
     const revision = {}; iconVersions.set(icon, revision);
-    label.textContent = message.sender_display_name || message.sender_name;
+    // The connection name stays beside a chosen one, so no device can pass for another.
+    label.textContent = message.sender_display_name ? `${message.sender_display_name} · ${message.sender_name}` : message.sender_name;
     if (!message.sender_photo || !message.sender_id) return;
     const context = session();
     void photoURL(message.sender_id, message.sender_photo).then(url => {

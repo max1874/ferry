@@ -81,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -93,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.ZoneId
@@ -148,6 +150,16 @@ fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean = false) {
         ThemeChoice.System -> isSystemInDarkTheme()
         ThemeChoice.Light -> false
         ThemeChoice.Dark -> true
+    }
+    // enableEdgeToEdge picks the bar icons from the system theme; follow the app's instead.
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
     }
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -461,7 +473,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                     Spacer(Modifier.width(6.dp))
                 }
                 val sender = if (mine && display.aliasConfigured) display.alias.ifBlank { currentDevice?.name ?: message.senderName }
-                    else message.profile?.displayName ?: message.senderName
+                    else message.profile?.displayName?.let { "$it · ${message.senderName}" } ?: message.senderName
                 Text("$sender · ${formatTime(message.createdAt)}", Modifier.weight(1f, fill = false),
                      maxLines = 1, overflow = TextOverflow.Ellipsis,
                      style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

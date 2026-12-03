@@ -1194,11 +1194,7 @@ private class BaseService: FerryServicing {
 @MainActor
 private final class ProfileReceiptService: BaseService {
     let identity = Device(id: "0123456789abcdef0123456789abcdef", name: "Test iPhone", createdAt: "2026-08-30T00:00:00Z")
-    var rows: [MessagePayload] = []
-    override init() {
-        super.init()
-        rows = [try! message(sequence: 1, text: "earlier", name: "Known name", photo: "0123456789abcdef")]
-    }
+    lazy var rows = [try! message(sequence: 1, text: "earlier", name: "Known name", photo: "0123456789abcdef")]
     override func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
         AccessClaim(device: identity, token: "token")
     }
@@ -1389,7 +1385,9 @@ private final class DelayedAuthenticationService: FerryServicing {
         AccessClaim(device: newDevice, token: "new-token")
     }
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device {
-        await withCheckedContinuation { continuation in
+        // Only the stored token's check is held; the new connection's own check answers at once.
+        guard token == "old-token" else { return newDevice }
+        return await withCheckedContinuation { continuation in
             self.continuation = continuation
             isWaiting = true
         }
