@@ -36,6 +36,12 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit) {
     val display = state.display
+    var confirmLinks by remember { mutableStateOf(false) }
+    if (confirmLinks) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmLinks = false },
+        title = { Text("Enable link previews?") },
+        text = { Text("Ferry Server will contact linked websites when their addresses are visible. Those sites can see the server’s network address. YouTube thumbnails are fetched from i.ytimg.com by this device, without Ferry credentials. Your original messages stay unchanged.") },
+        confirmButton = { TextButton({ confirmLinks = false; model.updateDisplay(display.copy(linkCards = true)) }) { Text("Enable") } },
+        dismissButton = { TextButton({ confirmLinks = false }) { Text("Cancel") } })
     var alias by remember(display.alias) { mutableStateOf(display.alias) }
     SettingsGroup("Profile & appearance", "This device") {
         SettingsSectionTitle("Local profile")
@@ -85,8 +91,14 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             labelFor = { if (it) "Preview automatically" else "Tap to preview" }) {
             model.updateDisplay(display.copy(automaticImages = it))
         }
-        Text("Images over 8 MiB remain downloads. Links are shown as addresses; link previews are not available in this version.",
-            style = MaterialTheme.typography.bodySmall)
+        Text("Images over 8 MiB remain downloads.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Show link previews", display.linkCards) {
+            if (it) confirmLinks = true else model.updateDisplay(display.copy(linkCards = false))
+        }
+        Text("Off by default. Enabling previews lets the server contact linked websites for visible addresses.", style = MaterialTheme.typography.bodySmall)
+        if (display.linkCards) CheckOption("Load YouTube thumbnails on this device", display.automaticYouTubeThumbnails) {
+            model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
+        }
         HorizontalDivider()
         SettingsSectionTitle("Writing and sending")
         CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }

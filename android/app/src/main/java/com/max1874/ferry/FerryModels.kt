@@ -90,6 +90,7 @@ class PagingUnavailable(val plainFeed: Boolean = false) : FerryProtocolException
 class FerryApiException(val status: Int, val code: String, message: String, val cleanupFailed: Boolean = false) : Exception(message)
 
 object FerryJson {
+    const val MAX_TEXT_BYTES = 64 * 1024
     private val idPattern = Regex("^[0-9a-f]{32}$")
     const val MAX_FILE_BYTES = FerryFileLimit.MAX_BYTES
     const val LEGACY_MAX_FILE_BYTES = 64L shl 20

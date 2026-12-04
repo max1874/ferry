@@ -39,6 +39,8 @@ interface FerryService {
         messages(endpoint, token, sequence - 1).messages.singleOrNull { it.id == id && it.sequence == sequence }
     suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
         messages(endpoint, token, after, afterRetraction, afterEdit)
+    suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview =
+        throw FerryProtocolException("Link previews are unavailable.")
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange =
         throw FerryProtocolException("Favorites are unavailable on this server.")
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
@@ -201,6 +203,15 @@ class FerryClient(
         FerryJson.requireId(id); require(sequence > 0)
         val page = FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "live_only=1&after=${sequence - 1}&after_edit=0&limit=1"), "GET", token))
         return page.messages.singleOrNull { it.id == id && it.sequence == sequence && id !in page.retractedIds }
+    }
+
+    override suspend fun linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String): LinkPreview = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        require(url.length in 1..4096)
+        val body = org.json.JSONObject().put("url", url).toString().toByteArray()
+        val bytes = jsonRequest(endpoint.url("/api/v1/messages/$id/link-preview"), "POST", token, body,
+            responseLimit = LinkPreview.MAX_RESPONSE_BYTES)
+        LinkPreview.decode(bytes, url)
     }
 
     override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {

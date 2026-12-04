@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var photoDraft: PhotoDraft?
     @Environment(\.scenePhase) private var scenePhase
     @State private var photoError: String?
+    @State private var confirmLinkCards = false
 
     var body: some View {
         Form {
@@ -63,12 +64,18 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Group files sent together", isOn: prefs.$groupFiles)
+                Toggle("Link previews", isOn: Binding(get: { prefs.linkCards }, set: { enabled in
+                    if enabled { confirmLinkCards = true } else { prefs.linkCards = false }
+                }))
+                Text("When enabled, your Ferry server contacts linked sites for previews. Off makes no preview requests.").font(.footnote)
+                Toggle("YouTube video previews", isOn: prefs.$autoYouTubeThumbnails).disabled(!prefs.linkCards)
+                Text("YouTube titles come through your Ferry server. Thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID.").font(.footnote)
                 Picker("Inline images", selection: prefs.$autoImages) {
                     Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
                 }
             } header: {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
-            } footer: { Text("Images over 8 MiB remain downloads. Links are shown as addresses.") }
+            } footer: { Text("Images over 8 MiB remain downloads. Link previews start off on this device.") }
             Section("Timeline features") {
                 Toggle("Favorites", isOn: prefs.$favorites)
             }
@@ -104,6 +111,10 @@ struct SettingsView: View {
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")
+        .confirmationDialog("Enable link previews?", isPresented: $confirmLinkCards, titleVisibility: .visible) {
+            Button("Enable previews") { prefs.linkCards = true }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("Your Ferry server will contact the sites linked in visible messages to load previews. This may reveal those URLs and your server’s IP address to those sites.") }
         .onAppear { aliasDraft = prefs.alias }
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             guard photoSession == model.sessionID, !model.localLock.locked else { return }

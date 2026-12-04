@@ -70,6 +70,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.contentType
@@ -331,7 +332,7 @@ private fun TimelineScreen(
             dismissButton = { TextButton(onClick = model::cancelBulkRecall) { Text("Cancel") } },
         )
     }
-    GallerySurface(displayed, state, model, onDownload) {
+    GallerySurface(displayed, state, model, onDownload, if (filtered == null) PreviewSurface.Timeline else PreviewSurface.Search) {
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
         NavigationMenu(state, model, open = drawer.isOpen, close = { scope.launch { drawer.close() } })
     }) {
@@ -389,7 +390,7 @@ private fun TimelineScreen(
         } else Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().layoutBounds(LocalPreviewViewport.current!!),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
@@ -499,10 +500,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     is FerryMessage.Text ->
                         if (mine) {
                             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                CopyableText(message.text, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), display.size.sp)
+                                MessageText(message, display, LocalPreviewViewport.current, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, LocalPreviewSurface.current, model)
                             }
                         } else {
-                            CopyableText(message.text, Modifier.fillMaxWidth(), display.size.sp)
+                            MessageText(message, display, LocalPreviewViewport.current, Modifier.fillMaxWidth(), interactive, LocalPreviewSurface.current, model)
                         }
                     is FerryMessage.File -> {
                         var tapped by remember(message.id, display.automaticImages) { mutableStateOf(false) }

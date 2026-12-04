@@ -8,7 +8,7 @@ This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (l
 
 ## The short version
 
-The Ferry project does not run a server, operate an account system or collect any data. Everything you send through Ferry goes only to the Ferry Server that you, or someone you trust, run on your own network.
+Ferry does not require a cloud account or collect your shared messages and files for the project. Those messages and files are stored on the Ferry Server that you, or someone you trust, run. Optional link previews start off. Enabling them can send the linked URL to its publisher as described below.
 
 ## What the apps store on your device
 
@@ -16,7 +16,7 @@ The Ferry project does not run a server, operate an account system or collect an
 - **A device token** issued by your Ferry Server when the device joins. iOS keeps it in the Keychain; Android encrypts it with a key held in the Android Keystore. Android excludes app data from system backups.
 - Files you choose to save leave Ferry and go wherever you save them: on iOS, a location you pick in Files; on Android, a location such as Downloads.
 
-The apps only connect to the Server address you enter. They do not read your clipboard in the background, do not contain analytics, advertising or crash-reporting SDKs, and do not contact any third-party service.
+Ordinary message and file transfers use the Server address you enter. Ferry does not read your clipboard in the background and does not contain analytics, advertising or crash-reporting SDKs. Optional publisher requests are described separately below.
 
 ## What the Ferry Server stores
 
@@ -28,6 +28,15 @@ The Server stores what is needed to show the shared timeline:
 - a verifier for the optional shared access password.
 
 This data lives in the Server's data directory on the machine that runs it. The Server's log records startup settings and errors; it does not log message contents. Whoever runs the Server controls this data, including backups and deletion. Revoking a device in the Web app invalidates its token.
+
+## Optional link previews
+
+Link previews default to **off / Address only** on each installation. Turning them on allows the Ferry Server to request metadata for links in visible messages. The publisher can see the server's IP address and the requested URL path and query. Ferry sends no device token, shared password, browser cookies or message text with that request. It does not follow redirects or keep a preview cache. Only the exact link already in the current text can be requested.
+
+YouTube video previews also default off. When enabled, Ferry can fetch public title/description data using the video's ID, and the client can request a thumbnail directly from YouTube. The thumbnail service sees the viewer's IP address and video ID. In the Web app, activating the thumbnail loads a player from youtube-nocookie.com; the player then contacts YouTube and may receive the Ferry origin under its request/referrer policy. A title or original address opens the publisher in the browser when selected.
+
+Turning previews off stops preview requests and removes their current cards/player. This setting is local: other devices make their own choice. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
+
 
 ## Network security
 

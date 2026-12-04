@@ -26,12 +26,14 @@ const (
 )
 
 type server struct {
-	store    *Store
-	logger   *log.Logger
-	accessMu sync.Mutex
-	now      func() time.Time
-	links    downloadLinks
-	zipLinks zipLinks
+	store       *Store
+	logger      *log.Logger
+	accessMu    sync.Mutex
+	now         func() time.Time
+	links       downloadLinks
+	zipLinks    zipLinks
+	readPreview func(context.Context, *url.URL, previewKind) ([]byte, string)
+	previews    previewSlots
 }
 
 type HandlerOptions struct {
@@ -58,12 +60,17 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 		}
 		boundary.trusted = &origin
 	}
-	s := &server{store: store, logger: options.Logger, now: now, links: downloadLinks{entries: map[[32]byte]downloadLink{}}}
+	s := &server{store: store, logger: options.Logger, now: now, links: downloadLinks{entries: map[[32]byte]downloadLink{}}, readPreview: publicPreviewWeb().read}
+	return s.routes(boundary)
+}
+
+func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
+	api.HandleFunc("POST /api/v1/messages/{message_id}/link-preview", s.linkPreview)
 	api.HandleFunc("GET /api/v1/favorites", s.listFavorites)
 	api.HandleFunc("GET /api/v1/search", s.searchMessages)
 	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
@@ -226,7 +233,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://i.ytimg.com; frame-src https://www.youtube-nocookie.com/embed/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -289,6 +296,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Link-Previews", "1")
 	w.Header().Set("X-Ferry-File-Groups", "1")
 	w.Header().Set("X-Ferry-Export", "1")
 	w.Header().Set("X-Ferry-History", "1")

@@ -504,6 +504,67 @@ paths:
           content:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/link-preview:
+    post:
+      description: |
+        Link cards default off. Clients may request a visible link in the active view
+        only after the user enables them and sees that Ferry contacts the linked site.
+        The server verifies the exact original token in the live message before fetching
+        and before returning results. For a recognized literal HTTPS YouTube watch,
+        shorts or youtu.be link, it requests the public oEmbed title, then may read
+        og:description or description metadata from the bounded HTML head prefix
+        at https://www.youtube.com/watch?v=<ID>. Both pinned HTTPS requests use
+        only the recognized video ID, not other query parameters or fragments.
+        No page execution, embed HTML or watch-page images. Other eligible public
+        HTTP(S) pages, including bare homepages, use published HTML metadata and
+        optionally one same-origin JPEG or PNG. No redirects, Ferry credentials or
+        preview cache. Address-only mode makes no requests. Disabling YouTube
+        previews suppresses both video metadata and independent client thumbnail
+        requests. The original link remains usable without preview data.
+      parameters:
+        - name: message_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[0-9a-f]{32}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url: { type: string, description: 'Exact original HTTP(S) token (up to 4096 UTF-8 bytes) from the stored text, not a normalized href. JSON body limit 32 KiB.' }
+      responses:
+        "200":
+          description: Uncached display data. For a recognized video, image is null; title and description are independently available (empty string if absent). Never render text as HTML.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, description, image]
+                additionalProperties: false
+                properties:
+                  title: { type: string, maxLength: 200 }
+                  description: { type: string, maxLength: 400 }
+                  image:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        required: [type, data]
+                        additionalProperties: false
+                        properties:
+                          type: { type: string, enum: [image/jpeg, image/png] }
+                          data: { type: string, contentEncoding: base64, maxLength: 349528 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: No such link in a current text message. }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error", description: No useful preview can be returned. }
+        "429": { $ref: "#/components/responses/Error", description: Preview concurrency limit reached. }
   /api/v1/messages/{message_id}/favorite:
     put:
       description: Set the shared favorite state. Idempotent requests preserve the sequence. Deleting content deletes its favorite too.
