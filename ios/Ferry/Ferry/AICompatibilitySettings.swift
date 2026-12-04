@@ -15,7 +15,13 @@ struct AICompatibilitySettings: View {
                 Toggle("AI compatibility", isOn: Binding(get: { panel.ai?.enabled == true },
                     set: { panel.refreshAI(model: model, enabled: $0) }))
                     .disabled(panel.ai?.canOperate != true || panel.aiBusy)
-                Text(status(panel)).font(.footnote).accessibilityAddTraits(.updatesFrequently)
+                HStack(spacing: 6) {
+                    if !panel.aiBusy, let ai = panel.ai, ai.enabled {
+                        Circle().fill(ai.online ? Self.connectorOnline : Self.connectorOffline)
+                            .frame(width: 8, height: 8).accessibilityHidden(true)
+                    }
+                    Text(status(panel)).font(.footnote).accessibilityAddTraits(.updatesFrequently)
+                }
                 HStack(spacing: 16) {
                     if let ai = panel.ai, !ai.timelineID.isEmpty, let exists = panel.aiTokenExists,
                        exists || ai.enabled && ai.canOperate {
@@ -32,6 +38,9 @@ struct AICompatibilitySettings: View {
             }
         }
     }
+    private static let connectorOnline = Color(red: 0x6F / 255, green: 0xCF / 255, blue: 0x97 / 255)
+    private static let connectorOffline = Color(red: 0xF2 / 255, green: 0x8B / 255, blue: 0x82 / 255)
+
     private func status(_ panel: IntegrationsPanel) -> String {
         if panel.aiBusy { return "Updating…" }
         guard let ai = panel.ai else {
