@@ -632,7 +632,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/export/group-zip-link:
     post:
-      description: Bind a two-minute in-memory grant to exactly the displayed original members of one file group. Hidden members are never inferred. No ZIP is stored on the server; a changed conversation invalidates the grant.
+      description: Bind a two-minute in-memory grant to exactly the displayed original members of one file group. Hidden members are never inferred. No ZIP is stored on the server. Recalling a member before or during the download ends it; other activity on the server does not.
       requestBody:
         required: true
         content:
@@ -700,7 +700,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/export/zip-link:
     post:
-      description: Request one full-conversation streamed ZIP, including conversation.txt and every live original file (at most 100000). Request body must be empty. Uses the same two-minute grant, revision fences and stream limits as group ZIP; no server-side archive is retained.
+      description: Request one full-conversation streamed ZIP, including conversation.txt and every live original file (at most 100000). Request body must be empty. Uses the same two-minute grant and stream limits as group ZIP; no server-side archive is retained. The archive holds the messages that existed when the link was issued: later messages never fail it, while an edit, star change or recall of an included message ends the stream before it can complete.
       responses:
         "201":
           description: Same-origin export download URL and expiry.

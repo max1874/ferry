@@ -23,10 +23,15 @@ type zipLinks struct {
 	active  map[[32]byte]bool
 }
 
+// A grant covers the messages that existed when it was issued (sequence <=
+// last). Later messages and stars on other devices never touch it; an edit
+// or star inside it does, and a recalled file ends the stream when it is
+// missing from the listing or its blob.
 type zipGrant struct {
-	deviceID, archiveID, revision string
-	expiresAt                     time.Time
-	group                         *groupZIPSelection // nil only for a full ZIP
+	deviceID, archiveID string
+	last, edits, stars  int64
+	expiresAt           time.Time
+	group               *groupZIPSelection // nil only for a full ZIP
 }
 
 func (l *zipLinks) issue(hash [32]byte, grant zipGrant, now time.Time) bool {
@@ -77,11 +82,9 @@ func (l *zipLinks) finish(hash [32]byte) {
 	delete(l.active, hash)
 }
 
-// One live SQL snapshot; device revocation does not itself bump the timeline
-// revision. Never hold this (or a page's) connection across a network write.
-func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZIPSelection) (archive, revision string, err error) {
-	// At issuance, bind the exact selection and issuer to the same revision.
-	// Subsequent liveness checks need only the device and export stamp.
+// One live SQL snapshot binds the issuer, the exact selection and the
+// snapshot bounds. Never hold this (or a page's) connection across a network write.
+func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZIPSelection) (g zipGrant, err error) {
 	complete := `1`
 	args := []any{deviceID}
 	if group != nil {
@@ -91,25 +94,39 @@ func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZI
 		args = append(args, len(group.ids))
 	}
 	var live, matched bool
-	err = s.db.QueryRowContext(ctx, `SELECT archive_id, revision, EXISTS(SELECT 1 FROM devices WHERE id=?), `+complete+`
-		FROM export_state WHERE singleton=1`, args...).Scan(&archive, &revision, &live, &matched)
+	err = s.db.QueryRowContext(ctx, `SELECT archive_id, EXISTS(SELECT 1 FROM devices WHERE id=?), `+complete+`,
+		(SELECT COALESCE(max(sequence),0) FROM messages), (SELECT COALESCE(max(sequence),0) FROM message_edits),
+		(SELECT COALESCE(max(sequence),0) FROM message_favorites)
+		FROM export_state WHERE singleton=1`, args...).Scan(&g.archiveID, &live, &matched, &g.last, &g.edits, &g.stars)
 	switch {
 	case err != nil:
-		return "", "", err
+		return zipGrant{}, err
 	case !live:
-		return "", "", ErrUnauthorized
+		return zipGrant{}, ErrUnauthorized
 	case !matched:
-		return "", "", ErrNotFound
+		return zipGrant{}, ErrNotFound
 	}
-	return archive, revision, nil
+	g.deviceID, g.group = deviceID, group
+	return g, nil
 }
 
 func (g zipGrant) check(ctx context.Context, store *Store) error {
-	a, r, err := store.zipIdentity(ctx, g.deviceID, nil)
-	if err == nil && (a != g.archiveID || r != g.revision) {
+	// Only the transcript shows edits and stars; a group has none.
+	var archive string
+	var live, changed bool
+	err := store.db.QueryRowContext(ctx, `SELECT archive_id, EXISTS(SELECT 1 FROM devices WHERE id=?),
+		? AND (EXISTS(SELECT 1 FROM message_edits e JOIN messages m ON m.id=e.message_id WHERE e.sequence>? AND m.sequence<=?)
+			OR EXISTS(SELECT 1 FROM message_favorites f JOIN messages m ON m.id=f.message_id WHERE f.sequence>? AND m.sequence<=?))
+		FROM export_state WHERE singleton=1`, g.deviceID, g.group == nil, g.edits, g.last, g.stars, g.last).Scan(&archive, &live, &changed)
+	switch {
+	case err != nil:
+		return err
+	case !live:
+		return ErrUnauthorized
+	case changed || archive != g.archiveID:
 		return errExportChanged
 	}
-	return err
+	return nil
 }
 
 func (s *server) createZIPLink(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +146,7 @@ func (s *server) createZIPLink(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *groupZIPSelection) {
 	deviceID := currentDevice(r).ID
-	archive, revision, err := s.store.zipIdentity(r.Context(), deviceID, group)
+	grant, err := s.store.zipIdentity(r.Context(), deviceID, group)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "selection is not available in this batch")
 		return
@@ -142,7 +159,7 @@ func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *gro
 		s.internalError(w, err)
 		return
 	}
-	if !validID(archive) || revision == "" {
+	if !validID(grant.archiveID) {
 		s.internalError(w, errors.New("invalid stored export identity"))
 		return
 	}
@@ -152,10 +169,7 @@ func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *gro
 		return
 	}
 	now := s.now()
-	grant := zipGrant{
-		deviceID: deviceID, archiveID: archive, revision: revision,
-		expiresAt: now.Add(zipLinkLifetime), group: group,
-	}
+	grant.expiresAt = now.Add(zipLinkLifetime)
 	if !s.zipLinks.issue(hash, grant, now) {
 		writeError(w, http.StatusTooManyRequests, "export_busy", "too many outstanding ZIP links")
 		return

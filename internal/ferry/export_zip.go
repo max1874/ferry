@@ -132,9 +132,9 @@ func (o *zipResponse) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (s *Store) zipFileCount(ctx context.Context, limit int) (int, error) {
+func (s *Store) zipFileCount(ctx context.Context, last int64, limit int) (int, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+liveZIPFiles+` LIMIT ?)`, limit+1).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+liveZIPFiles+` AND m.sequence<=? LIMIT ?)`, last, limit+1).Scan(&count)
 	if count > limit {
 		return 0, ErrTooLarge
 	}
@@ -148,7 +148,7 @@ func (s *Store) writeZIPTranscript(ctx context.Context, g zipGrant, z *zip.Write
 	}
 	var after int64
 	for {
-		p, err := s.exportPage(ctx, g.deviceID, after, zipTranscriptPage, g.revision)
+		p, err := s.exportPage(ctx, g.deviceID, after, g.last, zipTranscriptPage, "")
 		if err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ func (s *Store) writeZIPFiles(ctx context.Context, g zipGrant, z *zip.Writer, bu
 		if err := g.check(ctx, s); err != nil {
 			return err
 		}
-		files, err := s.queryModernMessages(ctx, selectModernMessage+`WHERE `+where+` AND m.sequence>? ORDER BY m.sequence LIMIT ?`, append(params, after, zipFilePage)...)
+		files, err := s.queryModernMessages(ctx, selectModernMessage+`WHERE `+where+` AND m.sequence>? AND m.sequence<=? ORDER BY m.sequence LIMIT ?`, append(params, after, g.last, zipFilePage)...)
 		if err != nil {
 			return err
 		}
@@ -210,7 +210,7 @@ func (s *server) streamZIP(ctx context.Context, g zipGrant, out *zipResponse) er
 		count = len(g.group.ids)
 	} else {
 		var err error
-		count, err = s.store.zipFileCount(ctx, maxZIPFiles)
+		count, err = s.store.zipFileCount(ctx, g.last, maxZIPFiles)
 		if err != nil {
 			return err
 		}

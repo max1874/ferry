@@ -96,7 +96,7 @@ The CLI joins as **Ferry Export** and stores its device token in a private user 
 
 On Web, **Download all (.zip)** starts one standard ZIP containing `conversation.txt` and the matching original files. Native **Export chat → One ZIP** offers the same complete export through the system save flow. This is separate from **Save group**, which includes only the represented group members and has no transcript.
 
-A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the server. Its short-lived download link must start within two minutes. The transfer may then continue within the server's transfer budget. Each full ZIP is a new complete copy, not an incremental folder update.
+A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the server. Its short-lived download link must start within two minutes. The transfer may then continue within the server's transfer budget. It holds the messages that existed when the download was requested, so messages sent meanwhile from other devices do not stop it; editing, starring or deleting an included message does, and the partial file never opens as a complete ZIP. Each full ZIP is a new complete copy, not an incremental folder update.
 
 Keep the native app in the foreground. If you stop a save, shared history changes, or the connection fails, treat the partial output as incomplete and request a fresh export. A browser handing a download to its download manager cannot tell Ferry whether the file reached disk. Check the browser/system result before relying on the archive.
 
