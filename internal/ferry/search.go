@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -146,66 +148,85 @@ type searchQuery struct {
 }
 
 func parseSearchQuery(rawQuery string) (searchQuery, error) {
-	values, err := url.ParseQuery(rawQuery)
+	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return searchQuery{}, errors.New("invalid search query encoding")
 	}
-	for key, v := range values {
-		if (key != "q" && key != "before" && key != "limit" && key != "kind" && key != "tag") || len(v) != 1 || (key != "q" && v[0] == "") {
-			return searchQuery{}, errors.New("expected only q, kind, tag, before and limit, each at most once")
+	// kind and tag may repeat (OR within each, AND between them); a single value reads as before.
+	for key, values := range q {
+		repeatable := key == "kind" || key == "tag"
+		if (key != "q" && !repeatable && key != "before" && key != "limit") || (!repeatable && len(values) != 1) || (key != "q" && slices.Contains(values, "")) {
+			return searchQuery{}, errors.New("expected only q, kind, tag, before and limit; only kind and tag may repeat")
+		}
+		if len(values) != len(slices.Compact(slices.Sorted(slices.Values(values)))) {
+			return searchQuery{}, errors.New("a repeated kind or tag must not repeat a value")
 		}
 	}
-	q := searchQuery{text: strings.TrimSpace(values.Get("q")), tags: values["tag"]}
-	kind := values.Get("kind")
-	if kind == "" {
-		kind = "all"
+	query := searchQuery{text: strings.TrimSpace(q.Get("q")), tags: q["tag"]}
+	for _, kind := range q["kind"] {
+		if _, ok := searchKinds[kind]; !ok {
+			return searchQuery{}, errors.New("kind must be all, text, link, image, file, media, document, music, voice or gif")
+		}
+		if kind == "all" && len(q["kind"]) > 1 {
+			return searchQuery{}, errors.New("kind=all cannot be combined with other kinds")
+		}
+		if kind != "all" {
+			query.kinds = append(query.kinds, kind)
+		}
 	}
-	if _, ok := searchKinds[kind]; !ok {
-		return searchQuery{}, errors.New("kind must be all, text, link, image, file, media, document, music, voice or gif")
-	}
-	if kind != "all" {
-		q.kinds = []string{kind}
-	}
-	if !utf8.ValidString(q.text) || len(q.text) > 256 {
+	if !utf8.ValidString(query.text) || len(query.text) > 256 {
 		return searchQuery{}, errors.New("q must be valid UTF-8 and at most 256 bytes after trimming")
 	}
-	for _, tag := range q.tags {
+	if len(query.tags) > maxTags {
+		return searchQuery{}, fmt.Errorf("at most %d tags", maxTags)
+	}
+	for _, tag := range query.tags {
 		if !validID(tag) {
 			return searchQuery{}, errors.New("tag must be a tag ID")
 		}
 	}
-	if q.text == "" && len(q.kinds) == 0 && len(q.tags) == 0 {
+	if query.text == "" && len(query.kinds) == 0 && len(query.tags) == 0 {
 		return searchQuery{}, errors.New("a non-empty q, a kind filter or a tag is required")
 	}
-	if q.before, err = parseNonNegativeInt64(values.Get("before"), 0); err != nil {
+	if query.before, err = parseNonNegativeInt64(q.Get("before"), 0); err != nil {
 		return searchQuery{}, errors.New("before must be a non-negative integer")
 	}
-	if q.limit, err = parseBoundedInt(values.Get("limit"), 50, 1, 100); err != nil {
+	if query.limit, err = parseBoundedInt(q.Get("limit"), 50, 1, 100); err != nil {
 		return searchQuery{}, errors.New("limit must be an integer from 1 to 100")
 	}
-	return q, nil
+	return query, nil
 }
 
 func (s *Store) search(ctx context.Context, q searchQuery) (snapshotMessagePage, error) {
 	var filter string
-	var args []any
 	if len(q.kinds) > 0 {
-		filter = searchKinds[q.kinds[0]]
+		alternatives := make([]string, len(q.kinds))
+		for i, kind := range q.kinds {
+			alternatives[i] = "(1=1" + searchKinds[kind] + ")"
+		}
+		filter = " AND (" + strings.Join(alternatives, " OR ") + ")"
 	}
+	var args []any
 	if q.text != "" {
-		filter += ` AND ferry_contains_folded(COALESCE(m.text_body,m.file_name),?)`
+		filter += ` AND ferry_contains_folded(COALESCE(m.text_body, m.file_name), ?)`
 		args = append(args, searchFold(q.text))
 	}
 	if len(q.tags) > 0 {
-		exists, err := s.tagExists(ctx, q.tags[0])
-		if err != nil {
-			return snapshotMessagePage{}, err
+		// A tag deleted since the client last read the catalog drops out (it has no
+		// assignments left to match); only a filter with no remaining tag is not found.
+		found := false
+		for _, tag := range q.tags {
+			exists, err := s.tagExists(ctx, tag)
+			if err != nil {
+				return snapshotMessagePage{}, err
+			}
+			found = found || exists
+			args = append(args, tag)
 		}
-		if !exists {
+		if !found {
 			return snapshotMessagePage{}, errTagNotFound
 		}
-		filter += ` AND EXISTS (SELECT 1 FROM message_tags mt WHERE mt.message_id = m.id AND mt.tag_id = ?)`
-		args = append(args, q.tags[0])
+		filter += ` AND EXISTS (SELECT 1 FROM message_tags mt WHERE mt.message_id = m.id AND mt.tag_id IN (?` + strings.Repeat(",?", len(q.tags)-1) + `))`
 	}
 	return s.snapshotMessagePage(ctx, q.before, q.limit, false, filter, args...)
 }

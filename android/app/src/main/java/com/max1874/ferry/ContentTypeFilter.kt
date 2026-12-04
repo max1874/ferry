@@ -15,7 +15,7 @@ internal fun ContentTypeMenu(selected: SearchKind, choose: (SearchKind) -> Unit)
             Text("Type: ${selected.label}")
         }
         DropdownMenu(expanded, { expanded = false }) {
-            SearchKind.entries.forEach { kind -> DropdownMenuItem({ Text(kind.label) }, { expanded = false; choose(kind) }) }
+            SearchKind.search.forEach { kind -> DropdownMenuItem({ Text(kind.label) }, { expanded = false; choose(kind) }) }
         }
     }
 }

@@ -463,6 +463,132 @@ test('Tags submenu on a message and on a group: one atomic request per toggle, p
   assert.deepEqual(errors, []);
 });
 
+test('filter by tag, Search by tag, and pills in filter results, Search and Favorites', async t => {
+  const {page, peer, errors} = await startFixture(t, null, null, options);
+  const harbor = await newTimeline(page, 'Harbor');
+  const work = (await newTag(page, 'Work', 'blue')).id, local = (await newTag(page, 'Local', 'green', 'default')).id;
+  await newTag(page, 'Elsewhere', 'pink', harbor);
+  for (const text of ['alpha note', 'beta note', 'gamma note']) await sendText(page, text);
+  const [alpha, beta, gamma] = await Promise.all(['alpha note', 'beta note', 'gamma note'].map(text => messageID(page, text)));
+  await assign(page, 'default', [alpha, beta], [work]); await assign(page, 'default', [beta], [local]);
+  await waitPills(page, 'beta note', ['Local', 'Work']);
+  const calls = record(page);
+  const filter = page.locator('#timeline-filter'), results = '#timeline-filter-results';
+  const shownIn = root => page.locator(`${root} article.message`).evaluateAll(es => es.map(e => e.dataset.messageId));
+  const lastSearch = () => Object.fromEntries(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query));
+
+  // The tag filter beside the type filter lists the tags available in this timeline, with their colors.
+  assert.equal(await page.locator('.timeline-filter-control + #timeline-tag-filter-control').count(), 1);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Local:false:green', 'Work:false:blue']);
+  await chooseTag(page, 'Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Work');
+  assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'All · Tag: Work');
+  assert.equal(await filter.innerText(), 'All');
+  assert.ok(await page.locator('#chat-favorites').isHidden() && await page.locator('#chat-search').isHidden());
+  assert.deepEqual(await shownIn(results), [beta, alpha]);
+  assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).get('tag'), work);
+  assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).get('kind'), 'all');
+  assert.deepEqual(await messagePills(page, 'beta note', results), [['Local', 'green'], ['Work', 'blue']]);
+  assert.deepEqual(await messagePills(page, 'alpha note', results), [['Work', 'blue']]);
+  await screenshot(page, 'tags-filter.png');
+  // A type and a tag narrow the same results; dropping either keeps the other.
+  await chooseType(page, 'Links');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === 'No matching messages.');
+  assert.deepEqual(lastSearch(), {kind: 'link', tag: work, limit: '50', before: '0'});
+  assert.equal(await page.locator('#timeline-filter-heading').innerText(), 'Links · Tag: Work');
+  await chooseTag(page, 'All tags');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'Links');
+  assert.equal(lastSearch().tag, undefined);
+  await chooseTag(page, 'Work'); await chooseType(page, 'All');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(lastSearch(), {kind: 'all', tag: work, limit: '50', before: '0'});
+  // Clearing both restores the chat and its tools.
+  await chooseTag(page, 'All tags');
+  await page.locator('#messages').waitFor();
+  assert.ok(await page.locator('#timeline-filter-panel').isHidden() && await page.locator('#chat-favorites').isVisible() && await page.locator('#composer').isVisible());
+  await chooseTag(page, 'Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  // Membership belongs to the server: a hit that loses the tag leaves; a message that gains it is announced.
+  await assign(peer, 'default', [alpha], [], [work]);
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '1 shown, newest first. The timeline changed. Refresh to check for matches.');
+  assert.deepEqual(await shownIn(results), [beta]);
+  await page.locator('#timeline-filter-refresh').click();
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '1 shown, newest first.');
+  await assign(peer, 'default', [gamma], [work]);
+  await page.locator('#timeline-filter-refresh').waitFor();
+  await page.locator('#timeline-filter-refresh').click();
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(await shownIn(results), [gamma, beta]);
+  // Several tags: any of them.
+  await chooseTag(page, 'Local');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tags: Local or Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).getAll('tag'), [local, work]);
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), '2 tags');
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:false:', 'Local:true:green', 'Work:true:blue']);
+  // Reset filters clears the tag filter too, then goes away.
+  await page.keyboard.press('Escape'); await page.locator('#timeline-filter-reset').click();
+  await page.locator('#timeline-filter-panel').waitFor({state: 'hidden'});
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Tags'); assert.ok(await page.locator('#timeline-filter-reset').isHidden());
+  await chooseTag(page, 'Work'); await chooseTag(page, 'Local');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tags: Local or Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  // A chosen tag deleted on another device drops out; the rest stays applied, without an error.
+  await ok(peer, `/api/v1/tags/${local}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-heading').textContent === 'All · Tag: Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === '2 shown, newest first.');
+  assert.deepEqual(await shownIn(results), [gamma, beta]);
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:false:', 'Work:true:blue']);
+  // When the only chosen tag goes: back to the whole timeline.
+  const spare = (await newTag(peer, 'Spare', 'gray')).id;
+  await page.locator('#timeline-tag-filter-menu [role="menuitemcheckbox"]', {hasText: 'Spare'}).waitFor({state: 'attached'});
+  await chooseTag(page, 'Spare'); await chooseTag(page, 'Work');
+  await page.waitForFunction(() => document.querySelector('#timeline-filter-status').textContent === 'No matching messages.');
+  await ok(peer, `/api/v1/tags/${spare}`, 'DELETE', {expected_revision: (await ok(peer, '/api/v1/tags')).revision});
+  await page.locator('#messages').waitFor();
+  assert.equal(await filter.innerText(), 'All');
+  assert.equal(await page.locator('#timeline-tag-filter').innerText(), 'Tags');
+  assert.ok(await page.locator('#timeline-filter-panel').isHidden());
+  assert.deepEqual(await tagFilterEntries(page), ['All tags:true:', 'Work:false:blue']);
+  await waitPills(page, 'beta note', ['Work']);
+  assert.ok(await page.locator('#composer').isVisible());
+
+  // Search: Any tag plus this timeline's tags; a tag alone is a complete query.
+  await openChatView(page, 'search');
+  const select = page.getByRole('combobox', {name: 'Tag', exact: true});
+  assert.deepEqual(await select.locator('option').evaluateAll(os => os.map(o => `${o.textContent}|${o.value ? 'id' : ''}`)), ['Any tag|', 'Work|id']);
+  await select.selectOption({label: 'Work'}); await page.locator('#search-submit').click();
+  await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 2);
+  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All · Tag: Work');
+  assert.deepEqual(await shownIn('#search-results'), [gamma, beta]);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query)), {q: '', kind: 'all', tag: work, before: '0', limit: '50'});
+  assert.deepEqual(await messagePills(page, 'gamma note', '#search-results'), [['Work', 'blue']]);
+  await screenshot(page, 'tags-search.png');
+  // Combined with text.
+  await page.locator('#search-query').fill('beta'); await page.locator('#search-submit').click();
+  await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 1);
+  assert.equal(await page.locator('#search-heading').innerText(), 'Results: All · Tag: Work · “beta”');
+  assert.deepEqual(await shownIn('#search-results'), [beta]);
+  // Without a tag the text is required again, and no tag is sent.
+  await select.selectOption({label: 'Any tag'}); await page.locator('#search-query').fill(''); await page.locator('#search-submit').click();
+  assert.equal(await page.locator('#search-status').innerText(), 'Enter text or choose a type other than All.');
+  await page.locator('#search-query').fill('note'); await page.locator('#search-submit').click();
+  await page.waitForFunction(() => document.querySelectorAll('#search-results article.message').length === 3);
+  assert.equal(new URLSearchParams(calls.findLast(c => c.path.endsWith('/search')).query).has('tag'), false);
+  assert.deepEqual(await messagePills(page, 'alpha note', '#search-results'), []);
+  // A tag added while the results are on screen shows on the hit too.
+  await assign(peer, 'default', [alpha], [work]);
+  await waitPills(page, 'alpha note', ['Work'], '#search-results');
+
+  // Favorites show the same pills.
+  await ok(page, `/api/v1/timelines/default/messages/${beta}/favorite`, 'PUT', {favorite: true});
+  await openChatView(page, 'favorites');
+  await waitPills(page, 'beta note', ['Work'], '#favorites-results');
+  await screenshot(page, 'tags-favorites.png');
+  assert.deepEqual(errors, []);
+});
+
 test('sync and resets: catalog changes from another device, one read for an unknown tag, timeline switch, removal and disconnect', async t => {
   const {page, peer, errors} = await startFixture(t, null, null, options);
   await sendText(page, 'first note');

@@ -37,7 +37,7 @@ func TestContentTypeFilterWithAndWithoutText(t *testing.T) {
 	if len(p.Messages) != 1 || p.Messages[0].ID != link.ID {
 		t.Fatal(p)
 	}
-	for _, q := range []string{"kind=invalid", "kind=media&kind=music", "kind=all", "kind="} {
+	for _, q := range []string{"kind=invalid", "kind=all&kind=music", "kind=all", "kind="} {
 		assertStatus(t, authenticatedRequest(t, h, "GET", "/api/v1/search?"+q, "", d.Token), 400)
 	}
 }

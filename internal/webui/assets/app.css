@@ -864,6 +864,19 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 #tag-copy-list label { margin-block: 4px; overflow-wrap: anywhere; }
 #tag-editor-status:empty, #tag-copy-status:empty { display: none; }
 
+@media (max-width: 480px) {
+  .recall-toolbar { gap: 4px; }
+  /* An empty filter shows only its icon; its accessible name still states it. */
+  .filter-menu.is-empty .filter-menu-label { display: none; }
+  /* Match the adjacent 38px buttons visually; the transparent button keeps the full 44px touch target. */
+  .filter-menu.is-empty .filter-menu-button { justify-content: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-color: transparent; background: transparent; -webkit-tap-highlight-color: transparent; }
+  .filter-menu.is-empty .filter-menu-button > svg { width: 38px; height: 38px; padding: 9px; border: 1px solid var(--border); border-radius: 50%; background: var(--raised); }
+  .filter-menu-button { max-width: 7.5rem; }
+  .filter-reset { padding-inline: 10px; }
+  .filter-reset .filter-menu-label { display: none; }
+  .timeline-filters { gap: 4px; }
+}
+
 @media (max-width: 640px) {
   #composer-timeline { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }

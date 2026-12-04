@@ -169,28 +169,43 @@ const messageSearch = createMessageSearch({
 });
 
 const TYPE_FILTERS = Object.freeze({media:'Media', document:'Files', link:'Links', music:'Music', voice:'Voice', gif:'GIFs'});
-const typeFilterButton = document.querySelector('#timeline-filter');
+const typeFilterButton = document.querySelector('#timeline-filter'), filterResetButton = document.querySelector('#timeline-filter-reset');
 let restoreChatPosition = null;
 const timelineFilter = createTimelineFilter({
   isActive: () => currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
-  // One type and one tag narrow the same server-owned result set.
-  fetchPage: ({kinds, tags, ...params}, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams({...params, kind:kinds[0] || 'all', ...(tags[0] ? {tag:tags[0]} : {})}), signal),
+  // Repeated values are alternatives within one filter; the two filters intersect.
+  fetchPage: ({kinds, tags, ...params}, signal) => {
+    if (pager.opening) throw new Error('The timeline is still opening. Try again.');
+    return readSearchJSON('/api/v1/search?' + new URLSearchParams([
+      ...(kinds.length ? kinds : ['all']).map(kind => ['kind', kind]),
+      ...tags.map(tag => ['tag', tag]), ...Object.entries(params)]), signal);
+  },
   hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)), favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}), isStale: staleSearchHit, reveal: openTimelineOriginal, observeProfiles: followSenderProfiles,
   describe: ({kinds, tags}) => [kinds.length ? kinds.map(kind => TYPE_FILTERS[kind]).join(' or ') : 'All',
     ...(tags.length ? [`${tags.length > 1 ? 'Tags' : 'Tag'}: ${tags.map(id => messageTags.tagName(id)).join(' or ')}`] : [])].join(' · '),
   focusTarget: () => typeFilterButton,
 });
+// Checking an entry adds it to that filter's alternatives; the list keeps the menu's order.
+function toggled(chosen, value, order) {
+  const next = chosen.includes(value) ? chosen.filter(v => v !== value) : [...chosen, value];
+  return order.filter(v => next.includes(v));
+}
 const typeFilter = createFilterMenu({
   root: document.querySelector('#timeline-filter-control'), button: typeFilterButton,
-  menu: document.querySelector('#timeline-filter-menu'), multiple: false, allLabel: 'All',
-  onToggle: kind => changeFilter({kinds: [kind], tags: timelineFilter.tags}),
+  menu: document.querySelector('#timeline-filter-menu'), multiple: true, allLabel: 'All',
+  onToggle: kind => changeFilter({kinds: toggled(timelineFilter.kinds, kind, Object.keys(TYPE_FILTERS)), tags: timelineFilter.tags}),
   onClear: () => changeFilter({kinds: [], tags: timelineFilter.tags}),
 });
 const tagFilter = createFilterMenu({
   root: document.querySelector('#timeline-tag-filter-control'), button: document.querySelector('#timeline-tag-filter'),
-  menu: document.querySelector('#timeline-tag-filter-menu'), multiple: false, allLabel: 'All tags',
-  onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: [id]}),
+  menu: document.querySelector('#timeline-tag-filter-menu'), multiple: true, allLabel: 'All tags',
+  onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: toggled(timelineFilter.tags, id, messageTags.filterTags().map(entry => entry.value))}),
   onClear: () => changeFilter({kinds: timelineFilter.kinds, tags: []}),
+});
+// Reset filters clears both menus at once; it exists only while a filter is applied.
+filterResetButton.addEventListener('click', () => {
+  changeFilter({kinds: [], tags: []});
+  if (filterResetButton.hidden) typeFilterButton.focus({preventScroll: true});
 });
 
 
@@ -2832,6 +2847,7 @@ function syncFilterControls() {
   const names = tags.map(id => entries.find(entry => entry.value === id)?.label || 'Tag');
   tagFilter.render({entries, chosen: tags, hidden: selectingMessages || !supportsHistory || !entries.length, disabled,
     text: !names.length ? 'Tags' : names.length === 1 ? names[0] : `${names.length} tags`, name: `Filter by tag: ${names.length ? names.join(', ') : 'all tags'}`});
+  filterResetButton.hidden = !kinds.length && !tags.length; filterResetButton.disabled = disabled;
 }
 function syncFilterDisabled() {
   if (typeFilterButton.disabled === Boolean(canChangeFilter()) || !document.querySelector('#timeline-filter-menu').children.length) syncFilterControls();

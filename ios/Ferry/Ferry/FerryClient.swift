@@ -23,6 +23,7 @@ protocol FerryServicing {
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
@@ -316,10 +317,19 @@ struct FerryClient: FerryServicing {
     }
 
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
-        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.utf8.count <= 256, (!query.isEmpty || kind != .all || tag != nil), tag.map(ProfileIdentity.validID) ?? true, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
-        let result: HistoryResults = try await json(endpoint: endpoint, path: "/api/v1/search", token: token,
-            query: (query.isEmpty && tag != nil ? [] : [.init(name: "q", value: query)]) + [.init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))] + (tag.map { [.init(name: "tag", value: $0)] } ?? []))
+        try await search(endpoint: endpoint, token: token, term: term, kinds: kind == .all ? [] : [kind], tags: tag.map { [$0] } ?? [], before: before)
+    }
+
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
+        let term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard term.utf8.count <= 256, !term.isEmpty || !kinds.isEmpty || !tags.isEmpty, before >= 0,
+              !kinds.contains(.all), Set(kinds).count == kinds.count, tags.count <= TagJSON.maxTags,
+              Set(tags).count == tags.count, tags.allSatisfy(ProfileIdentity.validID) else { throw TransferIssue("Choose valid filters and up to 256 UTF-8 bytes.") }
+        var query: [URLQueryItem] = term.isEmpty && !tags.isEmpty ? [] : [.init(name: "q", value: term)]
+        query += (kinds.isEmpty ? [.all] : kinds).map { .init(name: "kind", value: $0.rawValue) }
+        query += [.init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))]
+        query += tags.map { .init(name: "tag", value: $0) }
+        let result: HistoryResults = try await json(endpoint: endpoint, path: "/api/v1/search", token: token, query: query)
         try result.validate(before: before)
         return result
     }
@@ -513,5 +523,12 @@ extension FerryServicing {
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
         guard tag == nil else { throw TransferIssue("Tag search is unavailable.") }
         return try await search(endpoint: endpoint, token: token, term: term, kind: kind, before: before)
+    }
+}
+
+extension FerryServicing {
+    func search(endpoint: ServerEndpoint, token: String, term: String, kinds: [HistoryFilter], tags: [String], before: Int64) async throws -> HistoryResults {
+        guard kinds.count <= 1, tags.count <= 1 else { throw TransferIssue("Several filters are unavailable.") }
+        return try await search(endpoint: endpoint, token: token, term: term, kind: kinds.first ?? .all, tag: tags.first, before: before)
     }
 }
