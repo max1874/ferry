@@ -462,6 +462,29 @@ test('tab switches retain sends and pagehide guards stale responses before the n
       }
       return window.realFetch(url, options);
     };
+    // A file upload reports progress through XMLHttpRequest: hold it the same way,
+    // answering with load when resolved and recording the abort the app requests.
+    const RealRequest = window.XMLHttpRequest;
+    window.XMLHttpRequest = class extends RealRequest {
+      open(method, url) { this.heldURL = new URL(url, location.href); return super.open(method, url); }
+      send(body) {
+        if (!window.holdRequests || this.heldURL.pathname !== '/api/v1/messages/file') return super.send(body);
+        const request = this, entry = {pathname: this.heldURL.pathname, signal: {aborted: false}, settled: false};
+        entry.resolve = async response => {
+          if (entry.settled) return; // a second resolve is a no-op, as for a held fetch
+          entry.settled = true;
+          if (entry.signal.aborted) return;
+          const text = await response.text();
+          for (const [name, value] of [['status', response.status], ['responseURL', request.heldURL.href], ['responseText', text]]) {
+            Object.defineProperty(request, name, {value});
+          }
+          request.getAllResponseHeaders = () => [...response.headers].map(([name, value]) => name + ': ' + value).join('\r\n');
+          request.dispatchEvent(new ProgressEvent('load'));
+        };
+        this.abort = () => { entry.signal.aborted = true; request.dispatchEvent(new ProgressEvent('abort')); };
+        window.held.push(entry);
+      }
+    };
   });
   await page.waitForFunction(() => window.held.some(value => value.pathname === '/api/v1/messages'));
   await page.evaluate(() => window.held.find(value => value.pathname === '/api/v1/messages').resolve(Response.json({
