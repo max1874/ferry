@@ -21,7 +21,7 @@
 
 ## Trade-off
 
-The URL itself is the credential: for five minutes anyone who has it can download that one file from inside the network the Server is reachable from. It does not grant other files, the timeline or any write. It never touches disk, ends on Server restart, ends when the issuing device is revoked, and is not sent onward as a Referer because Ferry already sends `Referrer-Policy: no-referrer`. It can show up in that browser's download history.
+The URL itself is the credential: for five minutes (while a player reads it with `play=1`, 30 minutes after each range it reads, at most 12 hours) anyone who has it can download that one file from inside the network the Server is reachable from. It does not grant other files, the timeline or any write. It never touches disk, ends on Server restart, ends when the issuing device is revoked, and is not sent onward as a Referer because Ferry already sends `Referrer-Policy: no-referrer`. It can show up in that browser's download history.
 
 ## Rejected alternatives
 

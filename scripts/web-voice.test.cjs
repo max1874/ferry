@@ -1,5 +1,6 @@
 // From the repo root, with a Playwright-compatible driver and full Chromium (some
-// headless-shell builds reject even synthetic getUserMedia with NotSupportedError):
+// headless-shell builds reject even synthetic getUserMedia with NotSupportedError,
+// so without FERRY_CHROMIUM this uses Playwright's full "chromium" channel):
 //   go build -o /tmp/ferry-voice ./cmd/ferry
 //   FERRY_BIN=/tmp/ferry-voice FERRY_CHROMIUM=/path/to/full/chrome node --test scripts/web-voice.test.cjs
 // FERRY_BROWSER_DRIVER and FERRY_CHROMIUM can point at existing installations.
@@ -15,7 +16,7 @@ const filePost = '/api/v1/messages/file';
 const tracksEvent = 'ferry-test-read-tracks', releaseEvent = 'ferry-test-release-stream';
 
 async function fixture(t, {granted = true, holdFirst = false} = {}) {
-  const f = await startFixture(t, null, null, {launchArgs:['--use-fake-device-for-media-stream']});
+  const f = await startFixture(t, null, null, {launchArgs:['--use-fake-device-for-media-stream'], channel:'chromium'});
   const {page} = f, origin = new URL(page.url()).origin;
   // Not --use-fake-ui-for-media-stream: only this origin in the sender's disposable
   // context has permission. grantPermissions([]) explicitly denies all permissions.
