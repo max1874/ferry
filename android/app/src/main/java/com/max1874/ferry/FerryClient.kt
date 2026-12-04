@@ -50,6 +50,9 @@ interface FerryService {
     suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) {
         throw FerryProtocolException("Group ZIP is unavailable.")
     }
+    suspend fun exportZipName(endpoint: ServerEndpoint, token: String): String = throw FerryProtocolException("ZIP export is unavailable.")
+    suspend fun exportZip(endpoint: ServerEndpoint, token: String, destinationUri: String, onProgress: (Long) -> Unit = {}): Unit =
+        throw FerryProtocolException("ZIP export is unavailable.")
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
 }
@@ -355,6 +358,14 @@ class FerryClient(
     override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) =
         streamZip(endpoint, destinationUri, "group ZIP", limit, {}) {
             jsonRequest(endpoint.url("/api/v1/export/group-zip-link"), "POST", token, GroupZipJson.body(ids, batch), responseLimit = 4096)
+        }
+
+    override suspend fun exportZipName(endpoint: ServerEndpoint, token: String): String =
+        "Ferry-${exportPage(endpoint, token, 0, null).archiveId}.zip"
+
+    override suspend fun exportZip(endpoint: ServerEndpoint, token: String, destinationUri: String, onProgress: (Long) -> Unit) =
+        streamZip(endpoint, destinationUri, "export ZIP", Long.MAX_VALUE, onProgress) {
+            jsonRequest(endpoint.url("/api/v1/export/zip-link"), "POST", token, responseLimit = 4096)
         }
 
     private suspend fun streamZip(endpoint: ServerEndpoint, destinationUri: String, label: String, limit: Long, onProgress: (Long) -> Unit,

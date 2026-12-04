@@ -61,6 +61,18 @@ actor ArchiveExport {
     }
 }
 
+/// The Export screen's choice, made per export and never stored. The folder export stays the default.
+nonisolated enum ExportMethod: CaseIterable, Hashable, Sendable {
+    case zip, folder
+    static let initial = ExportMethod.folder
+    var line: String {
+        switch self {
+        case .zip: "One ZIP: a single file with the transcript and originals."
+        case .folder: "One file at a time: a folder you choose; can resume later."
+        }
+    }
+}
+
 struct ArchiveExportView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -70,9 +82,23 @@ struct ArchiveExportView: View {
     @State private var message = ""
     @State private var job: Task<Void, Never>?
     @State private var retry = false
+    @State private var method = ExportMethod.initial
+    /// One ZIP waiting for the Save to Files picker; releasing it deletes the private file.
+    @State private var zip: TransferFile?
+    @State private var zipRun: UUID?
+    @State private var zipBytes: Int64 = 0
     var body: some View {
+        // Dismissing the picker any way releases the private ZIP.
+        let saving = Binding(get: { zip }, set: { if $0 == nil { finishZip(saved: false) } })
         NavigationStack {
             Form {
+                Section("Export as") {
+                    Picker("Export as", selection: $method) {
+                        ForEach(ExportMethod.allCases, id: \.self) { Text($0.line).tag($0) }
+                    }
+                    .pickerStyle(.inline).labelsHidden().disabled(job != nil || zip != nil)
+                }
+                if method == .folder {
                     Text("Save the transcript as \(ArchiveDestination.transcriptName) and each attachment as a separate file. A repeat export checks completed files instead of downloading them again. Deleted files already saved are kept.")
                     Section("Destination") {
                         if let folder { Label(folder.lastPathComponent, systemImage: "folder") }
@@ -84,6 +110,15 @@ struct ArchiveExportView: View {
                         else { Button(retry ? "Retry export" : "Export to folder") { start() }.disabled(folder == nil || !model.isActive) }
                         if !message.isEmpty { Text(message).font(.callout) }
                     }
+                } else {
+                    Section("Foreground export") {
+                        if job != nil {
+                            ProgressView()
+                            Button("Stop export", role: .destructive) { job?.cancel() }
+                        } else { Button("Download ZIP") { startZip() }.disabled(zip != nil || !model.isActive) }
+                        if !message.isEmpty { Text(message).font(.callout) }
+                    }
+                }
             }
             .navigationTitle("Export chat")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { job?.cancel(); dismiss() } } }
@@ -97,14 +132,16 @@ struct ArchiveExportView: View {
                 case .failure(let error): if (error as NSError).code != NSUserCancelledError { message = error.localizedDescription }
                 }
             }
+            .sheet(item: saving) { file in DocumentSavePicker(file: file) { saved in finishZip(saved: saved) } }
+            .onChange(of: method) { message = "" }
         }
         .onAppear {
             guard folder == nil else { return }
             do { folder = try model.exportFolder() } catch { message = error.localizedDescription }
         }
-        .onChange(of: model.sessionID) { job?.cancel(); dismiss() }
-        .onChange(of: model.localLock.locked) { _, locked in if locked { job?.cancel(); dismiss() } }
-        .onDisappear { job?.cancel() }
+        .onChange(of: model.sessionID) { job?.cancel(); zip = nil; dismiss() }
+        .onChange(of: model.localLock.locked) { _, locked in if locked { job?.cancel(); zip = nil; dismiss() } }
+        .onDisappear { job?.cancel(); zip = nil }
     }
     private func start() {
         guard let folder, job == nil else { return }
@@ -119,5 +156,35 @@ struct ArchiveExportView: View {
                 } else { message = error.localizedDescription }
             }
         }
+    }
+    /// Streams the ZIP into a private file with byte progress, then hands it to Save to Files. Stop, Close, the
+    /// timeline, the lock and the session cancel it; `zipRun` drops a late progress update.
+    private func startZip() {
+        guard job == nil, zip == nil else { return }
+        let run = UUID(), session = model.sessionID
+        zipRun = run; zipBytes = 0
+        message = "Preparing ZIP…"
+        job = Task {
+            defer { job = nil; if zipRun == run { zipRun = nil } }
+            do {
+                let file = try await model.exportZip { bytes in
+                    guard zipRun == run, bytes > zipBytes else { return }
+                    zipBytes = bytes
+                    message = "Downloading ZIP… \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+                }
+                guard !Task.isCancelled, model.sessionID == session else { throw CancellationError() }
+                zip = file
+                message = "Choose where to save \(file.url.lastPathComponent)."
+            } catch {
+                message = Task.isCancelled || AppModel.cancelled(error) ? "ZIP export cancelled. Nothing was saved."
+                    : "ZIP export failed. \(AppModel.readable(error))"
+            }
+        }
+    }
+    /// The picker's answer is the only completion signal; the private ZIP is released either way.
+    private func finishZip(saved: Bool) {
+        guard let file = zip else { return }
+        zip = nil
+        message = saved ? "Saved \(file.url.lastPathComponent)." : "Save cancelled. Nothing was saved."
     }
 }

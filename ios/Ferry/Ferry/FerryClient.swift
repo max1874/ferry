@@ -13,6 +13,7 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
@@ -269,12 +270,14 @@ struct FerryClient: FerryServicing {
 
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
         guard ProfileIdentity.validID(batch), !ids.isEmpty, ids.count <= 200, ids.allSatisfy(ProfileIdentity.validID), Set(ids).count == ids.count else { throw ClientError.invalidResponse }
-        struct Grant: Decodable { let url: String }
-        let grant: Grant = try await json(endpoint: endpoint, path: "/api/v1/export/group-zip-link", method: "POST", token: token,
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/export/group-zip-link"), method: "POST", token: token,
             body: try JSONSerialization.data(withJSONObject: ["batch_id": batch, "message_ids": ids]))
-        guard grant.url.hasPrefix("/api/v1/export/downloads/"), !grant.url.contains(".."), !grant.url.contains("?") else { throw ClientError.invalidResponse }
-        return try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: grant.url), token: token), session: session,
+        let path = try ExportGrant.path(try await SmallJSON.exchange(request, session: session, expecting: 201))
+        guard !path.hasSuffix("/" + token) else { throw ClientError.invalidResponse }
+        let file = try await ForegroundHTTP.fetch(Self.zipDownloadRequest(endpoint, path: path), session: session,
             name: "Ferry-group.zip", limit: TransferIO.fileLimit * 200 + (64 << 20))
+        try ExportGrant.requireSealed(file)
+        return file
     }
 
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64 {
@@ -351,6 +354,9 @@ extension FerryServicing {
     }
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
         try await message(endpoint: endpoint, token: token, sequence: sequence)
+    }
+    func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile {
+        throw TransferIssue("ZIP export is unavailable on this server.")
     }
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {
         throw TransferIssue("Folder export is unavailable on this server.")

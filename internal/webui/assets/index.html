@@ -275,7 +275,15 @@
       <div class="devices-content">
         <div class="page-bar" role="group" aria-label="Export controls"><button id="export-back" class="secondary back-to-chat" type="button" data-opener="export-button"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>Back to timeline</button></div>
         <header class="devices-head"><p>Ferry timeline</p><h1>Export</h1></header>
-        <section class="access-settings export-method" id="export-folder" aria-labelledby="export-folder-title">
+        <section class="access-settings export-method" id="export-archive" aria-labelledby="export-archive-title">
+          <div class="panel-copy">
+            <h2 id="export-archive-title">ZIP archive</h2>
+            <p>Get conversation.txt and all original attachments in one download. Ferry streams the full ZIP without compression and never saves it on the server.</p>
+          </div>
+          <button class="primary" id="export-zip" type="button">Download all (.zip)</button>
+          <output id="export-zip-status" role="status"></output>
+        </section>
+        <section class="access-settings export-method" id="export-folder" aria-labelledby="export-folder-title" hidden>
           <div class="panel-copy">
             <h2 id="export-folder-title">Folder export</h2>
             <p>Keep an incremental copy. Choose the same parent folder next time to update the transcript and skip attachments already saved there.</p>
@@ -285,13 +293,43 @@
           </details>
           <div class="settings-buttons" id="export-folder-actions">
             <button class="secondary" id="export-start" type="button">Choose folder and export</button>
-            <button class="secondary" id="export-cancel" type="button" hidden>Cancel export</button>
-            <output id="export-status" role="status"></output>
           </div>
           <section id="export-batch" aria-labelledby="export-batch-title" hidden>
             <h3 id="export-batch-title">Attachments in this batch</h3>
             <ol id="export-queue"></ol>
           </section>
+        </section>
+        <section class="access-settings export-method" id="export-browser" aria-labelledby="export-title">
+          <header class="export-band">
+            <div class="panel-copy">
+              <h2 id="export-title">Separate files</h2>
+              <p>Save the transcript or choose an attachment by name.</p>
+            </div>
+            <details class="export-details" id="export-help"><summary>Download details</summary>
+              <p>Attachments keep their original names. Your browser controls where each download is saved.</p>
+              <p>Starting over may download another copy. Files already saved survive deletion. The ferry-export command-line tool also supports incremental folder exports.</p>
+            </details>
+            <button class="secondary" id="export-prepare" type="button">List separate files</button>
+            <output id="export-status" role="status"></output>
+          </header>
+          <div id="export-downloads" hidden>
+            <div class="export-band">
+              <fieldset id="export-individual">
+                <legend><h3 id="export-list-title" tabindex="-1">Individual downloads</h3></legend>
+                <p>Hover over an image to preview it. Choose a file to download it.</p>
+                <div id="export-transcript-row"></div>
+                <nav id="export-pager" aria-label="Attachment pages" hidden>
+                  <button class="secondary" id="export-prev" type="button" aria-controls="export-files">Previous</button>
+                  <span id="export-page-number" role="status" tabindex="-1"></span>
+                  <button class="secondary" id="export-next" type="button" aria-controls="export-files">Next</button>
+                </nav>
+                <ol id="export-files" role="list" aria-label="Attachment downloads"></ol>
+              </fieldset>
+            </div>
+          </div>
+          <footer class="export-band" id="export-footer" aria-label="Download list controls" hidden>
+            <button class="secondary" id="export-cancel" type="button">Close download list</button>
+          </footer>
         </section>
       </div>
     </main>

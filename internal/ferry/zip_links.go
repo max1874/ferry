@@ -3,6 +3,7 @@ package ferry
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -109,6 +110,21 @@ func (g zipGrant) check(ctx context.Context, store *Store) error {
 		return errExportChanged
 	}
 	return err
+}
+
+func (s *server) createZIPLink(w http.ResponseWriter, r *http.Request) {
+	// Read at most one byte, including when the request uses chunked framing.
+	empty := r.ContentLength <= 0
+	if empty {
+		var probe [1]byte
+		_, err := io.ReadFull(r.Body, probe[:])
+		empty = err == io.EOF
+	}
+	if !empty {
+		writeError(w, http.StatusBadRequest, "invalid_request", "ZIP link requests must have no body")
+		return
+	}
+	s.issueZIPLink(w, r, nil)
 }
 
 func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *groupZIPSelection) {

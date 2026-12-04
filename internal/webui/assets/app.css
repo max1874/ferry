@@ -530,15 +530,46 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .export-method { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .export-method p { margin: 0; }
 .export-method .secondary { max-width: 100%; padding-block: 7px; border-radius: 19px; }
-#export-folder { background: var(--base); }
 .export-method h2 { font-size: 20px; }
 .export-method h3 { margin: 0; font-size: 16px; }
+#export-page .export-method + .export-method { margin-top: 18px; }
+#export-folder { background: var(--base); }
+#export-archive { border-color: var(--focus-border); }
+#export-zip { justify-self: start; max-width: 100%; padding-block: 8px; }
+#export-zip-status a { color: inherit; }
 .export-details summary { width: fit-content; padding-block: 6px; font-size: 14px; cursor: pointer; }
-#export-status { overflow-wrap: anywhere; }
+.export-details p + p { margin-top: 6px; }
+#export-browser { gap: 0; padding: 0; background: var(--base); }
+.export-band, #export-individual, #export-files, #export-files li { display: grid; grid-template-columns: minmax(0, 1fr); }
+.export-band { gap: 12px; padding: 20px 22px; }
+#export-downloads > .export-band, #export-footer { border-top: 1px solid var(--focus-border); }
+/* Reserve thumbnail space so hovering never moves another download under the pointer. */
+#export-individual .export-item { position: relative; width: 100%; min-width: 0; border-radius: 12px; }
+.export-item .action-icon { flex: none; }
+.export-item-copy { min-width: 0; }
+.export-item small { display: block; color: var(--muted); }
+.export-item.has-thumbnail { min-height: 60px; padding-inline-end: 76px; }
+.export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
+#export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#export-individual legend { max-width: 100%; margin-bottom: 6px; padding: 0; }
+#export-pager { display: grid; grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; align-items: center; gap: 6px; font-size: 14px; }
+#export-pager button { min-width: 44px; min-height: 44px; padding-inline: 8px; justify-content: center; touch-action: manipulation; }
+#export-page-number { color: var(--muted); text-align: center; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#export-page-number:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+#export-files { margin: 0; padding: 0; list-style: none; }
+#export-files, #export-files li { gap: 8px; }
+#export-footer { padding-block: 12px; }
+#export-footer button { justify-self: start; }
+#export-files:empty { display: none; }
+#export-page .secondary { overflow-wrap: anywhere; text-align: start; }
+#export-status, #export-zip-status { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#export-page button:is(:disabled, [aria-disabled="true"]), #export-individual[aria-disabled="true"] button { opacity: .55; cursor: default; }
 #export-queue { margin: 8px 0 0; padding-left: 1.5em; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; }
 #export-queue small { color: var(--muted); }
 
 @media (max-width: 640px) {
+  .export-band { padding: 18px; }
+  #export-zip { justify-self: stretch; }
   #export-folder-actions .secondary { flex: 1 1 auto; }
 }
 

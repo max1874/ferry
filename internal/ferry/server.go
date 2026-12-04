@@ -67,6 +67,8 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/favorites", s.listFavorites)
 	api.HandleFunc("GET /api/v1/search", s.searchMessages)
 	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
+	api.HandleFunc("POST /api/v1/export/zip-link", s.createZIPLink)
+	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
@@ -93,7 +95,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
 	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
-	mux.Handle("/api/v1/", s.requireDevice(api))
+	mux.Handle("/api/v1/", noStore(s.requireDevice(api)))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
 }
@@ -713,26 +715,36 @@ func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
-func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) {
+func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) bool {
 	message, file, err := s.store.OpenFile(r.Context(), messageID)
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
+		return false
+	}
 	if err != nil {
-		s.fileError(w, err)
-		return
+		s.internalError(w, err)
+		return false
 	}
 	defer file.Close()
 	if err := setFileDeadlines(w, false, message.File.Size); err != nil {
 		s.internalError(w, err)
-		return
+		return false
 	}
 
-	w.Header().Set("Content-Type", message.File.MediaType)
-	w.Header().Set("Content-Length", strconv.FormatInt(message.File.Size, 10))
+	mediaType := message.File.MediaType
+	w.Header().Set("Content-Type", mediaType)
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": message.File.Name})
 	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("Content-Length", strconv.FormatInt(message.File.Size, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, file); err != nil {
+	if r.Method == http.MethodHead {
+		return false
+	}
+	n, err := io.Copy(w, file)
+	if err != nil {
 		s.logger.Printf("stream file %s: %v", message.ID, err)
 	}
+	return err == nil && n == message.File.Size
 }
 
 func (s *server) fileError(w http.ResponseWriter, err error) {
