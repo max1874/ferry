@@ -69,6 +69,53 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun lateTagAssignmentCannotCrossAnEndedSession() = runTest {
+        val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+        val revision = "b".repeat(32)
+        val row = textMessage(1)
+        lateinit var reply: Continuation<List<TagChange>>
+        val service = FakeService().apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(row), 0), 1, 0, 0, 0, 1, revision) }
+            tagsResult = { TagCatalog(revision, listOf(tag)) }
+            taggedFeedResult = { after, retract, edit, favorite, mark -> MessagesPage(emptyList(), after,
+                nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = favorite,
+                nextTagCursor = mark, tagsRevision = revision) }
+            tagWriteResult = { _, _, _ -> suspendCoroutine { reply = it } }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.toggleTag(listOf(row), tag.id, PreviewSurface.Timeline, row.id); runCurrent()
+        assertTrue(row.id in model.state.value.tags.pending)
+        model.disconnect()
+        reply.resume(listOf(TagChange(row.id, listOf(tag.id), 2))); runCurrent()
+        assertEquals(Tags(), model.state.value.tags)
+        assertNull(model.state.value.tagsPanel)
+    }
+
+    @Test fun aDelayedTagSearchCannotRestoreAMatchRemovedByTheLiveStream() = runTest {
+        val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+        val revision = "b".repeat(32)
+        val row = textMessage(1).copy(tags = listOf(tag.id))
+        var changed = false
+        lateinit var reply: Continuation<SearchPage>
+        val service = FakeService().apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(row), 0), 1, 0, 0, 0, 1, revision) }
+            tagsResult = { TagCatalog(revision, listOf(tag)) }
+            taggedFeedResult = { after, retract, edit, favorite, mark -> MessagesPage(emptyList(), after,
+                nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = favorite,
+                nextTagCursor = if (changed) 2 else 1, tagsRevision = revision,
+                tagChanges = if (changed && (mark ?: 0) < 2) listOf(TagChange(row.id, emptyList(), 2)) else emptyList()) }
+            searchResult = { _, _ -> suspendCoroutine { reply = it } }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.changeFilter(emptyList(), listOf(tag.id)); runCurrent()
+        changed = true; advanceTimeBy(2_000); runCurrent()
+        reply.resume(SearchPage(listOf(row), 0)); runCurrent()
+        assertTrue(model.state.value.search!!.hits.isEmpty())
+        assertTrue(model.state.value.search!!.changed)
+        assertEquals(emptyList<String>(), model.state.value.tags.ids(row))
+        model.disconnect()
+    }
+
     @Test fun replacingAFilterDropsItsLateReplyAndPreservesTheComposer() = runTest {
         val head = textMessage(10)
         val requests = mutableListOf<Pair<SearchQuery, Continuation<SearchPage>>>()

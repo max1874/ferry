@@ -44,6 +44,8 @@ struct TimelineBlockView<Member: View>: View {
                     .disabled(model.recallSelection != nil)
                     .modifier(GroupMenuModifier(members: block.members, context: model.recallSelection == nil ? GroupMenuContext(model: model, surface: surface, shown: shown) : nil))
             }
+            if prefs.tags && grouped, block.members.contains(where: { model.tags.pending.contains($0.id) }) { Text("Updating tags…").font(.caption) }
+            if prefs.tags && grouped, let failure = model.tags.failures[block.id] { Text(failure).font(.caption).foregroundStyle(.red) }
             if !grouped || open {
                 BatchLayout { ForEach(block.members) { message in row(message, grouped).id(message.id) } }
             }

@@ -195,3 +195,7 @@ A message or file-group actions menu applies tags atomically to the visible sele
 ## Multiple tag and type filters
 
 The chat bar accepts several types and several tags at once. Types match **any** selected type, and tags match **any** selected tag; when both menus have choices, a message must match both groups. Results use scoped server history, including messages not loaded in the chat. **Reset filters** clears both menus, restores the reading position and keeps the unsent draft and queued files. Deleted or unavailable tags drop out of the active query. On narrow screens empty filters use a compact icon while preserving a 44-pixel touch target and an accessible name.
+
+## Native cross-screen behavior
+
+Native Tags, search results and the playback bar share the same current timeline and message state. A delayed search result must not restore a tag removed by a newer live update, and disconnecting invalidates a pending assignment. On iOS, Tags can open while a filter is applied, playback can locate its message from the filtered view, and a file-group tag action exposes its pending or failed result. The Settings descriptions distinguish device preferences from changes shared by the server.

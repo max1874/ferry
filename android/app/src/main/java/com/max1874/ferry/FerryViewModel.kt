@@ -3052,7 +3052,8 @@ class FerryViewModel(
                 val page = service.search(server, credential, panel.query, before)
                 if (current != generation || request != searchRevision) return@launch
                 val incoming = page.messages.filter { row -> observeRow(row)?.let { live ->
-                    live.id == row.id && (live as? FerryMessage.Text)?.editSequence == (row as? FerryMessage.Text)?.editSequence
+                    live.id == row.id && (live as? FerryMessage.Text)?.editSequence == (row as? FerryMessage.Text)?.editSequence &&
+                        (panel.query.tags.isEmpty() || panel.query.tags.any { it in state.value.tags.ids(row) })
                 } == true }
                 applyStars(page.favoriteChanges)
                 mutableState.update { s ->
