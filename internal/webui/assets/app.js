@@ -1510,17 +1510,22 @@ function setActionLabel(button, label) {
 
 function copyControl(textElement) {
   const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
-  const show = (label, paths) => {
+  // The menu closes before this runs, so the result also goes to the status line.
+  const show = (label, paths, report = "") => {
     button.replaceChildren(createIcon(paths, "action-icon"));
     setActionLabel(button, label);
+    if (report || activityStatus === button.dataset.report) {
+      activityStatus = button.dataset.report = report;
+      renderStatus();
+    }
   };
   button.addEventListener("click", () => {
     if (copyToClipboard(textElement.textContent)) {
-      show("Copied", ACTION_ICON_PATHS.copied);
+      show("Copied", ACTION_ICON_PATHS.copied, "Copied.");
     } else {
       // Leave the text selected so the platform's copy shortcut still works.
       getSelection().selectAllChildren(textElement);
-      show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy);
+      show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy, "Text selected; press your copy shortcut.");
     }
     clearTimeout(button.dataset.timer);
     button.dataset.timer = setTimeout(() => show("Copy", ACTION_ICON_PATHS.copy), 1600);
