@@ -285,7 +285,11 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
     assert.deepEqual(destinations.filter(id => ['timeline-button', 'device-button', 'settings-button'].includes(id)),
       ['timeline-button', 'device-button', 'settings-button'], 'Core destinations keep their visual order');
     await page.locator('#sidebar-toggle').focus();
-    for (const id of ['sidebar-toggle', ...destinations, 'server-info']) {
+    // The timeline controls sit between the toggle and the destinations when shown:
+    // the picker and Manage in the open rail, the switcher in the collapsed one.
+    const timeline = await page.locator('#timeline-chooser > select:enabled:visible, #timeline-chooser > button:enabled:visible, #timeline-switcher:visible')
+      .evaluateAll(controls => controls.map(control => control.id));
+    for (const id of ['sidebar-toggle', ...timeline, ...destinations, 'server-info']) {
       if (id !== 'sidebar-toggle') await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id}`);
       await page.waitForFunction(id => {
@@ -461,6 +465,29 @@ test('tab switches retain sends and pagehide guards stale responses before the n
         });
       }
       return window.realFetch(url, options);
+    };
+    // A file upload reports progress through XMLHttpRequest: hold it the same way,
+    // answering with load when resolved and recording the abort the app requests.
+    const RealRequest = window.XMLHttpRequest;
+    window.XMLHttpRequest = class extends RealRequest {
+      open(method, url) { this.heldURL = new URL(url, location.href); return super.open(method, url); }
+      send(body) {
+        if (!window.holdRequests || this.heldURL.pathname !== '/api/v1/messages/file') return super.send(body);
+        const request = this, entry = {pathname: this.heldURL.pathname, signal: {aborted: false}, settled: false};
+        entry.resolve = async response => {
+          if (entry.settled) return; // a second resolve is a no-op, as for a held fetch
+          entry.settled = true;
+          if (entry.signal.aborted) return;
+          const text = await response.text();
+          for (const [name, value] of [['status', response.status], ['responseURL', request.heldURL.href], ['responseText', text]]) {
+            Object.defineProperty(request, name, {value});
+          }
+          request.getAllResponseHeaders = () => [...response.headers].map(([name, value]) => name + ': ' + value).join('\r\n');
+          request.dispatchEvent(new ProgressEvent('load'));
+        };
+        this.abort = () => { entry.signal.aborted = true; request.dispatchEvent(new ProgressEvent('abort')); };
+        window.held.push(entry);
+      }
     };
   });
   await page.waitForFunction(() => window.held.some(value => value.pathname === '/api/v1/messages'));

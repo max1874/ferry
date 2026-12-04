@@ -123,7 +123,7 @@ nonisolated struct FerryAPIError: LocalizedError, Sendable {
 }
 struct AccessPolicy: Decodable, Sendable { let password_required: Bool }
 struct MessagesPage: Decodable, Sendable {
-    static let limit = 200
+    nonisolated static let limit = 200
     let messages: [MessagePayload]
     let nextCursor: Int64
     let retractedIDs: [String]

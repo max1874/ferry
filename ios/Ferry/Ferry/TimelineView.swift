@@ -97,114 +97,17 @@ struct TimelineView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { proxy in
+            // Two statements: as one expression the chain is too long for Xcode 26 to type-check.
+            let screen = ScrollViewReader { proxy in
                 Group {
-                if query.isEmpty {
-                ScrollView {
-                    LazyVStack(spacing: prefs.timelineSpacing) {
-                        if (model.timelineBefore ?? 0) > 0 {
-                            Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
-                            if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
-                        }
-                        if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
-                        if model.messages.isEmpty && model.timelineBefore == 0 {
-                            ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
-                                                   description: Text("Send text or a file to your other devices."))
-                        }
-                        GroupFeedback(model: model, surface: .timeline)
-                        ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
-                            TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
-                            MessageRow(model: model, message: message, inBatch: grouped, playerActive: composerUncovered && !captureBusy, image: model.images[message.id],
-                                       senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
-                                       loadImage: { await model.loadImage(for: message) },
-                                       loadFile: { await model.fileDownload(for: message) },
-                                       recalling: model.retracting.contains(message.id),
-                                       recall: { await model.retract(message) }, edit: model.supportsTextEdits ? { editingMessage = message } : nil,
-                                       selection: model.recallSelection,
-                                       toggleSelection: { model.toggleRecallSelection(message.id) })
-                                .id(message.id)
-                                .background(readingID == message.id ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
-                                .onChange(of: readingID, initial: true) { _, target in
-                                    if target == message.id { proxy.scrollTo(message.id, anchor: .center) }
-                                }
-                        }
+                    if query.isEmpty {
+                        chat(proxy)
+                    } else {
+                        FilteredTimeline(model: model, query: query, close: closeFilter) { original in
+                            closeFilter()
+                            reveal(original, proxy: proxy)
                         }
                     }
-                    .scrollTargetLayout()
-                    .frame(maxWidth: 760)
-                    .padding(.horizontal, 18).padding(.vertical, 20)
-                    .frame(maxWidth: .infinity)
-                }
-                // The message field is multi-line, so Return adds a line instead of
-                // closing the keyboard; dragging or tapping the timeline closes it.
-                .scrollPosition(id: $topBlock)
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && model.isActive, identity: model.sessionID) { loadEarlier() }
-                .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
-                // Dropped files join the queue; only Send publishes them.
-                .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in composerUncovered && !captureBusy ? model.drop(providers) : false }
-                .overlay(alignment: .top) {
-                    if dropTargeted && model.recallSelection == nil && model.canAddFiles {
-                        Label("Drop files to queue them", systemImage: "plus.circle")
-                            .padding().background(.regularMaterial, in: .capsule).padding(.top, 12)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .onScrollGeometryChange(for: JumpToLatest.Position.self) { geometry in
-                    JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                          viewportHeight: geometry.visibleRect.height)
-                } action: { _, position in
-                    if readerScrolling || model.recallSelection != nil {
-                        awayFromNewest = position.away
-                        followingNewest = position.atBottom
-                    }
-                }
-                .onScrollPhaseChange { _, phase, context in
-                    let moving = phase == .tracking || phase == .interacting || phase == .decelerating
-                    if readerScrolling && !moving {
-                        let geometry = context.geometry
-                        let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
-                                                             viewportHeight: geometry.visibleRect.height)
-                        awayFromNewest = position.away
-                        followingNewest = position.atBottom
-                    }
-                    readerScrolling = moving
-                }
-                // Content growth also changes the bottom gap. Only the reader can pause following.
-                .task(id: model.recallSelection == nil ? model.messages.last?.sequence : nil) {
-                    let oldCount = previousCount, newCount = model.messages.count
-                    previousCount = newCount
-                    guard model.recallSelection == nil,
-                          JumpToLatest.follows(previousCount: oldCount, count: newCount,
-                                               atBottom: followingNewest && !readerScrolling),
-                          let id = model.messages.last?.id else { return }
-                    awayFromNewest = false
-                    // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
-                    withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
-                }
-                // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
-                .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
-                    guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
-                          followingNewest, !readerScrolling else { return }
-                    proxy.scrollTo(new.id, anchor: .bottom)
-                }
-                // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
-                .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
-                .safeAreaInset(edge: .top) {
-                    if readingID != nil {
-                        Button("Back to latest", systemImage: "arrow.down") {
-                            readingID = nil; followingNewest = true
-                            if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
-                        }.buttonStyle(.glass)
-                    }
-                }
-                } else {
-                    FilteredTimeline(model: model, query: query, close: closeFilter) { original in
-                        closeFilter()
-                        reveal(original, proxy: proxy)
-                    }
-                }
                 }
                 .onChange(of: model.playback.reveal) { _, request in
                     guard let request else { return }
@@ -290,15 +193,7 @@ struct TimelineView: View {
                 case .settings: SettingsView(model: model)
                 }
             }
-            .sheet(item: $expirySheet) { sheet in
-                switch sheet {
-                case .custom: CustomDurationSheet(title: "Custom expiry", initial: model.expiryChoice) { model.chooseExpiry($0) }
-                case .changeDefault: ExpiryDefaultSheet(initial: model.expiryDefault) { model.setExpiryDefault($0) }
-                }
-            }
-            .sheet(item: Binding(get: { model.autoCleanup }, set: { if $0 == nil { model.closeAutoCleanup() } })) { _ in AutoCleanupView(model: model) }
-            .onChange(of: prefs.expiringMessages) { if !prefs.expiringMessages { expirySheet = nil }; model.timelineFeaturesChanged() }
-            .onChange(of: prefs.autoCleanup) { model.timelineFeaturesChanged() }
+            .modifier(ExpirySheets(model: model, sheet: $expirySheet))
             .sheet(item: Binding(get: { model.timelineEditor }, set: { if $0 == nil { model.closeTimelineEditor() } }), onDismiss: {
                 if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: model.preparingFiles) }
             }) { _ in TimelineEditorView(model: model, preparing: { model.preparingFiles }).playbackBar(model.playback) }
@@ -329,6 +224,7 @@ struct TimelineView: View {
             }
             .onChange(of: model.tags.available(in: model.timeline.id).map(\.id)) { _, ids in pruneTagFilter(prefs.tags ? ids : []) }
             .onChange(of: prefs.tags) { _, on in if !on { pruneTagFilter([]) }; model.timelineFeaturesChanged() }
+            screen
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0).playbackBar(model.playback) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
@@ -511,6 +407,113 @@ struct TimelineView: View {
     }
 
     /// Returns to the newest message without sending the draft.
+    /// The chat, and below its row: functions rather than part of `body`, which Xcode 26 cannot type-check in time as one expression.
+    private func chat(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            LazyVStack(spacing: prefs.timelineSpacing) {
+                if (model.timelineBefore ?? 0) > 0 {
+                    Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
+                    if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
+                }
+                if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
+                if model.messages.isEmpty && model.timelineBefore == 0 {
+                    ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
+                                           description: Text("Send text or a file to your other devices."))
+                }
+                GroupFeedback(model: model, surface: .timeline)
+                ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
+                    TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
+                        messageRow(message, grouped: grouped, proxy: proxy)
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .frame(maxWidth: 760)
+            .padding(.horizontal, 18).padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
+        }
+        // The message field is multi-line, so Return adds a line instead of
+        // closing the keyboard; dragging or tapping the timeline closes it.
+        .scrollPosition(id: $topBlock)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .prefetchHistory(toward: .earlier, available: (model.timelineBefore ?? 0) > 0 && earlierJob == nil && path.isEmpty && !showingSearch && !showingFavorites && query.isEmpty && model.isActive, identity: model.sessionID) { loadEarlier() }
+        .scrollDismissesKeyboard(.interactively)
+        .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+        // Dropped files join the queue; only Send publishes them.
+        .onDrop(of: DropIntake.types, isTargeted: $dropTargeted) { providers in composerUncovered && !captureBusy ? model.drop(providers) : false }
+        .overlay(alignment: .top) {
+            if dropTargeted && model.recallSelection == nil && model.canAddFiles {
+                Label("Drop files to queue them", systemImage: "plus.circle")
+                    .padding().background(.regularMaterial, in: .capsule).padding(.top, 12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onScrollGeometryChange(for: JumpToLatest.Position.self) { geometry in
+            JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                  viewportHeight: geometry.visibleRect.height)
+        } action: { _, position in
+            if readerScrolling || model.recallSelection != nil {
+                awayFromNewest = position.away
+                followingNewest = position.atBottom
+            }
+        }
+        .onScrollPhaseChange { _, phase, context in
+            let moving = phase == .tracking || phase == .interacting || phase == .decelerating
+            if readerScrolling && !moving {
+                let geometry = context.geometry
+                let position = JumpToLatest.Position(bottomGap: geometry.contentSize.height - geometry.visibleRect.maxY,
+                                                     viewportHeight: geometry.visibleRect.height)
+                awayFromNewest = position.away
+                followingNewest = position.atBottom
+            }
+            readerScrolling = moving
+        }
+        // Content growth also changes the bottom gap. Only the reader can pause following.
+        .task(id: model.recallSelection == nil ? model.messages.last?.sequence : nil) {
+            let oldCount = previousCount, newCount = model.messages.count
+            previousCount = newCount
+            guard model.recallSelection == nil,
+                  JumpToLatest.follows(previousCount: oldCount, count: newCount,
+                                       atBottom: followingNewest && !readerScrolling),
+                  let id = model.messages.last?.id else { return }
+            awayFromNewest = false
+            // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
+            withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
+        }
+        // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
+        .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
+            guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
+                  followingNewest, !readerScrolling else { return }
+            proxy.scrollTo(new.id, anchor: .bottom)
+        }
+        // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
+        .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
+        .safeAreaInset(edge: .top) {
+            if readingID != nil {
+                Button("Back to latest", systemImage: "arrow.down") {
+                    readingID = nil; followingNewest = true
+                    if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                }.buttonStyle(.glass)
+            }
+        }
+    }
+
+    private func messageRow(_ message: MessagePayload, grouped: Bool, proxy: ScrollViewProxy) -> some View {
+        MessageRow(model: model, message: message, inBatch: grouped, playerActive: composerUncovered && !captureBusy, image: model.images[message.id],
+                   senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
+                   loadImage: { await model.loadImage(for: message) },
+                   loadFile: { await model.fileDownload(for: message) },
+                   recalling: model.retracting.contains(message.id),
+                   recall: { await model.retract(message) }, edit: model.supportsTextEdits ? { editingMessage = message } : nil,
+                   selection: model.recallSelection,
+                   toggleSelection: { model.toggleRecallSelection(message.id) })
+            .id(message.id)
+            .background(readingID == message.id ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+            .onChange(of: readingID, initial: true) { _, target in
+                if target == message.id { proxy.scrollTo(message.id, anchor: .center) }
+            }
+    }
+
     @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
         if awayFromNewest, let last = model.messages.last {
             Button("Jump to latest message", systemImage: "arrow.down") {
@@ -570,7 +573,6 @@ struct TimelineView: View {
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
-                    cameraButton
                     microphoneButton
                     Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
@@ -592,24 +594,20 @@ struct TimelineView: View {
                 pickingPhotos = true
             }
             Button("Files", systemImage: "doc") { importingFile = true }
+            // The camera lives here, not beside the field: with the expiry timer in the row,
+            // a separate camera button left the message field a dozen points wide on a 6.3" phone.
+            Section {
+                Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
+                Button("Record Video", systemImage: "video") { openCamera(.video) }
+            }
+            .disabled(!composerUncovered || !model.isActive || model.timelineBefore == nil)
         } label: {
             Label("Attach file", systemImage: "plus").labelStyle(.iconOnly)
         }
         .buttonStyle(.glass).controlSize(.large)
         .disabled(!model.canAddFiles)
-        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files. Only Send shares them.")
+        .accessibilityLabel("Attach file").accessibilityHint("Add photos, videos or files, or take a photo or video. Only Send shares them.")
         .accessibilityIdentifier("attach-file")
-    }
-
-    private var cameraButton: some View {
-        Menu {
-            Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
-            Button("Record Video", systemImage: "video") { openCamera(.video) }
-        } label: { Label("Camera", systemImage: "camera").labelStyle(.iconOnly) }
-        .buttonStyle(.glass).controlSize(.large)
-        .disabled(!model.canAddFiles || !composerUncovered || !model.isActive || model.timelineBefore == nil)
-        .accessibilityLabel("Camera").accessibilityHint("Take a photo or video. Only Send shares it.")
-        .accessibilityIdentifier("composer-camera")
     }
 
     private func openCamera(_ kind: CameraKind) {
@@ -747,5 +745,26 @@ private struct UploadBar: View {
             ProgressView(value: upload.fraction).accessibilityLabel("Upload progress")
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("upload-bar")
+    }
+}
+
+/// The expiry and auto-cleanup sheets, kept out of the timeline's modifier chain, which the compiler
+/// can no longer type-check in reasonable time with them inline.
+private struct ExpirySheets: ViewModifier {
+    let model: AppModel
+    var prefs = LocalPreferences()
+    @Binding var sheet: ExpirySheet?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .custom: CustomDurationSheet(title: "Custom expiry", initial: model.expiryChoice) { model.chooseExpiry($0) }
+                case .changeDefault: ExpiryDefaultSheet(initial: model.expiryDefault) { model.setExpiryDefault($0) }
+                }
+            }
+            .sheet(item: Binding(get: { model.autoCleanup }, set: { if $0 == nil { model.closeAutoCleanup() } })) { _ in AutoCleanupView(model: model) }
+            .onChange(of: prefs.expiringMessages) { if !prefs.expiringMessages { sheet = nil }; model.timelineFeaturesChanged() }
+            .onChange(of: prefs.autoCleanup) { model.timelineFeaturesChanged() }
     }
 }

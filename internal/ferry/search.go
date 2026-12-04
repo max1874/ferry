@@ -212,16 +212,19 @@ func (s *Store) search(ctx context.Context, q searchQuery) (snapshotMessagePage,
 		args = append(args, searchFold(q.text))
 	}
 	if len(q.tags) > 0 {
-		// Each tag must exist, but need not be shared here (no matches from it then).
+		// A tag deleted since the client last read the catalog drops out (it has no
+		// assignments left to match); only a filter with no remaining tag is not found.
+		found := false
 		for _, tag := range q.tags {
 			exists, err := s.tagExists(ctx, tag)
 			if err != nil {
 				return snapshotMessagePage{}, err
 			}
-			if !exists {
-				return snapshotMessagePage{}, errTagNotFound
-			}
+			found = found || exists
 			args = append(args, tag)
+		}
+		if !found {
+			return snapshotMessagePage{}, errTagNotFound
 		}
 		filter += ` AND EXISTS (SELECT 1 FROM message_tags mt WHERE mt.message_id = m.id AND mt.tag_id IN (?` + strings.Repeat(",?", len(q.tags)-1) + `))`
 	}
