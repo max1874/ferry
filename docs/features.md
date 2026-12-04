@@ -203,3 +203,7 @@ Native Tags, search results and the playback bar share the same current timeline
 ## Native navigation menu
 
 The native navigation menu keeps the profile and storage summary at the top, followed by the current shared timeline and its management controls. Its destinations follow the same order: Tags, Export chat, Devices, Settings and Change server. The chat bar owns Clear history and selection actions. Its More menu stays hidden while filtering, so a filtered result does not expose actions meant for the complete timeline.
+
+## Native media controls
+
+The local **Compact media controls** preference chooses a circular Play control at the end of a file bar or a separate button below it. Android now saves this choice alongside its other display preferences; iOS exposes the same choice with matching wording. Inline playback and the persistent play bar remain separate controls, so hiding a player stops playback and the display preference does not start media automatically.
