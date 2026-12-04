@@ -24,6 +24,7 @@ data class DisplayOptions(
     val storageStyle: StorageStyle = StorageStyle.Ring,
     val favorites: Boolean = true,
     val groupFiles: Boolean = true,
+    /** The server's link preview switch, read from the server and never stored on this device. */
     val linkCards: Boolean = false,
     val automaticYouTubeThumbnails: Boolean = false,
     val inlineMedia: Boolean = true,
@@ -34,7 +35,7 @@ data class DisplayOptions(
         .put("size", size.name).put("spacing", spacing.name).put("autoImages", automaticImages)
         .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("linkCards", linkCards).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, fallback: T): T =
@@ -47,7 +48,7 @@ data class DisplayOptions(
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), optBoolean("linkCards", false), optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true))
+                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true))
         }
     }
 }

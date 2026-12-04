@@ -10,7 +10,6 @@ struct SettingsView: View {
     @State private var photoDraft: PhotoDraft?
     @Environment(\.scenePhase) private var scenePhase
     @State private var photoError: String?
-    @State private var confirmLinkCards = false
 
     var body: some View {
         Form {
@@ -64,18 +63,14 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Group files sent together", isOn: prefs.$groupFiles)
-                Toggle("Link previews", isOn: Binding(get: { prefs.linkCards }, set: { enabled in
-                    if enabled { confirmLinkCards = true } else { prefs.linkCards = false }
-                }))
-                Text("When enabled, your Ferry server contacts linked sites for previews. Off makes no preview requests.").font(.footnote)
-                Toggle("YouTube video previews", isOn: prefs.$autoYouTubeThumbnails).disabled(!prefs.linkCards)
-                Text("YouTube titles come through your Ferry server. Thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID.").font(.footnote)
+                Toggle("YouTube video previews", isOn: prefs.$autoYouTubeThumbnails).disabled(!model.linkPreviews)
+                Text("Needs link previews on for this server. YouTube titles come through your Ferry server. Thumbnails load directly from i.ytimg.com, sharing your IP address and the video ID.").font(.footnote)
                 Picker("Inline images", selection: prefs.$autoImages) {
                     Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
                 }
             } header: {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
-            } footer: { Text("Images over 8 MiB remain downloads. Link previews start off on this device.") }
+            } footer: { Text("Images over 8 MiB remain downloads.") }
             Section("Timeline features") {
                 Toggle("Favorites", isOn: prefs.$favorites)
                 Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
@@ -110,16 +105,17 @@ struct SettingsView: View {
                     else { Text("Connect to a server to manage the maximum file size.").font(.footnote) }
                     Text("Existing files remain available. Transfers run while Ferry is open.").font(.footnote)
                 }
+                AuthenticationGroup(title: "Link previews", purpose: "Applies to every device on this server") {
+                    if model.currentDevice != nil { LinkPreviewControls(model: model).id(model.sessionID) }
+                    else { Text("Connect to a server to manage link previews.").font(.footnote) }
+                    Text("Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links from any device point to.").font(.footnote)
+                }
             } header: {
                 SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
             }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
         .navigationTitle("Settings")
-        .confirmationDialog("Enable link previews?", isPresented: $confirmLinkCards, titleVisibility: .visible) {
-            Button("Enable previews") { prefs.linkCards = true }
-            Button("Cancel", role: .cancel) { }
-        } message: { Text("Your Ferry server will contact the sites linked in visible messages to load previews. This may reveal those URLs and your server’s IP address to those sites. This includes links sent from other devices, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.") }
         .onAppear { aliasDraft = prefs.alias }
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             guard photoSession == model.sessionID, !model.localLock.locked else { return }
@@ -270,6 +266,37 @@ private struct SharedAccessControls: View {
 
 /// The server-wide maximum file size. The slider and the field edit one draft; only Save writes, against the value
 /// this device last read from the server, so two devices never silently overwrite each other.
+/// The server-wide switch. Turning it on asks first, since it reaches links that other devices sent.
+private struct LinkPreviewControls: View {
+    let model: AppModel
+    @State private var confirming = false
+    @State private var saving = false
+    @State private var issue: String?
+
+    var body: some View {
+        Toggle("Link previews", isOn: Binding(get: { model.linkPreviews }, set: { enabled in
+            if enabled { confirming = true } else { save(false) }
+        }))
+        .disabled(saving)
+        .confirmationDialog("Turn on link previews for this server?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Turn On for Every Device") { save(true) }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("Your Ferry server will contact the sites that visible links point to, for links sent from any device on this server. Those sites receive your server’s IP address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.") }
+        .task { try? await model.refreshLinkPreviews() } // Another device may have changed it.
+        if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+    }
+
+    private func save(_ enabled: Bool) {
+        saving = true; issue = nil
+        Task {
+            defer { saving = false }
+            do { try await model.refreshLinkPreviews(set: enabled) }
+            catch is CancellationError {}
+            catch { issue = "Link previews were not changed. \(error.localizedDescription)" }
+        }
+    }
+}
+
 private struct FileLimitControls: View {
     static let changed = "The maximum file size was changed on another device. Review it and save again."
     let model: AppModel

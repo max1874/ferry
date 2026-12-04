@@ -18,11 +18,14 @@ class SiteLinkTest {
         assertTrue(messageLinks("https://user@github.com/a/b javascript:alert(1) file:///path https://foo\\\\bar/a https://bad.test/\u202eevil").isEmpty())
     }
 
-    @Test fun previewsRequireExplicitLocalOptIn() {
+    @Test fun previewsFollowTheServerSwitchNeverAStoredOne() {
         assertFalse(DisplayOptions().linkCards)
         assertFalse(DisplayOptions.decode("{}").linkCards)
         assertFalse(messageLinks("https://example.org/").single().enabled(DisplayOptions()))
-        assertTrue(DisplayOptions.decode(DisplayOptions(linkCards = true).encode()).linkCards)
+        assertFalse(DisplayOptions.decode(DisplayOptions(linkCards = true).encode()).linkCards)
+        assertFalse(DisplayOptions.decode("""{"linkCards":true}""").linkCards) // An earlier per-device choice is ignored.
+        assertTrue(FerryJson.sessionLinkPreviews("""{"link_previews":true}""".toByteArray()))
+        assertFalse(FerryJson.sessionLinkPreviews("{}".toByteArray()))
     }
 
     @Test fun boundsSpanCountAndTokenLength() {

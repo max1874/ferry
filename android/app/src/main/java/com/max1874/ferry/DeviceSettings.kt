@@ -36,12 +36,6 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit) {
     val display = state.display
-    var confirmLinks by remember { mutableStateOf(false) }
-    if (confirmLinks) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmLinks = false },
-        title = { Text("Enable link previews?") },
-        text = { Text("Ferry Server will contact linked websites when their addresses are visible. Those sites can see the server’s network address. This includes links sent from other devices, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. YouTube thumbnails are fetched from i.ytimg.com by this device, without Ferry credentials. Your original messages stay unchanged.") },
-        confirmButton = { TextButton({ confirmLinks = false; model.updateDisplay(display.copy(linkCards = true)) }) { Text("Enable") } },
-        dismissButton = { TextButton({ confirmLinks = false }) { Text("Cancel") } })
     var alias by remember(display.alias) { mutableStateOf(display.alias) }
     SettingsGroup("Profile & appearance", "This device") {
         SettingsSectionTitle("Local profile")
@@ -96,12 +90,12 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         Text("Keep playing while scrolling or changing screens inside Ferry. Turning this off keeps playback with its visible row.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Inline audio and video players", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
         Text("Playback starts only when you tap Play and stops when Ferry leaves the foreground. MKV remains a download.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Show link previews", display.linkCards) {
-            if (it) confirmLinks = true else model.updateDisplay(display.copy(linkCards = false))
-        }
-        Text("Off by default. Enabling previews lets the server contact linked websites for visible addresses.", style = MaterialTheme.typography.bodySmall)
-        if (display.linkCards) CheckOption("Load YouTube thumbnails on this device", display.automaticYouTubeThumbnails) {
-            model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
+        // Link previews themselves are a server setting (LinkPreviewSettings); thumbnails are this device's own request.
+        if (display.linkCards) {
+            CheckOption("Load YouTube thumbnails on this device", display.automaticYouTubeThumbnails) {
+                model.updateDisplay(display.copy(automaticYouTubeThumbnails = it))
+            }
+            Text("Thumbnails load from i.ytimg.com, which receives this device's network address and the video ID.", style = MaterialTheme.typography.bodySmall)
         }
         HorizontalDivider()
         SettingsSectionTitle("Writing and sending")
@@ -111,6 +105,24 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             model.updateDisplay(display.copy(paste = it))
         }
         Text("Pasting never sends. Choosing a file keeps the existing draft.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** The server-wide switch, read again whenever Settings opens: another device may have changed it. */
+@Composable
+fun LinkPreviewSettings(state: FerryUiState, model: FerryViewModel) {
+    var confirming by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(state.currentDevice?.id) { model.linkPreviews() }
+    if (confirming) androidx.compose.material3.AlertDialog(onDismissRequest = { confirming = false },
+        title = { Text("Turn on link previews for this server?") },
+        text = { Text("Ferry Server will contact the sites that visible links point to, for links sent from any device on this server. Those sites can see the server’s network address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. Your original messages stay unchanged.") },
+        confirmButton = { TextButton({ confirming = false; model.linkPreviews(true) }) { Text("Turn on for every device") } },
+        dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } })
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Link previews", style = MaterialTheme.typography.titleSmall)
+        Text("Applies to every device on this server. Off (the default) shows link addresses only.")
+        if (state.currentDevice == null) Text("Connect to a server to manage link previews.")
+        else CheckOption("Show link previews", state.display.linkCards) { if (it) confirming = true else model.linkPreviews(false) }
     }
 }
 

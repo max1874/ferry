@@ -22,7 +22,9 @@ func previewApp(t *testing.T) (*server, http.Handler, claimResponse) {
 	t.Helper()
 	s := &server{store: openTestStore(t), logger: log.New(io.Discard, "", 0), now: time.Now}
 	h := s.routes(boundaryPolicy{})
-	return s, h, previewJoin(t, h)
+	user := previewJoin(t, h)
+	assertStatus(t, authenticatedRequest(t, h, "PUT", "/api/v1/settings/link-previews", `{"enabled":true}`, user.Token), 200)
+	return s, h, user
 }
 
 func previewJoin(t *testing.T, h http.Handler) claimResponse {
@@ -269,4 +271,55 @@ func TestLinkPreviewConcurrencyAndCancellation(t *testing.T) {
 	w := previewPost(t, h, user.Token, id, raw)
 	assertStatus(t, w, 200)
 	assertBodyContains(t, w, `"image":null`)
+}
+
+// One switch for the whole server: off by default, set by any device, read by every device.
+func TestLinkPreviewsAreOneServerSwitch(t *testing.T) {
+	s := &server{store: openTestStore(t), logger: log.New(io.Discard, "", 0), now: time.Now}
+	h := s.routes(boundaryPolicy{})
+	first, second := previewJoin(t, h), previewJoin(t, h)
+	fetched := 0
+	s.readPreview = func(context.Context, *url.URL, previewKind) ([]byte, string) {
+		fetched++
+		return []byte(`<title>Page</title>`), "text/html"
+	}
+	id := previewText(t, h, first.Token, "https://example.com/")
+	shows := func(token string, want bool) {
+		t.Helper()
+		var session struct {
+			LinkPreviews *bool `json:"link_previews"`
+		}
+		w := authenticatedRequest(t, h, "GET", "/api/v1/session", "", token)
+		assertStatus(t, w, 200)
+		decodeResponse(t, w, &session)
+		if session.LinkPreviews == nil || *session.LinkPreviews != want {
+			t.Fatalf("session link_previews = %v, want %v", session.LinkPreviews, want)
+		}
+	}
+	set := func(token, body string, want int) {
+		t.Helper()
+		assertStatus(t, authenticatedRequest(t, h, "PUT", "/api/v1/settings/link-previews", body, token), want)
+	}
+
+	shows(second.Token, false)
+	w := previewPost(t, h, second.Token, id, "https://example.com/")
+	assertStatus(t, w, 403)
+	assertBodyContains(t, w, "link_previews_off")
+	set(first.Token, `{"enabled":null}`, 400)
+	set(first.Token, `{"enabled":true,"other":1}`, 400)
+	set("", `{"enabled":true}`, 401)
+	if fetched != 0 {
+		t.Fatalf("fetched %d pages while previews were off", fetched)
+	}
+
+	set(first.Token, `{"enabled":true}`, 200)
+	shows(second.Token, true)
+	assertStatus(t, previewPost(t, h, second.Token, id, "https://example.com/"), 200)
+	if fetched == 0 {
+		t.Fatal("no fetch after previews were turned on")
+	}
+
+	set(second.Token, `{"enabled":false}`, 200)
+	shows(first.Token, false)
+	assertStatus(t, previewPost(t, h, first.Token, id, "https://example.com/"), 403)
 }

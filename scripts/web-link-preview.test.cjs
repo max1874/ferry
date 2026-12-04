@@ -31,12 +31,16 @@ test('link previews stay off until explicit opt-in and retain one original link 
   }
   assert.equal(previewRequests.length,0,'Address-only default makes no server lookup');
   assert.equal(external.length,0,'YouTube thumbnails and players are off by default');
+  // One device turns previews on for the whole server; the other reads it in Settings.
+  await openView(page,'settings');
+  assert.equal(await page.locator('#link-previews').isChecked(),false);
+  assert.ok(await page.locator('#auto-youtube-thumbnails').isDisabled(),'YouTube waits for the server switch');
+  assert.match(await page.locator('#preview-note').textContent(),/Applies to every device on this server.*links sent from any device/);
+  await page.locator('#link-previews').check();
+  await page.locator('#link-previews-status').filter({hasText:'On for every device on this server.'}).waitFor();
   for (const client of [page, peer]) {
-    await openView(client,'settings');
-    assert.equal(await client.locator('#links').inputValue(),'address');
-    assert.equal(await client.locator('#auto-youtube-thumbnails').isChecked(),false);
-    assert.match(await client.locator('#preview-note').textContent(),/server contact linked sites/);
-    await client.locator('#links').selectOption('card');
+    if (client === peer) await openView(client,'settings');
+    await client.locator('#link-previews:checked').waitFor();
     assert.equal(await client.locator('#auto-youtube-thumbnails').isChecked(),false,'YouTube remains a separate choice');
     await client.locator('#auto-youtube-thumbnails').check();
     await client.locator('#timeline-button').click();

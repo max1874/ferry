@@ -79,11 +79,12 @@ function webAnchor(href, label = href) {
   return anchor;
 }
 
-function renderMessageLinks(body, message, preferences, requestPreview) {
+// cards: the server's link preview switch; videos: this browser's YouTube thumbnail choice.
+function renderMessageLinks(body, message, {cards: previews, videos}, requestPreview) {
   for (const old of body.querySelectorAll('ferry-link-preview')) old.remove();
   const raw = message.text, links = messageLinks(raw), cards = new Map();
-  if (preferences.links === 'card') {
-    const eligible = links.filter(l => l.previewable && (!l.id || preferences['auto-youtube-thumbnails']));
+  if (previews) {
+    const eligible = links.filter(l => l.previewable && (!l.id || videos));
     // Keep specialized previews even if several ordinary URLs precede them.
     for (const link of [...eligible.filter(l => l.provider), ...eligible.filter(l => !l.provider)]) {
       if (!cards.has(link.href)) cards.set(link.href, link);

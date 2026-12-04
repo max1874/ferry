@@ -60,6 +60,8 @@ final class AppModel {
     private(set) var phase: Phase = .setup
     private(set) var currentDevice: Device?
     private(set) var maxFileBytes: Int64 = SelectedFile.maximumBytes
+    /// The server-wide link preview switch: off until the server says otherwise.
+    private(set) var linkPreviews = false
     private(set) var supportsSenderNames = false
     private(set) var supportsSenderPhotos = false
     private(set) var profileShareIssue: String?
@@ -844,6 +846,17 @@ final class AppModel {
         return value
     }
 
+    /// Reads or sets the server-wide link preview switch; the server's answer is the new state.
+    func refreshLinkPreviews(set enabled: Bool? = nil) async throws {
+        let current = generation
+        let value = try await foreground { client, endpoint, token in
+            if let enabled { return try await client.setLinkPreviews(endpoint: endpoint, token: token, enabled: enabled) }
+            return try await client.linkPreviews(endpoint: endpoint, token: token)
+        }
+        guard current == generation else { throw CancellationError() }
+        linkPreviews = value
+    }
+
     /// Own every foreground request, so a view or lifecycle exit cancels its transport.
     private func foreground<T: Sendable>(_ request: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
         try Task.checkCancellation()
@@ -885,6 +898,7 @@ final class AppModel {
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]
         previewTasks.values.forEach { $0.cancel() }; previewTasks = [:]
         maxFileBytes = SelectedFile.maximumBytes
+        linkPreviews = false
         supportsSenderNames = false; supportsSenderPhotos = false
         profileSyncTask?.cancel(); profileSyncTask = nil; profileNameDirty = false; profilePhotoDirty = false
         senderPhotoTasks.values.forEach { $0.cancel() }; senderPhotoTasks = [:]; senderPhotos = [:]; profileShareIssue = nil
@@ -923,6 +937,7 @@ final class AppModel {
             sessionConfirmed = true
             currentDevice = info.device
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
+            linkPreviews = info.link_previews ?? false
             supportsSenderNames = info.senderNames; supportsSenderPhotos = info.senderPhotos
             shareProfile(photo: defaults.object(forKey: LocalPreferences.photoKey) != nil,
                          name: defaults.object(forKey: LocalPreferences.aliasKey) != nil)
@@ -1162,12 +1177,12 @@ final class AppModel {
         let result = try await foreground { client, endpoint, token in
             try await self.previewReads.read {
                 guard session == self.generation, self.isActive, !self.localLock.locked, !self.plainFeed,
-                      self.defaults.bool(forKey: "ferry.display.linkCards"),
+                      self.linkPreviews,
                       !self.retracting.contains(message.id), self.isCurrentHit(message) else { throw CancellationError() }
                 return try await client.linkPreview(endpoint: endpoint, token: token, id: message.id, url: url)
             }
         }
-        guard session == generation, defaults.bool(forKey: "ferry.display.linkCards"),
+        guard session == generation, linkPreviews,
               !retracting.contains(message.id), isCurrentHit(message) else { throw CancellationError() }
         return result
     }

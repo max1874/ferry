@@ -28,6 +28,8 @@ interface FerryService {
     suspend fun deviceProfile(endpoint: ServerEndpoint, token: String, id: String): FerryDevice
     suspend fun fileLimit(endpoint: ServerEndpoint, token: String): Long
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
+    /** Reads the server-wide link preview switch, or sets it to [enabled]; the answer is the stored value. */
+    suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null): Boolean = false
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
     suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage = throw PagingUnavailable(plainFeed = true)
@@ -109,7 +111,7 @@ class FerryClient(
         val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token, responseHeaders = { connection ->
             features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1")
         })
-        return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features)
+        return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body))
     }
 
     override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
@@ -180,6 +182,14 @@ class FerryClient(
         val stored = FerryJson.fileLimit(jsonRequest(endpoint.url("/api/v1/settings/file-limit"), "PUT", token,
             FerryJson.fileLimitBody(value, expected)))
         if (stored != value) throw FerryProtocolException("The server did not confirm this maximum file size.")
+        return stored
+    }
+
+    override suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean?): Boolean {
+        val url = endpoint.url("/api/v1/settings/link-previews")
+        val stored = FerryJson.linkPreviews(if (enabled == null) jsonRequest(url, "GET", token)
+            else jsonRequest(url, "PUT", token, FerryJson.linkPreviewsBody(enabled)))
+        if (enabled != null && stored != enabled) throw FerryProtocolException("The server did not confirm link previews.")
         return stored
     }
 

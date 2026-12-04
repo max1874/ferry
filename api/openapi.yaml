@@ -75,17 +75,18 @@ paths:
             X-Ferry-Search: { schema: { const: "1" }, description: Full-history search and content categories are supported. }
             X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
-            X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported; clients default off. }
+            X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
             application/json:
               schema:
                 type: object
-                required: [device, max_file_bytes]
+                required: [device, max_file_bytes, link_previews]
                 properties:
                   device: { $ref: "#/components/schemas/Device" }
                   max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+                  link_previews: { type: boolean, description: The server-wide link preview switch; see /api/v1/settings/link-previews. }
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/server/storage:
@@ -166,6 +167,35 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "409": { description: The current maximum differs from expected_max_file_bytes (file_limit_changed). }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /api/v1/settings/link-previews:
+    get:
+      responses:
+        "200":
+          description: Server-wide link preview switch. Off until a device turns it on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkPreviewSetting" }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      description: |
+        Any connected device can turn link previews on or off for every device. While on,
+        the server fetches visible links sent from any device; clients confirm that with
+        the user before turning it on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LinkPreviewSetting" }
+      responses:
+        "200":
+          description: The stored switch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkPreviewSetting" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/devices:
@@ -535,7 +565,8 @@ paths:
     post:
       description: |
         Link cards default off. Clients may request a visible link in the active view
-        only after the user enables them and sees that Ferry contacts the linked site.
+        only while the server-wide switch at /api/v1/settings/link-previews is on;
+        while it is off this returns 403 link_previews_off and fetches nothing.
         The server verifies the exact original token in the live message before fetching
         and before returning results. For a recognized literal HTTPS YouTube watch,
         shorts or youtu.be link, it requests the public oEmbed title, then may read
@@ -830,6 +861,12 @@ components:
       required: [max_file_bytes]
       properties:
         max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+      additionalProperties: false
+    LinkPreviewSetting:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
       additionalProperties: false
     LegacyMessagePage:
       type: object

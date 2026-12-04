@@ -188,7 +188,7 @@ struct MessageRow: View {
 
     private func linkedText(_ text: String) -> some View {
         let session = model.sessionID
-        let linked = model.previewMemory.linked(text, previews: prefs.linkCards && !model.plainFeed, videos: prefs.autoYouTubeThumbnails)
+        let linked = model.previewMemory.linked(text, previews: model.linkPreviews && !model.plainFeed, videos: prefs.autoYouTubeThumbnails)
         return LinkedChatText(linked: linked, mine: mine, message: message, memory: model.previewMemory,
                               active: model.isActive && !model.localLock.locked && selection == nil && !recalling,
                               loadPreview: { try await model.linkPreview(for: message, url: $0, session: session) })
