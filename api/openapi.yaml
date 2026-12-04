@@ -73,6 +73,7 @@ paths:
             X-Ferry-Favorites: { schema: { const: "1" }, description: Shared favorite state and independent change cursor are supported. }
             X-Ferry-File-Groups: { schema: { const: "1" }, description: Device-qualified upload batches and exact member ZIP exports are supported. }
             X-Ferry-Search: { schema: { const: "1" }, description: Full-history search and content categories are supported. }
+            X-Ferry-Timelines: { schema: { const: "1" }, description: Named timelines and explicit scoped content routes are supported. }
             X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
             X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
@@ -839,8 +840,220 @@ paths:
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/timelines:
+    get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      summary: List the timelines shared by all joined devices
+      responses:
+        "200":
+          description: |
+            Default first, followed by named timelines. Names are shared across every joined device.
+            No message counts in this listing.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [timelines]
+                additionalProperties: false
+                properties:
+                  timelines:
+                    type: array
+                    minItems: 1
+                    maxItems: 64
+                    items: { $ref: '#/components/schemas/TimelineEntry' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+    post:
+      summary: Create an empty named timeline
+      requestBody:
+        required: true
+        description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  description: No control characters. After trimming surrounding whitespace the name must be 1–64 UTF-8 bytes. Names must be unique under simple Unicode case folding, including Default.
+      responses:
+        "201":
+          description: The new ID and trimmed display name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimelineEntry' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or invalid name.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "409": { $ref: '#/components/responses/Error', description: 'timeline_name_taken, or timeline_limit (64 timelines including Default).' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+  /api/v1/timelines/{timeline_id}:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      summary: Read the name, live message count and revision before confirming an action
+      responses:
+        "200":
+          description: Current detail by ID, Each text or file counts as one message, including files displayed as a group; pending and completed recalls are excluded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, revision, message_count]
+                additionalProperties: false
+                properties:
+                  id: { $ref: '#/components/schemas/TimelineID' }
+                  name: { type: string }
+                  revision: { $ref: '#/components/schemas/TimelineRevision' }
+                  message_count: { type: integer, format: int64, minimum: 0 }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+    patch:
+      summary: Rename an ordinary named timeline as a joined device
+      description: |
+        Compare expected_name with the stored name exactly, then apply the trimmed name. Case-only
+        changes are allowed. Renaming preserves history, timeline and file URLs, and the export archive ID.
+        A changed name advances the revision, invalidating earlier clear/delete confirmations and
+        revision-bound folder export requests. ZIP tickets keep their issued content snapshot. An unchanged name keeps the revision.
+      requestBody:
+        required: true
+        description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, expected_name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, description: 'Same rules as creation: no control characters, 1–64 UTF-8 bytes after trimming, unique under simple Unicode case folding.' }
+                expected_name: { type: string, minLength: 1, description: Last observed timeline name. Compared without trimming or case folding. }
+      responses:
+        "200":
+          description: The same timeline ID and its current trimmed display name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TimelineEntry' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — malformed JSON or invalid name.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be renamed; timeline_name_taken — another timeline (including Default) uses the name; timeline_changed — expected_name no longer matches. Refresh before retrying.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Recall all content and remove an ordinary named timeline
+      description: Requires the exact phrase `Delete timeline` and the reviewed revision. Default cannot be removed. Deleting the catalog entry stops new writes there. Does not touch other timelines or copies outside Ferry.
+      requestBody: { $ref: '#/components/requestBodies/TimelineRemovalConfirmation' }
+      responses:
+        "200": { $ref: '#/components/responses/TimelineCleared' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — invalid JSON, incorrect phrase or malformed revision.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'default_timeline — Default cannot be removed; timeline_changed — review fresh detail before confirming again.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/TimelineCleanupError' }
+  /api/v1/timelines/{timeline_id}/clear:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    post:
+      summary: Recall the entire confirmed history but keep the timeline
+      description: The same confirmation is required for every timeline, including Default. Recalls every live message, including unloaded items, removes their stars and deletes stored attachments. Does not affect another timeline or sends committed after the clear. New reads of recalled files fail and ZIPs covering those messages become invalid; bytes already copied outside Ferry, completed exports and backups cannot be recalled. Even an empty clear consumes the confirmed revision.
+      requestBody: { $ref: '#/components/requestBodies/TimelineConfirmation' }
+      responses:
+        "200": { $ref: '#/components/responses/TimelineCleared' }
+        "400": { $ref: '#/components/responses/Error', description: 'invalid_request — invalid JSON, incorrect phrase or malformed revision.' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error', description: 'timeline_changed — review fresh detail before confirming again.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/TimelineCleanupError' }
+  /api/v1/timelines/{timeline_id}/messages:
+    $ref: '#/paths/~1api~1v1~1messages'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/search:
+    $ref: '#/paths/~1api~1v1~1search'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/favorites:
+    $ref: '#/paths/~1api~1v1~1favorites'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export:
+    $ref: '#/paths/~1api~1v1~1export'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export/zip-link:
+    $ref: '#/paths/~1api~1v1~1export~1zip-link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/export/group-zip-link:
+    $ref: '#/paths/~1api~1v1~1export~1group-zip-link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}:
+    $ref: '#/paths/~1api~1v1~1messages~1{message_id}'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/text:
+    $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1text'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/favorite:
+    $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1favorite'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/link-preview:
+    $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1link-preview'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/text:
+    $ref: '#/paths/~1api~1v1~1messages~1text'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/file:
+    $ref: '#/paths/~1api~1v1~1messages~1file'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}:
+    $ref: '#/paths/~1api~1v1~1files~1{message_id}'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}/preview:
+    $ref: '#/paths/~1api~1v1~1files~1{message_id}~1preview'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/files/{message_id}/link:
+    $ref: '#/paths/~1api~1v1~1files~1{message_id}~1link'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+
 components:
+  requestBodies:
+    TimelineRemovalConfirmation:
+      required: true
+      description: Exactly these two string fields in one JSON object, at most 2048 bytes. No extra or duplicate fields. Confirm the timeline name and count using GET detail first. Never automatically retry against a newer revision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirmation, revision]
+            additionalProperties: false
+            properties:
+              confirmation: { type: string, const: 'Delete timeline', description: 'Exact case and spacing. No trimming or translation.' }
+              revision: { $ref: '#/components/schemas/TimelineRevision' }
+    TimelineConfirmation:
+      required: true
+      description: Exactly these two string fields in one JSON object, at most 2048 bytes. No extra or duplicate fields. Confirm the timeline name and count using GET detail first. Never automatically retry against a newer revision.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [confirmation, revision]
+            additionalProperties: false
+            properties:
+              confirmation: { type: string, const: 'Delete all', description: 'Exact case and spacing. No trimming or translation.' }
+              revision: { $ref: '#/components/schemas/TimelineRevision' }
+  securitySchemes:
   parameters:
+    TimelineID:
+      name: timeline_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/TimelineID' }
     IntegrationID:
       name: integration_id
       in: path
@@ -856,6 +1069,22 @@ components:
       type: http
       scheme: bearer
   schemas:
+    TimelineRevision:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      description: Opaque revision of this timeline from GET detail, not a message count or a polling cursor.
+    TimelineID:
+      name: timeline_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/TimelineID' }
+    TimelineEntry:
+      type: object
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/TimelineID' }
+        name: { type: string }
     IntegrationScope:
       type: string
       enum: [read, read_write]
@@ -1149,6 +1378,27 @@ components:
           additionalProperties: false
       additionalProperties: false
   responses:
+    TimelineCleared:
+      description: Recall cleanup completed. The count is the number of live messages at confirmation, not the number of files or displayed groups.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, cleared]
+            additionalProperties: false
+            properties:
+              id: { $ref: '#/components/schemas/TimelineID' }
+              cleared: { type: integer, format: int64, minimum: 0 }
+    TimelineNotFound:
+      description: 'timeline_not_found — the timeline does not exist. No fallback to Default.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TimelineCleanupError:
+      description: 'Server error. For timeline_cleanup_incomplete, recall intents were committed but cleanup is unfinished; the history may already be hidden or the catalog entry gone. Check server logs before restarting to resume. Do not treat this as success or assume nothing changed.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     IntegrationIssued:
       description: Newly issued secret, returned only on creation or regeneration. The server stores its hash and last4, not the full token.
       content:

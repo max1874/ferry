@@ -66,24 +66,10 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := newProtectedAPI()
+	s.registerTimelineRoutes(api)
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
-	api.route("GET /api/v1/messages", readContent, s.listMessages)
-	api.route("PUT /api/v1/messages/{message_id}/favorite", writeContent, s.updateFavorite)
-	api.HandleFunc("POST /api/v1/messages/{message_id}/link-preview", s.linkPreview)
-	api.route("GET /api/v1/favorites", readContent, s.listFavorites)
-	api.route("GET /api/v1/search", readContent, s.searchMessages)
-	api.route("GET /api/v1/export", readContent, s.exportTimeline)
-	api.HandleFunc("POST /api/v1/export/zip-link", s.createZIPLink)
 	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
-	api.route("DELETE /api/v1/messages/{message_id}", writeContent, s.retractMessage)
-	api.route("POST /api/v1/messages/text", writeContent, s.createText)
-	api.route("PUT /api/v1/messages/{message_id}/text", writeContent, s.editText)
-	api.route("POST /api/v1/messages/file", writeContent, s.createFile)
-	api.HandleFunc("POST /api/v1/export/group-zip-link", s.createGroupZIPLink)
-	api.route("GET /api/v1/files/{message_id}", readContent, s.downloadFile)
-	api.route("GET /api/v1/files/{message_id}/preview", readContent, s.previewFile)
-	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
 	api.HandleFunc("PUT /api/v1/devices/{device_id}/name", s.putDeviceName)
@@ -321,6 +307,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
 	w.Header().Set("X-Ferry-Export", "1")
 	w.Header().Set("X-Ferry-History", "1")
+	w.Header().Set("X-Ferry-Timelines", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
@@ -357,6 +344,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
 	w.Header().Set("X-Ferry-Export", "1")
 	w.Header().Set("X-Ferry-History", "1")
+	w.Header().Set("X-Ferry-Timelines", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
@@ -571,7 +559,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	var messages any
 	var nextCursor int64
-	if modern || includeFavorites || liveOnly || r.Context().Value(integrationContextKey{}) != nil {
+	if modern || includeFavorites || liveOnly || r.PathValue("timeline_id") != "" || r.Context().Value(integrationContextKey{}) != nil {
 		var rows []Message
 		rows, nextCursor, err = s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
 		for i := range rows {
@@ -623,6 +611,10 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 func (s *server) retractMessage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("message_id")
 	err := s.store.RetractMessage(r.Context(), currentDevice(r).ID, id)
+	if errors.Is(err, ErrTimelineNotFound) {
+		writeTimelineNotFound(w)
+		return
+	}
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -656,6 +648,10 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	message, err := s.store.CreateTextForDevice(r.Context(), currentDevice(r), string(request.Text))
+	if errors.Is(err, ErrTimelineNotFound) {
+		writeTimelineNotFound(w)
+		return
+	}
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -691,6 +687,10 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// Do not close the multipart Part: Close would drain an oversized file.
 	message, err := s.store.createBatchFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), limit, file)
+	if errors.Is(err, ErrTimelineNotFound) {
+		writeTimelineNotFound(w)
+		return
+	}
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return
@@ -803,6 +803,8 @@ func (s *server) fileError(w http.ResponseWriter, err error) {
 
 func (s *server) domainError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrTimelineNotFound):
+		writeTimelineNotFound(w)
 	case errors.Is(err, ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", err.Error())
 	case errors.Is(err, ErrInvalid):

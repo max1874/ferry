@@ -2,6 +2,7 @@ package ferry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"net/http"
@@ -23,15 +24,16 @@ type zipLinks struct {
 	active  map[[32]byte]bool
 }
 
-// A grant covers the messages that existed when it was issued (sequence <=
-// last). Later messages and stars on other devices never touch it; an edit
-// or star inside it does, and a recalled file ends the stream when it is
-// missing from the listing or its blob.
+// The sequence bound keeps later sends out of an issued archive. Full exports
+// also pin edits, stars and live membership; group exports pin just their IDs.
 type zipGrant struct {
-	deviceID, archiveID string
-	last, edits, stars  int64
-	expiresAt           time.Time
-	group               *groupZIPSelection // nil only for a full ZIP
+	deviceID, timelineID, archiveID string
+	// The last successfully checked content revision. lookup returns a value,
+	// so each download and each of its streaming loops owns its own cache.
+	revision                    string
+	last, edits, stars, members int64
+	expiresAt                   time.Time
+	group                       *groupZIPSelection
 }
 
 func (l *zipLinks) issue(hash [32]byte, grant zipGrant, now time.Time) bool {
@@ -82,23 +84,26 @@ func (l *zipLinks) finish(hash [32]byte) {
 	delete(l.active, hash)
 }
 
-// One live SQL snapshot binds the issuer, the exact selection and the
-// snapshot bounds. Never hold this (or a page's) connection across a network write.
+// One statement binds identity, selection and cursors to the same snapshot.
 func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZIPSelection) (g zipGrant, err error) {
-	complete := `1`
+	complete := "1"
 	args := []any{deviceID}
 	if group != nil {
-		where, params := group.filter()
-		complete = `(SELECT count(*) FROM messages m WHERE ` + where + `) = ?`
+		where, params := group.filter(timelineID(ctx))
+		complete = "(SELECT count(*) FROM messages m WHERE " + where + ") = ?"
 		args = append(args, params...)
 		args = append(args, len(group.ids))
 	}
+	args = append(args, timelineID(ctx))
 	var live, matched bool
-	err = s.db.QueryRowContext(ctx, `SELECT archive_id, EXISTS(SELECT 1 FROM devices WHERE id=?), `+complete+`,
-		(SELECT COALESCE(max(sequence),0) FROM messages), (SELECT COALESCE(max(sequence),0) FROM message_edits),
-		(SELECT COALESCE(max(sequence),0) FROM message_favorites)
-		FROM export_state WHERE singleton=1`, args...).Scan(&g.archiveID, &live, &matched, &g.last, &g.edits, &g.stars)
+	err = s.db.QueryRowContext(ctx, `SELECT archive_id, revision, EXISTS(SELECT 1 FROM devices WHERE id=?), `+complete+`,
+        message_cursor, edit_cursor, favorite_cursor,
+        (SELECT count(*) FROM messages m INDEXED BY history_live_sequence
+            WHERE m.timeline_id=t.id AND m.history_starred IS NOT NULL)
+        FROM timelines t WHERE id=?`, args...).Scan(&g.archiveID, &g.revision, &live, &matched, &g.last, &g.edits, &g.stars, &g.members)
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return zipGrant{}, ErrTimelineNotFound
 	case err != nil:
 		return zipGrant{}, err
 	case !live:
@@ -106,19 +111,42 @@ func (s *Store) zipIdentity(ctx context.Context, deviceID string, group *groupZI
 	case !matched:
 		return zipGrant{}, ErrNotFound
 	}
-	g.deviceID, g.group = deviceID, group
+	g.deviceID, g.timelineID, g.group = deviceID, timelineID(ctx), group
 	return g, nil
 }
 
-func (g zipGrant) check(ctx context.Context, store *Store) error {
-	// Only the transcript shows edits and stars; a group has none.
-	var archive string
+func (g *zipGrant) check(ctx context.Context, store *Store) error {
+	// Membership also catches a recall after its bytes were already streamed.
+	// No source rows can be added below last; removing any covered row changes
+	// this count. The covering history index avoids reading message bodies.
+	predicate := `(SELECT count(*) FROM messages m INDEXED BY history_live_sequence
+        WHERE m.timeline_id=? AND m.sequence<=? AND m.history_starred IS NOT NULL) != ?`
+	args := []any{g.deviceID, g.revision, g.timelineID, g.last, g.members}
+	if g.group != nil {
+		where, params := g.group.filter(g.timelineID)
+		predicate = "(SELECT count(*) FROM messages m WHERE " + where + ") != ?"
+		args = append([]any{g.deviceID, g.revision}, params...)
+		args = append(args, len(g.group.ids))
+	} else {
+		predicate += ` OR EXISTS(SELECT 1 FROM message_edits e JOIN messages m ON m.id=e.message_id
+            WHERE m.timeline_id=? AND e.sequence>? AND m.sequence<=?)
+            OR EXISTS(SELECT 1 FROM message_favorites f JOIN messages m ON m.id=f.message_id
+            WHERE m.timeline_id=? AND f.sequence>? AND m.sequence<=?)`
+		args = append(args, g.timelineID, g.edits, g.last, g.timelineID, g.stars, g.last)
+	}
+	args = append(args, g.timelineID)
+	var archive, revision string
 	var live, changed bool
-	err := store.db.QueryRowContext(ctx, `SELECT archive_id, EXISTS(SELECT 1 FROM devices WHERE id=?),
-		? AND (EXISTS(SELECT 1 FROM message_edits e JOIN messages m ON m.id=e.message_id WHERE e.sequence>? AND m.sequence<=?)
-			OR EXISTS(SELECT 1 FROM message_favorites f JOIN messages m ON m.id=f.message_id WHERE f.sequence>? AND m.sequence<=?))
-		FROM export_state WHERE singleton=1`, g.deviceID, g.group == nil, g.edits, g.last, g.stars, g.last).Scan(&archive, &live, &changed)
+	// Every content mutation advances the timeline revision, including a
+	// recall intent before unlink. SQLite evaluates only the selected CASE
+	// branch: a steady transfer need not recount the whole snapshot per file.
+	// Identity and issuer liveness are still checked on every call.
+	err := store.db.QueryRowContext(ctx, "SELECT archive_id, revision, EXISTS(SELECT 1 FROM devices WHERE id=?), "+
+		"CASE WHEN revision=? THEN 0 ELSE ("+predicate+") END FROM timelines WHERE id=?", args...).
+		Scan(&archive, &revision, &live, &changed)
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrTimelineNotFound
 	case err != nil:
 		return err
 	case !live:
@@ -126,6 +154,8 @@ func (g zipGrant) check(ctx context.Context, store *Store) error {
 	case changed || archive != g.archiveID:
 		return errExportChanged
 	}
+	// Cache only a successful snapshot, never one rejected for changed data.
+	g.revision = revision
 	return nil
 }
 
@@ -147,6 +177,10 @@ func (s *server) createZIPLink(w http.ResponseWriter, r *http.Request) {
 func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *groupZIPSelection) {
 	deviceID := currentDevice(r).ID
 	grant, err := s.store.zipIdentity(r.Context(), deviceID, group)
+	if errors.Is(err, ErrTimelineNotFound) {
+		writeTimelineNotFound(w)
+		return
+	}
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "selection is not available in this batch")
 		return
@@ -159,7 +193,7 @@ func (s *server) issueZIPLink(w http.ResponseWriter, r *http.Request, group *gro
 		s.internalError(w, err)
 		return
 	}
-	if !validID(grant.archiveID) {
+	if !validID(grant.archiveID) || !validID(grant.revision) {
 		s.internalError(w, errors.New("invalid stored export identity"))
 		return
 	}

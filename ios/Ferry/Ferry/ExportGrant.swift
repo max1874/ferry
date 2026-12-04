@@ -28,10 +28,10 @@ nonisolated enum ExportGrant {
 
 extension FerryClient {
     static func zipLinkRequest(_ endpoint: ServerEndpoint, token: String) -> URLRequest {
-        SmallJSON.request(endpoint.url(path: "/api/v1/export/zip-link"), method: "POST", token: token)
+        SmallJSON.request(endpoint.route(path: "/api/v1/export/zip-link"), method: "POST", token: token)
     }
     static func zipDownloadRequest(_ endpoint: ServerEndpoint, path: String) -> URLRequest {
-        var request = URLRequest(url: endpoint.url(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        var request = URLRequest(url: endpoint.route(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("application/zip", forHTTPHeaderField: "Accept")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.httpShouldHandleCookies = false

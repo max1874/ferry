@@ -43,10 +43,10 @@ func (s *Store) listLegacyMessages(ctx context.Context, deviceID string, after i
 	rows, err := s.db.QueryContext(ctx, `
         SELECT `+messageColumns+`
         FROM messages
-        WHERE sequence > ? AND (kind = 'text' OR (kind = 'file' AND file_size <= ?))
+        WHERE timeline_id = ? AND sequence > ? AND (kind = 'text' OR (kind = 'file' AND file_size <= ?))
         ORDER BY sequence ASC
         LIMIT ?
-    `, after, legacyMaxFileBytes, limit)
+    `, defaultTimelineID, after, legacyMaxFileBytes, limit)
 	if err != nil {
 		return nil, after, fmt.Errorf("query messages: %w", err)
 	}

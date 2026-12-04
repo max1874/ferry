@@ -64,6 +64,12 @@ data class FerryUiState(
     val lockError: String? = null,
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
+    val timeline: TimelineInfo = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"),
+    val timelines: List<TimelineInfo> = emptyList(),
+    val timelineError: String? = null,
+    val pendingTimeline: TimelineInfo? = null,
+    val timelineEditor: TimelineEditor? = null,
+    val clearHistory: ClearHistoryPanel? = null,
     val access: AccessPanel? = null,
     val integrations: IntegrationsPanel = IntegrationsPanel(),
     val devices: DevicesPanel? = null,
@@ -114,6 +120,10 @@ data class FerryUiState(
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
+    val timelineId: String get() = timeline.id
+    val timelineBusy: Boolean get() = isSending || downloadingMessageId != null || export?.busy == true ||
+        bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true
+    val hasUnsentWork: Boolean get() = draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
     internal val captureEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (legacyFeed || timelinePage.before != null) && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
@@ -214,6 +224,8 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var sendTicket = 0L
     private var tokenJob: Job? = null
+    private var timelineJob: Job? = null
+    private var editorJob: Job? = null
     private var downloadJob: Job? = null
     private var exportJob: Job? = null
     private var playbackJob: Job? = null
@@ -1046,6 +1058,204 @@ class FerryViewModel(
         job.start()
     }
 
+    fun loadTimelines() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (!active || state.value.locked) return
+        val current = generation
+        timelineJob?.cancel()
+        timelineJob = scope.launch {
+            try {
+                val rows = service.timelines(server, credential)
+                if (current != generation) return@launch
+                mutableState.update { it.copy(timelines = rows, timeline = rows.find { row -> row.id == it.timelineId } ?: it.timeline,
+                    timelineError = if (rows.none { row -> row.id == it.timelineId }) "This timeline no longer exists. Choose another timeline." else null) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else mutableState.update { it.copy(timelineError = readable(error)) }
+            }
+        }
+    }
+
+    fun requestTimeline(next: TimelineInfo) {
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null || next.id == s.timelineId || s.timelines.none { it.id == next.id }) return
+        if (s.timelineBusy) { mutableState.update { it.copy(timelineError = "Wait for the current change or transfer to finish.") }; return }
+        if (s.hasUnsentWork) mutableState.update { it.copy(pendingTimeline = next) } else openTimeline(next)
+    }
+    fun cancelTimelineSwitch() { mutableState.update { it.copy(pendingTimeline = null) } }
+    fun confirmTimelineSwitch() {
+        val next = state.value.pendingTimeline ?: return
+        if (state.value.timelineBusy || state.value.timelines.none { it.id == next.id }) return
+        openTimeline(next)
+    }
+    private fun openTimeline(next: TimelineInfo) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val device = state.value.currentDevice ?: return
+        val catalog = state.value.timelines
+        invalidateSession()
+        endpoint = server.scoped(next.id); token = credential
+        mutableState.update { it.copy(currentDevice = device, timeline = next, timelines = catalog, messages = emptyList(),
+            draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
+            phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
+        readSessionInfo(generation)
+        startPolling()
+    }
+
+    fun openClearHistory() {
+        val server = endpoint ?: return; val credential = token ?: return
+        val s = state.value
+        if (!active || s.locked || s.timelineBusy || s.hasUnsentWork) return
+        val current = generation; val id = s.timelineId
+        mutableState.update { it.copy(clearHistory = ClearHistoryPanel()) }
+        editorJob = scope.launch {
+            try {
+                val detail = service.timelineDetail(server, credential, id)
+                if (current == generation && state.value.clearHistory != null) mutableState.update { it.copy(clearHistory = ClearHistoryPanel(detail, false)) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { if (current == generation) mutableState.update { it.copy(clearHistory = ClearHistoryPanel(busy = false, error = readable(error))) } }
+        }
+    }
+    fun closeClearHistory() {
+        if (state.value.clearHistory?.detail != null && state.value.clearHistory?.busy == true) return
+        editorJob?.cancel(); editorJob = null
+        mutableState.update { it.copy(clearHistory = null) }
+    }
+    fun confirmClearHistory(phrase: String) {
+        val server = endpoint ?: return; val credential = token ?: return
+        val panel = state.value.clearHistory ?: return; val detail = panel.detail ?: return
+        if (!active || state.value.locked || state.value.timelineBusy || state.value.hasUnsentWork || panel.busy ||
+            phrase != TimelineJson.CLEAR_PHRASE || detail.id != state.value.timelineId) return
+        val current = generation
+        mutableState.update { it.copy(clearHistory = panel.copy(busy = true, error = null)) }
+        editorJob = scope.launch {
+            try {
+                service.clearTimeline(server, credential, detail.id, detail.revision)
+                if (current != generation) return@launch
+                mutableState.update { it.copy(clearHistory = null, statusMessage = "History cleared.") }
+                // Keep the live cursor: the server's retraction stream removes the cleared content.
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { if (current == generation) mutableState.update { it.copy(clearHistory = ClearHistoryPanel(busy = false,
+                error = "Not confirmed. Close and review the latest history before retrying: " + readable(error))) } }
+        }
+    }
+
+    private val FerryUiState.editableTimeline: Boolean get() = !timeline.isDefault && !timeline.protected && timelines.any { it.id == timelineId }
+
+    fun openTimelineEditor(mode: TimelineEdit) {
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null || s.timelines.isEmpty() || s.timelineEditor != null) return
+        if (mode != TimelineEdit.Add && !s.editableTimeline) return
+        if (mode == TimelineEdit.Remove && (s.timelineBusy || s.hasUnsentWork)) {
+            mutableState.update { it.copy(timelineEditor = TimelineEditor(mode, error = if (s.timelineBusy)
+                "Wait for the current change or transfer to finish, then try again." else
+                "Send or discard your draft, edits and queued files before permanently removing this timeline.")) }
+            return
+        }
+        mutableState.update { it.copy(timelineEditor = TimelineEditor(mode, busy = mode == TimelineEdit.Remove)) }
+        if (mode == TimelineEdit.Remove) reviewRemoval()
+    }
+
+    fun closeTimelineEditor() {
+        val editor = state.value.timelineEditor ?: return
+        // Only a review still loading may be abandoned; a sent rename or removal must report its outcome.
+        if (editor.busy && !(editor.mode == TimelineEdit.Remove && editor.detail == null)) return
+        editorJob?.cancel(); editorJob = null
+        mutableState.update { it.copy(timelineEditor = null) }
+    }
+
+    private fun reviewRemoval() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val id = state.value.timelineId
+        val current = generation
+        editorJob = scope.launch {
+            try {
+                val detail = service.timelineDetail(server, credential, id)
+                if (current != generation || state.value.timelineEditor?.mode != TimelineEdit.Remove) return@launch
+                if (detail.protected) throw FerryProtocolException("This timeline cannot be removed.")
+                mutableState.update { it.copy(timelineEditor = TimelineEditor(TimelineEdit.Remove, detail = detail)) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || state.value.timelineEditor?.mode != TimelineEdit.Remove) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                mutableState.update { it.copy(timelineEditor = TimelineEditor(TimelineEdit.Remove, error = "Could not review this timeline: ${readable(error)}")) }
+            }
+        }
+    }
+
+    /** Add opens the new timeline (asking first about unsent work); Rename keeps the ID, history and draft. */
+    fun saveTimelineName(input: String) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val editor = s.timelineEditor ?: return
+        if (!active || s.locked || editor.busy || editor.mode == TimelineEdit.Remove) return
+        val name = input.trim()
+        TimelineJson.nameProblem(name)?.let { problem -> mutableState.update { it.copy(timelineEditor = editor.copy(error = problem)) }; return }
+        val rename = editor.mode == TimelineEdit.Rename
+        if (rename && !s.editableTimeline) return
+        val expected = s.timeline.name
+        val id = s.timelineId
+        val current = generation
+        mutableState.update { it.copy(timelineEditor = editor.copy(busy = true, error = null,
+            message = if (rename) "Renaming timeline…" else "Adding timeline…")) }
+        editorJob = scope.launch {
+            try {
+                val room = if (rename) service.renameTimeline(server, credential, id, name, expected) else service.createTimeline(server, credential, name)
+                if (current != generation) return@launch
+                if (rename) mutableState.update { st ->
+                    // A rename never changes auto-cleanup; keep the catalog's value whatever the reply carries.
+                    fun TimelineInfo.renamed() = room.copy(retentionSeconds = retentionSeconds)
+                    st.copy(timelines = st.timelines.map { if (it.id == room.id) it.renamed() else it },
+                        timeline = if (st.timelineId == room.id) st.timeline.renamed() else st.timeline, timelineEditor = null,
+                        statusMessage = "Renamed timeline to “${room.name}”.")
+                } else {
+                    mutableState.update { st -> st.copy(timelines = st.timelines + room, timelineEditor = null) }
+                    requestTimeline(room)
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                mutableState.update { it.copy(timelineEditor = editor.copy(busy = false, message = null,
+                    error = "Could not confirm the ${if (rename) "rename" else "new timeline"}: ${readable(error)}")) }
+                if (error is FerryApiException && error.status == 409) loadTimelines()
+            }
+        }
+    }
+
+    /** [phrase] must be the exact, untranslated `Delete timeline`. Neither Default nor the managed timeline qualifies. */
+    fun confirmRemoveTimeline(phrase: String) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val editor = s.timelineEditor ?: return
+        val detail = editor.detail ?: return
+        if (!active || s.locked || editor.busy || phrase != TimelineJson.REMOVE_PHRASE || detail.id != s.timelineId || !s.editableTimeline ||
+            s.timelineBusy || s.hasUnsentWork) return
+        val current = generation
+        mutableState.update { it.copy(timelineEditor = editor.copy(busy = true, error = null, message = "Removing timeline…")) }
+        editorJob = scope.launch {
+            try {
+                service.removeTimeline(server, credential, detail.id, detail.revision)
+                if (current != generation) return@launch
+                mutableState.update { st -> st.copy(timelines = st.timelines.filterNot { it.id == detail.id }, timelineEditor = null) }
+                openTimeline(state.value.timelines.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"))
+                mutableState.update { it.copy(statusMessage = "Removed “${detail.name}”.") }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                mutableState.update { it.copy(timelineEditor = TimelineEditor(TimelineEdit.Remove, error =
+                    "Not confirmed: ${readable(error)} Close and review the latest timeline before trying again.")) }
+            }
+        }
+    }
+
     fun openDevices() {
         discardVoice(); discardCamera()
         val state = mutableState.value
@@ -1424,6 +1634,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory()
         discardVoice()
         playbackJob?.cancel(); playbackJob = null
         metadata.clear(); videoImages.clear()
@@ -1655,6 +1866,7 @@ class FerryViewModel(
     }
 
     fun setActive(value: Boolean) {
+        if (!value) { closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
@@ -1711,6 +1923,7 @@ class FerryViewModel(
         mutableState.update {
             it.copy(
                 currentDevice = null,
+                timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelineError = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
                 features = ServerFeatures(),
                 display = it.display.copy(linkCards = false),
@@ -1729,6 +1942,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        timelineJob?.cancel(); timelineJob = null; editorJob?.cancel(); editorJob = null
+        mutableState.update { it.copy(pendingTimeline = null, timelineEditor = null, clearHistory = null) }
         closeTokens()
         discardVoice(); discardCamera()
         playbackJob?.cancel(); playbackJob = null

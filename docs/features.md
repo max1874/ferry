@@ -157,3 +157,11 @@ Chat, Search and Favorites use the same message bubble, with clickable addresses
 Open **Settings → Integrations → Manage API tokens** on the issuing device. There is no default token. Generate a named **Read only** token for history, search, original files and export manifests, or **Read and write** to also send, edit, favorite and delete messages. Neither scope can manage devices, security settings or timelines, or issue download tickets.
 
 Ferry displays the secret only after creation or regeneration; save it then. Regeneration invalidates the previous secret immediately. Revoking a token or its owning device ends access. If a local app password is set, enter it again before creating, regenerating or revoking a token; it is verified locally and never sent to the server. Closing the manager, locking or leaving the tab clears the secret. After an uncertain response, refresh the list rather than replaying the operation.
+
+## Shared timelines
+
+Choose a timeline from the sidebar; the compact sidebar opens the same selector in **Manage timelines**. Add, rename or remove named timelines there. A server supports at most **64 timelines**, and names are limited to **64 UTF-8 bytes**. Default cannot be renamed or removed. Renaming preserves history and rejects a stale previously observed name.
+
+Each browser tab owns the timeline in its URL. Sending, search, favorites, file previews and exports stay in that timeline. Switching waits for active transfers or changes, and asks **Discard and leave** for an unsent draft, editor or queue. A removed or invalid timeline never falls back to Default or silently sends elsewhere. If a peer removes the current timeline, copy the recovered draft or save queued files before deliberately leaving.
+
+**Clear history** reviews the current name and full message count, including unloaded history. Type `Delete all` exactly to clear; type `Delete timeline` exactly to remove a named timeline. The phrases are different, pressing Enter does not confirm, and a changed revision requires a fresh review. Clear retains the timeline and removes its messages, attachments and favorites without affecting other timelines. Copies, downloads and backups outside Ferry remain.

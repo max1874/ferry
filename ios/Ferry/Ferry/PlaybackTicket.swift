@@ -31,7 +31,7 @@ struct PlaybackTicket: Decodable {
         // Never resolve an arbitrary server-supplied URL, query, or fragment.
         guard let match = url.wholeMatch(of: /\/api\/v1\/downloads\/([A-Za-z0-9_-]{43})/),
               match.1 != deviceToken else { throw FerryClient.ClientError.invalidResponse }
-        return endpoint.url(path: url, queryItems: [.init(name: "play", value: "1")])
+        return endpoint.route(path: url, queryItems: [.init(name: "play", value: "1")])
     }
 }
 
@@ -41,7 +41,7 @@ extension FerryClient {
             throw ClientError.invalidResponse
         }
         // The ticket request is timeline-scoped; the issued URL is navigated unprefixed, without a bearer.
-        var request = ForegroundHTTP.request(endpoint.url(path: file.downloadURL + "/link"), token: token)
+        var request = ForegroundHTTP.request(endpoint.route(path: file.downloadURL + "/link"), token: token)
         request.httpMethod = "POST"
         let (bytes, response) = try await session.bytes(for: request, delegate: NoTransferRedirect())
         defer { bytes.task.cancel() }

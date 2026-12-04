@@ -23,10 +23,10 @@ type pageReader interface {
 // The lookahead determines completion without losing a boundary row.
 func readMessagePage(ctx context.Context, db pageReader, before int64, limit int, favoritesOnly bool, filter string, filterArgs ...any) (messagePage, error) {
 	query := `SELECT ` + modernMessageColumns + `, COALESCE(f.favorite,0), COALESCE(f.sequence,0)
- FROM messages m LEFT JOIN message_edits e ON e.message_id=m.id
+ FROM messages m JOIN timelines t ON t.id=m.timeline_id LEFT JOIN message_edits e ON e.message_id=m.id
  LEFT JOIN message_favorites f ON f.message_id=m.id
- WHERE NOT EXISTS (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`
-	args := []any{}
+ WHERE m.timeline_id=? AND NOT EXISTS (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`
+	args := []any{timelineID(ctx)}
 	if favoritesOnly {
 		query += ` AND f.favorite=1`
 	}

@@ -32,7 +32,7 @@ func (s *server) downloadZIP(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), fileTransferTimeout)
+	ctx, cancel := context.WithTimeout(withTimeline(r.Context(), g.timelineID), fileTransferTimeout)
 	defer cancel()
 	check := func() error { return g.check(ctx, s.store) }
 	if err := check(); err != nil {
@@ -81,7 +81,7 @@ func (s *server) downloadZIP(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) zipError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errExportChanged), errors.Is(err, ErrUnauthorized), errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, errExportChanged), errors.Is(err, ErrUnauthorized), errors.Is(err, os.ErrNotExist), errors.Is(err, ErrTimelineNotFound):
 		s.downloadLinkNotFound(w)
 	case errors.Is(err, ErrTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, "export_too_large", "ZIP export exceeds the attachment count limit")
@@ -134,7 +134,7 @@ func (o *zipResponse) Write(p []byte) (int, error) {
 
 func (s *Store) zipFileCount(ctx context.Context, last int64, limit int) (int, error) {
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+liveZIPFiles+` AND m.sequence<=? LIMIT ?)`, last, limit+1).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM messages m WHERE `+liveZIPFiles+` AND m.sequence<=? LIMIT ?)`, timelineID(ctx), last, limit+1).Scan(&count)
 	if count > limit {
 		return 0, ErrTooLarge
 	}
@@ -173,7 +173,7 @@ func (s *Store) writeZIPTranscript(ctx context.Context, g zipGrant, z *zip.Write
 
 func (s *Store) writeZIPFiles(ctx context.Context, g zipGrant, z *zip.Writer, buf []byte, count int) error {
 	// Release each page's SQL connection before opening a blob.
-	where, params := g.group.filter()
+	where, params := g.group.filter(timelineID(ctx))
 	var after int64
 	written := 0
 	for written < count {
@@ -317,11 +317,4 @@ func (g *zipSeal) Write(p []byte) (int, error) {
 	}
 	g.tail = append(g.tail[:0], p[n:]...)
 	return len(p), nil
-}
-
-func noStore(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
 }

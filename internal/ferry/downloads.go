@@ -2,6 +2,7 @@ package ferry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"mime"
@@ -17,9 +18,7 @@ import (
 // URL and then hand it to the system browser, which requests it again.
 const downloadLinkLifetime = 5 * time.Minute
 
-// Players read media in ranges for as long as it plays, so each admitted
-// playback request keeps the link for another playbackLinkIdle, never past
-// playbackLinkLimit after issue. A longer pause needs a new link.
+// A playing or paused stream may renew admission, bounded from original issue.
 const (
 	playbackLinkIdle  = 30 * time.Minute
 	playbackLinkLimit = 12 * time.Hour
@@ -40,8 +39,9 @@ type downloadLinks struct {
 type downloadLink struct {
 	messageID   string
 	deviceID    string
+	timelineID  string
 	expiresAt   time.Time // admission deadline; only playback extends it
-	renewUntil  time.Time // playback never extends expiresAt past this
+	renewUntil  time.Time // hard playback limit from original issue
 	statusUntil time.Time
 	size        int64  // sets the transfer budget of a full GET
 	active      int    // full GETs only; HEAD and Range probes are not attempts
@@ -134,11 +134,14 @@ func (l *downloadLinks) status(hash [32]byte, now time.Time, deviceID string) (d
 }
 
 // An individual file ticket doesn't pin a conversation revision. Changes to
-// other messages do not revoke the ticket; losing its issuer does.
+// other messages don't revoke the ticket; losing its timeline or issuer does.
 func (link downloadLink) checkIssuer(ctx context.Context, s *Store) error {
 	var live bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)`, link.deviceID).Scan(&live)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)
+		FROM timelines WHERE id=?`, link.deviceID, link.timelineID).Scan(&live)
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrTimelineNotFound
 	case err != nil:
 		return err
 	case !live:
@@ -151,13 +154,21 @@ func (s *server) admitDownloadLink(w http.ResponseWriter, ctx context.Context, h
 	switch err := link.checkIssuer(ctx, s.store); {
 	case err == nil:
 		return true
-	case errors.Is(err, ErrUnauthorized):
+	case errors.Is(err, ErrUnauthorized), errors.Is(err, ErrTimelineNotFound):
 		s.links.remove(hash)
 		s.downloadLinkNotFound(w)
 	default:
 		s.internalError(w, err)
 	}
 	return false
+}
+
+// Set no-store before authentication so rejected status reads aren't cached either.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
@@ -171,8 +182,8 @@ func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
 		s.downloadLinkNotFound(w)
 		return
 	}
-	// A failed transfer may still be reported after recall; its issuing
-	// device must still be connected.
+	// A failed transfer may still be reported after recall, but a removed
+	// timeline no longer offers status, even to the issuing device.
 	if !s.admitDownloadLink(w, r.Context(), hash, link) {
 		return
 	}
@@ -190,8 +201,11 @@ func (s *server) downloadStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	link := downloadLink{deviceID: currentDevice(r).ID, messageID: r.PathValue("message_id")}
+	link := downloadLink{deviceID: currentDevice(r).ID, timelineID: timelineID(ctx), messageID: r.PathValue("message_id")}
 	switch err := link.checkIssuer(ctx, s.store); {
+	case errors.Is(err, ErrTimelineNotFound):
+		writeTimelineNotFound(w)
+		return
 	case errors.Is(err, ErrUnauthorized):
 		s.unauthorized(w)
 		return
@@ -238,7 +252,7 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	playback := r.URL.Query().Get("play") == "1"
-	// Even a player that requests the whole file is not a download attempt.
+	// Even a player that requests the whole file isn't a download attempt.
 	fullGET := !playback && r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
 	link, ok := s.links.start(hash, s.now(), fullGET, playback)
 	if !ok {
@@ -249,7 +263,9 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 	if fullGET {
 		defer func() { s.links.finish(hash, s.now(), sent && r.Context().Err() == nil) }()
 	}
-	// Every request rechecks its issuer, including range and HEAD probes.
+	// Navigation and HEAD probes don't carry an authenticated content scope.
+	// Resolve the file in exactly the timeline that issued this capability.
+	r = r.WithContext(withTimeline(r.Context(), link.timelineID))
 	if !s.admitDownloadLink(w, r.Context(), hash, link) {
 		return
 	}
@@ -265,9 +281,9 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 	// An already-open file can still be copied in full after it is unlinked.
 	// Do not acknowledge that copy if recall happened during the transfer.
 	err := s.store.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM messages m
-		WHERE m.id=? AND m.kind='file'
+		JOIN timelines t ON t.id=m.timeline_id WHERE m.timeline_id=? AND m.id=? AND m.kind='file'
 		AND NOT EXISTS(SELECT 1 FROM retractions WHERE message_id=m.id))
-		AND EXISTS(SELECT 1 FROM devices WHERE id=?)`, link.messageID, link.deviceID).Scan(&sent)
+		AND EXISTS(SELECT 1 FROM devices WHERE id=?)`, link.timelineID, link.messageID, link.deviceID).Scan(&sent)
 	if err != nil {
 		s.logger.Printf("check download completion for file %s: %v", link.messageID, err)
 		sent = false
