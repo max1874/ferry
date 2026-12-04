@@ -2232,9 +2232,8 @@ async function sendOrdinary(total, text, place) {
       renderStatus();
     }
   }
-  // A poll already in flight may have read before the POST was confirmed;
-  // the pager reads once more after it.
-  if (generation === authGeneration) await loadMessages();
+  // A poll already in flight may have read before the POST was confirmed.
+  if (generation === authGeneration) await pager.refresh();
 }
 
 textInput.addEventListener("input", () => {
