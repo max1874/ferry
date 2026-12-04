@@ -145,6 +145,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Agent media uses exact ordered admitted originals and atomic result publication; ambiguous uploads and turns never auto-replay.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Web rich display is a presentation of attributed Agent answers; raw text, safe links and preview controls remain authoritative.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

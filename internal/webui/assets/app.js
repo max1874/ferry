@@ -1115,7 +1115,7 @@ function messageFrame(message) {
 
   if (message.kind === "text") {
     if (message.reply_to) body.append(replyQuoteBlock(message.reply_to));
-    const text = document.createElement("p");
+    const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
     text.className = "message-text";
     text.textContent = message.text;
     body.append(text);
@@ -1144,7 +1144,7 @@ function renderMessage(message) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(body.querySelector('.message-text')));
+  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
@@ -1887,7 +1887,7 @@ function setActionLabel(button, label) {
   button.setAttribute("aria-label", label);
 }
 
-function copyControl(textElement) {
+function copyControl(row) {
   const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
   // The menu closes before this runs, so the result also goes to the status line.
   const show = (label, paths, report = "") => {
@@ -1899,10 +1899,15 @@ function copyControl(textElement) {
     }
   };
   button.addEventListener("click", () => {
-    if (copyToClipboard(textElement.textContent)) {
+    const textElement = row.body.querySelector('.message-text');
+    const copied = copyToClipboard(row.message.text);
+    // Clipboard fallback uses a temporary textarea. Return focus before selecting raw source.
+    row.article.focus({preventScroll:true});
+    if (copied) {
       show("Copied", ACTION_ICON_PATHS.copied, "Copied.");
     } else {
-      // Leave the text selected so the platform's copy shortcut still works.
+      // Leave the original text selected so the platform's copy shortcut still works.
+      textElement.showSourceForSelection?.(row.message.text);
       getSelection().selectAllChildren(textElement);
       show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy, "Text selected; press your copy shortcut.");
     }
@@ -3158,6 +3163,10 @@ function renderPreviewText(body,message){
     if(response.status===401)showAccess('This device is no longer connected.');
     return response;
   });
+  // Preserve Ferry's existing link controls and raw text; format only attributed Agent answers.
+  if (!localAI.ordinary && message.kind === 'text' && message.agent === true) {
+    body.querySelector('.message-text').formatAnswer?.(message.text);
+  }
 }
 document.addEventListener('visibilitychange',syncLinkPreviews);
 
