@@ -28,6 +28,8 @@ internal fun TimelineEntryRow(row: TimelineEntry, state: FerryUiState, model: Fe
 @Composable
 internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     var expanded by remember(row.key) { mutableStateOf(true) }
+    val reveal = state.reveal
+    LaunchedEffect(reveal?.request) { if (row.members.any { it.id == reveal?.id }) expanded = true }
     var menu by remember(row.key) { mutableStateOf<Offset?>(null) }
     val groupSave = LocalGroupSave.current
     val first = row.members.first()

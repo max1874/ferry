@@ -3,6 +3,7 @@ package com.max1874.ferry
 import android.app.Activity
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -70,6 +71,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.unit.round
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.autofill.ContentType
@@ -316,7 +320,7 @@ private fun TimelineScreen(
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
-        if (index >= 0) { listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0); model.revealed(reveal.request) }
+        if (index >= 0) { atBottom = false; listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0) }
     }
     val historyHead = if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
     val count = rows.size + historyHead
@@ -449,6 +453,17 @@ private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count 
 @Composable
 internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: FerryViewModel,
                         onDownload: (String, FerryFile) -> Unit, selection: BulkRecall? = state.bulkRecall, grouped: Boolean = false, tile: Boolean = false) {
+    val reveal = state.reveal?.takeIf { it.id == message.id && LocalPreviewSurface.current == PreviewSurface.Timeline }
+    val bring = remember { BringIntoViewRequester() }
+    var placed by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(reveal?.request, placed) {
+        if (reveal != null && placed) {
+            androidx.compose.runtime.withFrameNanos { }
+            bring.bringIntoView()
+            kotlinx.coroutines.delay(1600)
+            model.revealed(reveal.request)
+        }
+    }
     val downloading = state.downloadingMessageId == message.id
     val downloadBusy = state.downloadingMessageId != null
     val images = state.images
@@ -483,7 +498,9 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val interactive = selection == null
     val selected = selection != null && message.id in selection.selectedIds
     val failure = selection?.failures?.get(message.id)
-    Box(Modifier.fillMaxWidth().then(if (interactive) Modifier.messageContext { menu = it } else Modifier)) {
+    Box(Modifier.fillMaxWidth().bringIntoViewRequester(bring).onGloballyPositioned { placed = true }
+        .then(if (reveal != null) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = .15f), RoundedCornerShape(12.dp)) else Modifier)
+        .then(if (interactive) Modifier.messageContext { menu = it } else Modifier)) {
         // While selecting, the overlay below speaks for the row, so its own content and controls leave the
         // accessibility tree and stay out of reach.
         Column(Modifier.fillMaxWidth().then(if (interactive) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = side) {

@@ -2596,3 +2596,9 @@ function renderPreviewText(body,message){
   });
 }
 document.addEventListener('visibilitychange',syncLinkPreviews);
+
+// The play bar's Go to message: the chat at the playing original, loading it first if needed.
+async function openPlayingMessage(message, signal) {
+  if (!pager.liveOnly && rendered.has(message.id)) return focusTimelineMessage(message.id);
+  return openTimelineOriginal(message.id, message.sequence, signal, () => true);
+}
