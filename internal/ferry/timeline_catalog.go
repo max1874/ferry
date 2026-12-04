@@ -324,9 +324,9 @@ func (s *Store) finishPendingRecall(ctx context.Context, tx *sql.Tx, scope, id s
 	case errors.Is(err, os.ErrNotExist): // already unlinked, or text
 	case err != nil:
 		return false, err
-	case !file || !info.Mode().IsRegular() || info.Size() != size.Int64:
+	case !file || !info.Mode().IsRegular():
 		return false, fmt.Errorf("unexpected entry at retracted blob path")
-	default:
+	default: // also a blob of the wrong size (a full disk, a partial restore): it cannot be served, and removing it is the point
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, fmt.Errorf("unlink retracted blob: %w", err)
 		}
