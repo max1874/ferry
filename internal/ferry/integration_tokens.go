@@ -1,0 +1,236 @@
+package ferry
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	integrationTokenPrefix  = "ferry_int_"
+	integrationTokenBytes   = 32
+	maxDeviceIntegrations   = 32
+	maxIntegrationNameRunes = 64
+)
+
+var (
+	errIntegrationLimit    = errors.New("the per-device integration token limit has been reached")
+	integrationTokenInName = regexp.MustCompile(integrationTokenPrefix + `[A-Za-z0-9_-]{43}`)
+)
+
+const integrationTokensSchema = `
+CREATE TABLE IF NOT EXISTS integration_tokens (
+    id TEXT NOT NULL PRIMARY KEY CHECK(length(id) = 32),
+    device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64),
+    scope TEXT NOT NULL CHECK(scope IN ('read', 'read_write')),
+    token_hash BLOB NOT NULL UNIQUE CHECK(length(token_hash) = 32),
+    last4 TEXT NOT NULL CHECK(length(last4) = 4)
+);`
+
+// Metadata and issuance are distinct types: list queries never load a secret.
+type integrationMetadata struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Scope string `json:"scope"`
+	Last4 string `json:"last4"`
+}
+
+type issuedIntegration struct {
+	integrationMetadata
+	Token string `json:"token"`
+}
+
+func newIntegrationToken() (string, [sha256.Size]byte, error) {
+	var entropy [integrationTokenBytes]byte
+	if _, err := rand.Read(entropy[:]); err != nil {
+		return "", [sha256.Size]byte{}, fmt.Errorf("generate integration token: %w", err)
+	}
+	raw := integrationTokenPrefix + base64.RawURLEncoding.EncodeToString(entropy[:])
+	return raw, sha256.Sum256([]byte(raw)), nil
+}
+
+func validIntegrationScope(scope string) bool {
+	return scope == "read" || scope == "read_write"
+}
+
+// An integration carries its scope, never the owner device's management authority.
+type integrationContextKey struct{}
+type integrationCredential struct {
+	scope string
+}
+
+type integrationOwnerRow struct {
+	row   *sql.Row
+	scope *string
+}
+
+func (r integrationOwnerRow) Scan(dest ...any) error {
+	return r.row.Scan(append(dest, r.scope)...)
+}
+
+func (s *Store) integrationLogin(ctx context.Context, raw string) (Device, integrationCredential, error) {
+	suffix, ok := strings.CutPrefix(raw, integrationTokenPrefix)
+	if !ok || len(suffix) != base64.RawURLEncoding.EncodedLen(integrationTokenBytes) {
+		return Device{}, integrationCredential{}, ErrNotFound
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(suffix)
+	if err != nil || len(decoded) != integrationTokenBytes {
+		return Device{}, integrationCredential{}, ErrNotFound
+	}
+	legacy := sha256.Sum256([]byte(raw))
+	row := s.db.QueryRowContext(ctx, `SELECT d.id,d.name,d.kind,d.created_at,i.scope
+		FROM integration_tokens i JOIN devices d ON d.id=i.device_id
+		WHERE i.token_hash=?`, legacy[:])
+	var credential integrationCredential
+	owner, err := scanDevice(integrationOwnerRow{row, &credential.scope})
+	if errors.Is(err, sql.ErrNoRows) {
+		return Device{}, integrationCredential{}, ErrNotFound
+	}
+	if err != nil {
+		return Device{}, integrationCredential{}, err
+	}
+	if !validIntegrationScope(credential.scope) {
+		return Device{}, integrationCredential{}, errors.New("stored integration scope is invalid")
+	}
+	return owner, credential, nil
+}
+
+func (s *Store) authenticateIntegration(ctx context.Context, raw string) (Device, string, error) {
+	d, cred, err := s.integrationLogin(ctx, raw)
+	return d, cred.scope, err
+}
+
+func (s *Store) listIntegrations(ctx context.Context, deviceID string) ([]integrationMetadata, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,scope,last4 FROM integration_tokens WHERE device_id=? ORDER BY rowid`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	entries := make([]integrationMetadata, 0)
+	for rows.Next() {
+		var entry integrationMetadata
+		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Scope, &entry.Last4); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
+func (s *Store) createIntegration(ctx context.Context, deviceID, name, scope string) (issuedIntegration, error) {
+	return s.issueIntegration(ctx, deviceID, name, scope)
+}
+
+func (s *Store) issueIntegration(ctx context.Context, deviceID, name, scope string) (issuedIntegration, error) {
+	if !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return issuedIntegration{}, fmt.Errorf("%w: integration name contains invalid characters", ErrInvalid)
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > maxIntegrationNameRunes {
+		return issuedIntegration{}, fmt.Errorf("%w: integration name must be 1 to %d characters", ErrInvalid, maxIntegrationNameRunes)
+	}
+	if integrationTokenInName.MatchString(name) {
+		return issuedIntegration{}, fmt.Errorf("%w: integration names cannot contain an integration token", ErrInvalid)
+	}
+	if !validIntegrationScope(scope) {
+		return issuedIntegration{}, fmt.Errorf("%w: expected read or read_write scope", ErrInvalid)
+	}
+	id, err := newID()
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	raw, digest, err := newIntegrationToken()
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	entry := integrationMetadata{ID: id, Name: name, Scope: scope, Last4: raw[len(raw)-4:]}
+	tx, err := s.beginCatalogWrite(ctx)
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	defer tx.Rollback()
+	if err := requireCatalogWriter(ctx, tx, deviceID); err != nil {
+		return issuedIntegration{}, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO integration_tokens(id,device_id,name,scope,token_hash,last4)
+		SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM integration_tokens WHERE device_id=?) < ?`,
+		id, deviceID, name, scope, digest[:], entry.Last4, deviceID, maxDeviceIntegrations)
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	if n == 0 {
+		return issuedIntegration{}, errIntegrationLimit
+	}
+	if err := tx.Commit(); err != nil {
+		return issuedIntegration{}, err
+	}
+	return issuedIntegration{entry, raw}, nil
+}
+
+func ownedIntegration(ctx context.Context, tx *sql.Tx, deviceID, id string) (integrationMetadata, error) {
+	entry := integrationMetadata{ID: id}
+	err := tx.QueryRowContext(ctx, `SELECT name,scope FROM integration_tokens WHERE device_id=? AND id=?`, deviceID, id).Scan(&entry.Name, &entry.Scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return integrationMetadata{}, ErrNotFound
+	}
+	return entry, err
+}
+
+func (s *Store) regenerateIntegration(ctx context.Context, deviceID, id string) (issuedIntegration, error) {
+	if !validID(id) {
+		return issuedIntegration{}, ErrNotFound
+	}
+	raw, digest, err := newIntegrationToken()
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	tx, err := s.beginCatalogWrite(ctx)
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	defer tx.Rollback()
+	entry, err := ownedIntegration(ctx, tx, deviceID, id)
+	if err != nil {
+		return issuedIntegration{}, err
+	}
+	entry.Last4 = raw[len(raw)-4:]
+	if _, err := tx.ExecContext(ctx, `UPDATE integration_tokens SET token_hash=?,last4=? WHERE device_id=? AND id=?`, digest[:], entry.Last4, deviceID, id); err != nil {
+		return issuedIntegration{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return issuedIntegration{}, err
+	}
+	return issuedIntegration{entry, raw}, nil
+}
+
+func (s *Store) revokeIntegration(ctx context.Context, deviceID, id string) error {
+	if !validID(id) {
+		return ErrNotFound
+	}
+	tx, err := s.beginCatalogWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = ownedIntegration(ctx, tx, deviceID, id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM integration_tokens WHERE device_id=? AND id=?`, deviceID, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

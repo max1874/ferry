@@ -116,6 +116,17 @@ body.compact-sidebar { --content-left: 56px; }
 }
 .secondary:hover { background: var(--soft); }
 
+.timeline-dialog { width: min(25rem, calc(100vw - 24px)); max-height: calc(100% - 24px); overflow: auto; padding: 20px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 18px; }
+.timeline-dialog::backdrop { background: rgb(0 0 0 / .48); }
+.timeline-dialog h2 { margin: 0; font-size: 20px; }
+.timeline-dialog p, #timeline-problem p { overflow-wrap: anywhere; line-height: 1.45; }
+.timeline-dialog p { margin: 8px 0 14px; color: var(--muted); font-size: 14px; }
+.timeline-dialog label { display: block; margin-block: 14px 6px; font-size: 14px; }
+.timeline-dialog :is(input, select), #timeline-drafts textarea { width: 100%; min-height: 44px; padding: 7px 10px; color: inherit; background: var(--base); border: 1px solid var(--focus-border); border-radius: 10px; font: inherit; }
+.timeline-dialog :focus-visible, #timeline-drafts :focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+.timeline-dialog button:disabled { opacity: .55; cursor: default; }
+.timeline-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
 .access { min-height: 100vh; display: grid; place-items: center; padding: 88px 20px 56px; }
 .access-card { width: min(390px, 100%); display: grid; gap: 15px; }
 .access-brand { display: flex; align-items: center; justify-content: center; gap: 13px; margin-bottom: 16px; }
@@ -270,6 +281,7 @@ textarea:disabled { color: var(--faint); }
 .attachment-menu strong, .attachment-menu small { display: block; }
 .attachment-menu strong { font-size: 14px; }
 .attachment-menu small { margin-top: 2px; color: var(--muted); font-size: 11px; }
+
 
 .devices-page { width: calc(100% - var(--content-left)); min-height: 100vh; margin-left: var(--content-left); padding: 72px 24px 96px; }
 .devices-content { width: min(760px, 100%); margin: 0 auto; }
@@ -675,3 +687,21 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .send-progress progress { flex: 1 1 8rem; min-width: 0; height: 6px; accent-color: var(--contrast); }
 #send-progress-percent { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
 #send-cancel { min-height: 32px; padding: 4px 12px; }
+
+.danger-quiet { color: #9c3e36; border-color: #dfbfb9; background: var(--base); }
+[data-theme="dark"] :is(.danger-quiet) { color: #ffa69d; border-color: #825752; }
+
+#integration-dialog { width: min(34rem, calc(100vw - 24px)); }
+#integration-dialog[open], #integration-catalog, #integration-form, #integration-reveal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+#integration-dialog header, #integration-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#integration-dialog h2 { overflow-wrap: anywhere; }
+#integration-dialog label { margin: 0; }
+#integration-dialog button { min-height: 40px; }
+#integration-list { display: grid; margin: 0; padding: 0; list-style: none; }
+#integration-list:empty { display: none; }
+#integration-list li { padding: 10px 0; border-top: 1px solid var(--border); }
+#integration-list li > div:first-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+#integration-list small { color: var(--muted); }
+#integration-list .settings-buttons { gap: 6px; }
+#integration-secret { font-family: ui-monospace, monospace; }
+#integration-dialog p:empty { display: none; }

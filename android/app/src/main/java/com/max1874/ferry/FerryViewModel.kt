@@ -65,6 +65,7 @@ data class FerryUiState(
     val phase: ConnectionPhase = ConnectionPhase.SETUP,
     val currentDevice: FerryDevice? = null,
     val access: AccessPanel? = null,
+    val integrations: IntegrationsPanel = IntegrationsPanel(),
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
     val serverChange: ServerChangePanel? = null,
@@ -212,6 +213,7 @@ class FerryViewModel(
     private var pollJob: Job? = null
     private var sendJob: Job? = null
     private var sendTicket = 0L
+    private var tokenJob: Job? = null
     private var downloadJob: Job? = null
     private var exportJob: Job? = null
     private var playbackJob: Job? = null
@@ -1101,6 +1103,7 @@ class FerryViewModel(
     }
 
     fun closeSettings() {
+        closeTokens()
         lockRevision++; lockJob?.cancel(); lockJob = null
         mutableState.update { it.copy(lockBusy = false, lockError = null) }
         photoRevision++
@@ -1112,6 +1115,135 @@ class FerryViewModel(
         mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
     }
 
+    private fun updateIntegrations(change: (IntegrationsPanel) -> IntegrationsPanel) =
+        mutableState.update { it.copy(integrations = change(it.integrations)) }
+
+    fun openTokens() {
+        val s = state.value
+        if (!active || s.locked || s.access == null || s.currentDevice == null || s.integrations.manager != null || s.lockBusy) return
+        updateIntegrations { it.copy(manager = TokenManager(), notice = null) }
+        loadTokens()
+    }
+
+    fun loadTokens() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val manager = state.value.integrations.manager ?: return
+        if (manager.busy) return
+        val current = generation
+        val loading = manager.copy(rows = null, loading = true, action = null, target = null, issued = null, status = "Loading tokens…", sent = false)
+        updateIntegrations { it.copy(manager = loading) }
+        tokenJob = scope.launch {
+            try {
+                val all = service.integrations(server, credential)
+                if (current != generation || state.value.integrations.manager !== loading) return@launch
+                val rows = all
+                val listed = loading.copy(rows = rows, loading = false,
+                    status = if (rows.isEmpty()) "No API tokens yet." else null)
+                updateIntegrations { it.copy(manager = listed) }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || state.value.integrations.manager !== loading) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                updateIntegrations { it.copy(manager = loading.copy(loading = false, status = if (error is FerryApiException && error.status == 404)
+                    "Token management is not available on this server. Check for a Ferry server update." else
+                    "Could not load tokens. Check the connection and refresh the list.")) }
+            }
+        }
+    }
+
+    fun reviewToken(action: TokenAction, target: IntegrationToken? = null) {
+        val manager = state.value.integrations.manager ?: return
+        val rows = manager.rows ?: return
+        if (manager.busy || manager.issued != null || (target != null && target !in rows) || (action != TokenAction.Create && target == null)) return
+        updateIntegrations { it.copy(manager = manager.copy(action = action, target = target, status = null, sent = false)) }
+    }
+
+    fun cancelTokenReview() {
+        val manager = state.value.integrations.manager ?: return
+        if (manager.busy || manager.sent) return
+        updateIntegrations { it.copy(manager = manager.copy(action = null, target = null, status = null)) }
+    }
+
+    /** Check a fresh local password first when a lock is set; it is never sent to Ferry. Then send the one write.
+     * A dropped reply may follow a committed write, so a failure never retries it. */
+    fun applyToken(name: String, scope: TokenScope, password: String) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val manager = state.value.integrations.manager ?: return
+        val action = manager.action ?: return
+        if (!active || state.value.locked || manager.busy || manager.rows == null) return
+        val expectedName = if (action != TokenAction.Create) manager.target!!.name else name.trim()
+        val expectedScope = if (action != TokenAction.Create) manager.target!!.scope else scope
+        if (expectedName.isEmpty() || expectedName.length > 64 || IntegrationJson.redact(expectedName) != expectedName ||
+            expectedName.any(Char::isISOControl)) {
+            updateIntegrations { it.copy(manager = manager.copy(status = "Choose a name that does not contain a token, and a valid access scope.")) }
+            return
+        }
+        val current = generation
+        val checking = manager.copy(busy = true, status = "Checking the local password…")
+        updateIntegrations { it.copy(manager = checking) }
+        tokenJob = this.scope.launch {
+            val verifier = try { settings.read() } catch (_: Exception) { "unreadable" }
+            if (verifier != null) {
+                val verified = try { withContext(ioDispatcher) { OpeningPassword.verify(verifier, password) } } catch (error: CancellationException) { throw error } catch (_: Exception) { false }
+                if (current != generation || state.value.integrations.manager !== checking) return@launch
+                if (!verified) {
+                    updateIntegrations { it.copy(manager = manager.copy(status = "Could not verify the local password. Nothing was sent.")) }
+                    return@launch
+                }
+            }
+            val sending = checking.copy(sent = true, status = when (action) {
+                TokenAction.Create -> "Generating token…"; TokenAction.Regenerate -> "Regenerating token…"; TokenAction.Revoke -> "Revoking token…" })
+            updateIntegrations { it.copy(manager = sending) }
+            try {
+                when (action) {
+                    TokenAction.Revoke -> {
+                        service.revokeIntegration(server, credential, manager.target!!.id)
+                        if (current != generation || state.value.integrations.manager !== sending) return@launch
+                        val rows = manager.rows.filterNot { it.id == manager.target.id }
+                        updateIntegrations { it.copy(manager = TokenManager(rows, loading = false, status = "Token revoked.")) }
+                    }
+                    else -> {
+                        val issued = if (action == TokenAction.Create) service.createIntegration(server, credential, expectedName, expectedScope, null)
+                            else service.regenerateIntegration(server, credential, manager.target!!.id)
+                        if (current != generation || state.value.integrations.manager !== sending) return@launch
+                        val row = issued.token
+                        if ((action == TokenAction.Create && manager.rows.any { it.id == row.id }) || (action == TokenAction.Regenerate && row.id != manager.target!!.id) ||
+                            row.name != expectedName || row.scope != expectedScope) throw FerryProtocolException("Unexpected token")
+                        val rows = manager.rows.filterNot { it.id == row.id } + row
+                        updateIntegrations { it.copy(manager = TokenManager(rows, loading = false, issued = issued)) }
+                    }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || state.value.integrations.manager !== sending) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                val code = (error as? FerryApiException)?.code
+                val known = when {
+                    code == "integration_limit" -> "The token limit for this device has been reached."
+                    else -> null
+                }
+                val failure = known ?: ((if (action != TokenAction.Create && (error as? FerryApiException)?.status == 404) "This token is no longer available."
+                    else "Change not confirmed.") + " Refresh the list before making another change. If you missed a new token, regenerate it.")
+                updateIntegrations { it.copy(manager = TokenManager(rows = null, loading = false, status = failure)) }
+            }
+        }
+    }
+
+    /** Leave the reveal step. The secret is dropped from memory and cannot be shown again. */
+    fun finishTokenReveal() {
+        val manager = state.value.integrations.manager ?: return
+        if (manager.issued == null) return
+        updateIntegrations { it.copy(manager = manager.copy(issued = null, status = null)) }
+    }
+
+    fun closeTokens() {
+        val manager = state.value.integrations.manager ?: return
+        tokenJob?.cancel(); tokenJob = null
+        updateIntegrations { it.copy(manager = null, notice = if (manager.sent && manager.issued == null && manager.busy)
+            "A change was submitted. Check the token list before making another change." else null) }
+    }
     fun requestAccess() = performAccess(null)
 
     fun setSharedPassword(password: String) {
@@ -1597,6 +1729,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        closeTokens()
         discardVoice(); discardCamera()
         playbackJob?.cancel(); playbackJob = null
         metadata.clear(); videoImages.clear()

@@ -198,6 +198,74 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
+  /api/v1/settings/integrations:
+    get:
+      summary: List the authenticated device’s API tokens without their secrets
+      responses:
+        "200":
+          description: Only this device’s tokens; an empty list if none exist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                additionalProperties: false
+                properties:
+                  tokens:
+                    type: array
+                    maxItems: 32
+                    items: { $ref: '#/components/schemas/IntegrationMetadata' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+    post:
+      summary: Generate an API token owned by the authenticated device
+      description: Defaults to read. read_write may also create and change shared content. Tokens never grant device or server management access.
+      requestBody:
+        required: true
+        description: One JSON object, at most 2048 bytes. No extra or duplicate fields.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  not: { pattern: '[\u0000-\u001F\u007F-\u009F]|ferry_int_[A-Za-z0-9_-]{43}' }
+                  description: After trimming, the name must be 1–64 Unicode characters. Control characters and embedded integration token-shaped strings are rejected.
+                scope: { $ref: '#/components/schemas/IntegrationScope', default: read }
+      responses:
+        "409": { $ref: '#/components/responses/Error', description: integration_limit (32 per device). }
+        "201": { $ref: '#/components/responses/IntegrationIssued' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+  /api/v1/settings/integrations/{integration_id}/regenerate:
+    parameters: [{ $ref: '#/components/parameters/IntegrationID' }]
+    post:
+      summary: Replace the secret of an API token on its issuing device
+      description: Send an empty POST. The old secret is invalid immediately for new requests.
+      responses:
+        "200": { $ref: '#/components/responses/IntegrationIssued' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error', description: 'No such token owned by this device.' }
+  /api/v1/settings/integrations/{integration_id}:
+    parameters: [{ $ref: '#/components/parameters/IntegrationID' }]
+    delete:
+      summary: Revoke an API token on its issuing device
+      description: Send an empty DELETE. Only the issuing device may revoke its token.
+      responses:
+        "204": { description: Revoked. New requests cannot use this token. }
+        "400": { $ref: '#/components/responses/Error', description: Request body was not empty. }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/IntegrationNotFound' }
   /api/v1/devices:
     get:
       responses:
@@ -320,6 +388,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
   /api/v1/messages:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: |
         With history=timeline or history=favorites, return a newest-first HistoryPage
         using an exclusive before cursor and a default page of 50 (maximum 100).
@@ -373,6 +442,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}:
     delete:
+      security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
       description: Any authenticated connected device can recall any message, including legacy messages, without a time limit. Removes its server content and file bytes. Existing copies and in-flight downloads cannot be recalled. Retrying by any connected device is idempotent.
       parameters:
         - name: message_id
@@ -394,6 +464,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/v1/messages/{message_id}/text:
     put:
+      security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
       description: Any connected device may edit a text message. The expected version prevents overwriting another edit. Identity, original sender, creation time and message sequence stay unchanged. An unfinished deletion already makes the message unavailable for editing.
       parameters:
         - name: message_id
@@ -425,6 +496,7 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/text:
     post:
+      security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
       requestBody:
         required: true
         content:
@@ -451,6 +523,7 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
     post:
+      security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
       parameters:
         - name: X-Ferry-Batch-ID
           in: header
@@ -481,6 +554,7 @@ paths:
         "413": { $ref: "#/components/responses/Error" }
   /api/v1/files/{message_id}:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       parameters:
         - name: message_id
           in: path
@@ -495,6 +569,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/files/{message_id}/preview:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: What a browser can display for an image message. A HEIC or HEIF image comes back as a JPEG rendering, made on the first request and kept until the message is recalled; any other image comes back as its original bytes; a file that is not an image has no preview (404). Downloads use `/api/v1/files/{message_id}`.
       parameters:
         - name: message_id
@@ -625,6 +700,7 @@ paths:
         "429": { $ref: "#/components/responses/Error", description: Preview concurrency limit reached. }
   /api/v1/messages/{message_id}/favorite:
     put:
+      security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
       description: Set the shared favorite state. Idempotent requests preserve the sequence. Deleting content deletes its favorite too.
       parameters:
         - { name: message_id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{32}$' } }
@@ -649,6 +725,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /api/v1/favorites:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: Live starred messages in descending creation order, including current edit and favorite state. A page excludes pending deletion intents.
       parameters:
         - { name: before, in: query, schema: { type: integer, minimum: 0 } }
@@ -699,6 +776,7 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
   /api/v1/search:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents. A non-all kind can browse without text; kind values are single-choice. Media includes images/video except GIF; document is other files; voice recognizes Ferry recorder names and compatible audio types. Classification never contacts URLs or reads attachment bytes.
       parameters:
         - { name: q, in: query, schema: { type: string }, description: At most 256 UTF-8 bytes after trimming; required only for kind=all. }
@@ -715,6 +793,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
   /api/v1/export:
     get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
       description: Export a revision-fenced manifest of current text and original attachments in chronological order. Each page is a consistent SQL snapshot; pass its revision to every later page and a final empty-page fence. A changed revision returns 409 export_changed. No credentials, database bytes or attachment contents appear in the manifest.
       parameters:
         - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -731,7 +810,8 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/export/zip-link:
     post:
-      description: Request one full-conversation streamed ZIP, including conversation.txt and every live original file (at most 100000). Request body must be empty. Uses the same two-minute grant and stream limits as group ZIP; no server-side archive is retained. The archive holds the messages that existed when the link was issued: later messages never fail it, while an edit, star change or recall of an included message ends the stream before it can complete.
+      description: >-
+        Request one full-conversation streamed ZIP, including conversation.txt and every live original file (at most 100000). Request body must be empty. Uses the same two-minute grant and stream limits as group ZIP; no server-side archive is retained. The archive holds the messages that existed when the link was issued: later messages never fail it, while an edit, star change or recall of an included message ends the stream before it can complete.
       responses:
         "201":
           description: Same-origin export download URL and expiry.
@@ -760,11 +840,44 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 components:
+  parameters:
+    IntegrationID:
+      name: integration_id
+      in: path
+      required: true
+      description: The ID from the owning device’s token list, not the secret.
+      schema: { $ref: '#/components/schemas/IntegrationMetadata/properties/id' }
   securitySchemes:
+    integrationBearer:
+      type: http
+      scheme: bearer
+      description: API token only. read and read_write satisfy an empty role list; a read_write requirement excludes read tokens.
     deviceBearer:
       type: http
       scheme: bearer
   schemas:
+    IntegrationScope:
+      type: string
+      enum: [read, read_write]
+    IntegrationMetadata:
+      type: object
+      required: [id, name, scope, last4]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        scope: { $ref: '#/components/schemas/IntegrationScope' }
+        last4: { type: string, pattern: '^[A-Za-z0-9_-]{4}$', description: Last four characters of the secret. }
+    IssuedIntegration:
+      type: object
+      required: [id, name, scope, last4, token]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/IntegrationMetadata/properties/id' }
+        name: { $ref: '#/components/schemas/IntegrationMetadata/properties/name' }
+        scope: { $ref: '#/components/schemas/IntegrationScope' }
+        last4: { $ref: '#/components/schemas/IntegrationMetadata/properties/last4' }
+        token: { type: string, pattern: '^ferry_int_[A-Za-z0-9_-]{43}$' }
     Device:
       type: object
       required: [id, name, kind, created_at]
@@ -1036,6 +1149,14 @@ components:
           additionalProperties: false
       additionalProperties: false
   responses:
+    IntegrationIssued:
+      description: Newly issued secret, returned only on creation or regeneration. The server stores its hash and last4, not the full token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IssuedIntegration' }
+    IntegrationNotFound:
+      $ref: '#/components/responses/Error'
+      description: No such integration owned by the authenticated device; another device’s ID gives the same 404.
     Error:
       description: Request failed
       content:

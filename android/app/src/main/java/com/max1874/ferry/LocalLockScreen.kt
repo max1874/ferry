@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
-private fun LocalSecret(label: String, value: String, enabled: Boolean, modifier: Modifier = Modifier.fillMaxWidth(),
+internal fun LocalSecret(label: String, value: String, enabled: Boolean, modifier: Modifier = Modifier.fillMaxWidth(),
     configured: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, change, modifier.semantics { contentDataType = ContentDataType.None; contentDescription = label },
         label = if (configured) null else { { Text(label) } }, placeholder = if (configured) { { Text("********") } } else null,
@@ -72,7 +72,7 @@ internal fun LocalPasswordSettings(state: FerryUiState, model: FerryViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Local app lock", style = MaterialTheme.typography.titleSmall)
         Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
-        Text("Token management and notifications will be added separately. With this lock set, creating or revoking tokens will require the local password again, and notification previews will stay hidden.",
+        Text("With this lock set, creating, regenerating or revoking tokens requires the local password again. Notification previews stay hidden when notifications are available.",
             style = MaterialTheme.typography.bodySmall)
         val label = if (proof == null) "New local password" else "Current local password"
         if (state.lockConfigured) Text(label, style = MaterialTheme.typography.labelLarge)

@@ -122,6 +122,11 @@ const preferences = browserSettings.values;
 let supportsProfiles = false;
 const favoritesButton = document.querySelector('#chat-favorites');
 const favoritesPage = document.querySelector('#favorites-page');
+const integrations = createIntegrations({
+  session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
+    deviceToken && deviceToken === readStoredToken() && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+});
 const currentEdits = createTimelineEdits(editVersion, id => messageData.get(id), retracted);
 const favorites = createFavorites({
   rows: rendered, recalled: retracted, messagesElement,
@@ -559,6 +564,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (view !== 'settings') integrations.close();
   if (view !== activeView) imageGallery?.close();
   if (!localGate.open) return;
   if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }

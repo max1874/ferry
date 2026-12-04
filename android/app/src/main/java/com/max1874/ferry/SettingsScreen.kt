@@ -57,6 +57,7 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         onPauseOrDispose {
             password = ""
             model.cancelSharedPasswordRemoval()
+            model.closeTokens()
         }
     }
     // Keep the timeline composed underneath so returning preserves its reading position and draft.
@@ -121,10 +122,19 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                         FileLimitSettings(state, model)
                         HorizontalDivider()
                         LinkPreviewSettings(state, model)
+                        HorizontalDivider()
+                        SettingsSectionTitle("Integrations")
+                        Text("API tokens", style = MaterialTheme.typography.titleSmall)
+                        Text("Give apps access to shared timelines. Manage tokens on the issuing device.")
+                        androidx.compose.material3.OutlinedButton(model::openTokens, enabled = state.currentDevice != null && !state.lockBusy) {
+                            Text("Manage API tokens")
+                        }
+                        state.integrations.notice?.let { Text(it) }
                     }
                 }
             }
         }
+        state.integrations.manager?.let { TokenDialog(it, state, model) }
         state.photoDraft?.let { PhotoEditorDialog(it, model, state.photoBusy) }
         if (access.confirmingRemoval) AlertDialog(
             onDismissRequest = model::cancelSharedPasswordRemoval,

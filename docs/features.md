@@ -151,3 +151,9 @@ A file Send locks the selected queue and shows the filename, item count and tota
 ## Message bubbles and metadata
 
 Chat, Search and Favorites use the same message bubble, with clickable addresses and source-device and edit details. Hover the source icon or time for its full value; assistive technology can read the source name. An edited message keeps its original time and exposes the editor's name. Checkboxes appear only during explicit selection, without reserving an empty checkbox gutter in ordinary browsing. Sender-run photos and names are a separate port.
+
+## Scoped API tokens
+
+Open **Settings → Integrations → Manage API tokens** on the issuing device. There is no default token. Generate a named **Read only** token for history, search, original files and export manifests, or **Read and write** to also send, edit, favorite and delete messages. Neither scope can manage devices, security settings or timelines, or issue download tickets.
+
+Ferry displays the secret only after creation or regeneration; save it then. Regeneration invalidates the previous secret immediately. Revoking a token or its owning device ends access. If a local app password is set, enter it again before creating, regenerating or revoking a token; it is verified locally and never sent to the server. Closing the manager, locking or leaving the tab clears the secret. After an uncertain response, refresh the list rather than replaying the operation.

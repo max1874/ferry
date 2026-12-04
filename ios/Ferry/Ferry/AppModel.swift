@@ -145,6 +145,7 @@ final class AppModel {
     private var sendTask: Task<MessagePayload, Error>?
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
+    let integrations = IntegrationsPanel()
     private(set) var isActive = true
     private static let serverKey = "ferry.server.origin"
     private static let installKey = "ferry.installed"
@@ -563,6 +564,22 @@ final class AppModel {
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
 
+    func settingsRequest<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
+        let current = generation
+        do {
+            let result = try await work(client, endpoint, token)
+            guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
+            try Task.checkCancellation()
+            return result
+        } catch {
+            guard current == generation else { throw CancellationError() }
+            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
+            throw error
+        }
+    }
+
     /// Server access settings belong to the session that opened Settings.
     func sharedAccess(password: String?) async throws -> Bool {
         try Task.checkCancellation()
@@ -664,6 +681,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active { integrations.closeTokens() }
         if !active {
             if voice.phase == .recording || voice.phase == .finishing { voice.cancel("Recording interrupted. The unfinished voice message was discarded.") }
             if camera.phase == .picking || camera.phase == .preparing { camera.cancel(); fileImportFailed(TransferIssue("Camera interrupted. Take the photo or video again.")) }
@@ -969,6 +987,7 @@ final class AppModel {
         retracting = []
         recallSelection = nil
         draft = ""
+        integrations.reset()
         isSending = false
         upload = nil; cancellingUpload = false; uploadTicket = UUID()
         files = []
