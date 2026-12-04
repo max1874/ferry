@@ -53,6 +53,70 @@ nonisolated struct IssuedToken: Equatable, Sendable, CustomStringConvertible, Cu
     var customMirror: Mirror { Mirror(self, children: ["token": token], displayStyle: .struct) }
 }
 
+/// The server's AI binding as seen by this joined device. Readiness comes from here, not from a timeline name.
+nonisolated struct LocalAIStatus: Decodable, Equatable, Sendable {
+    let enabled: Bool
+    let timelineID: String
+    let timelineName: String
+    let revision: String
+    let canOperate: Bool
+    let online: Bool
+    /// What the live connector advertises, each name with its slash. Choosing one only fills the draft.
+    let commands: [AICommand]
+    /// 1 only while the live connector negotiated media v1; online alone is not enough for file turns.
+    let mediaVersion: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, revision, online, commands
+        case timelineID = "timeline_id", timelineName = "timeline_name", canOperate = "can_operate", mediaVersion = "media_version"
+    }
+    private struct Command: Decodable { let command: String; let description: String }
+
+    init(from decoder: Decoder) throws {
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try keys.decode(Bool.self, forKey: .enabled)
+        timelineID = try keys.decode(String.self, forKey: .timelineID)
+        timelineName = try keys.decode(String.self, forKey: .timelineName)
+        revision = try keys.decode(String.self, forKey: .revision)
+        canOperate = try keys.decode(Bool.self, forKey: .canOperate)
+        online = try keys.decode(Bool.self, forKey: .online)
+        var seen = Set<String>()
+        commands = try keys.decode([Command].self, forKey: .commands).map { entry in
+            let name = "/" + (entry.command.hasPrefix("/") ? String(entry.command.dropFirst()) : entry.command)
+            guard entry.command.wholeMatch(of: /\/?[a-z][a-z0-9_]*/) != nil, seen.insert(name).inserted else {
+                throw DecodingError.dataCorruptedError(forKey: .commands, in: keys, debugDescription: "Invalid command list")
+            }
+            return AICommand(command: name, description: entry.description)
+        }
+        if keys.contains(.mediaVersion) {
+            guard try keys.decode(Int.self, forKey: .mediaVersion) == 1 else {
+                throw DecodingError.dataCorruptedError(forKey: .mediaVersion, in: keys, debugDescription: "Invalid media version")
+            }
+            mediaVersion = 1
+        } else { mediaVersion = nil }
+        let bound = timelineID.isEmpty ? !enabled
+            : TimelineJSON.hex(timelineID) && !timelineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !revision.isEmpty, bound else {
+            throw DecodingError.dataCorruptedError(forKey: .revision, in: keys, debugDescription: "Invalid AI settings")
+        }
+    }
+}
+
+/// A command the live connector advertises, e.g. `/status`. Only Send submits it.
+nonisolated struct AICommand: Equatable, Hashable, Sendable {
+    let command: String
+    let description: String
+}
+
+/// A turn's server state. Only the issuing device can read its receipt.
+nonisolated struct AIReceipt: Equatable, Sendable {
+    let id: String
+    let state: String
+}
+
+/// A literal prompt (even with a leading slash), an advertised command, or a reply button's opaque choice.
+nonisolated enum AIKind: String, Sendable { case prompt, command, action }
+
 nonisolated enum IntegrationJSON {
     static func redact(_ name: String) -> String {
         name.replacing(/ferry_int_[A-Za-z0-9_-]{43}/, with: "[redacted]")
@@ -97,6 +161,46 @@ nonisolated enum IntegrationJSON {
         return try JSONSerialization.data(withJSONObject: body)
     }
 
+    static func ai(_ data: Data) throws -> LocalAIStatus {
+        guard let status = try? JSONDecoder().decode(LocalAIStatus.self, from: data) else { throw TransferIssue("Invalid AI settings.") }
+        return status
+    }
+
+    static func aiBody(enabled: Bool, revision: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["enabled": enabled, "revision": revision] as [String: Any])
+    }
+
+    static let receiptStates: Set<String> = ["queued", "claimed", "completed", "failed", "cancelled", "unknown"]
+
+    /// A receipt must name the submission it answers, in a known state. Anything else is not an outcome.
+    static func receipt(_ data: Data, expected: String) throws -> AIReceipt {
+        struct Wire: Decodable { let id: String; let state: String }
+        guard let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.id == expected, receiptStates.contains(wire.state) else {
+            throw TransferIssue("Invalid interaction receipt.")
+        }
+        return AIReceipt(id: wire.id, state: wire.state)
+    }
+
+    /// One explicit turn. An action carries only its opaque choice; a file prompt names the acknowledged uploads in order.
+    /// `replyTo`: text prompts only, never with files; the server derives the connector's reference text.
+    /// `replyGroup` quotes the `replyTo` file's whole send; the connector still gets that file.
+    static func interactionBody(id: String, revision: String, kind: AIKind, text: String?, callback: String?,
+                                files: [String] = [], replyTo: String? = nil, replyGroup: Bool = false) throws -> Data {
+        guard TimelineJSON.hex(id), (kind == .action) == (callback != nil), (text == nil) == (callback != nil),
+              callback.map(TimelineJSON.hex) ?? true, files.isEmpty || kind == .prompt, files.count <= 16,
+              Set(files).count == files.count, files.allSatisfy(TimelineJSON.hex),
+              replyTo == nil || (kind == .prompt && files.isEmpty && TimelineJSON.hex(replyTo ?? "")),
+              !replyGroup || replyTo != nil else {
+            throw TransferIssue("Invalid interaction.")
+        }
+        var body: [String: Any] = ["id": id, "revision": revision, "kind": kind.rawValue]
+        if let text { body["text"] = text }
+        if let replyTo { body["reply_to"] = replyTo }
+        if replyGroup { body["reply_to_group"] = true }
+        if let callback { body["callback_data"] = callback }
+        if !files.isEmpty { body["file_ids"] = files }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
 }
 
 extension FerryClient {

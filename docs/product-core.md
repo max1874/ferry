@@ -137,6 +137,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Performance work preserves the established reading position and transfer behavior while bounding group queries, asset transfers and test fixtures.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Command menus only prepare explicit sends; queue revisions and one-use choices prevent stale UI from authorizing different work.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

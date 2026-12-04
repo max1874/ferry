@@ -56,6 +56,8 @@ type FileInfo struct {
 }
 
 type Message struct {
+	Agent               bool       `json:"agent,omitempty"`
+	ReplyMarkup         *aiMarkup  `json:"reply_markup,omitempty"`
 	ReplyTo             *ReplyRef  `json:"reply_to,omitempty"`
 	Tags                []string   `json:"tags,omitempty"`
 	ExpiresAt           string     `json:"expires_at,omitempty"`

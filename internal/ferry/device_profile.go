@@ -20,7 +20,7 @@ const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
 	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),
-	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')` + messageLifecycleColumns + replyColumns
+	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')` + messageLifecycleColumns + replyColumns + aiMessageColumn
 
 type profileRow struct {
 	row         rowScanner
@@ -35,6 +35,8 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	if len(extra) > 0 {
 		row = appendedRow{row, extra}
 	}
+	var markup any
+	row = appendedRow{row, []any{&markup}}
 	var replyID, replyOriginal any
 	row = appendedRow{row, []any{&replyID, &replyOriginal}}
 	var photo, name, editedBy, editorName, batchID string
@@ -69,6 +71,9 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 		return Message{}, "", err
 	}
 	if err := (replyOriginalScanner{&message}).Scan(replyOriginal); err != nil {
+		return Message{}, "", err
+	}
+	if err := (aiMarkupScanner{&message}).Scan(markup); err != nil {
 		return Message{}, "", err
 	}
 	message.BatchID = batchID

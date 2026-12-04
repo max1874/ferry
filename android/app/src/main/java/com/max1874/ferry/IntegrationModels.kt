@@ -17,6 +17,17 @@ class IssuedToken(val token: IntegrationToken, val secret: String) {
     override fun toString() = "IssuedToken(${token.id})" // Keep the secret out of logs and crash reports.
 }
 
+/** The server's AI binding as seen by this joined device. Readiness comes from here, not from a timeline name. */
+data class LocalAiStatus(val enabled: Boolean, val timelineId: String, val timelineName: String, val revision: String,
+                         val canOperate: Boolean, val online: Boolean,
+                         val commands: List<AiCommand> = emptyList(), val mediaVersion: Int? = null)
+
+/** A command the live connector advertises. Choosing one fills the draft; only Send submits it. */
+data class AiCommand(val command: String, val description: String)
+
+/** A turn's server state. Only the issuing device can read its receipt. */
+data class AiReceipt(val id: String, val state: String)
+
 internal object IntegrationJson {
     private val hex = Regex("^[0-9a-f]{32}$")
     private val last4 = Regex("^[A-Za-z0-9_-]{4}$")
@@ -69,6 +80,60 @@ internal object IntegrationJson {
             .toString().toByteArray()
     }
 
+    fun ai(bytes: ByteArray): LocalAiStatus = decode(bytes) { root ->
+        val enabled = root.get("enabled") as? Boolean ?: throw FerryProtocolException("Invalid AI settings")
+        val id = root.get("timeline_id") as? String ?: ""
+        val name = root.get("timeline_name") as? String ?: ""
+        val revision = root.get("revision") as? String ?: ""
+        val operate = root.get("can_operate") as? Boolean ?: throw FerryProtocolException("Invalid AI settings")
+        val online = root.get("online") as? Boolean ?: throw FerryProtocolException("Invalid AI settings")
+        if (revision.isEmpty() || (if (id.isEmpty()) enabled else !hex.matches(id) || name.isBlank()) || root.optJSONArray("commands") == null) {
+            throw FerryProtocolException("Invalid AI settings")
+        }
+        val list = root.getJSONArray("commands")
+        val seen = mutableSetOf<String>()
+        val commands = List(list.length()) {
+            val entry = list.getJSONObject(it)
+            val raw = entry.get("command") as? String ?: ""
+            val description = entry.get("description") as? String ?: throw FerryProtocolException("Invalid command list")
+            if (!command.matches(raw)) throw FerryProtocolException("Invalid command list")
+            val name = "/" + raw.removePrefix("/")
+            if (!seen.add(name)) throw FerryProtocolException("Duplicate command")
+            AiCommand(name, description)
+        }
+        val media = if (root.has("media_version")) (root.get("media_version") as? Int)?.takeIf { it == 1 }
+            ?: throw FerryProtocolException("Invalid media version") else null
+        LocalAiStatus(enabled, id, name, revision, operate, online, commands, media)
+    }
+
+    private val command = Regex("^/?[a-z][a-z0-9_]*$")
+    private val states = setOf("queued", "claimed", "completed", "failed", "cancelled", "unknown")
+
+    fun receipt(bytes: ByteArray, expected: String): AiReceipt = decode(bytes) { root ->
+        val id = root.get("id") as? String
+        val state = root.get("state") as? String
+        if (id != expected || state !in states) throw FerryProtocolException("Invalid interaction receipt.")
+        AiReceipt(id, state!!)
+    }
+
+    /** kind is prompt, command or action. An action carries only its opaque choice; a file prompt carries IDs in order. */
+    fun interactionBody(id: String, revision: String, kind: String, text: String?, callback: String?, files: List<String>,
+                        replyTo: String? = null, replyGroup: Boolean = false): ByteArray {
+        require(hex.matches(id) && kind in setOf("prompt", "command", "action") && (kind == "action") == (callback != null) && (text == null) == (callback != null))
+        // A reply is a text prompt only: the server derives the connector's reference text from reply_to.
+        require(replyTo == null || (hex.matches(replyTo) && kind == "prompt" && files.isEmpty()))
+        require(!replyGroup || replyTo != null)
+        return JSONObject().put("id", id).put("revision", revision).put("kind", kind).apply {
+            if (text != null) put("text", text)
+            if (replyTo != null) put("reply_to", replyTo)
+            if (replyGroup) put("reply_to_group", true)
+            if (callback != null) put("callback_data", callback)
+            if (files.isNotEmpty()) put("file_ids", org.json.JSONArray(files))
+        }.toString().toByteArray()
+    }
+
+    fun aiBody(enabled: Boolean, revision: String): ByteArray =
+        JSONObject().put("enabled", enabled).put("revision", revision).toString().toByteArray()
 }
 
 data class IntegrationsPanel(val manager: TokenManager? = null, val notice: String? = null)
