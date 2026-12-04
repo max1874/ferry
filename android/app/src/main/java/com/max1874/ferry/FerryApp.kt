@@ -368,15 +368,24 @@ private fun TimelineScreen(
                 IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                     StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
                 }
-                if (!state.legacyFeed && (state.features.search || state.timelinePage.before != null)) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
-                    StrokeIcon(searchIconPaths, LocalContentColor.current, size = 22.dp)
-                }
-                if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
-                    modifier = Modifier.semantics { contentDescription = "Favorites" }) { StrokeIcon(starIconPaths, LocalContentColor.current, size = 22.dp) }
-                Text("Ferry", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                if (filtered == null && state.messages.isNotEmpty()) {
-                    TextButton(onClick = model::startRecallSelection,
-                        enabled = state.recalling.isEmpty() && !state.isSending && !state.preparingFile) { Text("Select") }
+                if (!state.legacyFeed && state.timelinePage.before != null) ContentTypeMenu(filtered?.query?.kind ?: SearchKind.ALL, model::filterType)
+                Spacer(Modifier.weight(1f))
+                if (filtered == null) {
+                    if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
+                        modifier = Modifier.semantics { contentDescription = "Favorites" }) { StrokeIcon(starIconPaths, LocalContentColor.current, size = 22.dp) }
+                    if (!state.legacyFeed && (state.features.search || state.timelinePage.before != null)) IconButton(model::openSearch, modifier = Modifier.semantics { contentDescription = "Search history" }) {
+                        StrokeIcon(searchIconPaths, LocalContentColor.current, size = 22.dp)
+                    }
+                    var more by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton({ more = true }, Modifier.semantics { contentDescription = "More options" }) { Text("⋮", fontSize = 24.sp) }
+                        DropdownMenu(more, { more = false }) {
+                            DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
+                                enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                            if (!state.legacyFeed) DropdownMenuItem({ Text("Clear history") }, { more = false; model.openClearHistory() },
+                                enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null)
+                        }
+                    }
                 }
             } else {
                 val stopping = batch.phase == BulkRecallPhase.STOPPING
@@ -393,7 +402,6 @@ private fun TimelineScreen(
         }
         if (!state.legacyFeed && state.timelinePage.before != null && batch == null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ContentTypeMenu(filtered?.query?.kind ?: SearchKind.ALL, model::filterType)
                 if (filtered != null) TextButton(model::closeSearch) { Text("Back to timeline") }
             }
         }
