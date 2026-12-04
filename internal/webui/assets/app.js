@@ -97,6 +97,8 @@ const queuedFiles = new WeakMap();
 const voiceFiles = new WeakSet();
 const voicePreview = document.querySelector('#voice-preview');
 const queuedBatchIDs = new WeakMap();
+const queuedExpiry = new WeakMap(); // Freeze the expiry with each queued send, including its retry.
+const EXPIRY_IGNORED = 'This Ferry server did not apply the expiry, so the last message was sent without one. Update the server to send expiring messages.';
 let previewChip = null;
 let previewURL = "";
 // A file Send locks the composer to its queue; a text Send only disables Send,
@@ -216,7 +218,7 @@ const timelines = createTimelines({
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
-  onListChange: () => {},
+  onListChange: () => syncAutoCleanup(),
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -227,6 +229,19 @@ const timelines = createTimelines({
     selectView('timeline'); void loadMessages(); textInput.focus({preventScroll: true});
   },
 });
+
+const expiryComposer = createExpiryComposer({canChoose: () => !!currentDevice && timelines.ready && !selectingMessages && !sendProgress && !sendingText && chatVisible()});
+const autoCleanup = createAutoCleanup({
+  session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  timeline: () => timelines.managed ? {id: timelines.id, name: timelines.name, retention: timelines.retention} : null,
+  noted: (id, seconds) => timelines.noteRetention(id, seconds),
+  fallbackFocus: () => chatMenu.button.closest('[hidden]') ? textInput : chatMenu.button,
+});
+function syncAutoCleanup() {
+  autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
+  chatMenu.sync();
+}
 
 const pager = createTimelinePager({
   session: () => localGate.open && currentDevice && timelines.ready && !document.hidden && authController.signal,
@@ -342,7 +357,7 @@ function resetRoomContent() {
   authGeneration++; authController.abort(); authController = new AbortController();
   activeWrites.clear();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
-  resetTimeline(); setAttachmentMenuOpen(false);
+  resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
   updateComposer(); renderStatus();
 }
@@ -566,6 +581,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   favorites.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
   closeEditor();
@@ -824,6 +840,7 @@ function updateComposer() {
   // A paste that queues a file disables the field it came from; Send is the next step.
   if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
+  expiryComposer.sync(selectingMessages);
   syncFilterDisabled();
 }
 
@@ -865,6 +882,7 @@ function messageFrame(message) {
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   time.title = new Date(message.created_at).toLocaleString();
   head.append(sourceIcon, time);
+  expiryBadges.attach(time, message.expires_at);
 
   if (message.kind === "text") {
     const text = document.createElement("p");
@@ -1244,6 +1262,7 @@ function renderRecallToolbar() {
   selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
+  autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
   chatMenu.sync();
   if (!selectingMessages) return;
   const count = checkedMessages().length;
@@ -1818,21 +1837,21 @@ function rememberSent(place, message) {
   else place.afterRead = Math.max(place.afterRead, pager.readSerial + 1);
 }
 
-async function sendText(text) {
+async function sendText(text, expiresIn = 0) {
   // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
   if (new Blob([text]).size > 65536) throw new Error("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.");
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {})}),
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
   // A successful status confirms the send even if its receipt is unreadable.
-  return {id: (await response.json().catch(() => null))?.id};
+  return await response.json().catch(() => ({})) || {};
 }
 
 // fetch cannot report upload progress on a plain HTTP LAN address; XMLHttpRequest can.
@@ -1864,18 +1883,18 @@ function progressTransport(onProgress) {
   });
 }
 
-async function sendFile(file, batchID = '', signal = authController.signal, onProgress = null) {
+async function sendFile(file, batchID = '', signal = authController.signal, onProgress = null, expiresIn = 0) {
   const error = fileSizeError(file);
   if (error) throw new Error(error);
   const generation = authGeneration;
   const form = new FormData();
   form.append("file", file, file.name);
-  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: batchID ? {"X-Ferry-Batch-ID":batchID} : {}, body: form, signal, ...(onProgress ? {transport: progressTransport(onProgress)} : {}) });
+  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: {...(batchID ? {"X-Ferry-Batch-ID":batchID} : {}), ...(expiresIn ? {"X-Ferry-Expires-In":String(expiresIn)} : {})}, body: form, signal, ...(onProgress ? {transport: progressTransport(onProgress)} : {}) });
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
   // A successful status confirms the send even if its receipt is unreadable.
-  return {id: (await response.json().catch(() => null))?.id};
+  return await response.json().catch(() => ({})) || {};
 }
 
 async function loadSession() {
@@ -2182,6 +2201,8 @@ function renderSettingsExample() {
 }
 browserSettings.bind(id => {
   renderSettingsExample();
+  if (id === 'show-expiry') { expiryComposer.reset(); updateComposer(); return; }
+  if (id === 'show-auto-cleanup') { syncAutoCleanup(); return; }
   if(id==='play-bar'){FerryMedia.check();return;}
   if(id==='show-media-players')FerryMedia.stop();
   if (id === 'images' || id === 'group-files') imageGallery?.close();
@@ -2327,7 +2348,8 @@ composer.addEventListener("submit", async (event) => {
 });
 
 async function sendOrdinary(total, text, place) {
-  const generation = authGeneration;
+  const generation = authGeneration, expiry = expiryComposer.seconds;
+  let expiryIgnored = false;
   const cancel = new AbortController(), identity = authController.signal, relay = () => cancel.abort();
   identity.addEventListener('abort', relay, {once: true});
   if (total) sendCancel = cancel;
@@ -2348,33 +2370,38 @@ async function sendOrdinary(total, text, place) {
       // acknowledged before the next starts; a failure leaves it and the rest queued.
       const fresh = [...attachmentQueue.children].filter(chip => !queuedBatchIDs.has(chip));
       const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('') : '';
-      for (const chip of fresh) queuedBatchIDs.set(chip, batchID);
+      for (const chip of fresh) { queuedBatchIDs.set(chip, batchID); queuedExpiry.set(chip, expiry); }
       const bytes = Array.from(attachmentQueue.children).reduce((sum, chip) => sum + (queuedFiles.get(chip)?.size || 0), 0);
       let sent = 0;
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
-        const file = queuedFiles.get(chip);
+        const file = queuedFiles.get(chip), expiresIn = queuedExpiry.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
         const upload = uploadState = {index: i, total, name: file.name, sent, loaded: 0, bytes};
         renderStatus();
         const message = await sendFile(file, queuedBatchIDs.get(chip), cancel.signal, part => {
           if (uploadState !== upload) return;
           upload.loaded = part * file.size; renderUpload();
-        });
+        }, expiresIn);
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
         sent += file.size;
         chip.remove();
         confirmed++;
+        // Stop the tail if an older server did not honor this send's requested expiry.
+        if (expiresIn && typeof message.expires_at !== 'string') { expiryIgnored = true; break; }
       }
-      if (total > 1) sendResult = `Sent ${total} files.`;
+      if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
     } else {
-      const message = await sendText(text);
+      const message = await sendText(text, expiry);
       if (!message || generation !== authGeneration) return;
       rememberSent(place, message);
       if (textInput.value === text) textInput.value = "";
       resizeComposer();
+      expiryIgnored = expiry > 0 && typeof message.expires_at !== 'string';
     }
+    if (expiryIgnored) sendError = EXPIRY_IGNORED;
+    else expiryComposer.sent();
   } catch (error) {
     if (generation !== authGeneration) return;
     if (total && cancel.signal.aborted) {

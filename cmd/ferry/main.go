@@ -110,7 +110,7 @@ func run(ctx context.Context, value config) error {
 	sweeperDone := make(chan struct{})
 	go func() {
 		defer close(sweeperDone)
-		store.RunDeviceCleanup(sweeperContext, log.Default())
+		store.RunSweeper(sweeperContext, log.Default())
 	}()
 	defer func() {
 		stopSweeper()

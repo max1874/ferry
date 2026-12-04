@@ -62,6 +62,7 @@ struct TimelineView: View {
     @State private var revealJob: Task<Void, Never>?
     @State private var revealRevision = UUID()
     @State private var menuChoice: MenuChoice?
+    @State private var expirySheet: ExpirySheet?
 
     private var captureBusy: Bool { model.voice.busy || model.camera.busy }
     private var composerUncovered: Bool {
@@ -265,6 +266,10 @@ struct TimelineView: View {
                             }
                             .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
                             .accessibilityIdentifier("select-messages")
+                            if prefs.autoCleanup && !model.plainFeed {
+                                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
+                                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+                            }
                             if !model.plainFeed {
                                 Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
                                     .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
@@ -280,6 +285,15 @@ struct TimelineView: View {
                 case .settings: SettingsView(model: model)
                 }
             }
+            .sheet(item: $expirySheet) { sheet in
+                switch sheet {
+                case .custom: CustomDurationSheet(title: "Custom expiry", initial: model.expiryChoice) { model.chooseExpiry($0) }
+                case .changeDefault: ExpiryDefaultSheet(initial: model.expiryDefault) { model.setExpiryDefault($0) }
+                }
+            }
+            .sheet(item: Binding(get: { model.autoCleanup }, set: { if $0 == nil { model.closeAutoCleanup() } })) { _ in AutoCleanupView(model: model) }
+            .onChange(of: prefs.expiringMessages) { if !prefs.expiringMessages { expirySheet = nil }; model.timelineFeaturesChanged() }
+            .onChange(of: prefs.autoCleanup) { model.timelineFeaturesChanged() }
             .sheet(item: Binding(get: { model.timelineEditor }, set: { if $0 == nil { model.closeTimelineEditor() } }), onDismiss: {
                 if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: model.preparingFiles) }
             }) { _ in TimelineEditorView(model: model, preparing: { model.preparingFiles }).playbackBar(model.playback) }
@@ -476,6 +490,9 @@ struct TimelineView: View {
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 10) {
                     attachMenu
+                    if prefs.expiringMessages && !model.plainFeed {
+                        ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
+                    }
                     MessageInput(text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)

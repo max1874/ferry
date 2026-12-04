@@ -25,7 +25,7 @@ nonisolated struct TimelineInfo: Decodable, Equatable, Identifiable, Hashable, S
         // Present only when set, and then in range.
         let retention = try keys.decodeIfPresent(Int.self, forKey: .retentionSeconds)
         guard ServerEndpoint.validTimelineID(id), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              marker != false, !(id == ServerEndpoint.defaultTimeline && marker != nil), (retention.map { (60...31_536_000).contains($0) } ?? true) else {
+              marker != false, !(id == ServerEndpoint.defaultTimeline && marker != nil), MessageExpiry.valid(retention) else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: keys, debugDescription: "Invalid timeline")
         }
         protected = marker == true

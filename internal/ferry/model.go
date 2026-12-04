@@ -56,6 +56,7 @@ type FileInfo struct {
 }
 
 type Message struct {
+	ExpiresAt           string     `json:"expires_at,omitempty"`
 	BatchID             string     `json:"batch_id,omitempty"`
 	EditSequence        int64      `json:"edit_sequence,omitempty"`
 	EditedBy            string     `json:"edited_by,omitempty"`

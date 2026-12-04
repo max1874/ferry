@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/app.css">
     <link rel="stylesheet" href="/settings.css">
     <link rel="stylesheet" href="/settings-layout.css">
+    <link rel="stylesheet" href="/expiry.css">
     <link rel="stylesheet" href="/timeline-example.css">
     <link rel="stylesheet" href="/server-storage.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
@@ -49,6 +50,8 @@
   <script src="/chat-menu.js" defer></script>
   <script src="/timelines.js" defer></script>
   <script src="/integrations.js" defer></script>
+    <script src="/expiry.js" defer></script>
+    <script src="/auto-cleanup.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -194,6 +197,40 @@
         <button class="revoke" id="timeline-confirm" type="button" disabled></button>
       </div>
     </dialog>
+    <dialog class="timeline-dialog duration-dialog" id="auto-cleanup-dialog" aria-labelledby="auto-cleanup-title" aria-describedby="auto-cleanup-info">
+      <form id="auto-cleanup-form">
+        <h2 id="auto-cleanup-title">Auto-cleanup</h2>
+        <p id="auto-cleanup-info"></p>
+        <div id="auto-cleanup-choices"></div>
+        <p id="auto-cleanup-status" role="status"></p>
+        <div class="timeline-buttons">
+          <button class="secondary" id="auto-cleanup-cancel" type="button">Cancel</button>
+          <button class="secondary" id="auto-cleanup-save" type="submit" disabled>Save</button>
+          <button class="revoke" id="auto-cleanup-confirm" type="button" hidden></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog class="timeline-dialog duration-dialog" id="expiry-custom-dialog" aria-labelledby="expiry-custom-title">
+      <form id="expiry-custom-form">
+        <h2 id="expiry-custom-title">Custom expiry</h2>
+        <div id="expiry-custom-fields"></div>
+        <div class="timeline-buttons">
+          <button class="secondary" id="expiry-custom-cancel" type="button">Cancel</button>
+          <button class="secondary" id="expiry-custom-set" type="submit">Set</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog class="timeline-dialog duration-dialog" id="expiry-default-dialog" aria-labelledby="expiry-default-title">
+      <form id="expiry-default-form">
+        <h2 id="expiry-default-title">Default message expiry</h2>
+        <div id="expiry-default-choices"></div>
+        <p id="expiry-default-status" role="status"></p>
+        <div class="timeline-buttons">
+          <button class="secondary" id="expiry-default-cancel" type="button">Cancel</button>
+          <button class="secondary" id="expiry-default-save" type="submit">Save</button>
+        </div>
+      </form>
+    </dialog>
     <main class="devices-page" id="timeline-problem" hidden>
       <section class="devices-content">
         <h1 id="timeline-problem-title">Timeline unavailable</h1>
@@ -225,6 +262,7 @@
           <div class="filter-menu-list" id="timeline-filter-menu" role="menu" aria-label="Filter by type" hidden></div>
         </div>
         </div>
+        <button class="secondary" id="chat-auto-cleanup" type="button" aria-haspopup="dialog" aria-controls="auto-cleanup-dialog" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 9v4l2 2M10 3h4"></path></svg><span id="chat-auto-cleanup-value" aria-hidden="true"></span></button>
         <span id="recall-result" role="status"></span>
         <button class="secondary chat-icon" id="chat-favorites" type="button" aria-label="Favorites" title="Favorites" aria-controls="favorites-page">
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"></path></svg>
@@ -238,6 +276,7 @@
           </button>
           <div id="chat-more-menu" role="menu" aria-labelledby="chat-more" tabindex="-1" hidden>
             <button id="select-messages" type="button" role="menuitem"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8"></path><path d="m8 11 4 4 9-10"></path></svg><span>Select messages</span></button>
+            <button id="auto-cleanup" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="auto-cleanup-dialog" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 9v4l2 2M10 3h4"></path></svg><span>Auto-cleanup</span></button>
             <button class="danger-quiet" id="clear-history" type="button" role="menuitem" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path></svg><span>Clear history</span></button>
           </div>
         </div>
@@ -326,6 +365,23 @@
                 </div>
                 <input type="file" id="photo" accept="image/*,video/*" multiple hidden>
                 <input type="file" id="file" multiple hidden>
+              </div>
+              <div class="expiry-picker" id="expiry-picker">
+                <button class="attach" id="expiry-button" type="button" aria-label="Message expiry" title="Message expiry" aria-haspopup="menu" aria-expanded="false" aria-controls="expiry-menu">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 9v4l2 2M10 3h4"></path></svg><span id="expiry-value" aria-hidden="true"></span>
+                </button>
+                <div id="expiry-menu" role="menu" aria-label="Message expiry" aria-describedby="expiry-note" tabindex="-1" hidden>
+                  <p class="expiry-menu-title" aria-hidden="true">Message expiry</p>
+                  <button type="button" role="menuitemradio" aria-checked="false" data-seconds="0">Don't expire</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" data-seconds="300">5 minutes</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" data-seconds="3600">1 hour</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" data-seconds="86400">1 day</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" data-seconds="604800">1 week</button>
+                  <button type="button" role="menuitemradio" aria-checked="false" id="expiry-custom" aria-haspopup="dialog" aria-controls="expiry-custom-dialog">Custom…</button>
+                  <hr>
+                  <button type="button" role="menuitem" id="expiry-change-default" aria-haspopup="dialog" aria-controls="expiry-default-dialog">Change default…</button>
+                  <p class="expiry-note" id="expiry-note"></p>
+                </div>
               </div>
               <textarea id="text" rows="1" placeholder="What's on your mind?" aria-label="Message"></textarea>
               <input type="file" id="voice-picker" accept="audio/*" capture hidden>
@@ -552,6 +608,14 @@
               <div class="panel-copy">
                 <div class="settings-checks"><label><input type="checkbox" id="play-bar" aria-describedby="play-bar-hint" checked>Play bar</label></div>
                 <p id="play-bar-hint">Playback continues above every view while you scroll or move around. Off: leaving the view stops it.</p>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="show-expiry" aria-describedby="show-expiry-hint" checked>Expiring messages</label></div>
+                <p id="show-expiry-hint">Off hides the expiry timer, so new messages don’t expire. Badges stay on expiring messages: the server still deletes them.</p>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="show-auto-cleanup" aria-describedby="show-auto-cleanup-hint" checked>Auto-cleanup</label></div>
+                <p id="show-auto-cleanup-hint">Off hides Auto-cleanup in More options and the chat bar. Auto-cleanup set on the server keeps running.</p>
               </div>
 
 

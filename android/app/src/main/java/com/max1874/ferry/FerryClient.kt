@@ -31,6 +31,11 @@ interface FerryService {
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     /** Reads the server-wide link preview switch, or sets it to [enabled]; the answer is the stored value. */
     suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null): Boolean = false
+    suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage = sendText(endpoint, token, text)
+    suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage =
+        sendGroupedFile(endpoint, token, file, limit, batchId, progress)
+    suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = throw FerryProtocolException("Auto-cleanup unavailable.")
+    suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long = throw FerryProtocolException("Auto-cleanup unavailable.")
     suspend fun timelines(endpoint: ServerEndpoint, token: String): List<TimelineInfo> = throw FerryProtocolException("Timelines are unavailable.")
     suspend fun timelineDetail(endpoint: ServerEndpoint, token: String, id: String): TimelineDetail = throw FerryProtocolException("Timelines are unavailable.")
     suspend fun clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String): Long = throw FerryProtocolException("Timelines are unavailable.")
@@ -234,6 +239,19 @@ class FerryClient(
         return TimelineJson.cleared(jsonRequest(endpoint.url("/api/v1/timelines/$id"), "DELETE", token,
             TimelineJson.removeBody(revision)), id)
     }
+    override suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long?): TimelineRetention {
+        seconds?.let { require(Durations.valid(it)) }
+        return RetentionJson.decode(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/retention", seconds?.let { "seconds=$it" }.orEmpty()),
+            "GET", token, responseLimit = 4096, expectedStatus = 200), preview = seconds != null)
+    }
+
+    override suspend fun setTimelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long, expected: Long): Long {
+        val stored = RetentionJson.decode(jsonRequest(endpoint.url("/api/v1/timelines/${checkedTimeline(id)}/retention"), "PUT", token,
+            RetentionJson.body(seconds, expected), responseLimit = 4096, expectedStatus = 200), preview = false).seconds
+        if (stored != seconds) throw FerryProtocolException("The server did not confirm this auto-cleanup setting.")
+        return stored
+    }
+
     private fun checkedTimeline(id: String): String {
         require(id == ServerEndpoint.DEFAULT_TIMELINE || Regex("^[0-9a-f]{32}$").matches(id))
         return id
@@ -335,9 +353,11 @@ class FerryClient(
         jsonRequest(endpoint.route("/api/v1/messages/$id"), "DELETE", token)
     }
 
-    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage =
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage = sendText(endpoint, token, text, null)
+
+    override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage =
         FerryJson.message(
-            jsonRequest(endpoint.route("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text)),
+            jsonRequest(endpoint.route("/api/v1/messages/text"), "POST", token, FerryJson.textBody(text, expiresIn)),
         )
 
     override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage =
@@ -352,13 +372,19 @@ class FerryClient(
     ): FerryMessage = sendGroupedFile(endpoint, token, file, limit, batchId, {})
 
     override suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
-                                        batchId: String?, progress: (Long) -> Unit): FerryMessage = withContext(dispatcher) {
+                                        batchId: String?, progress: (Long) -> Unit): FerryMessage =
+        sendExpiringFile(endpoint, token, file, limit, batchId, null, progress)
+
+    override suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
+                                          batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage = withContext(dispatcher) {
+        expiresIn?.let { require(Durations.valid(it)) }
         require(limit in 1..FerryJson.MAX_FILE_BYTES)
         checkUploadSize(file.size, limit, file.name)
         val boundary = "Ferry-${UUID.randomUUID()}"
         val connection = configured(endpoint.route("/api/v1/messages/file"), "POST", token)
         connection.readTimeout = 75_000 // The server may sync a large file before acknowledging it.
         batchId?.let { FerryJson.requireId(it); connection.setRequestProperty("X-Ferry-Batch-ID", it) }
+        expiresIn?.let { connection.setRequestProperty("X-Ferry-Expires-In", it.toString()) }
         val cancellation = disconnectOnCancellation(connection)
         connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         connection.doOutput = true

@@ -644,10 +644,10 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text")
+		writeError(w, http.StatusBadRequest, "invalid_request", "request body must contain only text and an optional expires_in from 60 to 31536000 seconds")
 		return
 	}
-	message, err := s.store.CreateTextForDevice(r.Context(), currentDevice(r), string(request.Text))
+	message, err := s.store.createTextForDevice(r.Context(), currentDevice(r), string(request.Text), request.ExpiresIn)
 	if errors.Is(err, ErrTimelineNotFound) {
 		writeTimelineNotFound(w)
 		return
@@ -671,6 +671,11 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	expiresIn, err := parseExpiresInHeader(r)
+	if err != nil {
+		writeError(w, 400, "invalid_request", "X-Ferry-Expires-In must be one decimal integer from 60 to 31536000")
+		return
+	}
 	limit, err := s.store.maxFileBytes(r.Context())
 	if err != nil {
 		s.internalError(w, err)
@@ -686,7 +691,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Do not close the multipart Part: Close would drain an oversized file.
-	message, err := s.store.createBatchFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), limit, file)
+	message, err := s.store.createExpiringBatchFile(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), expiresIn, limit, file)
 	if errors.Is(err, ErrTimelineNotFound) {
 		writeTimelineNotFound(w)
 		return
@@ -847,14 +852,16 @@ func hasMediaType(value, expected string) bool {
 }
 
 type textRequest struct {
-	Text strictString
+	Text      strictString
+	ExpiresIn int64
 }
 
 func decodeTextRequest(source io.Reader) (textRequest, error) {
 	var request textRequest
-	err := decodeStrictObject(source, map[string]func(*json.Decoder) error{
-		"text": func(decoder *json.Decoder) error { return decoder.Decode(&request.Text) },
-	})
+	err := decodeStrictObjectOptional(source, map[string]func(*json.Decoder) error{
+		"text":       func(decoder *json.Decoder) error { return decoder.Decode(&request.Text) },
+		"expires_in": func(decoder *json.Decoder) error { return decodeExpiresIn(decoder, &request.ExpiresIn) },
+	}, map[string]bool{"expires_in": true})
 	return request, err
 }
 
@@ -876,6 +883,11 @@ func decodeAccessSettingsRequest(source io.Reader) (accessSettingsRequest, error
 }
 
 func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) error) error {
+	return decodeStrictObjectOptional(source, fields, nil)
+}
+
+// Every field is required unless listed in optional; unknown and duplicate fields are rejected.
+func decodeStrictObjectOptional(source io.Reader, fields map[string]func(*json.Decoder) error, optional map[string]bool) error {
 	decoder := json.NewDecoder(source)
 	opening, err := decoder.Token()
 	if err != nil {
@@ -907,7 +919,13 @@ func decodeStrictObject(source io.Reader, fields map[string]func(*json.Decoder) 
 	if err != nil {
 		return err
 	}
-	if closing != json.Delim('}') || len(seen) != len(fields) {
+	required := 0
+	for key := range seen {
+		if !optional[key] {
+			required++
+		}
+	}
+	if closing != json.Delim('}') || required != len(fields)-len(optional) {
 		return fmt.Errorf("request does not contain the exact required fields")
 	}
 	var extra any

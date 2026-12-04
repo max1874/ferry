@@ -55,7 +55,7 @@ func (s *Store) timelineAvailable(ctx context.Context, id string) (bool, error) 
 const catalogWithBinding = ` FROM timelines t `
 
 func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,0,0`+catalogWithBinding+`
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,0,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`
 		ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ func (s *Store) catalogDetail(ctx context.Context, id string) (timelineInfo, err
 	var info timelineInfo
 	err := s.db.QueryRowContext(ctx, `SELECT t.id,t.name,0,t.revision,
 		(SELECT COUNT(*) FROM messages m WHERE m.timeline_id=t.id AND NOT EXISTS
-		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id)),0`+catalogWithBinding+`WHERE t.id=?`, id).
+		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id)),COALESCE(t.retention_seconds,0)`+catalogWithBinding+`WHERE t.id=?`, id).
 		Scan(&info.ID, &info.Name, &info.Protected, &info.Revision, &info.MessageCount, &info.RetentionSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return info, ErrTimelineNotFound

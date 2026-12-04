@@ -39,9 +39,11 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let editedBy: String?
     /// The editor's shared name, read like `senderDisplayName`.
     let editedByDisplayName: String?
+    let expiresAt: Date?
     let text: String?
     let file: FileInfo?
 
+    private enum ExpiryKeys: String, CodingKey { case expiresAt = "expires_at" }
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
         case batchID = "batch_id"
@@ -69,6 +71,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
         editedByDisplayName = try? values.decode(String.self, forKey: .editedByDisplayName)
         guard editSequence >= 0 else { throw DecodingError.dataCorruptedError(forKey: .editSequence, in: values, debugDescription: "Negative edit sequence") }
+        let expiry = try decoder.container(keyedBy: ExpiryKeys.self)
+        expiresAt = MessageExpiry.instant(try? expiry.decodeIfPresent(String.self, forKey: .expiresAt))
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
@@ -185,6 +189,7 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
     let id = UUID()
     var batchID: String?
     var assignedToSend = false
+    var expiresIn: Int?
 
     /// A picked file is read from disk when it is sent. A pasted image has no
     /// file behind it, so its bytes travel with the selection and are released

@@ -44,6 +44,7 @@ sealed interface FerryMessage {
     val senderKind: DeviceKind
     val createdAt: String
     val isCurrentDevice: Boolean
+    val expiresAt: String?
     val profile: SenderProfile?
 
     data class Text(
@@ -59,6 +60,7 @@ sealed interface FerryMessage {
         val editedBy: String? = null,
         /** The editor's shared name; as with senders, the connection name stays beside it. */
         val editedByDisplayName: String? = null,
+        override val expiresAt: String? = null,
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -74,6 +76,7 @@ sealed interface FerryMessage {
         override val isCurrentDevice: Boolean = false,
         override val profile: SenderProfile? = null,
         val batchId: String? = null,
+        override val expiresAt: String? = null,
     ) : FerryMessage
 }
 
@@ -279,7 +282,9 @@ object FerryJson {
     fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
         .put("expected_edit_sequence", expected).toString().toByteArray(Charsets.UTF_8)
 
-    fun textBody(text: String): ByteArray = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
+    fun textBody(text: String, expiresIn: Long? = null): ByteArray = JSONObject().put("text", text).apply {
+        expiresIn?.let { require(Durations.valid(it)); put("expires_in", it) }
+    }.toString().toByteArray(Charsets.UTF_8)
 
     private fun device(value: JSONObject): FerryDevice {
         val id = requiredString(value, "id")
@@ -328,6 +333,8 @@ object FerryJson {
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
         val mine = value.optBoolean("is_current_device", false)
+        val expiresAt = if (!value.has("expires_at") || value.isNull("expires_at")) null
+            else (value.opt("expires_at") as? String ?: throw FerryProtocolException("Invalid expiry")).also(::requireTimestamp)
         val hasText = value.has("text") && !value.isNull("text")
         val hasFile = value.has("file") && !value.isNull("file")
         return when (requiredString(value, "kind")) {
@@ -336,7 +343,7 @@ object FerryJson {
                 val version = if (value.has("edit_sequence")) integer(value, "edit_sequence") else 0L
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
-                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"))
+                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -349,7 +356,7 @@ object FerryJson {
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, senderProfile(value),
-                    (value.opt("batch_id") as? String)?.also(::requireId),
+                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt,
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

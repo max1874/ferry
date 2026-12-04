@@ -1,6 +1,9 @@
 package ferry
 
-import "fmt"
+import (
+	"database/sql"
+	"fmt"
+)
 
 // ListedDevice extends the connection identity only on GET /api/v1/devices.
 type ListedDevice struct {
@@ -16,7 +19,7 @@ const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
 	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),
-	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')`
+	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,''), m.expires_at`
 
 type profileRow struct {
 	row         rowScanner
@@ -32,6 +35,8 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 		row = appendedRow{row, extra}
 	}
 	var photo, name, editedBy, editorName, batchID string
+	var expiresAt sql.NullString
+	row = appendedRow{row, []any{&expiresAt}}
 	row = appendedRow{row, []any{&batchID}}
 	var editSequence int64
 	message, blob, err := scanMessage(profileRow{editRow{row, &editSequence, &editedBy, &editorName}, &photo, &name})
@@ -46,6 +51,11 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	message.EditSequence, message.EditedBy, message.EditedByDisplayName = editSequence, editedBy, editorName
 	if batchID != "" && (!validID(batchID) || message.Kind != KindFile) {
 		return Message{}, "", fmt.Errorf("invalid stored batch ID")
+	}
+	if expiresAt.Valid {
+		if err := (expiresAtScanner{&message}).Scan(expiresAt.String); err != nil {
+			return Message{}, "", err
+		}
 	}
 	message.BatchID = batchID
 	message.SenderID = message.SenderDeviceID

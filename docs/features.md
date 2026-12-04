@@ -179,3 +179,9 @@ Open Settings from the profile avatar or the navigation button. **Profile & appe
 ## Chat bar navigation
 
 The chat bar keeps content filters on the left and **Favorites**, **Search** and **More options** on the right. More options contains selection and timeline actions; keyboard arrows move through its available entries and Escape closes it. Filtering hides unrelated chat actions and the composer without deleting the draft. Search, Favorites and Export offer **Back to timeline**, returning focus to their initiating control. The compact and expanded layouts retain the same controls and order.
+
+## Expiring messages and auto-cleanup
+
+The composer timer applies a lifetime to the next Send. Choose a preset, a custom whole duration from 1 minute to 365 days, or a browser default. A confirmed send resets the timer to that default; a failed send keeps the choice. A queued file tail keeps the expiry selected for its original Send, including a retry. Older servers that acknowledge a send without applying its expiry produce an explicit warning and stop the remaining file queue.
+
+Message metadata shows the remaining lifetime and the exact local expiry on hover. **Auto-cleanup** in More options applies an age limit to the open shared timeline, including favorites. Enabling or shortening the limit first previews the affected count and requires a destructive confirmation. Changes are bound to the value read, so a change on another device must be reviewed again. The server removes due messages in bounded, recoverable batches and releases their files; changing message text does not extend its lifetime. Local visibility switches hide the timer or cleanup control without disabling server cleanup already set.

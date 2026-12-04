@@ -19,6 +19,12 @@ struct LocalPreferences: DynamicProperty {
     @AppStorage("ferry.display.inlineMedia") var inlineMedia = true
     @AppStorage("ferry.display.compactMedia") var compactMedia = true
     @AppStorage("ferry.display.autoImages") var autoImages = true
+    @AppStorage(LocalPreferences.expiringMessagesKey) var expiringMessages = true
+    @AppStorage(LocalPreferences.autoCleanupKey) var autoCleanup = true
+    nonisolated static let expiringMessagesKey = "ferry.display.expiringMessages"
+    nonisolated static let autoCleanupKey = "ferry.display.autoCleanup"
+    nonisolated static let expiryDefaultKey = "ferry.display.expiryDefault"
+    nonisolated static func enabled(_ key: String, in defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? true }
     @AppStorage("ferry.paste.offer") var offerTextFile = true
     @AppStorage("ferry.paste.ask") var askBeforeQueue = true
     var timelineSpacing: CGFloat { compact ? 10 : 22 }
