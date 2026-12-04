@@ -98,7 +98,8 @@ func migrateTimelines(ctx context.Context, tx *sql.Tx) error {
 		// Do not recompute either from messages or advance a trigger while migrating.
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO timelines (id,name,archive_id,revision)
-			SELECT 'default','Default',archive_id,revision FROM export_state WHERE singleton = 1;
+			SELECT 'default','Default',archive_id,revision FROM export_state WHERE singleton = 1
+			ON CONFLICT(id) DO NOTHING; -- export_state again: an older release ran on this database
 			DROP TRIGGER IF EXISTS export_on_message;
 			DROP TRIGGER IF EXISTS export_on_edit;
 			DROP TRIGGER IF EXISTS export_on_recall;

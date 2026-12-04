@@ -323,7 +323,7 @@ textarea:disabled { color: var(--faint); }
 
 @media (min-width: 641px) {
   .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto var(--content-left); background: transparent; }
-  .welcome:not([hidden]) ~ .composer-shell .footnote { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
+  .welcome:not([hidden]) ~ .composer-shell .footnote:not(:empty) { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
 }
 
 @media (prefers-color-scheme: dark) {

@@ -40,7 +40,7 @@ struct NavigationMenu: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     if model.plainFeed {
-                        Text(PlainFeed.updateNote).font(.footnote).foregroundStyle(.secondary)
+                        Text("This Ferry server only supports sending, receiving and deleting. Update your Ferry server for the rest.").font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("plain-feed-note")
                     } else if model.timelines.isEmpty && model.timelineError == nil {
                         Text("Only Default is available on this server.").font(.footnote).foregroundStyle(.secondary)
