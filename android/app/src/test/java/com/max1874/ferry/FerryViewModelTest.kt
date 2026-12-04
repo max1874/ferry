@@ -1848,6 +1848,84 @@ class FerryViewModelTest {
 
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
+    private val agent = TimelineInfo("f".repeat(32), "Agent", protected = true)
+    private val work = TimelineInfo("a".repeat(32), "Work")
+    private val ready = LocalAiStatus(true, agent.id, "Agent", "d".repeat(32), canOperate = true, online = true,
+        commands = listOf(AiCommand("/status", "Show status"), AiCommand("/queue", "Inspect waiting turns"), AiCommand("/next", "Run next")))
+
+    private fun TestScope.agentTimeline(peer: FakeService, vararg rows: FerryMessage): FerryViewModel {
+        peer.timelinesResult = { listOf(TimelineInfo("default", "Default"), agent, work) }
+        peer.aiResult = { _, _ -> ready }
+        peer.historyResult = { _, _ -> HistoryPage(SearchPage(rows.toList(), 0), rows.maxOfOrNull { it.sequence } ?: 0L, 0, 0, 0) }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.requestTimeline(agent); runCurrent()
+        assertEquals(agent.id, model.state.value.timelineId)
+        assertTrue(model.state.value.agentReady)
+        return model
+    }
+
+    @Test fun agentPromptsCommandsAndLiteralSlashTextAreDistinctTurns() = runTest {
+        val peer = FakeService()
+        val model = agentTimeline(peer)
+        for (draft in listOf("Summarize the week", "/status", "/nope please", "/queue clear")) {
+            model.updateDraft(draft); model.send(); runCurrent()
+            assertEquals("", model.state.value.draft)
+        }
+        assertEquals(listOf("prompt", "command", "prompt", "command"), peer.interactions.map { it.getString("kind") })
+        assertEquals(listOf("Summarize the week", "/status", "/nope please", "/queue clear"), peer.interactions.map { it.getString("text") })
+        assertTrue(peer.interactions.all { it.getString("revision") == ready.revision && it.getString("id").matches(Regex("[0-9a-f]{32}")) })
+        assertEquals(4, peer.interactions.map { it.getString("id") }.distinct().size)
+        assertEquals(4, model.state.value.agent.receipts.first().number)
+        model.disconnect()
+    }
+
+    @Test fun agentRejectionKeepsTheDraftAndAnUnknownOutcomeIsReconciledNotResent() = runTest {
+        val peer = FakeService().apply { interactionResult = { throw FerryApiException(409, "ai_offline", "connector offline") } }
+        val model = agentTimeline(peer)
+        model.updateDraft("hello"); model.send(); runCurrent()
+        assertEquals("hello", model.state.value.draft)
+        assertEquals("Not submitted: connector offline", model.state.value.agent.feedback)
+        assertNull(model.state.value.agent.pending)
+
+        peer.interactionResult = { throw java.io.IOException("connection reset") }
+        model.send(); runCurrent()
+        val pending = model.state.value.agent.pending!!
+        assertTrue(pending.unknown)
+        assertTrue(!model.state.value.canSend)
+        model.send(); runCurrent()
+        assertEquals(2, peer.interactions.size) // No second POST while the first is unresolved.
+        model.requestTimeline(work); runCurrent() // Switching would drop the unresolved turn: ask first.
+        assertEquals(work, model.state.value.pendingTimeline)
+        model.cancelTimelineSwitch()
+        model.checkAgentOutcome(); runCurrent()
+        assertEquals(listOf(pending.id), peer.receiptReads)
+        assertNull(model.state.value.agent.pending)
+        assertEquals("completed", model.state.value.agent.receipts.first().state)
+        assertEquals("", model.state.value.draft)
+        model.disconnect()
+    }
+
+    @Test fun replyChoiceIsOneShotAndOnlyABusySessionReleasesIt() = runTest {
+        val choice = ReplyChoice("Yes", "e".repeat(32))
+        val reply = FerryMessage.Text("r1", 5, "Agent", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "Continue?", agent = true,
+            replyMarkup = listOf(listOf(choice, ReplyChoice("No", "f".repeat(32)))))
+        val peer = FakeService().apply { interactionResult = { throw FerryApiException(409, "ai_session_busy", "busy") } }
+        val model = agentTimeline(peer, reply)
+        val shown = model.state.value.messages.single()
+        assertTrue(model.state.value.menuLive(shown))
+        model.chooseReply(shown, choice); runCurrent()
+        assertEquals(listOf("action"), peer.interactions.map { it.getString("kind") })
+        assertEquals(choice.callbackData, peer.interactions.single().getString("callback_data"))
+        assertTrue(!peer.interactions.single().has("text"))
+        assertTrue("r1" !in model.state.value.agent.used) // Busy: the menu was not consumed.
+        peer.interactionResult = { AiReceipt(it.getString("id"), "queued") }
+        model.chooseReply(shown, choice); runCurrent()
+        model.chooseReply(shown, choice); runCurrent()
+        assertEquals(2, peer.interactions.size)
+        assertTrue("r1" in model.state.value.agent.used)
+        model.disconnect()
+    }
+
     private fun TestScope.connectedComposer(
         content: ContentStore,
         service: FakeService = FakeService(),
@@ -1900,6 +1978,20 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
+        override suspend fun timelines(endpoint: ServerEndpoint, token: String) = timelinesResult()
+        var aiResult: suspend (Boolean?, String?) -> LocalAiStatus = { _, _ -> throw FerryApiException(404, "not_found", "old server") }
+        override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?) = aiResult(enabled, revision)
+        val interactions = mutableListOf<org.json.JSONObject>()
+        var interactionResult: suspend (org.json.JSONObject) -> AiReceipt = { AiReceipt(it.getString("id"), "queued") }
+        override suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt {
+            val json = org.json.JSONObject(String(body)); interactions += json; return interactionResult(json)
+        }
+        var receiptResult: suspend (String) -> AiReceipt = { AiReceipt(it, "completed") }
+        val receiptReads = mutableListOf<String>()
+        override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
+            receiptReads += id; return receiptResult(id)
+        }
         var historyResult: (suspend (History, Long) -> HistoryPage)? = null
         override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long) =
             historyResult?.invoke(kind, before) ?: throw PagingUnavailable(plainFeed = true)

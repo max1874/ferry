@@ -53,6 +53,12 @@ Display preferences, notification preferences and local-lock verification data s
 
 Notifications query your Ferry server using the existing connection. A Web tab must remain open; Android scheduled work and iOS background refresh depend on operating-system scheduling and permission. There is no project-operated push service. Optional previews can place message text or a filename in the operating system's notification interface; they start off and are suppressed while a local lock is configured.
 
+## Optional Agent connector
+
+AI compatibility is off by default. If an operator enables it and supplies its dedicated token to a connector, explicitly submitted Agent turns and bounded quoted references can be delivered to that connector. The operator chooses the processing service and its data practices; Ferry neither selects a model provider nor sends ordinary history to one automatically. Prompts and replies remain shared server history visible to joined devices.
+
+The dedicated connector token can claim admitted work and return its results, but cannot browse arbitrary history or administer Ferry. Disabling compatibility hides the managed timeline without erasing messages or revoking the token. Revoke the token separately to withdraw access; copies already received by the connector or its processor remain outside Ferry's control. See the [user guide](docs/user-guide.md#use-the-agent-timeline) and [protocol](docs/ai-connector-protocol.md).
+
 ## Network security
 
 Ferry is designed for a trusted private network and uses unencrypted HTTP unless the deployer puts it behind their own TLS reverse proxy. Other people on the same network may be able to observe traffic. See [SECURITY.md](SECURITY.md).

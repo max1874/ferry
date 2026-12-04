@@ -133,6 +133,8 @@ interface NotificationHost {
     fun dismiss(timeline: String?)
     /** Withdraw previews after the local lock changes. */
     fun privacyChanged()
+    fun startAgentWait(wait: AgentWait)
+    fun stopAgentWait()
     fun scheduleChecks(enabled: Boolean)
 
     companion object {
@@ -143,6 +145,8 @@ interface NotificationHost {
             override fun post(origin: String, token: String, alerts: List<FerryAlert>) = Unit
             override fun dismiss(timeline: String?) = Unit
             override fun privacyChanged() = Unit
+            override fun startAgentWait(wait: AgentWait) = Unit
+            override fun stopAgentWait() = Unit
             override fun scheduleChecks(enabled: Boolean) = Unit
         }
     }
@@ -298,4 +302,112 @@ internal suspend fun backgroundCheck(service: FerryService, store: NotificationS
     } catch (_: Exception) {
         true
     }
+}
+
+// ---- Background Agent wait ------------------------------------------------------------------------
+
+internal const val AGENT_WAIT_LIMIT_MS = 30 * 60_000L
+internal const val AGENT_WAIT_POLL_MS = 4_000L
+private const val RECEIPT_GONE = "gone"
+
+enum class WaitEnd { Replied, Ended, Stopped }
+
+/** This device's submitted turn in the managed timeline, followed after the app left the foreground.
+ * [after] is the creation sequence already shown (or -1 to start at the head); [ticket] names this start. */
+data class AgentWait(val origin: String, val timeline: String, val name: String, val receipt: String, val after: Long,
+                     val ticket: Long = 0)
+
+/** What the wait reads from the platform on every round. [session] is the stored credential while the same
+ * server is saved; [foreground] also turns true once this wait was replaced or stopped. */
+internal class WaitEnvironment(
+    val clock: () -> Long,
+    val sleep: suspend (Long) -> Unit,
+    val session: () -> String?,
+    val foreground: () -> Boolean,
+    val allowed: () -> Boolean,
+    val prefs: () -> NotificationPrefs,
+    val hidePreview: () -> Boolean,
+    val post: (String, List<FerryAlert>) -> Unit,
+)
+
+/** Checked before every round. */
+internal fun waitOver(now: Long, deadline: Long, foreground: Boolean, agentReplies: Boolean): Boolean =
+    foreground || !agentReplies || now >= deadline
+
+/** A settled receipt ends the wait. Only a failed, cancelled or unknown turn gets "The Agent turn ended". */
+internal fun receiptEnd(state: String?): WaitEnd? = when (state) {
+    "failed", "cancelled", "unknown" -> WaitEnd.Ended
+    "completed", RECEIPT_GONE -> WaitEnd.Stopped
+    else -> null // queued, claimed, or not read this round
+}
+
+/** This device's turn among the open managed timeline's receipts, still queued or working. */
+internal fun FerryUiState.waitingTurn(): String? {
+    if (!timelineProtected) return null
+    agent.pending?.id?.takeIf { it.isNotEmpty() }?.let { return it }
+    return agent.receipts.firstOrNull { it.state == "queued" || it.state == "claimed" }?.id
+}
+
+/** Read the managed timeline and the receipt every few seconds until the reply arrives, the receipt settles,
+ * 30 minutes pass, the app returns, the option is off or the credential is gone. Never sends anything. */
+internal suspend fun followAgentTurn(service: FerryService, store: NotificationStore, wait: AgentWait, env: WaitEnvironment): WaitEnd {
+    val server = ServerEndpoint.parse(wait.origin)
+    val timeline = TimelineInfo(wait.timeline, wait.name, protected = true)
+    val deadline = env.clock() + AGENT_WAIT_LIMIT_MS
+    // A replacement credential starts a different session; it must never inherit this wait or its response.
+    val token = try { env.session() } catch (_: Exception) { null } ?: return WaitEnd.Stopped
+    fun delivery(): NotificationDelivery? = try {
+        val prefs = env.prefs()
+        if (env.session() != token || !env.allowed() || waitOver(env.clock(), deadline, env.foreground(), prefs.agentReplies)) null
+        else NotificationDelivery(prefs, env.hidePreview())
+    } catch (_: Exception) { null }
+    suspend fun replied(): Boolean {
+        if (delivery() == null) return false
+        if (store.cursor(server.origin, timeline.id) == null) {
+            val head = if (wait.after >= 0) wait.after else service.headCursor(server.scoped(timeline.id), token)
+            if (delivery() == null) return false
+            store.seed(server.origin, timeline.id, head)
+        }
+        return checkTimelines(service, store, server, token, listOf(timeline), pages = 8,
+            delivery = { delivery() }) { env.post(token, it) }.any { it.agent }
+    }
+    while (true) {
+        if (delivery() == null) return WaitEnd.Stopped
+        try {
+            if (replied()) return WaitEnd.Replied
+            if (delivery() == null) return WaitEnd.Stopped
+            val end = receiptEnd(receiptState(service, server, token, wait))
+            if (delivery() == null) return WaitEnd.Stopped
+            if (end != null) {
+                if (replied()) return WaitEnd.Replied // A reply committed with the completion.
+                val current = delivery() ?: return WaitEnd.Stopped
+                if (end == WaitEnd.Ended) {
+                    current.prepare(FerryAlert(timeline.id, agent = true, title = "The Agent turn ended"))?.let { env.post(token, listOf(it)) }
+                }
+                return end
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: FerryApiException) {
+            if (error.status == 401) return WaitEnd.Stopped
+        } catch (_: Exception) {
+            // Not read this round. The deadline still bounds the wait.
+        }
+        env.sleep(AGENT_WAIT_POLL_MS)
+    }
+}
+
+/** A refusal other than 401/408/429 means this device has no such turn: the wait has nothing to follow. */
+private suspend fun receiptState(service: FerryService, server: ServerEndpoint, token: String, wait: AgentWait): String? = try {
+    service.interactionReceipt(server, token, wait.timeline, wait.receipt).state
+} catch (error: CancellationException) {
+    throw error
+} catch (error: FerryApiException) {
+    when {
+        error.status == 401 -> throw error
+        error.status in 400..499 && error.status != 408 && error.status != 429 -> RECEIPT_GONE
+        else -> null
+    }
+} catch (_: Exception) {
+    null
 }

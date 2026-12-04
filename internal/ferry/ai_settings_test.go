@@ -179,3 +179,93 @@ func aiTestGrant(t *testing.T, s *Store, ctx context.Context, want error) string
 	}
 	return gen
 }
+
+func TestLocalAIConnectorBoundariesAndCredentialFences(t *testing.T) {
+	h, s := newRawTestApp(t, false)
+	owner, other := catalogJoin(t, h), catalogJoin(t, h)
+	st := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
+	path := catalogPath + "/" + st.TimelineID + "/interactions"
+	invoke := fmt.Sprintf(`{"id":"%s","revision":%q,"kind":"prompt","text":"test"}`, oldMessageID, st.Revision)
+	aiTestCall(t, h, owner.Token, "POST", catalogPath+"/default/interactions", invoke, 404)
+	for _, body := range []string{`{"name":"Pi","scope":"ai_bridge"}`, `{"name":"Pi","scope":"ai_bridge","timeline_id":"default"}`, `{"name":"Pi","scope":"read","timeline_id":""}`} {
+		aiTestCall(t, h, owner.Token, "POST", integrationSettingsPath, body, 400)
+	}
+	aiTestIssue(t, h, owner.Token, oldMessageID, 404)
+	bridge := aiTestIssue(t, h, owner.Token, st.TimelineID, 201)
+	if bridge.TimelineID != st.TimelineID {
+		t.Fatal("missing immutable grant association")
+	}
+	aiTestIssue(t, h, other.Token, st.TimelineID, 409)
+	const claim = "/api/v1/ai/claim"
+	poll := fmt.Sprintf(`{"client_id":%q,"busy":false}`, oldFileID)
+	aiTestToggle(t, h, "", st.Revision, false, 401)
+	aiTestIssue(t, h, "", st.TimelineID, 401)
+	aiTestCall(t, h, "", "POST", claim, poll, 401)
+	for _, scope := range []string{"read", "read_write"} {
+		var generic issuedIntegration
+		decodeResponse(t, aiTestCall(t, h, owner.Token, "POST", integrationSettingsPath, fmt.Sprintf(`{"scope":%q,"name":"generic"}`, scope), 201), &generic)
+		for _, ep := range []string{claim, "/api/v1/ai/result", "/api/v1/ai/menu", path} {
+			aiTestCall(t, h, generic.Token, "POST", ep, `{}`, 403)
+		}
+		aiTestCall(t, h, generic.Token, "GET", localAIPath, "", 403)
+		aiTestToggle(t, h, generic.Token, st.Revision, false, 403)
+		aiTestIssue(t, h, generic.Token, st.TimelineID, 403)
+		aiTestCall(t, h, generic.Token, "GET", catalogPath+"/"+st.TimelineID+"/messages", "", 200)
+	}
+	for _, ep := range []string{claim, "/api/v1/ai/result", "/api/v1/ai/menu"} {
+		aiTestCall(t, h, owner.Token, "POST", ep, `{}`, 403)
+	}
+	for _, op := range []struct{ method, path string }{{"GET", catalogPath}, {"GET", localAIPath}, {"GET", "/api/v1/session"}, {"GET", catalogPath + "/" + st.TimelineID + "/messages"}, {"POST", "/api/v1/messages/text"}, {"POST", path}, {"POST", integrationSettingsPath}} {
+		aiTestCall(t, h, bridge.Token, op.method, op.path, "", 403)
+	}
+	aiTestCall(t, h, bridge.Token, "POST", claim, poll, 200)
+	if !aiTestStatus(t, h, other.Token).Online {
+		t.Fatal("live bridge not reported online")
+	}
+	ctx := aiTestPrincipal(t, s, bridge.Token)
+	if gen := aiTestGrant(t, s, ctx, nil); gen != st.Revision {
+		t.Fatal("unexpected initial grant generation")
+	}
+	tail := integrationSettingsPath + "/" + bridge.ID
+	aiTestCall(t, h, other.Token, "POST", tail+"/regenerate", "", 404)
+	var rotated issuedIntegration
+	decodeResponse(t, aiTestCall(t, h, owner.Token, "POST", tail+"/regenerate", "", 200), &rotated)
+	aiTestGrant(t, s, ctx, ErrUnauthorized)
+	aiTestCall(t, h, bridge.Token, "POST", claim, poll, 401)
+	changed := aiTestStatus(t, h, owner.Token)
+	if changed.Online || changed.Revision == st.Revision || rotated.TimelineID != st.TimelineID {
+		t.Fatal("rotation did not fence the active session")
+	}
+	ctx = aiTestPrincipal(t, s, rotated.Token)
+	if aiTestGrant(t, s, ctx, nil) != changed.Revision {
+		t.Fatal("rotated credential not usable")
+	}
+	// A peer can toggle shared AI but cannot replace the issuer's token by doing so.
+	off := aiTestToggle(t, h, other.Token, changed.Revision, false, 200)
+	aiTestGrant(t, s, ctx, errAIDisabled)
+	aiTestCall(t, h, owner.Token, "POST", tail+"/regenerate", "", 409)
+	aiTestToggle(t, h, other.Token, off.Revision, true, 200)
+	aiTestIssue(t, h, other.Token, st.TimelineID, 409)
+	before := aiTestStatus(t, h, owner.Token)
+	aiTestCall(t, h, owner.Token, "DELETE", tail, "", 204)
+	aiTestGrant(t, s, ctx, ErrUnauthorized)
+	after := aiTestStatus(t, h, owner.Token)
+	if before.Revision == after.Revision {
+		t.Fatal("revoke left old generation")
+	}
+	replacement := aiTestIssue(t, h, other.Token, st.TimelineID, 201)
+	ctx = aiTestPrincipal(t, s, replacement.Token)
+	aiTestCall(t, h, owner.Token, "DELETE", "/api/v1/devices/"+other.Device.ID, "", 204)
+	aiTestGrant(t, s, ctx, ErrUnauthorized)
+	live := aiTestStatus(t, h, owner.Token)
+	if live.Revision == after.Revision {
+		t.Fatal("owner cascade did not fence binding")
+	}
+	staleDevice := context.WithValue(t.Context(), deviceContextKey{}, other.Device)
+	if _, err := s.toggleAI(staleDevice, false, live.Revision); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("stale device toggle: %v", err)
+	}
+	if _, err := s.issueIntegration(staleDevice, other.Device.ID, "stale", aiBridgeScope, st.TimelineID); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("stale device mint: %v", err)
+	}
+}

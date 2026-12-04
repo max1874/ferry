@@ -185,13 +185,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        (replyDraft == nil || replyProblem == nil && files.isEmpty) && sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        (!timeline.protected || agentCanSend) && (replyDraft == nil || replyProblem == nil && files.isEmpty) && sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
     var queueRoom: Int { Self.queueLimit - files.count }
 
-    var canAddFiles: Bool { replyDraft == nil && !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
+    var canAddFiles: Bool { !timeline.protected && replyDraft == nil && !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
 
     func start() async {
         guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -236,6 +236,7 @@ final class AppModel {
     /// queued meanwhile wait for the next Send.
     func send() async {
         guard let endpoint, let token, canSend else { return }
+        if timeline.protected { if let task = sendAgent() { await task.value }; return }
         // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
         guard !files.isEmpty || draft.utf8.count <= 65_536 else {
             sendError = "Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept."
@@ -383,7 +384,7 @@ final class AppModel {
         guard supportsReplies, isActive, !localLock.locked, phase == .connected, timelineBefore != nil,
               messages.contains(message), !isRecalled(message.id), recallSelection == nil, !preparingFiles, !voice.busy, !camera.busy,
               TimelineJSON.hex(message.id), message.sequence > 0, files.isEmpty, !isSending else { return false }
-        return !timeline.protected
+        return !timeline.protected || agentReady && agent.pending == nil && agent.media == nil
     }
 
     /// A file group's Reply quotes its whole send through its first file, as on Web; nil when the group offers none.
@@ -408,7 +409,7 @@ final class AppModel {
     }
 
     func cancelReply() {
-        guard replyDraft != nil, !isSending else { return }
+        guard replyDraft != nil, !isSending, agent.pending?.busy != true else { return }
         replyDraft = nil
     }
 
@@ -522,6 +523,7 @@ final class AppModel {
     /// Room for `count` more files. A refusal adds none of them.
     func canQueue(_ count: Int) -> Bool {
         guard replyDraft == nil else { sendError = "Cancel the reply to add files."; return false }
+        guard !timeline.protected else { sendError = "File turns are unavailable. No files added."; return false }
         guard isActive, !localLock.locked else { return false }
         guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
         guard count > 0, count <= queueRoom else {
@@ -858,16 +860,22 @@ final class AppModel {
 
     /// Work that must finish (or be stopped) before leaving the timeline.
     var timelineBusy: Bool {
-        isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
+        agent.pending?.busy == true || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
             || timelineEditor?.busy == true || autoCleanup?.working == .saving
     }
 
     /// Unsent work that a timeline switch would discard.
     var hasUnsentWork: Bool {
-        replyDraft != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
+        agent.media != nil || agent.pending?.unknown == true || replyDraft != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
     }
 
     /// Read the shared catalog. A server without named timelines leaves the app on Default only.
+    func openAgent(_ status: LocalAIStatus) {
+        guard status.enabled, timelines.contains(where: { $0.id == status.timelineID }) else { return }
+        requestTimeline(TimelineInfo(id: status.timelineID, name: status.timelineName, protected: true))
+    }
+
+
     func loadTimelines() {
         // A plain feed server has no catalog route: the app stays on Default without asking.
         guard isActive, !localLock.locked, currentDevice != nil, catalogTicket == nil, !plainFeed else { return }
@@ -1316,6 +1324,7 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active { interruptAgent() }
         if !active {
             tags.leaveConfirmation(); tags.dropPanel()
             closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil
@@ -1329,6 +1338,7 @@ final class AppModel {
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
+            resumeAgent()
             voice.startIfAuthorized(in: self); camera.advance(in: self)
             if token != nil && phase != .setup { startPolling() }
             else { Task { await start() } }
@@ -1355,6 +1365,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        interruptAgent()
         replyDraft = nil
         tags.dropPanel()
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
@@ -1595,10 +1606,12 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        resetAgent()
         rememberNotificationCursor()
         if self.endpoint?.origin != endpoint.origin || self.token != token {
             notificationRoute = nil
             notifier.clear()
+            awaitedTurn = nil; endAgentWait()
             NotifyCursors.clear(defaults)
             FerryBackgroundRefresh.cancel()
         }
@@ -1706,6 +1719,7 @@ final class AppModel {
 
     @discardableResult
     private func refreshMessages(generation current: UUID) async -> Bool {
+        refreshAgentIfDue()
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         do {
             if usesPagedHistory && timelineBefore == nil {
@@ -1790,6 +1804,7 @@ final class AppModel {
     /// Edits update a row in place. Older polls and upload receipts cannot overwrite a newer version;
     /// deletion tombstones always win. An edit received before its original waits for that timeline row.
     private func append(_ incoming: [MessagePayload], allowInsert: Bool = true) {
+        defer { for row in messages { noteMenu(row) } }
         tags.absorb(incoming, mark: 0, model: self)
         var fresh: [MessagePayload] = []
         for message in incoming {
@@ -2108,6 +2123,267 @@ final class AppModel {
             phase = token == nil ? .setup : .offline
         }
     }
+    // ---- Managed Agent timeline -------------------------------------------------------------
+    private(set) var agent = AgentPanel()
+    private var agentTask: Task<Void, Never>?
+    private var agentTicket: UUID?
+    private var agentStatusTask: Task<Void, Never>?
+    private var agentStatusTicket: UUID?
+    private var nextAgentRead: ContinuousClock.Instant?
+    private var receiptTask: Task<Void, Never>?
+    private var receiptTicket: UUID?
+
+    private static func newRequestID() -> String {
+        (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+    }
+
+    /// A Ferry-coded 4xx other than 408 proves the server refused the request. Nothing else does.
+    private static func definiteRefusal(_ error: Error) -> FerryAPIError? {
+        guard let api = error as? FerryAPIError, !api.code.isEmpty, (400..<500).contains(api.status), api.status != 408 else { return nil }
+        return api
+    }
+
+    /// Read the binding while the managed timeline is open: at most every 5 s from the poll, or on request.
+    private func refreshAgentIfDue(force: Bool = false) {
+        guard isActive, !localLock.locked, timeline.protected, currentDevice != nil, agentStatusTicket == nil else { return }
+        let now = ContinuousClock.now
+        if !force, let nextAgentRead, now < nextAgentRead { return }
+        nextAgentRead = now.advanced(by: .seconds(5))
+        let ticket = UUID(), current = generation, id = timeline.id
+        agentStatusTicket = ticket
+        agentStatusTask = Task {
+            defer { if agentStatusTicket == ticket { agentStatusTicket = nil; agentStatusTask = nil } }
+            do {
+                let status = try await foreground { try await $0.localAI(endpoint: $1, token: $2, enabled: nil, revision: nil) }
+                guard agentStatusTicket == ticket, current == generation, timeline.id == id else { return }
+                // Unchanged polls must not invalidate every view that reads the binding.
+                if agent.status != status { agent.status = status }
+                let problem: String? = status.timelineID == id ? nil : "This timeline is no longer connected to an AI connector."
+                if agent.statusError != problem { agent.statusError = problem }
+                for row in messages { noteMenu(row) }
+            } catch {
+                guard agentStatusTicket == ticket, current == generation, timeline.id == id, !Self.cancelled(error) else { return }
+                agent.status = nil
+                agent.statusError = (error as? FerryAPIError)?.status == 404
+                    ? "AI compatibility is not available on this server." : "Status not confirmed. Refresh to check."
+            }
+        }
+    }
+
+    func refreshAgent() { refreshAgentIfDue(force: true) }
+
+    /// Remember the binding revision a reply menu was first shown under; a new version shows it afresh.
+    private func noteMenu(_ row: MessagePayload) {
+        guard row.agent, row.replyMarkup != nil, let revision = agentStatus?.revision,
+              agent.menus[row.id]?.version != row.editSequence else { return }
+        agent.menus[row.id] = ShownMenu(version: row.editSequence, revision: revision)
+        agent.used.remove(row.id)
+    }
+
+    /// Fills the draft only. Send decides what it is.
+    func chooseCommand(_ command: AICommand) {
+        guard agentReady, agent.pending == nil, AgentCommands.matches(agentStatus, draft: draft).contains(command) else { return }
+        draft = command.command
+    }
+
+    /// One-shot reply choice. All siblings refer to this choice, so the whole menu is fenced at once.
+    @discardableResult func chooseReply(_ message: MessagePayload, _ choice: ReplyChoice) -> Task<Void, Never>? {
+        guard isActive, !localLock.locked, messages.contains(message), agentChoiceReady,
+              !agent.used.contains(message.id), menuLive(message),
+              message.replyMarkup?.contains(where: { $0.contains(choice) }) == true else { return nil }
+        agent.used.insert(message.id)
+        return submitAgent(.action, text: nil, callback: choice.callbackData, draft: nil, revision: draftRevision, menu: message.id)
+    }
+
+    private func sendAgent() -> Task<Void, Never>? {
+        guard let status = agentStatus, agentReady, agent.pending == nil else { return nil }
+        guard files.isEmpty && agent.media == nil else { agent.feedback = "File turns are unavailable. No files were uploaded or submitted."; return nil }
+        let text = draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if text.utf8.count > 65536 { agent.feedback = "Text exceeds 64 KiB. Shorten the message."; return nil }
+        // A reply is always a prompt: the quoted original goes to the connector as reference text.
+        if let reply = replyDraft {
+            guard replyProblem == nil else { return nil }
+            return submitAgent(.prompt, text: text, callback: nil, draft: text, revision: draftRevision, menu: nil, reply: reply.id,
+                               replyGroup: reply.group > 0)
+        }
+        return submitAgent(AgentCommands.isCommand(status, text) ? .command : .prompt, text: text, callback: nil,
+                           draft: text, revision: draftRevision, menu: nil)
+    }
+
+    private func submitAgent(_ kind: AIKind, text: String?, callback: String?, files ids: [String] = [],
+                             draft: String?, revision: UInt64, menu: String?, media: Bool = false, reply: String? = nil,
+                             replyGroup: Bool = false) -> Task<Void, Never>? {
+        let id = Self.newRequestID()
+        let body: Data
+        do {
+            guard let status = agentStatus else { throw TransferIssue("The connector binding is not confirmed.") }
+            body = try IntegrationJSON.interactionBody(id: id, revision: status.revision, kind: kind, text: text, callback: callback,
+                                                       files: ids, replyTo: reply, replyGroup: replyGroup)
+        } catch {
+            // Nothing left the device.
+            if let menu { agent.used.remove(menu) }
+            agent.feedback = "Not submitted: \(Self.readable(error))"
+            return nil
+        }
+        let submission = AgentSubmission(id: id, draft: draft, draftRevision: revision, menu: menu, media: media, reply: reply)
+        agent.pending = submission
+        agent.feedback = "Submitting…"
+        return startAgentExchange(submission, body: body)
+    }
+
+    private func startAgentExchange(_ submission: AgentSubmission, body: Data?) -> Task<Void, Never> {
+        let ticket = UUID()
+        agentTicket = ticket
+        let task = Task { await agentExchange(submission, body: body, ticket: ticket) }
+        agentTask = task
+        return task
+    }
+
+    /// POST a new turn, or (with no body) reconcile an uncertain one by its receipt. Never resend.
+    private func agentExchange(_ p: AgentSubmission, body: Data?, ticket: UUID) async {
+        let current = generation, id = timeline.id, requestID = p.id
+        func live() -> Bool { current == generation && agentTicket == ticket && agent.pending?.id == requestID && timeline.id == id }
+        do {
+            let receipt: AIReceipt = try await foreground { client, endpoint, token in
+                if let body {
+                    return try await client.submitInteraction(endpoint: endpoint, token: token, timeline: id, body: body, id: requestID)
+                }
+                return try await client.interactionReceipt(endpoint: endpoint, token: token, timeline: id, id: requestID)
+            }
+            guard live() else { return }
+            // From here the receipt, not an admission banner, reports the outcome.
+            if p.draft != nil && p.draftRevision == draftRevision { draft = "" }
+            if let reply = p.reply, replyDraft?.id == reply { replyDraft = nil }
+            let number = (agent.receipts.first?.number ?? 0) + 1
+            if p.media { agent.media = nil }
+            agent.pending = nil; agent.feedback = nil
+            agent.receipts = Array(([AgentReceiptView(id: receipt.id, number: number, state: receipt.state)] + agent.receipts).prefix(4))
+            agent.selected = receipt.id
+            watchReceipt()
+            agentTurnAdmitted(receipt.id, timeline: id, submitted: body != nil) // Notifications follow it.
+        } catch {
+            guard live() else { return }
+            // Only a server-owned rejection is definite. A timeout, proxy error, interruption or malformed
+            // receipt is not proof that no turn ran.
+            if body != nil, let api = Self.definiteRefusal(error) {
+                // A busy or offline refusal did not consume the choice.
+                if api.status == 429 || api.code == "ai_offline" || api.code == "ai_session_busy", let menu = p.menu { agent.used.remove(menu) }
+                agent.pending = nil
+                agent.feedback = "Not submitted: \(Self.readable(error))"
+                refreshAgentIfDue(force: true)
+            } else {
+                var unknown = p
+                unknown.busy = false; unknown.unknown = true
+                agent.pending = unknown
+                agent.feedback = "Outcome unknown: \(Self.readable(error)) Check the receipt before starting another turn."
+            }
+        }
+    }
+
+    /// Read the receipt of an uncertain turn by its own ID. It never posts again.
+    @discardableResult func checkAgentOutcome() -> Task<Void, Never>? {
+        guard isActive, !localLock.locked, timeline.protected, var p = agent.pending, p.unknown, !p.busy, !p.id.isEmpty else { return nil }
+        p.busy = true
+        agent.pending = p
+        agent.feedback = "Checking receipt…"
+        return startAgentExchange(p, body: nil)
+    }
+
+    /// Leave an uncertain turn or a file draft without resending anything. The UI confirms first.
+    func abandonAgentTurn() {
+        let p = agent.pending
+        guard p?.busy != true, p?.unknown == true || agent.media != nil else { return }
+        var sent: UInt64?
+        if let p, p.draft != nil { sent = p.draftRevision } else if let media = agent.media { sent = media.captionRevision }
+        if sent == draftRevision { draft = "" }
+        let media = agent.media != nil
+        if media { for file in files { removeFile(file.id) } }
+        agent.pending = nil; agent.media = nil
+        agent.feedback = media ? "File draft discarded. Nothing was resent." : "Previous outcome unknown. Nothing was resent."
+    }
+
+    @discardableResult private func watchReceipt(manual: Bool = false) -> Task<Void, Never>? {
+        receiptTask?.cancel(); receiptTask = nil; receiptTicket = nil
+        for i in agent.receipts.indices where agent.receipts[i].checking { agent.receipts[i].checking = false }
+        guard let start = agent.receipts.first(where: { $0.id == agent.selected }) else { return nil }
+        let ticket = UUID()
+        receiptTicket = ticket
+        let task = Task { await followReceipt(start, manual: manual, ticket: ticket) }
+        receiptTask = task
+        return task
+    }
+
+    private func followReceipt(_ start: AgentReceiptView, manual: Bool, ticket: UUID) async {
+        let current = generation, id = timeline.id
+        func live() -> Bool { receiptTicket == ticket && current == generation && timeline.id == id && isActive }
+        var entry = start, manual = manual
+        while true {
+            if !manual {
+                // Queued or claimed only, every 3 s, up to 12 reads; a tap reads again without spending one.
+                guard entry.running, !entry.unavailable, entry.remaining > 0 else { return }
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                entry.remaining -= 1
+            }
+            guard live() else { return }
+            entry.checking = true
+            putReceipt(entry)
+            let receiptID = entry.id
+            do {
+                let receipt: AIReceipt = try await foreground {
+                    try await $0.interactionReceipt(endpoint: $1, token: $2, timeline: id, id: receiptID)
+                }
+                entry.state = receipt.state; entry.unavailable = false
+            } catch {
+                entry.unavailable = true // Keep the last reported state; the ID stays available for a check.
+            }
+            guard live() else { return }
+            entry.checking = false
+            putReceipt(entry)
+            manual = false
+        }
+    }
+
+    private func putReceipt(_ view: AgentReceiptView) {
+        if let index = agent.receipts.firstIndex(where: { $0.id == view.id }) { agent.receipts[index] = view }
+    }
+
+    @discardableResult func checkReceipt(_ id: String? = nil) -> Task<Void, Never>? {
+        guard isActive, !localLock.locked, timeline.protected, agent.pending == nil else { return nil }
+        if let id, agent.receipts.contains(where: { $0.id == id }) { agent.selected = id }
+        guard agent.receipts.contains(where: { $0.id == agent.selected && !$0.checking }) else { return nil }
+        return watchReceipt(manual: true)
+    }
+
+    /// Leaving the foreground stops every agent request. A submission whose reply was not read becomes
+    /// unknown: it may already have run, so it is reconciled by receipt and never shown as not sent.
+    private func interruptAgent() {
+        agentTicket = nil; agentTask?.cancel(); agentTask = nil
+        agentStatusTicket = nil; agentStatusTask?.cancel(); agentStatusTask = nil; nextAgentRead = nil
+        receiptTicket = nil; receiptTask?.cancel(); receiptTask = nil
+        agent.status = nil // Readiness is read again on return.
+        for i in agent.receipts.indices where agent.receipts[i].checking { agent.receipts[i].checking = false }
+        guard var p = agent.pending, p.busy else { return }
+        p.busy = false; p.unknown = true
+        agent.pending = p
+        agent.feedback = "Outcome unknown: interrupted. Check the receipt before starting another turn."
+    }
+
+    private func resumeAgent() {
+        guard isActive, !localLock.locked, timeline.protected else { return }
+        refreshAgentIfDue()
+        if agent.pending == nil { watchReceipt() }
+    }
+
+    /// A new session or timeline: nothing from the previous managed timeline carries over.
+    private func resetAgent() {
+        agentTicket = nil; agentTask?.cancel(); agentTask = nil
+        agentStatusTicket = nil; agentStatusTask?.cancel(); agentStatusTask = nil; nextAgentRead = nil
+        receiptTicket = nil; receiptTask?.cancel(); receiptTask = nil
+        agent = AgentPanel()
+    }
+
     // ---- Notifications -----------------------------------------------------------------------------
     // Local notifications, never a push service. A check reads the forward feed of each enabled timeline the
     // user is not viewing, from a cursor seeded at the newest sequence, so old history never notifies. Only
@@ -2120,6 +2396,10 @@ final class AppModel {
     private(set) var notificationIssue: String?
     /// Bumped by an explicit action (turning an option on, an admitted Agent turn); the app scene then asks iOS.
     private(set) var notificationPermissionWanted = 0
+    private var agentWaitTicket: UUID?
+    private var agentWaitTask: Task<Void, Never>?
+    private var agentWaitID = UIBackgroundTaskIdentifier.invalid
+    private var awaitedTurn: NotifyTurn?
     private var notificationChecking = false
     private var notificationTicker: Task<Void, Never>?
     private var notificationRoute: NotifyRoute?
@@ -2133,6 +2413,20 @@ final class AppModel {
     /// The open timeline counts as viewed only while the scene is active and the chat is showing.
     private func notificationViewing(_ id: String) -> Bool {
         isActive && !localLock.locked && !changingServer && (phase == .connected || phase == .offline) && timeline.id == id
+    }
+
+    /// A turn of this device that may still produce a reply: one whose submission outcome is unknown in the open
+    /// managed timeline, or the latest admitted one until its receipt settles.
+    private var pendingAgentTurn: NotifyTurn? {
+        guard let session = notificationSession() else { return nil }
+        if timeline.protected, let id = agent.pending?.id, !id.isEmpty {
+            return NotifyTurn(owner: session.owner, timeline: timeline.id, receipt: id)
+        }
+        guard let awaitedTurn, awaitedTurn.owner == session.owner else { return nil }
+        // The chat already saw this receipt settle.
+        if awaitedTurn.timeline == timeline.id, let shown = agent.receipts.first(where: { $0.id == awaitedTurn.receipt }),
+           !shown.running, !shown.unavailable { return nil }
+        return awaitedTurn
     }
 
     private func notificationSession() -> NotifySession? {
@@ -2158,8 +2452,10 @@ final class AppModel {
         if !active { rememberNotificationCursor() }
         if background {
             notificationTicker?.cancel(); notificationTicker = nil
+            beginAgentWait()
             scheduleNotificationRefresh(signedIn: token != nil)
         } else {
+            endAgentWait()
             startNotificationTicker()
             if active { Task { await refreshNotificationAccess() } }
         }
@@ -2308,6 +2604,8 @@ final class AppModel {
     /// BGAppRefreshTask. SwiftUI cancels this task when iOS expires it; checks only read. Every run reads the enabled
     /// timelines: the managed one for Agent replies to any turn, from this device or another, and New messages.
     func backgroundRefresh() async {
+        let turn = notifySettings.agentReplies ? pendingAgentTurn : nil
+        if let turn, let session = notificationSession() { _ = await agentTurnSettled(turn, session: session) }
         let result = await checkNotifications(cold: true)
         if result == .signedOut { FerryBackgroundRefresh.cancel() } else { scheduleNotificationRefresh(signedIn: true) }
     }
@@ -2320,6 +2618,68 @@ final class AppModel {
         do { try FerryBackgroundRefresh.submit(); notificationIssue = nil }
         catch let issue as TransferIssue { notificationIssue = issue.message }
         catch { notificationIssue = "Background checks are unavailable: \(error.localizedDescription)" }
+    }
+
+    /// Backgrounding with a pending turn: keep reading for the short time iOS allows, then end the task.
+    private func beginAgentWait() {
+        guard agentWaitTask == nil, notifySettings.agentReplies, notificationAccess != .denied,
+              let turn = pendingAgentTurn, let session = notificationSession() else { return }
+        let ticket = UUID()
+        let id = UIApplication.shared.beginBackgroundTask(withName: "Ferry Agent reply") { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.endAgentWait(ticket)
+            }
+        }
+        guard id != .invalid else { return }
+        agentWaitTicket = ticket; agentWaitID = id
+        agentWaitTask = Task { [weak self] in
+            await self?.waitForAgent(turn, session: session)
+            self?.endAgentWait(ticket)
+        }
+    }
+
+    /// Expiry, completion or a return to the foreground. Each background task ends exactly once.
+    private func endAgentWait(_ ticket: UUID? = nil) {
+        guard ticket == nil || ticket == agentWaitTicket else { return }
+        agentWaitTicket = nil
+        agentWaitTask?.cancel(); agentWaitTask = nil
+        if agentWaitID != .invalid { UIApplication.shared.endBackgroundTask(agentWaitID); agentWaitID = .invalid }
+    }
+
+    /// Follows the turn's receipt and checks the timelines until it settles.
+    private func waitForAgent(_ turn: NotifyTurn, session: NotifySession) async {
+        var settled = false
+        while !Task.isCancelled, notificationLive(session) {
+            if !settled { settled = await agentTurnSettled(turn, session: session) ?? false }
+            guard !Task.isCancelled else { return }
+            // The check after the receipt settles still reads the reply it produced.
+            let result = await checkNotifications()
+            switch result {
+            case .signedOut: return
+            case .checked where settled: return
+            case .skipped where notificationAccess != .allowed: return
+            default: break
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Reads the turn's receipt by its own ID; it never resends. nil when the read failed.
+    private func agentTurnSettled(_ turn: NotifyTurn, session: NotifySession) async -> Bool? {
+        let settled: Bool
+        do {
+            let read = try await client.interactionReceipt(endpoint: session.endpoint, token: session.token,
+                                                           timeline: turn.timeline, id: turn.receipt)
+            settled = read.state != "queued" && read.state != "claimed"
+        } catch let error as FerryAPIError where error.status == 404 {
+            settled = true // Never admitted: no reply will come.
+        } catch {
+            _ = notificationFailed(error, session: session)
+            return nil
+        }
+        if settled && awaitedTurn == turn { awaitedTurn = nil }
+        return settled
     }
 
     func refreshNotificationAccess() async {
@@ -2352,6 +2712,14 @@ final class AppModel {
             cursors.save(defaults)
         }
         if turnedOn { notificationPermissionWanted &+= 1 }
+    }
+
+    /// An admitted (or reconciled) turn: the background wait follows it. The first one submitted while Agent replies
+    /// is on may ask for permission; asking after the POST keeps the system prompt from interrupting the submission.
+    private func agentTurnAdmitted(_ receipt: String, timeline id: String, submitted: Bool) {
+        if let session = notificationSession() { awaitedTurn = NotifyTurn(owner: session.owner, timeline: id, receipt: receipt) }
+        guard submitted, notifySettings.agentReplies, notificationAccess != .allowed, notificationAccess != .denied else { return }
+        notificationPermissionWanted &+= 1
     }
 
     /// A tapped notification opens its timeline through the usual switch, which asks before discarding unsent work.

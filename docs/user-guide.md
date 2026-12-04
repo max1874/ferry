@@ -95,6 +95,23 @@ Link previews are **off for the whole server by default**. Any connected device 
 
 Export the selected timeline as a readable transcript and original files, as individual downloads, or as a streamed ZIP. The folder exporter resumes using its receipts. The CLI supports Default; current native apps offer export for their selected timeline. A group export contains the displayed members. An export is a readable copy, not a server backup, and deletion cannot recall copies already saved elsewhere.
 
+## Use the Agent timeline
+
+AI compatibility is optional and off by default. It connects Ferry to a trusted process that implements the [connector protocol](ai-connector-protocol.md); Ferry does not bundle a model or choose an external processor for you. The protocol guide includes a runnable Python text checker for a first local transfer without a model.
+
+1. On a joined device, open **Settings → Integrations**, enable **AI compatibility**, and choose **Generate AI token**. Confirm the local app lock if prompted. Enabling the setting alone submits no work.
+2. Copy the secret shown once to your trusted connector's private configuration. Use the dedicated AI token, not an ordinary API or device token. Configure the Ferry address on that connector; never put the token in a URL, screenshot or chat.
+3. Start the connector, open the managed **Agent** timeline, type a message and press **Send**. The managed timeline is identified by the server, not its name: an ordinary timeline named Agent remains ordinary, and the managed one may be called Agent (2).
+4. Read the reply in the shared timeline. Other joined devices can see prompts and replies. Reading history, editing a message or sending in another timeline does not start an Agent turn.
+
+The command picker prepares a draft for review and Send. Buttons attached to an Agent reply submit a one-shot action when explicitly clicked; another device may already have used or invalidated that menu. Quoting a shared message sends your explicit reply with a bounded reference to the quoted text or file metadata; it does not grant the connector general history access.
+
+If a submission loses its acknowledgement, use **Check receipt** before deciding what to do. An uncertain result is not permission to replay work. A stop request asks the connector to interrupt its own work; Ferry cannot force the processor to stop.
+
+Disabling compatibility hides the managed timeline without deleting its history; re-enabling restores the same timeline. Stopping the connector, disabling compatibility and revoking its token are separate actions. All joined devices can list and revoke AI tokens, including while disabled; only the issuing device can regenerate one while its binding is enabled. Rotation invalidates the previous secret and stale work grants. Give the replacement secret to the connector before restarting it.
+
+For a connector on the Docker host while phones use a private LAN address, follow the [loopback deployment instructions](ai-connector-protocol.md#host-loopback-with-a-lan-deployment). The optional three-file Compose setup changes port mappings only; it does not start a connector or enable compatibility.
+
 ## Other ways to run
 
 Run the Server/Web app from a checkout with the Go version pinned by `go.mod`:

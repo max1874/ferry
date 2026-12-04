@@ -48,17 +48,17 @@ func (s *Store) timelineAvailable(ctx context.Context, id string) (bool, error) 
 		return false, nil
 	}
 	var available bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=? AND id NOT IN (SELECT timeline_id FROM ai_binding WHERE timeline_id IS NOT NULL))`, id).Scan(&available)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=?)`, id).Scan(&available)
 	return available, err
 }
 
-// Token setup reserves a protected identity. Content access and enumeration
-// remain unavailable until the Agent conversation routes are installed.
+// Protection follows the bound ID even while disabled. Enumeration filters
+// on enabled; detail and content access by ID remain available.
 const catalogWithBinding = ` FROM timelines t LEFT JOIN ai_binding b ON b.timeline_id=t.id `
 
 func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`
-		WHERE b.timeline_id IS NULL ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
+		WHERE b.timeline_id IS NULL OR b.enabled=1 ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
 	if err != nil {
 		return nil, err
 	}

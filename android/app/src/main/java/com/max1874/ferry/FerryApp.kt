@@ -581,6 +581,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (!browseOnly && state.timelineProtected) ReplyKeyboard(message, state, model)
             failure?.let { ErrorText(it) }
             if (message.id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
             state.favorites.errors[message.id]?.let { ErrorText(it) }
@@ -834,6 +835,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                 TextButton(onClick = model::cancelPreparation) { Text("Cancel") }
             }
         }
+        if (state.timelineProtected) AgentBar(state, model)
         if (state.reply != null) ReplyPreview(state, model)
         if (state.files.isNotEmpty()) SendQueue(state, model)
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
@@ -860,7 +862,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     shape = CircleShape,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-                        contentDescription = if (retry) "Retry queued files" else if (state.files.isEmpty()) "Send" else "Send queued files"
+                        contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
                     },
                     colors = ButtonDefaults.buttonColors(),
                 ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }

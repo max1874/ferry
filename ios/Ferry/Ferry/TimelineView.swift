@@ -594,6 +594,7 @@ struct TimelineView: View {
                 }
                 .font(.footnote)
             }
+            if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
@@ -602,11 +603,11 @@ struct TimelineView: View {
                     if prefs.expiringMessages && !model.plainFeed {
                         ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
                     }
-                    MessageInput(hint: model.replyDraft == nil ? "Send to other devices" : "Write your reply", text: $model.draft, isFocused: $composerFocused,
+                    MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     microphoneButton
-                    Button("Send", systemImage: "arrow.up") { Task { await model.send() } }
+                    Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
                         .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
                         .disabled(!model.canSend).accessibilityIdentifier("send-message")
                 }

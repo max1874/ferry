@@ -198,6 +198,22 @@ test('defaults: Agent replies on, everything else off; the section follows Writi
   assert.deepEqual(await page.evaluate(() => window.__perm.asks), [], 'an already granted permission is never requested');
 });
 
+test('an Agent reply notifies while another timeline is open; history, own messages and other devices’ prompts do not', async t => {
+  const f = await fixture(t);
+  f.add(M, {agent:true, text:'An earlier answer'}); f.add(W, {text:'Work history'});
+  const page = await f.open();
+  await seeded(page, M);
+  f.add(M, {own:true, text:'My prompt'}); f.add(M, {text:'A prompt from my phone'});
+  await read(page, feed(M));
+  const reply = f.add(M, {agent:true, text:'Here is the answer'});
+  await read(page, feed(M)); await waitNotes(page, 1);
+  assert.deepEqual(await notes(page), [{title:'The Agent replied', body:'', tag:`ferry-timeline-${M}`, closed:false}]);
+  assert.ok(f.calls.some(c => c.includes(`timelines/${M}/messages?after=${reply.sequence - 1}&`)));
+  // New messages is off: no other timeline is read, and the open one only through its own feed.
+  assert.equal(await fetches(page, `/timelines/${W}/`), 0); assert.equal(await fetches(page, `/timelines/${T}/`), 0);
+  assert.equal(await fetches(page, seed('default')), 0);
+});
+
 test('the viewed timeline never notifies; unfocused or hidden it does through its own feed; edits and recalls never; Settings → chat on click', async t => {
   const f = await fixture(t, {prefs:{'notify-new-messages':true}});
   const old = f.add(W, {text:'Already here'});
@@ -226,6 +242,28 @@ test('the viewed timeline never notifies; unfocused or hidden it does through it
   await page.locator('#conversation').waitFor();
   assert.equal(await page.locator('#settings-page').isVisible(), false);
   assert.equal(page.url(), `${localhost}/?timeline=${W}`);
+});
+
+test('a hidden tab stops reading the open feed unless a notification needs it', async t => {
+  const f = await fixture(t);
+  const page = await f.open();
+  await seeded(page, M);
+  const unscoped = '/api/v1/messages?after=';
+  await setView(page, true);
+  const before = await fetches(page, unscoped);
+  for (let i = 0; i < 3; i++) await tick(page);
+  assert.equal(await fetches(page, unscoped), before, 'Agent replies alone do not need the Default feed');
+  await setView(page, false); await openSettings(page);
+  await section(page).getByLabel('New messages', {exact:true}).check();
+  await setView(page, true);
+  await poll(page);
+  assert.equal(await fetches(page, unscoped), before + 1);
+  await setView(page, false);
+  for (const label of ['New messages', 'Agent replies']) await section(page).getByLabel(label, {exact:true}).uncheck();
+  await setView(page, true);
+  const off = await fetches(page, '/messages?');
+  for (let i = 0; i < 3; i++) await tick(page);
+  assert.equal(await fetches(page, '/messages?'), off, 'nothing is read in the background with every option off');
 });
 
 test('New messages: selected timelines only, files only, and never a recalled or own file', async t => {
@@ -260,39 +298,39 @@ test('preview is off by default; on it shows sender and 100 characters or the fi
   // A configured lock (this opening is already unlocked) never shows a preview.
   await page.evaluate(() => localStorage.setItem(FerryLocalLock.key, '{"v":1}'));
   await poll(page); await page.locator('#notify-lock-note').filter({hasText:'Previews stay hidden while a local app lock is set.'}).waitFor();
-  f.add(T, {text:'Secret text'});
-  await read(page, feed(T)); await waitNotes(page, 4);
-  assert.deepEqual((await notes(page)).slice(3).map(({title, body}) => [title, body]), [['New message in Travel', '']]);
+  f.add(M, {agent:true, text:'Secret answer'}); f.add(T, {text:'Secret text'});
+  await read(page, feed(M)); await waitNotes(page, 5);
+  assert.deepEqual((await notes(page)).slice(3).map(({title, body}) => [title, body]), [['New message in Travel', ''], ['The Agent replied', '']]);
 });
 
 test('clicking a notification opens its timeline through the switch review, never discarding the draft silently', async t => {
-  const f = await fixture(t, {prefs:{'notify-new-messages':true}});
+  const f = await fixture(t);
   const page = await f.open();
-  await seeded(page, T);
+  await seeded(page, M);
   await page.locator('#text').fill('Unsent draft');
   await setView(page, true);
-  f.add(T, {text:'Reply one'});
-  await read(page, feed(T)); await waitNotes(page, 1);
+  f.add(M, {agent:true, text:'Reply one'});
+  await read(page, feed(M)); await waitNotes(page, 1);
   let decision = decideConfirmation(page, false);
   await click(page, 0);
   assert.match(await decision, /discard unsent text/);
   assert.equal((await notes(page))[0].closed, true);
   assert.equal(page.url(), `${localhost}/`); assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
   await setView(page, true);
-  f.add(T, {text:'Reply two'});
-  await read(page, feed(T)); await waitNotes(page, 2);
+  f.add(M, {agent:true, text:'Reply two'});
+  await read(page, feed(M)); await waitNotes(page, 2);
   decision = decideConfirmation(page, true);
   await click(page, 1); await decision;
-  await page.waitForURL(`${localhost}/?timeline=${T}`);
+  await page.waitForURL(`${localhost}/?timeline=${M}`);
   await page.locator('#messages .message-text').filter({hasText:'Reply two'}).waitFor();
 });
 
 test('lock and session loss close notifications and stop every read', async t => {
-  const f = await fixture(t, {prefs:{'notify-new-messages':true}});
+  const f = await fixture(t);
   const page = await f.open();
-  await seeded(page, T);
-  f.add(T, {});
-  await read(page, feed(T)); await waitNotes(page, 1);
+  await seeded(page, M);
+  f.add(M, {agent:true});
+  await read(page, feed(M)); await waitNotes(page, 1);
   await page.evaluate(() => {
     localStorage.setItem(FerryLocalLock.key, '{"v":1}');
     dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true})); dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
@@ -300,38 +338,38 @@ test('lock and session loss close notifications and stop every read', async t =>
   await page.locator('#local-gate').waitFor();
   assert.equal((await notes(page))[0].closed, true);
   const reads = await fetches(page, '/messages?');
-  f.add(T, {}); for (let i = 0; i < 3; i++) await tick(page);
+  f.add(M, {agent:true}); for (let i = 0; i < 3; i++) await tick(page);
   assert.equal(await fetches(page, '/messages?'), reads); assert.equal((await notes(page)).length, 1);
 
   await page.evaluate(() => localStorage.removeItem(FerryLocalLock.key)); // A new tab opens without the gate.
   const other = await f.open();
-  await seeded(other, T);
-  f.add(T, {});
-  await read(other, feed(T)); await waitNotes(other, 1);
-  f.fail.set(T, 401);
-  await read(other, feed(T));
+  await seeded(other, M);
+  f.add(M, {agent:true});
+  await read(other, feed(M)); await waitNotes(other, 1);
+  f.fail.set(M, 401);
+  await read(other, feed(M));
   await other.locator('#access-error').filter({hasText:'This device is no longer connected.'}).waitFor();
   assert.equal((await notes(other))[0].closed, true);
 });
 
 test('another focused tab viewing the timeline suppresses the notification until it looks away', async t => {
-  const f = await fixture(t, {prefs:{'notify-new-messages':true, 'notify-timelines':'selected', 'notify-selected':[T]}});
-  const page = await f.open(), viewer = await f.open(`?timeline=${T}`);
+  const f = await fixture(t);
+  const page = await f.open(), viewer = await f.open(`?timeline=${M}`);
   await setView(page, true);
-  await seeded(page, T);
+  await seeded(page, M);
   const announced = room => page.waitForFunction(room => window.__channel.at(-1)?.room === room, room);
-  f.add(T, {text:'Read in the other tab'});
-  await advance(page); await tick(viewer); await announced(T);
-  await read(page, feed(T), poll);
+  f.add(M, {agent:true, text:'Read in the other tab'});
+  await advance(page); await tick(viewer); await announced(M);
+  await read(page, feed(M), poll);
   await viewer.locator('#messages .message-text').filter({hasText:'Read in the other tab'}).waitFor();
   await setView(viewer, false, false); await announced('');
-  f.add(T, {text:'Nobody is looking'});
-  await read(page, feed(T)); await waitNotes(page, 1);
-  assert.deepEqual((await notes(page)).map(n => n.title), ['New message in Travel']);
+  f.add(M, {agent:true, text:'Nobody is looking'});
+  await read(page, feed(M)); await waitNotes(page, 1);
+  assert.deepEqual((await notes(page)).map(n => n.title), ['The Agent replied']);
   assert.deepEqual(await notes(viewer), []);
 });
 
-test('permission is requested only by turning an option on; a denial is shown, never nagged', async t => {
+test('permission is requested only by turning an option on or by the first Agent turn; a denial is shown, never nagged', async t => {
   const f = await fixture(t, {permission:'default', answer:'denied'});
   const page = await f.open();
   for (let i = 0; i < 2; i++) await tick(page);
@@ -347,6 +385,23 @@ test('permission is requested only by turning an option on; a denial is shown, n
   assert.equal(f.calls.filter(c => c.includes('limit=1')).length, 0, 'nothing is read without permission');
 
 
+  // Independent permission states run in sequence; release this browser before the next fixture.
+  await f.close();
+  const turns = await fixture(t, {permission:'default', answer:'default'});
+  const agent = await turns.open(`?timeline=${M}`);
+  assert.deepEqual(await agent.evaluate(() => window.__perm.asks), []);
+  for (const prompt of ['First prompt', 'Second prompt']) {
+    await agent.locator('#text').fill(prompt); await agent.locator('#send:not([disabled])').click();
+    await agent.waitForFunction(() => !document.querySelector('#text').value);
+  }
+  assert.deepEqual(turns.interactions.map(i => i.text), ['First prompt', 'Second prompt']);
+  assert.deepEqual(await agent.evaluate(() => window.__perm.asks), [true], 'asked on the first turn only, with user activation');
+  assert.equal(await agent.evaluate(() => localStorage.getItem('ferry.web.v1.notify-turn-asked')), 'true');
+  // A dismissed prompt is not repeated on a later visit either.
+  await agent.reload(); await agent.locator('#connection').filter({hasText:'Local'}).waitFor();
+  await agent.locator('#text').fill('Third prompt'); await agent.locator('#send:not([disabled])').click();
+  await agent.waitForFunction(() => !document.querySelector('#text').value);
+  assert.equal(turns.interactions.length, 3); assert.deepEqual(await agent.evaluate(() => window.__perm.asks), []);
 });
 
 test('without a secure context or the Notification API the options stay visible, disabled and explained', async t => {

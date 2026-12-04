@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestLocalAITokenSetupReservesHiddenProtectedIdentity(t *testing.T) {
+func TestLocalAIOrdinaryContentDoesNotAdmitWork(t *testing.T) {
 	h, store := newRawTestApp(t, false)
 	owner := joinTestDevice(t, h, "Owner")
 	initial := aiTestStatus(t, h, owner.Token)
@@ -19,18 +19,22 @@ func TestLocalAITokenSetupReservesHiddenProtectedIdentity(t *testing.T) {
 		Timelines []timelineEntry `json:"timelines"`
 	}
 	decodeResponse(t, authenticatedRequest(t, h, http.MethodGet, catalogPath, "", owner.Token), &catalog)
+	found := false
 	for _, entry := range catalog.Timelines {
 		if entry.ID == status.TimelineID {
-			t.Fatal("token setup exposed the Agent conversation before its routes")
+			found = entry.Protected
 		}
 	}
-	root := catalogPath + "/" + status.TimelineID
-	for _, op := range []struct{ method, path, body string }{
-		{"GET", root + "/messages", ""}, {"POST", root + "/messages/text", `{"text":"premature"}`},
-		{"POST", root + "/interactions", `{}`}, {"POST", "/api/v1/ai/claim", `{}`},
-	} {
-		assertStatus(t, authenticatedRequest(t, h, op.method, op.path, op.body, owner.Token), http.StatusNotFound)
+	if !found {
+		t.Fatal("enabled managed timeline was not listed with its protection")
 	}
+	root := catalogPath + "/" + status.TimelineID
+	aiTestCall(t, h, owner.Token, "GET", root+"/messages", "", 200)
+	aiTestCall(t, h, owner.Token, "POST", root+"/messages/text", `{"text":"ordinary shared note"}`, 201)
+	q := fmt.Sprintf(`{"id":%q,"revision":%q,"kind":"prompt","text":"offline"}`, replyTestID(t), status.Revision)
+	aiTestCall(t, h, owner.Token, "POST", root+"/interactions", q, 409)
+	aiTestCall(t, h, owner.Token, "POST", "/api/v1/ai/claim", `{}`, 403)
+
 	detail := catalogGetDetail(t, h, owner.Token, status.TimelineID, true)
 	aiTestCall(t, h, owner.Token, "PATCH", root, fmt.Sprintf(`{"name":"ordinary","expected_name":%q}`, status.TimelineName), 409)
 	aiTestCall(t, h, owner.Token, "DELETE", root, catalogPhrase("Delete timeline", detail.Revision), 409)

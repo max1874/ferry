@@ -39,6 +39,9 @@ internal fun IntegrationsSettings(state: FerryUiState, model: FerryViewModel) {
             val binding = bound?.takeIf { it.enabled && it.canOperate }
             if (bound != null && panel.aiTokenExists != null && (binding != null || panel.aiTokenExists == true)) OutlinedButton({ model.openTokens(bound.timelineId) },
                 enabled = !panel.aiBusy && !state.lockBusy) { Text(if (panel.aiTokenExists == false) "Generate AI token" else "Manage AI token") }
+            if (ai?.enabled == true && state.timelines.any { it.id == ai.timelineId }) OutlinedButton(model::openAgent, enabled = !panel.aiBusy) {
+                Text("Open " + ai.timelineName)
+            }
             if (connected) OutlinedButton({ model.refreshAi(); model.loadTimelines() }, enabled = !panel.aiBusy) { Text("Refresh status") }
         }
     }

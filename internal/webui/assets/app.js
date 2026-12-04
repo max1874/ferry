@@ -166,14 +166,16 @@ const batches = fileBatchLayout(messagesElement, () => preferences['group-files'
   groupAction: rows => supportsReplyGroups ? replyQuote.action(rows[0], rows.length) : null,
 });
 function replyContext() {
-  return {room:timelines.id, ordinary:true, replies:supportsReplies, visit:confirmationVisit,
+  return {room:timelines.id, ordinary:localAI.ordinary, cap:localAI.capability,
+    hint:'Message the AI connector', status:localAI.chatStatus(attachmentQueue.childElementCount),
+    replies:supportsReplies, visit:confirmationVisit,
     active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() &&
       !!deviceToken && (!!storageError || readStoredToken() === deviceToken),
     blocked:!!(sendProgress || sendingText || editor || selectingMessages || voice.busy),
     files:attachmentQueue.childElementCount, signal:authController.signal};
 }
 const replyQuote = createReplyQuote({context:replyContext, currentRow:id => rendered.get(id), input:textInput,
-  changed:updateComposer, available:c => c.active && !c.blocked && !c.files});
+  changed:updateComposer, available:c => interactions.quoteAvailable(c)});
 const contextActions = batches.context;
 const senderRuns = createSenderRuns(messagesElement, {
   request:authenticatedFetch, message:id => rendered.get(id)?.message, profile:id => senderProfiles.get(id),
@@ -247,8 +249,8 @@ exportButton.addEventListener('click',()=>selectView('export'));
 document.querySelector('#export-back').addEventListener('click',()=>{selectView('timeline');exportButton.focus({preventScroll:true});});
 
 function voiceSession() {
-  return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
-    chatVisible() && !selectingMessages && !editor && !sendProgress && !replyQuote.state &&
+  return localAI.ordinary && currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
+    chatVisible() && !selectingMessages && !editor && !sendProgress && !interactions.attachmentsLocked &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
 const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
@@ -270,14 +272,16 @@ const recovery = document.querySelector('#timeline-recovery'), drafts = document
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state),
-  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, !recovery.hidden,
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved),
+  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, interactions.unresolved, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
-  busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
-  onListChange: () => { syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); },
+  busy: () => !!(voice.busy || interactions.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
+  onListChange: () => { localAI.syncOpen(); syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
+    if (!localAI.ordinary) { localAI.invalidate(); void localAI.refresh(); }
     invalidateConfirmation(); resetTimelineFilter(); restoreChatPosition = null;
     historyError = ''; pager.cleared();
     batches.clearActions(); messageSearch.reset(); exportManager.reset();
@@ -286,7 +290,7 @@ const timelines = createTimelines({
   },
 });
 
-const expiryComposer = createExpiryComposer({canChoose: () => !!currentDevice && timelines.ready && !selectingMessages && !sendProgress && !sendingText && chatVisible()});
+const expiryComposer = createExpiryComposer({canChoose: () => !!currentDevice && timelines.ready && localAI.ordinary && !selectingMessages && !sendProgress && !sendingText && chatVisible()});
 const autoCleanup = createAutoCleanup({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
@@ -318,20 +322,39 @@ const historyMotion = createHistoryPrefetch({
 });
 
 
-// Settings reserves the managed binding and issues its connector credential.
-// Opening and submitting to that timeline joins in the Agent timeline row.
+const serverNotice = document.getElementById('server-notice'), ordinaryNotice = serverNotice.textContent;
 const localAI = createLocalAI({
   session: () => currentDevice && localGate.open && authController.signal, room: () => timelines.id,
   settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  listed: () => false, openRoom() {}, bindingChanged() { void timelines.refresh(true); },
+  listed: timelines.listed, bindingChanged: timelines.bindingChanged,
   refreshTokens: () => integrations.refreshSummary(true),
-  changed() { integrations.bindingChanged(); },
+  openRoom(id, status) {
+    const visit = confirmationVisit, revision = localAI.bridgeRevision;
+    const current = () => visit === confirmationVisit && activeView === 'settings' && !settingsPage.hidden &&
+      localAI.bridgeTimeline === id && localAI.bridgeRevision === revision && localAI.disabledRoom !== id;
+    if (timelines.openManaged(id, status, current)) selectView('timeline');
+  },
+  changed() {
+    serverNotice.textContent = localAI.managed ? 'Shared on Ferry. The AI connector receives submitted turns and may forward them to a connected service.' :
+      localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
+    integrations.bindingChanged(); updateComposer();
+  },
+});
+const interactions = createTimelineInteractions({
+  quote:replyQuote, context:replyContext, input:textInput, send:sendButton, changed:updateComposer,
+  currentRow:id => rendered.get(id), request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
+  recheck() { localAI.invalidate(); void localAI.refresh(); },
+  prefill(text) { textInput.value = text; resizeComposer(); updateComposer(); },
+  accepted(draft) {
+    if (draft !== undefined && textInput.value === draft) { textInput.value = ''; resizeComposer(); }
+    rememberSent(sendPlace, {}); void pager.refresh();
+  },
 });
 
 const notifications = createNotifications({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
-  room: () => timelines.id, rooms: () => timelines.rooms, managed: () => '',
+  room: () => timelines.id, rooms: () => timelines.rooms, managed: () => localAI.bridgeTimeline,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   open(target) {
     if (document.querySelector('dialog[open]')) return; // Never act under a modal.
@@ -440,7 +463,7 @@ function preserveUnsent() {
 function resetRoomContent() {
   invalidateConfirmation();
   authGeneration++; authController.abort(); authController = new AbortController();
-  activeWrites.clear();
+  activeWrites.clear(); interactions.reset(); localAI.invalidate();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageTags.reset(); messageSearch.reset(); exportManager.reset();
   resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
@@ -489,7 +512,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
-  replyQuote.reset(); senderRuns.reset();
+  replyQuote.reset(); senderRuns.reset(); interactions.reset();
   FerryMedia.stop();
   FerryLinkPreview.reset();
   exportManager.reset();
@@ -536,7 +559,7 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || replyQuote.state || voice.busy || !chatVisible() || !files.length) return;
+  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || interactions.attachmentsLocked || !localAI.ordinary || voice.busy || !chatVisible() || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -667,7 +690,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
-  replyQuote.reset(); senderRuns.reset(); notifications.reset(); supportsReplies = supportsReplyGroups = false;
+  replyQuote.reset(); senderRuns.reset(); interactions.reset(); notifications.reset(); supportsReplies = supportsReplyGroups = false;
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   tagsPage.hidden = true;
@@ -833,6 +856,9 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
+  interactions.reset();
+  if (!localAI.ordinary) await localAI.refresh();
+  if (currentDevice !== device || !localGate.open) return;
   await timelines.connect(headers?.get('X-Ferry-Timelines') === '1');
   if (activeView === "devices") void openDevices();
   else selectView(activeView);
@@ -940,11 +966,11 @@ function updateComposer() {
   // A paste that queues a file disables the field it came from; Send is the next step.
   if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
-  expiryComposer.sync(selectingMessages);
+  expiryComposer.sync(selectingMessages || !localAI.ordinary);
   syncFilterDisabled();
-  const quoteReady = replyQuote.sync(replyContext(), !!(sendProgress || sendingText));
-  attachButton.disabled = !!(sendProgress || sendingText || replyQuote.state);
-  sendButton.disabled ||= !quoteReady;
+  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked || !localAI.ordinary);
+  interactions.sync();
+  conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
 }
 
@@ -1073,6 +1099,9 @@ function messageFrame(message) {
   time.dateTime = message.created_at;
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   time.title = new Date(message.created_at).toLocaleString();
+  if (message.agent === true) {
+    const label = document.createElement('span'); label.textContent = 'Agent'; head.append(label);
+  }
   head.append(sourceIcon, time);
   expiryBadges.attach(time, message.expires_at);
   attachTagPills(head, message);
@@ -1122,6 +1151,7 @@ function renderMessage(message) {
   star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
   actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row), retractControl(message)); article.append(actions);
   rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
+  if (message.agent === true) interactions.markup(row);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
@@ -1171,7 +1201,7 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
-  replyQuote.sourceChanged(id, true);
+  interactions.remove(id);
   markReplyUnavailable(id);
   if (!retracted.has(id)) shrinkGroupQuotes(rendered.get(id)?.message.batch_id);
   FerryMedia.forget(id);
@@ -1225,13 +1255,16 @@ function receiveEdit(version, creationCursor = cursor) {
   messageSearch.invalidate(version.id, editVersion(version)); timelineFilter.invalidate(version.id, editVersion(version));
   const message = messageData.get(version.id);
   if (!message) { if (currentEdits.observe(version, creationCursor)) favorites.updateRow(version.id, version); return; }
-  if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
+  const fileMenu = message?.kind === 'file' && message.agent === true && version.kind === 'file' && version.agent === true;
+  if (!message || (!fileMenu && (message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string')) ||
+      editVersion(version) <= editVersion(message)) return;
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
   FerryLinkPreview.forget(message.id);
-  Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
+  Object.assign(message, {...(!fileMenu && {text:version.text}), reply_markup:version.reply_markup, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
-  if (article) paintEditedText(article, message);
+  if (article && !fileMenu) paintEditedText(article, message);
+  const row = rendered.get(message.id); if (row) interactions.markup(row);
   refreshReplyQuotes(message); replyQuote.sourceChanged(message.id, false);
   favorites.updateRow(message.id, message);
   if (editor?.message === message) refreshEditor();
@@ -2030,6 +2063,7 @@ function applyFeed(page, limit, more) {
   return messageTags.readPage(page, limit) || moreStars;
 }
 function rememberSent(place, message) {
+  if (!place) return;
   if (typeof message.id === "string" && message.id) place.pending.add(message.id);
   // Without an ID, wait for a fresh read to reach the end of the feed. A poll
   // already in flight, a failed read or a full intermediate page is not enough.
@@ -2203,7 +2237,7 @@ function pollServer() {
     if (document.hidden) return;
     void sidebarLayout.footer.poll();
     void timelines.refresh();
-    if (activeView === 'settings') void localAI.refresh();
+    if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
   } else if (deviceToken && !document.hidden) {
     loadSession();
   }
@@ -2551,7 +2585,8 @@ composer.addEventListener("submit", async (event) => {
   sendPlace = place;
   lastScroll = scrollPlace();
   try {
-    await sendOrdinary(total, text, place);
+    if (localAI.ordinary) await sendOrdinary(total, text, place);
+    else if (!total) { notifications.agentTurn(localAI.capability); await interactions.sendDraft(); }
   } finally {
     place.sending = false;
     if (sendPlace === place) releaseSendPlace();
@@ -2651,6 +2686,7 @@ async function sendOrdinary(total, text, place) {
 }
 
 textInput.addEventListener("input", () => {
+  interactions.inputChanged();
   if (attachmentError || sendResult) setAttachmentError("");
   updateComposer();
   resizeComposer();
@@ -2691,6 +2727,7 @@ textInput.addEventListener("paste", async (event) => {
 });
 
 textInput.addEventListener("keydown", (event) => {
+  if (interactions.keydown(event)) return;
   if (document.querySelector("dialog[open]")) return;
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing &&
       (preferences["enter-mode"] === "enter" || event.ctrlKey || event.metaKey)) {
@@ -3092,4 +3129,11 @@ async function openPlayingMessage(message, signal) {
 }
 
 
-document.addEventListener('visibilitychange',()=>updateComposer());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { localAI.invalidate(); interactions.closeMenu(); }
+  else if (currentDevice && (!localAI.ordinary || activeView === 'settings')) void localAI.refresh();
+  updateComposer();
+});
+messagesElement.addEventListener('click', event => {
+  if (event.target.closest?.('.reply-keyboard button')) notifications.agentTurn(localAI.capability);
+}, true);

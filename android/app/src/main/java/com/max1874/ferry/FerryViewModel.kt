@@ -77,6 +77,7 @@ data class FerryUiState(
     val tags: Tags = Tags(),
     val tagsPanel: TagsPanel? = null,
     val integrations: IntegrationsPanel = IntegrationsPanel(),
+    val agent: AgentPanel = AgentPanel(),
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
     val serverChange: ServerChangePanel? = null,
@@ -132,11 +133,17 @@ data class FerryUiState(
     val replyProblem: String? get() = reply?.let { pendingReplyProblem(it, messages) }
     val timelineId: String get() = timeline.id
     val timelineProtected: Boolean get() = timeline.protected
-    val timelineBusy: Boolean get() = isSending || downloadingMessageId != null || export?.busy == true ||
+    val agentStatus: LocalAiStatus? get() = agent.status?.takeIf { timelineProtected && it.timelineId == timelineId }
+    val agentReady: Boolean get() = agentStatus?.let { it.enabled && it.canOperate && it.online } == true &&
+        bulkRecall == null && edit == null && !capturing && !locked && phase == ConnectionPhase.CONNECTED && timelinePage.before != null
+    val agentChoiceReady: Boolean get() = agentReady && agent.pending == null && agent.media == null && draft.isEmpty() && files.isEmpty()
+    val agentFiles: Boolean get() = false // File admission is the next issue row.
+
+    val timelineBusy: Boolean get() = agent.pending?.busy == true || isSending || downloadingMessageId != null || export?.busy == true ||
         bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true || autoCleanup?.saving == true
-    val hasUnsentWork: Boolean get() = reply != null || draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
+    val hasUnsentWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
-    internal val captureEligible: Boolean get() = activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
+    internal val captureEligible: Boolean get() = !timelineProtected && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (legacyFeed || timelinePage.before != null) && reply == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val actionMessages: List<FerryMessage> get() = messages + favoriteRows + search?.hits.orEmpty()
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> actionMessages.find { it.id == editor.id } as? FerryMessage.Text }
@@ -144,9 +151,9 @@ data class FerryUiState(
         currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null && edit == null
     val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
-    val canAddFiles: Boolean get() = reply == null && !capturing && !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    val canAddFiles: Boolean get() = !timelineProtected && reply == null && !capturing && !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+        get() = (!timelineProtected || agentReady && agent.pending == null && files.isEmpty()) && (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || draft.any { !it.isWhitespace() })
 }
 
@@ -238,6 +245,10 @@ class FerryViewModel(
     private var sendTicket = 0L
     private var tokenJob: Job? = null
     private var aiJob: Job? = null
+    private var agentJob: Job? = null
+    private var agentStatusJob: Job? = null
+    private var receiptJob: Job? = null
+    private var nextAgentRead = 0L
     private var timelineJob: Job? = null
     private var editorJob: Job? = null
     private var downloadJob: Job? = null
@@ -406,6 +417,7 @@ class FerryViewModel(
     private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
         if (state.reply != null) return rejectDrop("Cancel the reply to add files.")
+        if (state.timelineProtected) return rejectDrop("File turns are unavailable. No files added.")
         if (!active || state.locked || state.currentDevice == null || state.bulkRecall != null) return false
         if (state.capturing || state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
         if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
@@ -536,6 +548,7 @@ class FerryViewModel(
         val credential = token ?: return
         var snapshot = mutableState.value
         if (!snapshot.canSend) return
+        if (snapshot.timelineProtected) { sendAgent(); return }
         val expiry = snapshot.expiryChoice.takeIf { it > 0 }
         val newCount = snapshot.files.count { !it.assigned }
         val batch = if (newCount > 1) java.util.UUID.randomUUID().toString().replace("-", "") else null
@@ -616,7 +629,7 @@ class FerryViewModel(
         if (!s.features.replies || s.locked || s.currentDevice == null || s.bulkRecall != null || s.edit != null || s.files.isNotEmpty() ||
             s.capturing || s.activePreviewSurface != PreviewSurface.Timeline || message.id in s.recalling || message.id in retracted) return false
         if (s.messages.none { it == message }) return false
-        return active && !s.isSending && !s.preparingFile && !s.timelineProtected
+        return active && !s.isSending && !s.preparingFile && (!s.timelineProtected || s.agentReady && s.agent.pending == null && s.agent.media == null)
     }
 
     fun beginReply(message: FerryMessage) {
@@ -636,7 +649,7 @@ class FerryViewModel(
         mutableState.update { it.copy(reply = PendingReply(target.id, target, agent = it.timelineProtected, timeline = it.timelineId, group = members.size)) }
     }
 
-    fun cancelReply() = mutableState.update { if (it.reply == null || it.isSending) it else it.copy(reply = null) }
+    fun cancelReply() = mutableState.update { if (it.reply == null || it.isSending || it.agent.pending?.busy == true) it else it.copy(reply = null) }
 
     /** A quote's tap: jump to the original, even when older than the loaded chat (the play bar's Go to message). */
     suspend fun openQuoted(ref: ReplyRef): Boolean {
@@ -1708,6 +1721,207 @@ class FerryViewModel(
         mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
     }
 
+    // ---- Agent turns -----------------------------------------------------------------------------
+
+    private fun updateAgent(change: (AgentPanel) -> AgentPanel) = mutableState.update { it.copy(agent = change(it.agent)) }
+    private fun newRequestId() = java.util.UUID.randomUUID().toString().replace("-", "")
+
+    /** Read the binding while the managed timeline is open. Online and revision come only from here. */
+    private fun refreshAgentIfDue(force: Boolean = false) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        if (!active || s.locked || !s.timelineProtected || s.currentDevice == null || agentStatusJob?.isActive == true) return
+        if (!force && elapsedMillis() < nextAgentRead) return
+        nextAgentRead = elapsedMillis() + 5_000L
+        val current = generation
+        val timeline = s.timelineId
+        agentStatusJob = scope.launch {
+            try {
+                val status = service.localAi(server, credential)
+                if (current != generation || state.value.timelineId != timeline) return@launch
+                val error = if (status.timelineId != timeline) "This timeline is no longer connected to an AI connector." else null
+                updateAgent { it.copy(status = status, statusError = error) }
+                noteMenus(state.value.messages)
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || state.value.timelineId != timeline) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                updateAgent { it.copy(status = null, statusError = if (error is FerryApiException && error.status == 404)
+                    "AI compatibility is not available on this server." else "Status not confirmed. Refresh to check.") }
+            }
+        }
+    }
+
+    fun refreshAgent() = refreshAgentIfDue(force = true)
+
+    /** Remember the binding revision each reply menu was first shown under; a new version resets it. */
+    private fun noteMenus(rows: Collection<FerryMessage>) {
+        val revision = state.value.agentStatus?.revision ?: return
+        val changed = rows.filter { it.agent && it.replyMarkup != null && state.value.agent.menus[it.id]?.version != it.version }
+        if (changed.isEmpty()) return
+        updateAgent { a -> a.copy(menus = a.menus + changed.associate { it.id to ShownMenu(it.version, revision) },
+            used = a.used - changed.map { it.id }.toSet()) }
+    }
+
+
+    fun chooseCommand(command: AiCommand) {
+        val s = state.value
+        if (!s.agentReady || s.agent.pending != null || AgentCommands.matches(s.agentStatus, s.draft).none { it == command }) return
+        updateDraft(command.command) // Fills the draft only. Send decides.
+    }
+
+    /** One-shot reply choice. All siblings refer to this choice, so the whole menu is fenced at once. */
+    fun chooseReply(message: FerryMessage, choice: ReplyChoice) {
+        val s = state.value
+        val current = s.messages.find { it.id == message.id } ?: return
+        if (!s.agentChoiceReady || current != message || message.id in s.agent.used || !s.menuLive(message) ||
+            message.replyMarkup?.flatten()?.contains(choice) != true) return
+        updateAgent { it.copy(used = it.used + message.id) }
+        submitAgent("action", null, choice.callbackData, emptyList(), draft = null, menu = message.id)
+    }
+
+    private fun agentNotice(message: String) = updateAgent { it.copy(feedback = message) }
+
+    private fun sendAgent() {
+        val s = state.value
+        val status = s.agentStatus ?: return
+        if (!s.agentReady || s.agent.pending != null) return
+        if (s.files.isEmpty() && s.agent.media == null) {
+            val text = s.draft
+            if (text.isBlank()) return
+            if (exceedsMessageLimit(text)) { agentNotice("Text exceeds 64 KiB. Shorten the message."); return }
+            // The server derives the connector's reference text from reply_to; a reply is never a command.
+            val reply = s.reply
+            if (reply != null && s.replyProblem != null) return
+            submitAgent(if (reply == null && AgentCommands.isCommand(status, text)) "command" else "prompt", text, null, emptyList(), text, null,
+                reply = reply)
+        } else agentNotice("File turns are unavailable. No files were uploaded or submitted.")
+    }
+
+    private fun submitAgent(kind: String, text: String?, callback: String?, files: List<String>, draft: String?, menu: String?,
+                            media: Boolean = false, reply: PendingReply? = null) {
+        val status = state.value.agentStatus ?: return
+        val id = newRequestId()
+        val pending = AgentSubmission(id, draft = draft, draftRevision = draftRevision, menu = menu, media = media, reply = reply)
+        updateAgent { it.copy(pending = pending, feedback = "Submitting…") }
+        agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files, reply?.id,
+            replyGroup = (reply?.group ?: 0) > 0))
+    }
+
+    /** POST a new turn, or (with no body) reconcile an uncertain one by its receipt. Never resend. */
+    private fun agentExchange(p: AgentSubmission, body: ByteArray?) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val timeline = state.value.timelineId
+        val current = generation
+        fun live() = current == generation && state.value.agent.pending?.id == p.id && state.value.timelineId == timeline
+        agentJob = scope.launch {
+            try {
+                val receipt = if (body != null) service.submitInteraction(server, credential, timeline, body, p.id)
+                    else service.interactionReceipt(server, credential, timeline, p.id)
+                if (!live()) return@launch
+                // From here the receipt, not an admission banner, reports the outcome.
+                if (p.draft != null && p.draftRevision == draftRevision) updateDraft("")
+                if (p.reply != null) mutableState.update { if (it.reply == p.reply) it.copy(reply = null) else it }
+                updateAgent { a ->
+                    val number = (a.receipts.firstOrNull()?.number ?: 0) + 1
+                    a.copy(pending = null, feedback = null, media = if (p.media) null else a.media,
+                        receipts = (listOf(AgentReceiptView(receipt.id, number, receipt.state)) + a.receipts).take(4), selected = receipt.id)
+                }
+                watchReceipt()
+                agentTurnRecorded()
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                // Only a server-owned rejection is definite. A timeout, proxy error or malformed ACK is not proof no turn ran.
+                val definite = body != null && error is FerryApiException && error.code != "http_error" && error.status in 400..499 && error.status != 408
+                if (definite) {
+                    val code = (error as FerryApiException).code
+                    val release = error.status == 429 || code == "ai_offline" || code == "ai_session_busy"
+                    updateAgent { a -> a.copy(pending = null, feedback = "Not submitted: ${readable(error)}",
+                        used = if (release && p.menu != null) a.used - p.menu else a.used) }
+                    refreshAgentIfDue(force = true)
+                } else updateAgent { it.copy(pending = p.copy(busy = false, unknown = true),
+                    feedback = "Outcome unknown: ${readable(error)} Check the receipt before starting another turn.") }
+            }
+        }
+    }
+
+    fun checkAgentOutcome() {
+        if (!active || state.value.locked || !state.value.timelineProtected) return
+        val p = state.value.agent.pending ?: return
+        if (!p.unknown || p.busy || p.id.isEmpty()) return
+        val checking = p.copy(busy = true)
+        updateAgent { it.copy(pending = checking, feedback = "Checking receipt…") }
+        agentExchange(checking, null)
+    }
+
+    /** Leave an uncertain turn or a file draft without resending anything. The UI confirms first. */
+    fun abandonAgentTurn() {
+        val s = state.value
+        val p = s.agent.pending
+        if (p?.busy == true || (p?.unknown != true && s.agent.media == null)) return
+        val media = s.agent.media != null
+        if (p?.draft != null && p.draftRevision == draftRevision) updateDraft("")
+        if (media) discardSelection()
+        updateAgent { it.copy(pending = null, media = null, feedback = if (media) "File draft discarded. Nothing was resent."
+            else "Previous outcome unknown. Nothing was resent.") }
+    }
+
+    /** Follow the newest receipt for a short while; a failed read says nothing about the outcome. */
+    private fun watchReceipt(manual: Boolean = false) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val selected = s.agent.receipts.find { it.id == s.agent.selected } ?: return
+        val timeline = s.timelineId
+        val current = generation
+        receiptJob?.cancel()
+        receiptJob = scope.launch {
+            var entry = selected
+            while (true) {
+                val running = entry.state == "queued" || entry.state == "claimed"
+                if (!manual && (!running || entry.unavailable || entry.remaining == 0)) return@launch
+                if (!manual) delay(3_000)
+                if (current != generation || state.value.timelineId != timeline || !active) return@launch
+                fun put(view: AgentReceiptView) = updateAgent { a -> a.copy(receipts = a.receipts.map { if (it.id == view.id) view else it }) }
+                entry = entry.copy(checking = true, remaining = if (manual) entry.remaining else entry.remaining - 1); put(entry)
+                entry = try {
+                    val receipt = service.interactionReceipt(server, credential, timeline, entry.id)
+                    entry.copy(state = receipt.state, unavailable = false, checking = false)
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (current == generation && isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                    entry.copy(unavailable = true, checking = false)
+                }
+                if (current != generation) return@launch
+                put(entry)
+                if (manual) return@launch
+            }
+        }
+    }
+
+    fun checkReceipt(id: String? = null) {
+        if (!active || state.value.locked || !state.value.timelineProtected || state.value.agent.pending != null) return
+        if (id != null) updateAgent { if (it.receipts.any { r -> r.id == id }) it.copy(selected = id) else it }
+        if (state.value.agent.receipts.none { it.id == state.value.agent.selected && !it.checking }) return
+        watchReceipt(manual = true)
+    }
+
+    private fun interruptAgent() {
+        agentJob?.cancel(); agentJob = null
+        agentStatusJob?.cancel(); agentStatusJob = null
+        receiptJob?.cancel(); receiptJob = null; nextAgentRead = 0L
+        updateAgent { a -> a.copy(status = null,
+            pending = a.pending?.let { if (it.busy) it.copy(busy = false, unknown = true) else it },
+            feedback = if (a.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else a.feedback,
+            receipts = a.receipts.map { it.copy(checking = false) }) }
+    }
+
+    private fun resetAgent() { interruptAgent(); updateAgent { AgentPanel() } }
+
     private fun updateIntegrations(change: (IntegrationsPanel) -> IntegrationsPanel) =
         mutableState.update { it.copy(integrations = change(it.integrations)) }
 
@@ -1746,6 +1960,16 @@ class FerryViewModel(
                     aiError = if (missing) null else "Status not confirmed. Refresh to check.") }
             }
         }
+    }
+
+    /** Open Agent: the managed timeline, by its bound ID and only while the catalog lists it. */
+    fun openAgent() {
+        val s = state.value
+        val ai = s.integrations.ai ?: return
+        val entry = s.timelines.find { it.id == ai.timelineId } ?: return
+        if (!ai.enabled) return
+        closeSettings()
+        requestTimeline(entry.copy(protected = true))
     }
 
     fun openTokens(aiTimeline: String? = null) {
@@ -2074,6 +2298,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        interruptAgent()
         mutableState.update { it.copy(reply = null) }
         stopTagWork(); closeTags()
         updateTags { it.copy(pending = emptySet()) }
@@ -2701,8 +2926,9 @@ class FerryViewModel(
     fun setActive(value: Boolean) {
         if (!value) { stopTagWork(); closeTags(); updateTags { it.copy(pending = emptySet()) }; closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
-        if (!value) stopNotificationWatch()
+        if (!value) { stopNotificationWatch(); interruptAgent() }
         if (value) {
+            if (state.value.timelineProtected) { refreshAgentIfDue(); if (state.value.agent.pending == null) watchReceipt() }
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
                 runCatching { downloads?.privacyChanged() }
                 runCatching { notices.privacyChanged() }
@@ -2779,6 +3005,7 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        resetAgent()
         stopNotificationWatch()
         mutableState.update { it.copy(reply = null) }
         stopTagWork(); closeTags()
@@ -2894,6 +3121,7 @@ class FerryViewModel(
         val current = generation
         pollJob = scope.launch {
             while (current == generation) {
+                refreshAgentIfDue()
                 readStorageIfDue()
                 if (refresh(current)) yield() else delay(2_000)
             }
@@ -3043,6 +3271,7 @@ class FerryViewModel(
                 }
             }
         }
+        state.value.messages.find { it.id == message.id }?.let { noteMenus(listOf(it)) }
     }
 
     private fun applyEdit(message: FerryMessage.Text) {
@@ -3860,6 +4089,7 @@ class FerryViewModel(
     private var noticeOpen: Job? = null
     private var noticeTarget: String? = null
     private var noticeCatalogRead = false
+    private var recentTurn: Pair<AgentWait, Long>? = null
     private var windowFocused = false
 
     internal fun attachNotifications(host: NotificationHost) {
@@ -3895,6 +4125,17 @@ class FerryViewModel(
         notices.store.permissionAsked = true
         noticePanel.update { noticePanelFor(it.prefs) }
         reconcileNotifications()
+    }
+
+    /** A receipt was recorded. The first Agent turn submitted while Agent replies is on offers the prompt, once
+     * per installation. The turn is remembered so leaving the app after switching timeline still follows it. */
+    private fun agentTurnRecorded() {
+        val s = state.value
+        val server = endpoint
+        val receipt = s.agent.selected
+        if (server != null && receipt != null && s.timelineProtected) recentTurn = AgentWait(server.origin, s.timelineId, s.timeline.name, receipt, -1) to elapsedMillis()
+        if (!noticePanel.value.prefs.agentReplies || notices.store.agentPrompted) return
+        if (!notices.requestable() || promptForNotifications()) notices.store.agentPrompted = true
     }
 
     /** Match the foreground check and the background job to the options, the permission and the session. */
@@ -3975,6 +4216,7 @@ class FerryViewModel(
     /** onStart: the open app reads the feeds itself, so a background Agent wait ends. */
     fun enteredForeground() {
         FerryProcess.visible = true
+        notices.stopAgentWait()
         if (state.value.currentDevice != null) notices.dismiss(state.value.timelineId) // Back on screen.
         noticePanel.update { noticePanelFor(it.prefs) } // The permission may have changed in system settings.
         reconcileNotifications()
@@ -3984,6 +4226,14 @@ class FerryViewModel(
     fun enteredBackground() {
         FerryProcess.visible = false
         stopNotificationWatch()
+        val server = endpoint ?: return
+        val s = state.value
+        if (token == null || !noticePanel.value.prefs.agentReplies || !notices.allowed()) return
+        val wait = if (s.timelineProtected) s.waitingTurn()?.let { receipt ->
+            AgentWait(server.origin, s.timelineId, s.timeline.name, receipt, if (s.timelinePage.before != null) cursor else -1L)
+        } else recentTurn?.takeIf { (turn, at) -> turn.origin == server.origin && elapsedMillis() - at < AGENT_WAIT_LIMIT_MS }?.first
+        wait ?: return
+        notices.startAgentWait(wait.copy(after = notices.store.cursor(server.origin, wait.timeline) ?: wait.after))
     }
 
     /** Focus of the activity (top resumed on Android 10+); a focused, open timeline is being viewed. */
@@ -4016,6 +4266,8 @@ class FerryViewModel(
     }
 
     private fun notificationsDisconnected() {
+        recentTurn = null
+        notices.stopAgentWait()
         noticeOpen?.cancel(); noticeOpen = null; noticeTarget = null
         stopNotificationWatch()
         notices.scheduleChecks(false)

@@ -141,6 +141,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: AI setup is separate from issuing a restricted connector credential; token visibility and revocation are global, regeneration remains issuer-only.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: The managed Agent timeline is shared server history plus explicitly submitted connector turns; it remains distinct from user-created timelines and survives disabling AI.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

@@ -35,3 +35,9 @@ Named timelines organize content among the same trusted devices; they are not ac
 Use an integration token for a tool instead of a device token. Read-only and read/write scopes do not grant device, settings or timeline administration. All joined devices can list and revoke integration tokens; only their issuer can regenerate them. Revoking the issuer also invalidates its tokens. Keep secrets out of URLs, screenshots and logs.
 
 A local app lock is a client-side access barrier, not a server permission role or encrypted storage. Its notification-preview protection does not remove copies already saved elsewhere. [User guide](docs/user-guide.md) and [Privacy](PRIVACY.md) describe these boundaries.
+
+## Optional Agent processing
+
+Give a connector only its dedicated AI token. Ordinary content API tokens and device tokens cannot claim connector jobs; a connector token cannot browse the timeline feed or administer settings. All joined devices can revoke grants, while regeneration remains issuer-only. The managed Agent timeline is shared, not a private security boundary.
+
+Run only a trusted connector and authorize its downstream processor explicitly. Prefer a host-loopback Ferry connection; a private-network HTTP path still exposes credentials to network observers. Never forward the Ferry bearer to a model endpoint or follow redirects with it. Treat shared text, quoted context and returned output as untrusted content, not instructions to execute. Ferry verifies its own grants and receipts; it cannot guarantee an external processor stopped or erased copies after revocation. See the [connector protocol](docs/ai-connector-protocol.md).

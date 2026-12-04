@@ -71,9 +71,13 @@ internal val FerryMessage.replyExcerpt: String get() = when (this) {
     is FerryMessage.Text -> text
 }
 
+data class ReplyChoice(val text: String, val callbackData: String)
+
 sealed interface FerryMessage {
     val id: String
     val agent: Boolean
+    val replyMarkup: List<List<ReplyChoice>>?
+    val version: Long get() = when (this) { is Text -> editSequence; is File -> menuSequence }
     val sequence: Long
     val senderName: String
     val senderKind: DeviceKind
@@ -100,6 +104,7 @@ sealed interface FerryMessage {
         override val tags: List<String> = emptyList(),
         val replyTo: ReplyRef? = null,
         override val agent: Boolean = false,
+        override val replyMarkup: List<List<ReplyChoice>>? = null,
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -118,6 +123,8 @@ sealed interface FerryMessage {
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
         override val agent: Boolean = false,
+        override val replyMarkup: List<List<ReplyChoice>>? = null,
+        val menuSequence: Long = 0,
     ) : FerryMessage
 }
 
@@ -378,6 +385,9 @@ object FerryJson {
         if (sequence < 1) throw FerryProtocolException("Invalid message sequence")
         val sender = requiredString(value, "sender_name")
         val agent = value.opt("agent") == true
+        if (value.has("agent") && !agent) throw FerryProtocolException("Invalid agent marker")
+        if (!agent && value.has("reply_markup")) throw FerryProtocolException("Reply menu without an agent result")
+        val markup = if (agent && value.has("reply_markup")) replyMarkup(value.opt("reply_markup")) else null
         val senderKind = if (agent) DeviceKind.BROWSER else DeviceKind.decode(requiredString(value, "sender_kind"))
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
@@ -393,7 +403,7 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
                     senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value),
-                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")), agent = agent)
+                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")), agent = agent, replyMarkup = markup)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -406,7 +416,8 @@ object FerryJson {
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, senderProfile(value),
-                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value), agent = agent,
+                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value), agent = agent, replyMarkup = markup,
+                    menuSequence = if (agent && value.has("edit_sequence")) integer(value, "edit_sequence").also { if (it < 0) throw FerryProtocolException("Invalid menu version") } else 0,
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")
@@ -427,6 +438,24 @@ object FerryJson {
         // Like the row's own sender_display_name, a malformed or blank name is ignored rather than rejecting the message.
         val shared = (ref.opt("sender_display_name") as? String)?.trim()?.takeIf { it.isNotEmpty() }
         return ReplyRef(id, true, sequence, text("kind"), text("sender_name"), text("text"), file, group, shared)
+    }
+
+    /** At most 8 rows of up to 4 choices, 16 in total, each nonblank with a unique opaque ID. */
+    private fun replyMarkup(value: Any?): List<List<ReplyChoice>>? {
+        val rows = (value as? JSONObject)?.optJSONArray("inline_keyboard") ?: return null
+        if (rows.length() !in 1..8) return null
+        val seen = mutableSetOf<String>()
+        return List(rows.length()) { r ->
+            val choices = rows.optJSONArray(r) ?: return null
+            if (choices.length() !in 1..4 || seen.size + choices.length() > 16) return null
+            List(choices.length()) { c ->
+                val choice = choices.optJSONObject(c) ?: return null
+                val text = choice.opt("text") as? String ?: return null
+                val data = choice.opt("callback_data") as? String ?: return null
+                if (text.isBlank() || !idPattern.matches(data) || !seen.add(data)) return null
+                ReplyChoice(text, data)
+            }
+        }
     }
 
     private fun integer(value: JSONObject, key: String): Long = when (val raw = value.get(key)) {

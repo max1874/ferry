@@ -52,6 +52,11 @@ func readMessagePage(ctx context.Context, db pageReader, before int64, limit int
 		if err != nil {
 			return messagePage{}, err
 		}
+		// Reply controls belong to the active conversation, never a search
+		// result or favorite. Keep the plain text and assistant attribution.
+		if favoritesOnly || filter != "" {
+			m.ReplyMarkup = nil
+		}
 		page.Messages = append(page.Messages, m)
 		if star.Sequence != 0 {
 			star.ID = m.ID
