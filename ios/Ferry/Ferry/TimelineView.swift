@@ -285,6 +285,9 @@ struct TimelineView: View {
             } message: {
                 Text("Discard unsent text, edits and queued attachments? Nothing is sent to another timeline.")
             }
+            .sheet(isPresented: Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } })) {
+                DevicesView(model: model).playbackBar(model.playback)
+            }
             .sheet(isPresented: $showingExport) { ArchiveExportView(model: model).playbackBar(model.playback) }
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }.playbackBar(model.playback)
@@ -402,7 +405,7 @@ struct TimelineView: View {
         menuChoice = nil
         guard scenePhase == .active, !model.localLock.locked else { return }
         switch choice {
-        case .devices: path.append(.devices)
+        case .devices: model.openDevices()
         case .settings: path.append(.settings)
         case .export: showingExport = true
         case .changeServer: model.beginServerChange()

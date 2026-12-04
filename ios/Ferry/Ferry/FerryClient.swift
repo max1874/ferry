@@ -6,6 +6,7 @@ protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice]
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage
     func setDeviceName(endpoint: ServerEndpoint, token: String, device: String, name: String?) async throws
@@ -448,4 +449,16 @@ extension FerryServicing {
     func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo { throw FerryClient.ClientError.invalidResponse }
     func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo { throw FerryClient.ClientError.invalidResponse }
     func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 { throw FerryClient.ClientError.invalidResponse }
+}
+
+extension FerryServicing {
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws { throw FerryClient.ClientError.invalidResponse }
+}
+
+extension FerryClient {
+    func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws {
+        guard ProfileIdentity.validID(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/devices/\(id)"), method: "DELETE", token: token)
+        _ = try await SmallJSON.exchange(request, session: session, expecting: 204)
+    }
 }

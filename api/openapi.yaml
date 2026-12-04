@@ -269,6 +269,7 @@ paths:
         "404": { $ref: '#/components/responses/IntegrationNotFound' }
   /api/v1/devices:
     get:
+      description: The server checks monthly for devices inactive for more than 183 days. It preserves their messages; retained API token owners and all devices during prolonged server inactivity are exempt. A forgotten device may join again.
       responses:
         "200":
           description: Connected devices.

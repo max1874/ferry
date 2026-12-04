@@ -57,7 +57,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid #777; outline-off
 .app-confirm p { margin: 8px 0 14px; color: var(--muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .dialog-buttons button { min-height: 44px; max-width: 100%; padding: 8px 16px; font-size: 14px; }
-#app-confirm-accept { color: #fff; background: #a3342d; border-color: #a3342d; }
+#app-confirm-accept { color: #fff; background: #a3342d; border-color: #a3342d; font-weight: 600; }
 
 .sidebar {
   position: fixed;
@@ -298,6 +298,7 @@ textarea:disabled { color: var(--faint); }
 .connect-copy p { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .connect-address { min-width: 0; display: flex; gap: 8px; }
 .connect-address input { min-width: 0; min-height: 40px; flex: 1 1 auto; padding: 0 14px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 20px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+.devices-section > .connect-note { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .connect-note:empty { display: none; }
 .connect-copy .connect-note.error { color: #c52c20; }
 /* The code keeps its own white ground and quiet zone in dark mode; scanners

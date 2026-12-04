@@ -71,6 +71,46 @@ class FerryViewModelTest {
 
 
 
+
+    @Test fun revocationRequiresConsentAndNeverTargetsTheCurrentDevice() = runTest {
+        val me = device()
+        val other = me.copy(id = "fedcba9876543210fedcba9876543210", name = "Other phone")
+        var joined = listOf(me, other)
+        val revoked = mutableListOf<String>()
+        val service = FakeService().apply {
+            devicesResult = { joined }
+            revokeDeviceResult = { id -> revoked += id; joined = joined.filterNot { it.id == id } }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openDevices(); runCurrent()
+        model.requestRevokeDevice(me); model.confirmRevokeDevice(); runCurrent()
+        assertTrue(revoked.isEmpty())
+        model.requestRevokeDevice(other)
+        assertEquals(other, model.state.value.devices?.confirm)
+        model.cancelRevokeDevice(); model.confirmRevokeDevice(); runCurrent()
+        assertTrue(revoked.isEmpty())
+        model.requestRevokeDevice(other); model.confirmRevokeDevice(); runCurrent()
+        assertEquals(listOf(other.id), revoked)
+        assertEquals(listOf(me), model.state.value.devices?.devices)
+        model.disconnect()
+    }
+
+    @Test fun backgroundingDropsADeviceRevocationConfirmation() = runTest {
+        val other = device().copy(id = "fedcba9876543210fedcba9876543210")
+        val revoked = mutableListOf<String>()
+        val service = FakeService().apply {
+            devicesResult = { listOf(device(), other) }
+            revokeDeviceResult = { revoked += it }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openDevices(); runCurrent(); model.requestRevokeDevice(other)
+        model.setActive(false); model.setActive(true); runCurrent()
+        model.confirmRevokeDevice(); runCurrent()
+        assertTrue(revoked.isEmpty())
+        assertNull(model.state.value.devices?.confirm)
+        model.disconnect()
+    }
+
     @Test fun staleJoinCannotReconnectAfterAddressChanges() = runTest {
         val pending = CompletableDeferred<AccessClaim>()
         val service = FakeService().apply { joinResult = { pending.await() } }
@@ -1073,7 +1113,7 @@ class FerryViewModelTest {
         runCurrent()
         late.resume(listOf(device().copy(name = "Stale list")))
         runCurrent()
-        assertEquals("Current list", model.state.value.devices?.items?.single()?.name)
+        assertEquals("Current list", model.state.value.devices?.devices?.single()?.name)
         model.openSettings()
         model.changeLock("", "local secret")
         runCurrent()
@@ -1644,6 +1684,8 @@ class FerryViewModelTest {
         var storageCalls = 0
         var storageResult: suspend () -> ServerStorage = { error("storage unavailable") }
         override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage { storageCalls++; return storageResult() }
+        var revokeDeviceResult: suspend (String) -> Unit = { }
+        override suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String) = revokeDeviceResult(id)
         var devicesResult: suspend () -> List<FerryDevice> = { emptyList() }
         override suspend fun devices(endpoint: ServerEndpoint, token: String) = devicesResult()
         var sessionInfoResult: (suspend () -> SessionInfo)? = null

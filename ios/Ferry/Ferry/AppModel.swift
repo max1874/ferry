@@ -830,6 +830,104 @@ final class AppModel {
     }
 
 
+    // ---- Devices ---------------------------------------------------------------------------------
+    // The Web Devices page. Joined identities are server-wide, so requests ignore the timeline scope.
+    // One list or revoke runs at a time; the ticket and session gate drop a reply that outlived it.
+
+    private(set) var devices: DevicesPanel?
+    private var devicesTicket: UUID?
+    private var devicesJob: Task<Void, Never>?
+
+    func openDevices() {
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint, devices == nil else { return }
+        devices = DevicesPanel(address: endpoint.origin)
+        refreshDevices()
+    }
+
+    func closeDevices() {
+        devicesJob?.cancel(); devicesJob = nil; devicesTicket = nil
+        devices = nil
+    }
+
+    /// On open and on every return to the screen.
+    /// `quiet` is the periodic read while the screen is shown: it keeps the list, its buttons and a revoke's error as
+    /// they are, and reports its own failure separately until the next list arrives.
+    func refreshDevices(quiet: Bool = false) {
+        guard let panel = devices, !panel.busy, isActive, !localLock.locked, currentDevice != nil else { return }
+        if !quiet { devices?.loading = true; devices?.error = nil }
+        runDevices(failure: { "Could not load devices: \(Self.readable($0))" }) { [self] live in
+            let list: [ConnectedDevice]
+            do { list = try await foreground { try await $0.devices(endpoint: $1, token: $2) } }
+            catch let error where quiet && !(error is CancellationError) && error as? FerryClient.ClientError != .unauthorized {
+                if live() { devices?.refreshError = "Could not refresh devices: \(Self.readable(error))" }
+                return
+            }
+            guard live() else { return }
+            devices?.rows = list; devices?.listedAt = Date(); devices?.refreshError = nil
+            if let pending = devices?.confirm, !list.contains(where: { $0.id == pending.id }) { devices?.confirm = nil }
+        }
+    }
+
+    /// Ask first. The current device is never offered.
+    func requestRevoke(_ device: ConnectedDevice) {
+        guard let panel = devices, !panel.busy, isActive, !localLock.locked,
+              DeviceJSON.revocable(device, current: currentDevice?.id), panel.rows?.contains(where: { $0.id == device.id }) == true else { return }
+        devices?.confirm = device; devices?.error = nil
+    }
+
+    func cancelRevoke() { devices?.confirm = nil }
+
+    /// One DELETE, then the server's list again. A dropped reply may follow a committed revoke,
+    /// so a failure is reported and never retried.
+    func confirmRevoke() {
+        guard let panel = devices, let target = panel.confirm, !panel.busy, isActive, !localLock.locked else { return }
+        devices?.confirm = nil
+        guard DeviceJSON.revocable(target, current: currentDevice?.id) else { return }
+        devices?.revoking = target.id; devices?.error = nil
+        runDevices(failure: { error in
+            (error as? FerryAPIError)?.code == "cannot_revoke_device"
+                ? "Ferry can’t revoke “\(target.name)”: it is this device or the last joined device."
+                : "Revoke of “\(target.name)” not confirmed: \(Self.readable(error)) Refresh the list to check."
+        }) { [self] live in
+            var note: String?
+            do { try await foreground { try await $0.revokeDevice(endpoint: $1, token: $2, id: target.id) } }
+            catch let error as FerryAPIError where error.status == 404 { note = "“\(target.name)” is no longer connected." }
+            guard live() else { return }
+            // 204 and 404 both mean it is no longer joined. Show that at once, then read the list again.
+            devices?.rows?.removeAll { $0.id == target.id }
+            devices?.revoking = nil; devices?.error = note; devices?.loading = true
+            do {
+                let list = try await foreground { try await $0.devices(endpoint: $1, token: $2) }
+                guard live() else { return }
+                devices?.rows = list; devices?.listedAt = Date(); devices?.refreshError = nil
+            } catch {
+                guard live() else { return }
+                devices?.error = [note, "Revoked “\(target.name)”. Could not load devices: \(Self.readable(error))"]
+                    .compactMap { $0 }.joined(separator: " ")
+            }
+        }
+    }
+
+    /// Never leaves the screen busy: a reply for a closed screen or an ended session is dropped, and a
+    /// request outlived by a new generation says so.
+    private func runDevices(failure: @escaping @MainActor (Error) -> String,
+                            work: @escaping @MainActor (_ live: @escaping @MainActor () -> Bool) async throws -> Void) {
+        devicesJob?.cancel()
+        let ticket = UUID(), current = generation
+        devicesTicket = ticket
+        devicesJob = Task {
+            let live: @MainActor () -> Bool = { [self] in devicesTicket == ticket && current == generation && devices != nil }
+            var problem: String?
+            do { try await work(live) } catch { if live() { problem = failure(error) } }
+            guard devicesTicket == ticket else { return }
+            devicesJob = nil; devicesTicket = nil
+            devices?.loading = false; devices?.revoking = nil
+            if current != generation { devices?.error = "Device list interrupted. Refresh to check." }
+            else if let problem { devices?.error = problem }
+        }
+    }
+
+
     func settingsRequest<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
         try await foreground(work)
     }
@@ -936,7 +1034,7 @@ final class AppModel {
     func setActive(_ active: Bool) {
         isActive = active
         if !active {
-            integrations.closeTokens(); pendingTimeline = nil
+            integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil
             closeClearHistory(); closeTimelineEditor()
         }
         if !active {
@@ -973,7 +1071,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
-        integrations.closeTokens(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
+        integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
         cancelServerChange()
         localLock.close()
@@ -1205,6 +1303,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        closeDevices()
         editorJob?.cancel(); editorJob = nil; timelineEditor = nil; addedTimeline = nil
         timeline = .defaultTimeline; timelines = []; pendingTimeline = nil; timelineError = nil; timelineNotice = nil
         clear = nil; catalogTicket = nil
