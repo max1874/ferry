@@ -106,6 +106,24 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: voice, photo and video captures go into the outgoing queue for review; nothing is sent before Send ([Capture](features.md#record-or-capture-before-sending)).
 
+- **Decided (Max, 2026-11-30)**: a file Send shows the item count and the whole queue's byte progress; **Cancel** keeps the current file and the rest queued, and a file whose bytes all left the device is reported as possibly arrived, never as sent ([Upload progress](features.md#upload-progress-and-cancellation)).
+
+- **Decided (Max, 2026-11-30)**: Chat, Search and Favorites share one message bubble with clickable http(s) addresses, the source device and edit details ([Message bubbles](features.md#message-bubbles-and-metadata)).
+
+- **Decided (Max, 2026-11-30)**: API tokens are named, **Read only** or **Read and write**, shown once at creation, and can never manage devices, settings or timelines; revoking a token or its device ends access at once ([API tokens](features.md#scoped-api-tokens)).
+
+- **Decided (Max, 2026-11-30)**: a server holds up to 64 named timelines beside Default, which cannot be renamed or removed. Every read and write stays in its timeline; released apps use Default. Clearing or removing a timeline needs its typed phrase and never touches another timeline ([Shared timelines](features.md#shared-timelines)).
+
+- **Decided (Max, 2026-11-30)**: the server forgets devices that have not contacted it for 183 days, except devices with API tokens, and skips the check when no device at all contacted it for 30 days. A device without recorded contact from an older release counts from the upgrade. Its messages stay ([Devices](features.md#devices-and-forgotten-connections)).
+
+- **Decided (Max, 2026-11-30)**: Settings are grouped by task and say whether a choice is this device's or the whole server's; the chat bar keeps filters on the left and Favorites, Search and More options on the right ([Settings](features.md#settings-by-task-and-scope), [Chat bar](features.md#chat-bar-navigation)).
+
+- **Decided (Max, 2026-11-30)**: a message can expire after a chosen time, and a timeline can auto-clean messages older than an age limit, favorites included. Both are off until someone sets them; enabling or shortening auto-cleanup first shows how many messages it removes and asks ([Expiry and auto-cleanup](features.md#expiring-messages-and-auto-cleanup)).
+
+- **Decided (Max, 2026-11-30)**: tags are shared with every timeline or belong to one; a server holds up to 64, each up to 32 characters. Filters match any chosen type and any chosen tag, and both groups when both are set ([Tags](features.md#tags), [Filters](features.md#multiple-tag-and-type-filters)).
+
+- **Decided (Max, 2026-11-30)**: Android asks before downloading and saves into Downloads/Ferry on Android 10 and later, publishing a file only once it is complete ([Android downloads](features.md#android-saves-to-downloads)).
+
 
 Current-source user behavior and feature boundaries are recorded in the [history, files and media guide](features.md). Shared favorites are shared message state; hiding their controls is a local preference and never removes another device's stars.
 

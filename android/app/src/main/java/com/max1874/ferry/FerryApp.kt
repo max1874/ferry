@@ -165,6 +165,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 if (!state.locked) state.export?.let { ExportDialog(it, model, { pickers.launch(PickKind.Folder) }, pickers::launchExport) }
                 if (!state.locked) state.search?.takeUnless { it.filter }?.let { SearchDialog(it, state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) } }
                 if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
+                if (!state.locked) state.downloadAsk?.let { DownloadConfirmDialog(it, model::cancelDownloadAsk, pickers::confirmDownload) }
                 if (!state.locked) state.autoCleanup?.let { AutoCleanupDialog(it, model) }
                 if (!state.locked) state.selectTextTarget?.let { SelectTextDialog(it, state.display, model::closeSelectText) }
                 if (!state.locked) state.edit?.let { edit ->
@@ -447,6 +448,7 @@ private fun TimelineScreen(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
             ) { Text("↓", Modifier.clearAndSetSemantics {}, fontSize = 18.sp) }
         }
+        if (batch == null) DownloadFeedback(state, model)
         state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
         if (batch == null && dropTargetVisible) {
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
@@ -886,7 +888,7 @@ internal fun formatTime(value: String): String = runCatching {
     DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
 }.getOrDefault("")
 
-private fun byteCount(value: Long): String {
+internal fun byteCount(value: Long): String {
     val units = arrayOf("B", "KB", "MB", "GB")
     var amount = value.toDouble()
     var unit = 0

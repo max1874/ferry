@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Decided (Victor, 2026-11-28): once a month the server forgets the devices
+// Decided (Max, 2026-11-30): once a month the server forgets the devices
 // that have not contacted it for six months: the joined identity, its name in
 // the Devices list and its shared photo. Their messages stay, and such a device
 // can join again like any new one.

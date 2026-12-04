@@ -81,12 +81,16 @@ interface FerryService {
     suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) {
         throw FerryProtocolException("Group ZIP is unavailable.")
     }
+    suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long, onProgress: (Long) -> Unit) =
+        saveGroup(endpoint, token, ids, batch, destinationUri, limit)
     suspend fun playbackUrl(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): String =
         throw FerryProtocolException("Playback is unavailable.")
     suspend fun exportZipName(endpoint: ServerEndpoint, token: String): String = throw FerryProtocolException("ZIP export is unavailable.")
     suspend fun exportZip(endpoint: ServerEndpoint, token: String, destinationUri: String, onProgress: (Long) -> Unit = {}): Unit =
         throw FerryProtocolException("ZIP export is unavailable.")
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String)
+    suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) =
+        download(endpoint, token, file, destinationUri)
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
 }
 
@@ -448,11 +452,15 @@ class FerryClient(
         }
     }
 
+    override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
+        download(endpoint, token, file, destinationUri) {}
+
     override suspend fun download(
         endpoint: ServerEndpoint,
         token: String,
         file: FerryFile,
         destinationUri: String,
+        onProgress: (Long) -> Unit,
     ) = withContext(dispatcher) {
         require(file.size in 0..FerryJson.MAX_FILE_BYTES)
         val connection = configured(endpoint.route(file.downloadUrl), "GET", token)
@@ -478,6 +486,7 @@ class FerryClient(
                             throw FerryProtocolException("Downloaded file is larger than declared.")
                         }
                         output.write(buffer, 0, count)
+                        onProgress(written)
                     }
                 }
             }
@@ -523,7 +532,10 @@ class FerryClient(
     }
 
     override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) =
-        streamZip(endpoint, destinationUri, "group ZIP", limit, {}) {
+        saveGroup(endpoint, token, ids, batch, destinationUri, limit) {}
+
+    override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long, onProgress: (Long) -> Unit) =
+        streamZip(endpoint, destinationUri, "group ZIP", limit, onProgress) {
             jsonRequest(endpoint.route("/api/v1/export/group-zip-link"), "POST", token, GroupZipJson.body(ids, batch), responseLimit = 4096)
         }
 

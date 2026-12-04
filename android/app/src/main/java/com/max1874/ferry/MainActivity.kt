@@ -28,13 +28,15 @@ class MainActivity : ComponentActivity() {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val client = FerryClient(content)
+                val settings = AndroidSettingsStore(applicationContext)
                 return FerryViewModel(
                     service = client,
                     exportDestination = AndroidExportDestination(applicationContext, client),
                     credentials = AndroidCredentialStore(applicationContext),
-                    settings = AndroidSettingsStore(applicationContext),
+                    settings = settings,
                     contentStore = content,
                     defaultDeviceName = deviceName,
+                    downloads = AndroidDownloadHost(applicationContext, settings),
                 ) as T
             }
         }

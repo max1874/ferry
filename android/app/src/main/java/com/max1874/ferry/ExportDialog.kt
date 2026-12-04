@@ -22,7 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 data class ExportPanel(val tree: String?, val picker: String? = null, val run: String? = null,
-    val stopping: Boolean = false, val message: String? = null, val zip: Boolean = false, val prepared: ExportZip? = null) {
+    val stopping: Boolean = false, val message: String? = null, val zip: Boolean = false, val prepared: ExportZip? = null, val saved: SavedDownload? = null) {
     val busy: Boolean get() = run != null
 }
 
@@ -42,6 +42,7 @@ internal fun ExportDialog(panel: ExportPanel, model: FerryViewModel, chooseFolde
             }
             if (panel.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
             panel.message?.let { Text(it) }
+            panel.saved?.let { saved -> TextButton({ model.openDownload(saved) }) { Text("Open") } }
         }
     }, confirmButton = {
         if (panel.busy) TextButton(enabled = !panel.stopping, onClick = model::stopExport) { Text("Stop") }

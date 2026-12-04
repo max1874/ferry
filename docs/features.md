@@ -207,3 +207,7 @@ The native navigation menu keeps the profile and storage summary at the top, fol
 ## Native media controls
 
 The local **Compact media controls** preference chooses a circular Play control at the end of a file bar or a separate button below it. Android now saves this choice alongside its other display preferences; iOS exposes the same choice with matching wording. Inline playback and the persistent play bar remain separate controls, so hiding a player stops playback and the display preference does not start media automatically.
+
+## Android saves to Downloads
+
+Android asks before downloading an attachment, file-group ZIP or exported ZIP. On Android 10 and later it saves the completed file in **Downloads/Ferry**, with progress, cancellation and an Open action. An incomplete transfer stays unpublished and is removed when it fails or is canceled. Older Android versions keep the system Save As picker. APK downloads open the system Downloads view for the next deliberate action. Local password protection hides file names and server details in download notifications and clears earlier download previews when enabled.
