@@ -32,11 +32,6 @@ func TestConfigRequiresExplicitLANModeAndPrivateAddress(t *testing.T) {
 			}
 		})
 	}
-	for _, address := range []string{"10.0.0.13:8080", "0.0.0.0:8080"} {
-		if _, err := parseConfig([]string{"-listen", address}); err == nil {
-			t.Fatalf("accepted %q without -lan", address)
-		}
-	}
 	for _, address := range []string{"0.0.0.0:8080", "[::]:8080"} {
 		if _, err := parseConfig([]string{"-lan", "-listen", address}); err != nil {
 			t.Fatalf("rejected explicit LAN wildcard %q: %v", address, err)

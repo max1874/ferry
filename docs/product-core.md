@@ -135,6 +135,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Notifications are local and opt-in at the system permission boundary; background scheduling is opportunistic, and a configured local lock hides previews.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Performance work preserves the established reading position and transfer behavior while bounding group queries, asset transfers and test fixtures.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

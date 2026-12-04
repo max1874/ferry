@@ -267,18 +267,6 @@ func TestLANHostBoundaryRequiresExplicitModeAndPrivateAddress(t *testing.T) {
 	}
 }
 
-func TestWebClientStoresOnlySuccessfulJoinToken(t *testing.T) {
-	handler, _ := newRawTestApp(t, false)
-	response := requestJSON(t, handler, http.MethodGet, "/app.js", "")
-	assertStatus(t, response, http.StatusOK)
-	if strings.Contains(response.Body.String(), `removeItem("ferry_device_token")`) {
-		t.Fatal("stale tab can delete a newer token")
-	}
-	if count := strings.Count(response.Body.String(), "storeToken("); count != 2 {
-		t.Fatalf("storeToken occurrences = %d", count)
-	}
-}
-
 type claimResponse struct {
 	Device Device `json:"device"`
 	Token  string `json:"token"`

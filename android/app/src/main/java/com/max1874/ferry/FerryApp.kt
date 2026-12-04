@@ -435,11 +435,13 @@ private fun TimelineScreen(
                         OutlinedButton(model::loadMoreHistory, enabled = !state.timelinePage.loading) { Text(if (state.timelinePage.error == null) "Load older messages" else "Retry history") }
                     }
                 }
-                items(rows, key = { it.key }) { row ->
+                items(rows, key = { it.key }, contentType = ::timelineContentType) { row ->
+                    val members = when (row) { is TimelineEntry.Item -> listOf(row.message); is TimelineEntry.Batch -> row.members }
+                    val rowState = rememberRowState(state, members)
                     if (filtered == null) {
                         val first = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
-                        SenderRunRow(runStarts[row.key], first.isCurrentDevice, state, model) { TimelineEntryRow(row, state, model, onDownload) }
-                    } else TimelineEntryRow(row, state, model, onDownload)
+                        SenderRunRow(runStarts[row.key], first.isCurrentDevice, state, model) { TimelineEntryRow(row, rowState, model, onDownload) }
+                    } else TimelineEntryRow(row, rowState, model, onDownload)
                 }
                 if (filtered != null && filtered.nextBefore != 0L) item(key = "filter:more") {
                     OutlinedButton({ model.search(more = true) }, enabled = !filtered.busy) { Text("Load more matches") }
@@ -681,8 +683,9 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
     var viewing by remember(message.id) { mutableStateOf(false) }
     when {
         bitmap != null -> {
+            val image = remember(bitmap) { bitmap.asImageBitmap() }
             Image(
-                bitmap.asImageBitmap(),
+                image,
                 contentDescription = message.file.name,
                 contentScale = if (tile) ContentScale.Crop else ContentScale.Fit,
                 modifier = (if (tile) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 320.dp))
@@ -692,7 +695,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
                 Dialog(onDismissRequest = { viewing = false }) {
                     Column(horizontalAlignment = Alignment.End) {
                         Image(
-                            bitmap.asImageBitmap(),
+                            image,
                             contentDescription = message.file.name,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxWidth().clickable { viewing = false },
@@ -894,8 +897,10 @@ internal fun ErrorText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
 
-internal fun formatTime(value: String): String = runCatching {
-    DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
+private val clockTime = DateTimeFormatter.ofPattern("HH:mm")
+
+internal fun formatTime(value: String, zone: ZoneId = ZoneId.systemDefault()): String = runCatching {
+    clockTime.format(Instant.parse(value).atZone(zone))
 }.getOrDefault("")
 
 internal fun byteCount(value: Long): String {

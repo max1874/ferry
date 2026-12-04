@@ -104,40 +104,28 @@ func TestHTTPTextRequiresJSONContentType(t *testing.T) {
 	}
 }
 
-func TestRequestBoundaryRejectsCrossOriginWrite(t *testing.T) {
+func TestRequestBoundaryRejectsForeignOrigins(t *testing.T) {
 	handler := newTestHandler(t)
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/text", strings.NewReader(`{"text":"hello"}`))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Origin", "https://evil.example")
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusForbidden || errorCode(t, response) != "cross_origin_denied" {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-}
-
-func TestRequestBoundaryRejectsCrossSchemeWrite(t *testing.T) {
-	handler := newTestHandler(t)
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/text", strings.NewReader(`{"text":"hello"}`))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Origin", "https://127.0.0.1")
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusForbidden || errorCode(t, response) != "cross_origin_denied" {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
-	}
-}
-
-func TestRequestBoundaryRejectsMultipleOrigins(t *testing.T) {
-	handler := newTestHandler(t)
-	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/text", strings.NewReader(`{"text":"hello"}`))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Add("Origin", "http://127.0.0.1")
-	request.Header.Add("Origin", "https://evil.example")
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusForbidden || errorCode(t, response) != "cross_origin_denied" {
-		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	for _, tc := range []struct {
+		name    string
+		origins []string
+	}{
+		{"cross origin", []string{"https://evil.example"}},
+		{"cross scheme", []string{"https://127.0.0.1"}},
+		{"multiple origins", []string{"http://127.0.0.1", "https://evil.example"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/messages/text", strings.NewReader(`{"text":"hello"}`))
+			request.Header.Set("Content-Type", "application/json")
+			for _, origin := range tc.origins {
+				request.Header.Add("Origin", origin)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusForbidden || errorCode(t, response) != "cross_origin_denied" {
+				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+			}
+		})
 	}
 }
 

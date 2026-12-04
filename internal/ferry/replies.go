@@ -41,6 +41,11 @@ type replyTarget struct {
 	Group bool
 }
 
+// Every group quote resolves this count on read. Index the live batch members
+// so a page of quotes does not repeatedly scan the whole timeline.
+const replyGroupSchema = `CREATE INDEX IF NOT EXISTS messages_live_batch ON messages(timeline_id, batch_id)
+    WHERE batch_id IS NOT NULL AND history_starred IS NOT NULL`
+
 // Live files sharing q's batch; NULL batch_id never matches, so a lone file counts 0.
 const replyGroupCount = `(SELECT count(*) FROM messages g WHERE g.timeline_id=q.timeline_id AND g.batch_id=q.batch_id AND g.history_starred IS NOT NULL)`
 
@@ -151,6 +156,9 @@ func migrateReplies(ctx context.Context, tx *sql.Tx) error {
 		CHECK(reply_to_group IN (0, 1) AND (reply_to_group = 0 OR reply_to_id IS NOT NULL))`); err != nil {
 			return fmt.Errorf("add messages.reply_to_group: %w", err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, replyGroupSchema); err != nil {
+		return fmt.Errorf("install the reply group index: %w", err)
 	}
 	return nil
 }

@@ -246,3 +246,29 @@ func TestReplyToGroupQuotesTheWholeSend(t *testing.T) {
 		t.Fatalf("recalled first file = %s", raw)
 	}
 }
+
+// Exercise SQLite's plan for the actual correlated group count, whose cost
+// otherwise grows with every message in the timeline for each quoted group.
+func TestReplyGroupCountUsesTimelineBatchIndex(t *testing.T) {
+	store := openTestStore(t)
+	rows, err := store.db.Query(`EXPLAIN QUERY PLAN SELECT `+replyGroupCount+` FROM messages q WHERE q.id = ?`, replyTestID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(plan, "; "); !strings.Contains(joined, "messages_live_batch (timeline_id=? AND batch_id=?)") {
+		t.Fatalf("unbounded group count plan = %s", joined)
+	}
+}
