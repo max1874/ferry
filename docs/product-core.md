@@ -77,6 +77,35 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: native Change server opens above the current session with Cancel. Only a confirmed replacement retires the old session and its unsent work ([Changing server](change-server.md)).
 
+- **Decided (Max, 2026-11-30)**: any connected device can star a message into a shared **Favorites** view; the star never copies the message, removing it asks first, and Delete removes the star with the message. Hiding Favorites is a local preference ([Shared favorites](features.md#shared-favorites)).
+
+- **Decided (Max, 2026-11-30)**: message actions live in the fork's context menus (right-click, long-press, Shift+F10), and bulk selection is its own mode; the Copy/Recall icon row may return later ([Message menus](features.md#message-menus-and-selection)).
+
+- **Decided (Max, 2026-11-30)**: files sent together can show as one group, which stays separate original messages. Group Save, Favorite, Unfavorite and Delete act only on the members shown when the action opens ([Files sent together](features.md#files-sent-together)).
+
+- **Decided (Max, 2026-11-30)**: saving a file always saves its original bytes and name; an image preview, including a HEIC rendered as JPEG, is only a preview, and a started download is never reported as saved ([Save one file](features.md#save-one-file-and-preview-images)).
+
+- **Decided (Max, 2026-11-30)**: opening an image browses the images already listed in the current view, in display order, loading only that image and nearby thumbnails ([Image gallery](features.md#browse-the-image-gallery)).
+
+- **Decided (Max, 2026-11-30)**: Search is a literal, case-insensitive substring match over all current history, server-side, newest first; Go to message opens the exact original ([Search](features.md#search-the-full-history)).
+
+- **Decided (Max, 2026-11-30)**: with a current server, chat opens at the latest 50 messages and loads older pages on scroll without moving the reader; released clients keep the closed feed ([Older messages](features.md#read-older-messages-on-demand)).
+
+- **Decided (Max, 2026-11-30)**: one type filter (Media, Files, Links, Music, Voice, GIFs) searches the whole history from names, types and text, never by opening content or visiting links ([Type filter](features.md#filter-by-content-type)).
+
+- **Decided (Max, 2026-11-30)**: a readable folder export (transcript plus originals) resumes from its receipts and is not a restorable backup; plain-HTTP browsers use the `ferry-export` CLI ([Folder export](features.md#export-a-readable-folder)).
+
+- **Decided (Max, 2026-11-30)**: a full ZIP export streams from the server without keeping an archive and holds the messages that existed when it was requested ([ZIP export](features.md#download-an-export-as-zip-or-individual-files)).
+
+- **Decided (Max, 2026-11-30)**: supported audio and video play inline from the server with Range requests and no re-encoding; playing is never reported as a download ([Inline media](features.md#play-attached-audio-and-video)).
+
+- **Decided (Max, 2026-11-30)**: a play bar carries the current attachment across in-app views until Close, the end, or the session ends; it is foreground playback, not a background media service ([Play bar](features.md#keep-playback-in-the-play-bar)).
+
+- **Decided (Max, 2026-11-30)**: the play bar's Go to message returns to the exact playing original, loading older pages when needed, without restarting playback or touching the draft ([Go to message](features.md#return-to-the-playing-message)).
+
+- **Decided (Max, 2026-11-30)**: voice, photo and video captures go into the outgoing queue for review; nothing is sent before Send ([Capture](features.md#record-or-capture-before-sending)).
+
+
 Current-source user behavior and feature boundaries are recorded in the [history, files and media guide](features.md). Shared favorites are shared message state; hiding their controls is a local preference and never removes another device's stars.
 
 ## Explicitly not doing now
