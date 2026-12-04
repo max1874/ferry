@@ -102,6 +102,8 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         Text("Off hides the timer and sends new messages without expiry. Existing expiry badges stay: the server still deletes those messages.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Auto-cleanup", display.autoCleanup) { model.updateDisplay(display.copy(autoCleanup = it)); if (!it) model.closeAutoCleanup() }
         Text("Off hides this device’s controls. Auto-cleanup already set on the server keeps running.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Tags", display.tags) { model.updateDisplay(display.copy(tags = it)) }
+        Text("Off hides tags here. Tags on the server and other devices stay unchanged.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
         Text("Off hides stars and Favorites here. Other devices still see your stars.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }

@@ -3,16 +3,15 @@ package ferry
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
 // The four watermarks and the displayed originals belong to one read snapshot.
 // A view may hand off to independent change feeds without replaying old pages.
 type snapshotMessagePage struct {
 	messagePage
-	NextCursor           int64 `json:"next_cursor"`
-	NextRetractionCursor int64 `json:"next_retraction_cursor"`
-	NextEditCursor       int64 `json:"next_edit_cursor"`
-	NextFavoriteCursor   int64 `json:"next_favorite_cursor"`
+	historyCursors
+	historyTagMarks
 }
 
 func (s *Store) snapshotMessagePage(ctx context.Context, before int64, limit int, favoritesOnly bool, filter string, filterArgs ...any) (snapshotMessagePage, error) {
@@ -22,10 +21,15 @@ func (s *Store) snapshotMessagePage(ctx context.Context, before int64, limit int
 	}
 	defer tx.Rollback()
 	var p snapshotMessagePage
-	// AUTOINCREMENT marks survive cascade deletion of the last visible record.
+	// Persisted timeline marks survive cascade deletion of their newest row.
 	err = tx.QueryRowContext(ctx, `SELECT message_cursor, edit_cursor, favorite_cursor,
- (SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id)
- FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor)
+        (SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id),
+        tag_cursor, (SELECT revision FROM tag_catalog WHERE singleton=1)
+        FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor,
+		&p.NextTagCursor, &p.TagsRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return snapshotMessagePage{}, ErrTimelineNotFound
+	}
 	if err != nil {
 		return snapshotMessagePage{}, err
 	}

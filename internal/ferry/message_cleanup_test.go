@@ -295,6 +295,7 @@ func TestExpiresAtInEveryRowShapeButTheLegacyFeed(t *testing.T) {
 func TestExpirySweepRecallsDueMessages(t *testing.T) {
 	a := newLifecycleApp(t)
 	named := catalogCreate(t, a.h, a.dev.Token, "Elsewhere")
+	tag := a.createTag(`{"name":"Keep","color":"blue","scope":"all"}`)
 	text := a.send("/api/v1", `{"text":"short lived","expires_in":60}`)
 	w := a.upload(a.dev.Token, "/api/v1", "short.txt", "short bytes", "60")
 	assertStatus(t, w, 201)
@@ -304,6 +305,7 @@ func TestExpirySweepRecallsDueMessages(t *testing.T) {
 	later := a.send(scopeBase(named.ID), `{"text":"later","expires_in":3600}`)
 	for _, m := range []Message{text, file, keep} {
 		a.call("PUT", "/api/v1/messages/"+m.ID+"/favorite", `{"favorite":true}`, 200)
+		a.tag(scopeBase(defaultTimelineID), []string{m.ID}, []string{tag.ID}, nil)
 	}
 	first, last := assertExpiry(t, text, 60), assertExpiry(t, file, 60)
 	if last.Before(first) {
@@ -314,12 +316,12 @@ func TestExpirySweepRecallsDueMessages(t *testing.T) {
 	a.sweep(last, 2)
 	a.sweep(last, 0)
 	gone := []any{text.ID, file.ID}
-	for _, table := range []string{"messages WHERE id", "message_favorites WHERE message_id"} {
+	for _, table := range []string{"messages WHERE id", "message_tags WHERE message_id", "message_tag_states WHERE message_id", "message_favorites WHERE message_id"} {
 		a.count(0, `SELECT COUNT(*) FROM `+table+` IN (?,?)`, gone...)
 	}
 	a.count(2, `SELECT COUNT(*) FROM retractions WHERE message_id IN (?,?) AND sequence IS NOT NULL`, gone...)
 	catalogBlob(t, a.store, file.ID, "")
-	for _, table := range []string{"messages WHERE id", "message_favorites WHERE message_id"} {
+	for _, table := range []string{"messages WHERE id", "message_tags WHERE message_id", "message_tag_states WHERE message_id", "message_favorites WHERE message_id"} {
 		a.count(1, `SELECT COUNT(*) FROM `+table+`=?`, keep.ID)
 	}
 	if ids := a.retracted(scopeBase(defaultTimelineID)); !slices.Equal(ids, []string{text.ID, file.ID}) && !slices.Equal(ids, []string{file.ID, text.ID}) {
@@ -414,6 +416,8 @@ func TestLifecycleRoutesKeepTheRequestBoundary(t *testing.T) {
 	a := newLifecycleApp(t)
 	for _, op := range []struct{ method, path, body string }{
 		{"PUT", "/api/v1/timelines/default/retention", `{"seconds":60,"expected_seconds":0}`},
+		{"POST", tagsPath, `{"name":"X","color":"blue","scope":"all"}`},
+		{"POST", "/api/v1/messages/tags", `{"message_ids":["` + strings.Repeat("a", 32) + `"],"add":["` + strings.Repeat("b", 32) + `"]}`},
 		{"POST", "/api/v1/messages/text", `{"text":"x","expires_in":60}`},
 	} {
 		r := httptest.NewRequest(op.method, "http://127.0.0.1"+op.path, strings.NewReader(op.body))
@@ -433,6 +437,7 @@ func TestLifecycleRoutesKeepTheRequestBoundary(t *testing.T) {
 			t.Fatalf("GET %s with a foreign Host = %d", op.path, w.Code)
 		}
 	}
+	a.count(0, `SELECT COUNT(*) FROM tags`)
 	a.count(0, `SELECT COUNT(*) FROM messages`)
 	a.count(0, `SELECT COUNT(*) FROM timelines WHERE retention_seconds IS NOT NULL`)
 }
@@ -596,11 +601,13 @@ func TestTimelineRetentionRoutesAndSweep(t *testing.T) {
 		}
 		return m
 	}
+	tag := a.createTag(`{"name":"Old","color":"red","scope":"all"}`)
 	oldest := aged("/api/v1", 2*time.Hour, "two hours")
 	middle := aged("/api/v1", 30*time.Minute, "half an hour")
 	fresh := aged("/api/v1", 0, "just now")
 	elsewhere := aged(scopeBase(named.ID), 2*time.Hour, "untouched")
 	a.call("PUT", "/api/v1/messages/"+oldest.ID+"/favorite", `{"favorite":true}`, 200)
+	a.tag(scopeBase(defaultTimelineID), []string{oldest.ID}, []string{tag.ID}, nil)
 	for seconds, want := range map[int64]int64{3600: 1, 60: 2, 31536000: 0, 7200 - 1: 1} {
 		s := get(fmt.Sprintf("%s?seconds=%d", retention("default"), seconds))
 		if s.RetentionSeconds != 0 || s.Affected == nil || *s.Affected != want {
@@ -628,7 +635,7 @@ func TestTimelineRetentionRoutesAndSweep(t *testing.T) {
 	assertJSONKeys(t, detail.Body.Bytes(), "detail", []string{"id", "name", "revision", "message_count", "retention_seconds"})
 
 	a.sweep(now, 1)
-	for _, table := range []string{"messages WHERE id", "message_favorites WHERE message_id"} {
+	for _, table := range []string{"messages WHERE id", "message_tags WHERE message_id", "message_tag_states WHERE message_id", "message_favorites WHERE message_id"} {
 		a.count(0, `SELECT COUNT(*) FROM `+table+`=?`, oldest.ID)
 	}
 	a.count(3, `SELECT COUNT(*) FROM messages WHERE id IN (?,?,?)`, middle.ID, fresh.ID, elsewhere.ID)

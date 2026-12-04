@@ -19,6 +19,7 @@ struct TimelineBlock: Identifiable {
 struct TimelineBlockView<Member: View>: View {
     let block: TimelineBlock
     let model: AppModel
+    var prefs = LocalPreferences()
     @Binding var collapsed: Set<String>
     let surface: GroupSurface
     let shown: @MainActor () -> [MessagePayload]
@@ -36,6 +37,7 @@ struct TimelineBlockView<Member: View>: View {
                         Spacer()
                         if let first = block.members.first {
                             MessageMetadata(message: first, members: block.members)
+                            if prefs.tags { TagPills(tags: model.tags.union(block.members, in: model.timeline.id)) }
                         }
                     }
                 }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")

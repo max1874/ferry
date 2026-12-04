@@ -30,6 +30,8 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     var expanded by remember(row.key) { mutableStateOf(true) }
     val reveal = state.reveal
     LaunchedEffect(reveal?.request) { if (row.members.any { it.id == reveal?.id }) expanded = true }
+    val tagSurface = LocalPreviewSurface.current
+    var tagMenu by remember(row.key) { mutableStateOf(false) }
     var menu by remember(row.key) { mutableStateOf<Offset?>(null) }
     val groupSave = LocalGroupSave.current
     val first = row.members.first()
@@ -47,6 +49,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ExpiryBadge(earliestExpiry(row.members))
                             OriginIcon(first)
+                            if (state.display.tags) TagPills(state.tags.union(row.members, state.timelineId))
                             Text(formatTime(first.createdAt), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", style = MaterialTheme.typography.titleSmall)
@@ -54,7 +57,9 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)
                 }
                 menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
-                    DropdownMenu(true, { menu = null }) {
+                    if (tagMenu) TagMenu(row.members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
+                    else DropdownMenu(true, { menu = null }) {
+                        TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null)
                         if (state.display.favorites && state.favorites.pollCursor != null) {
                             val all = row.members.all { state.favorites.starred(it.id) }
@@ -67,6 +72,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     }
                 } }
             }
+            if (state.display.tags) state.tags.errors[row.key]?.let { ErrorText(it) }
             if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth < 220.dp) 1 else 2
                 val lines = batchLines(row.members, columns, prepend = true) { it.file.canPreviewInline && state.display.automaticImages &&

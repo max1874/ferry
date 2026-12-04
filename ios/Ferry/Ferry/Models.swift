@@ -40,6 +40,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     /// The editor's shared name, read like `senderDisplayName`.
     let editedByDisplayName: String?
     let expiresAt: Date?
+    let tags: [String]
+    private enum TagKeys: String, CodingKey { case tags }
     let text: String?
     let file: FileInfo?
 
@@ -73,6 +75,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         guard editSequence >= 0 else { throw DecodingError.dataCorruptedError(forKey: .editSequence, in: values, debugDescription: "Negative edit sequence") }
         let expiry = try decoder.container(keyedBy: ExpiryKeys.self)
         expiresAt = MessageExpiry.instant(try? expiry.decodeIfPresent(String.self, forKey: .expiresAt))
+        let labels = try decoder.container(keyedBy: TagKeys.self)
+        tags = try labels.decodeIfPresent([String].self, forKey: .tags) ?? []
+        guard TagJSON.validList(tags) else { throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list") }
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
@@ -129,6 +134,11 @@ struct MessagesPage: Decodable, Sendable {
     var favorites: [FavoriteChange] = []
     var nextFavoriteCursor: Int64 = 0
     var supportsFavorites = false
+    var tagChanges: [TagChange] = []
+    var nextTagCursor: Int64 = 0
+    var tagsRevision: String?
+    var hasTagStream: Bool { tagsRevision != nil }
+    func hasTagBacklog(after mark: Int64) -> Bool { hasTagStream && tagChanges.count == Self.limit && nextTagCursor > mark }
 
     func hasMore(after: Int64, afterRetraction: Int64, afterEdit: Int64 = 0, afterFavorite: Int64 = 0) -> Bool {
         (messages.count == Self.limit && nextCursor > after) ||
@@ -144,6 +154,7 @@ struct MessagesPage: Decodable, Sendable {
         case nextRetractionCursor = "next_retraction_cursor"
         case edits = "edited_messages", nextEditCursor = "next_edit_cursor"
         case favorites = "favorite_changes", nextFavoriteCursor = "next_favorite_cursor"
+        case tagChanges = "tag_changes", nextTagCursor = "next_tag_cursor", tagsRevision = "tags_revision"
     }
 
     init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0, edits: [MessagePayload] = [], nextEditCursor: Int64 = 0, supportsEdits: Bool = false) {
@@ -168,6 +179,19 @@ struct MessagesPage: Decodable, Sendable {
         supportsEdits = announced != nil
         nextEditCursor = announced ?? 0
         favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
+        let tagKeys: [CodingKeys] = [.tagChanges, .nextTagCursor, .tagsRevision]
+        if tagKeys.contains(where: values.contains) {
+            // Last state per message in ascending sequence; a partial or reordered stream is a protocol error.
+            tagChanges = try values.decode([TagChange].self, forKey: .tagChanges)
+            nextTagCursor = try values.decode(Int64.self, forKey: .nextTagCursor)
+            let revision = try values.decode(String.self, forKey: .tagsRevision)
+            guard TimelineJSON.hex(revision), TagJSON.validStream(tagChanges, next: nextTagCursor) else {
+                throw DecodingError.dataCorruptedError(forKey: .tagChanges, in: values, debugDescription: "Invalid tag stream")
+            }
+            tagsRevision = revision
+        } else {
+            tagChanges = []; nextTagCursor = 0; tagsRevision = nil
+        }
         let favoriteMark = try values.decodeIfPresent(Int64.self, forKey: .nextFavoriteCursor)
         supportsFavorites = favoriteMark != nil
         nextFavoriteCursor = favoriteMark ?? 0

@@ -1,5 +1,5 @@
 // An in-place filter is a server search, not a predicate on loaded chat rows.
-// Each visit owns its query ({kinds}), exclusive cursor, reads and mounted
+// Each visit owns its query ({kinds, tags}), exclusive cursor, reads and mounted
 // previews. Only an explicit filter change/refresh, More or user scroll starts a page read.
 function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal, describe, focusTarget, observeProfiles = () => {}}) {
   const panel = document.getElementById('timeline-filter-panel'), list = document.getElementById('timeline-filter-results');
@@ -42,7 +42,7 @@ function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal, de
     if (!current(s) || s.loading || s.jumping || document.hidden) return;
     resetScroll(); s.loading = true; s.pageError = s.jumpError = ''; render(s);
     try {
-      const page = await FerryTransfer.bounded(s.controller.signal, signal => fetchPage({kinds: s.kinds, limit: RESULT_PAGE_SIZE, before: s.next}, signal));
+      const page = await FerryTransfer.bounded(s.controller.signal, signal => fetchPage({kinds: s.kinds, tags: s.tags, limit: RESULT_PAGE_SIZE, before: s.next}, signal));
       if (!current(s)) return;
       validateResultPage(page, s.next, 'filtered timeline');
       observeProfiles(page.messages);
@@ -62,9 +62,9 @@ function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal, de
     panel.hidden = true; results.clear(); status.textContent = heading.textContent = '';
     refresh.hidden = more.hidden = true;
   }
-  function show({kinds}) {
+  function show({kinds, tags}) {
     reset();
-    visit = {kinds: [...kinds], controller: new AbortController(), next: 0};
+    visit = {kinds: [...kinds], tags: [...tags], controller: new AbortController(), next: 0};
     heading.textContent = describe(visit);
     panel.hidden = false;
     window.scrollTo({top: 0, behavior: 'instant'});
@@ -84,16 +84,16 @@ function createTimelineFilter({isActive, fetchPage, isStale, hydrate, reveal, de
     show(visit);
   });
   return {show, reset, invalidate, has: id => results.rows.has(id),
-    get active() { return Boolean(visit); }, get kinds() { return visit?.kinds || []; },
+    get active() { return Boolean(visit); }, get kinds() { return visit?.kinds || []; }, get tags() { return visit?.tags || []; },
     markChanged() { if (current(visit) && !visit.changed) { visit.changed = true; render(visit); } },
     preferenceChanged: results.preferenceChanged,
     feedChanged(page) {
       if (!visit || visit.changed || !visit.kinds.length) return;
       // An edit can introduce a link into a previously non-matching message.
       // Leave exact membership (including attachment classifications) to the server.
-
+      // Tag membership changes arrive as tag changes, not as new rows: a new row carries no tag.
       const links = visit.kinds.includes('link'), files = visit.kinds.some(kind => kind !== 'link');
-      if (links && page.edited_messages?.length || page.messages.some(m => m.kind === 'text' ? links : files)) {
+      if (links && page.edited_messages?.length || !visit.tags.length && page.messages.some(m => m.kind === 'text' ? links : files)) {
         visit.changed = true; render(visit);
       }
     },
@@ -117,6 +117,10 @@ function createFilterMenu({root, button, menu, multiple, allLabel, onToggle, onC
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path'); path.setAttribute('d', 'm5 12 5 5 9-10'); check.append(path);
     const name = document.createElement('span'); name.textContent = text;
     element.append(check);
+    if (entry?.color) {
+      const dot = document.createElement('span'); dot.className = `tag-dot tag-color-${entry.color}`; dot.setAttribute('aria-hidden', 'true');
+      element.append(dot);
+    }
     if (entry?.title && entry.title !== text) element.title = entry.title;
     element.append(name);
     return element;

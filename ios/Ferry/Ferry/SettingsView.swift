@@ -83,6 +83,7 @@ struct SettingsView: View {
                 Toggle("Auto-cleanup", isOn: prefs.$autoCleanup)
                 Text("Off hides Auto-cleanup here. Auto-cleanup already set on the server keeps running.").font(.footnote)
                 Text("Off hides a feature on this device only. Nothing changes on the server.").font(.footnote).foregroundStyle(.secondary)
+                Toggle("Tags", isOn: prefs.$tags).onChange(of: prefs.tags) { model.timelineFeaturesChanged() }
                 Toggle("Favorites", isOn: prefs.$favorites)
                 Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
                 Toggle("Play bar", isOn: prefs.$playBar).onChange(of: prefs.playBar) { model.playback.stop() }

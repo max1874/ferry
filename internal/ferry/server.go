@@ -67,6 +67,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api := newProtectedAPI()
 	s.registerTimelineRoutes(api)
+	s.registerTagRoutes(api)
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
@@ -557,9 +558,22 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tagCursor, includeTags := query["after_tag"]
+	var afterTag int64
+	if includeTags {
+		if len(tagCursor) != 1 || tagCursor[0] == "" {
+			writeError(w, 400, "invalid_request", "after_tag must be one non-negative integer")
+			return
+		}
+		afterTag, err = parseNonNegativeInt64(tagCursor[0], 0)
+		if err != nil {
+			writeError(w, 400, "invalid_request", "after_tag must be one non-negative integer")
+			return
+		}
+	}
 	var messages any
 	var nextCursor int64
-	if modern || includeFavorites || liveOnly || r.PathValue("timeline_id") != "" || r.Context().Value(integrationContextKey{}) != nil {
+	if modern || includeFavorites || includeTags || liveOnly || r.PathValue("timeline_id") != "" || r.Context().Value(integrationContextKey{}) != nil {
 		var rows []Message
 		rows, nextCursor, err = s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
 		for i := range rows {
@@ -592,6 +606,21 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page["favorite_changes"], page["next_favorite_cursor"] = changes, next
+	}
+	if includeTags {
+		revision, err := s.store.currentTagsRevision(r.Context())
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		changes, next, err := s.store.tagChanges(r.Context(), afterTag, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		page["tag_changes"] = changes
+		page["next_tag_cursor"] = next
+		page["tags_revision"] = revision
 	}
 	if modern {
 		edits, nextEditCursor, err := s.store.ListEdits(r.Context(), afterEdit, limit)

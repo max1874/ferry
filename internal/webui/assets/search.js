@@ -15,6 +15,7 @@ const SEARCH_KINDS = ['all', 'text', 'link', 'image', 'file', 'media', 'document
 function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate, addStar, tagName, observeProfiles = () => {}}) {
   const form = document.querySelector("#search-form");
   const query = document.querySelector("#search-query"), kind = document.querySelector("#search-kind");
+  const tagSelect = document.querySelector("#search-tag");
   const heading = document.querySelector("#search-heading"), status = document.querySelector("#search-status");
   const actions = document.querySelector('#search-actions'), list = document.querySelector('#search-results');
   const results = createResultList(list);
@@ -31,7 +32,7 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     more.hidden = !s?.next;
     const text = s ? [s.jumpNotice || s.pageNotice || (results.rows.size || s.changed ? `${results.rows.size} shown, newest first.` : "No matching messages."),
       s.changed ? "The timeline changed. Search again to refresh these results." : ""].filter(Boolean).join(" ") :
-      "Enter text to search the full history.";
+      "Enter text or choose a message type, then search.";
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -88,11 +89,12 @@ function createMessageSearch({isActive, fetchPage, isStale, goToMessage, hydrate
     if (!isActive()) return;
     leave();
     const q = query.value.trim(); // Preserve literal punctuation and internal spaces.
-    const tag = '';
+    const tag = tagSelect.value; // Only a tag available in this timeline.
+    if (tag && !tagName(tag)) { status.textContent = 'Choose a tag from the list.'; tagSelect.focus(); return; }
     // The same categories and wire values as the timeline filter. Only All without a tag needs text.
     if (!SEARCH_KINDS.includes(kind.value) || (!q && !tag && kind.value === "all") || new TextEncoder().encode(q).length > 256) {
       status.textContent = !SEARCH_KINDS.includes(kind.value) ? "Choose a message type from the list." :
-        !q ? "Enter text to search." : "Search text must be 256 UTF-8 bytes or fewer.";
+        !q ? "Enter text or choose a type other than All." : "Search text must be 256 UTF-8 bytes or fewer.";
       query.focus();
       return;
     }

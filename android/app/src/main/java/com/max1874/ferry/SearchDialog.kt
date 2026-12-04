@@ -38,6 +38,7 @@ internal fun SearchDialog(panel: ChatSearch, state: FerryUiState, model: FerryVi
                             OutlinedTextField(panel.query.text, { model.updateSearch(panel.query.copy(text = it)) },
                                 label = { Text("Text, URL or filename") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit() }))
+                            if (state.display.tags) TagPicker(panel.query, state) { model.updateSearch(panel.query.withTag(it)) }
                             ContentTypeMenu(panel.query.kind) { model.updateSearch(panel.query.copy(kind = it)) }
                             Button(submit, enabled = !panel.busy && panel.query.validation == null) { Text("Search") }
                         }

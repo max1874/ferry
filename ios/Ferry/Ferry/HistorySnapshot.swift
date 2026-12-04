@@ -6,7 +6,9 @@ nonisolated struct HistorySnapshot: Decodable, Sendable {
     let next_retraction_cursor: Int64
     let next_edit_cursor: Int64
     let next_favorite_cursor: Int64
-    private enum CodingKeys: String, CodingKey { case next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor }
+    let next_tag_cursor: Int64?
+    let tags_revision: String?
+    private enum CodingKeys: String, CodingKey { case next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor, next_tag_cursor, tags_revision }
     init(from decoder: Decoder) throws {
         results = try HistoryResults(from: decoder)
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -14,6 +16,12 @@ nonisolated struct HistorySnapshot: Decodable, Sendable {
         next_retraction_cursor = try keys.decode(Int64.self, forKey: .next_retraction_cursor)
         next_edit_cursor = try keys.decode(Int64.self, forKey: .next_edit_cursor)
         next_favorite_cursor = try keys.decode(Int64.self, forKey: .next_favorite_cursor)
+        if keys.contains(.next_tag_cursor) || keys.contains(.tags_revision) {
+            let mark = try keys.decode(Int64.self, forKey: .next_tag_cursor)
+            let revision = try keys.decode(String.self, forKey: .tags_revision)
+            guard mark >= 0, TimelineJSON.hex(revision) else { throw FerryClient.ClientError.invalidResponse }
+            next_tag_cursor = mark; tags_revision = revision
+        } else { next_tag_cursor = nil; tags_revision = nil }
     }
     func validate(before: Int64, favoritesOnly: Bool) throws {
         try results.validate(before: before)

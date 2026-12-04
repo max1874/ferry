@@ -27,6 +27,48 @@ import org.junit.rules.TemporaryFolder
 class FerryViewModelTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun hidingTagsClosesTheManagerClearsSearchAndRejectsStaleActions() = runTest {
+        val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+        val revision = "b".repeat(32)
+        val row = textMessage(1).copy(tags = listOf(tag.id))
+        var assignments = 0
+        val service = FakeService().apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(row), 0), 1, 0, 0, 0, 1, revision) }
+            tagsResult = { TagCatalog(revision, listOf(tag)) }
+            taggedFeedResult = { after, retract, edit, favorite, mark -> MessagesPage(emptyList(), after,
+                nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = favorite,
+                nextTagCursor = mark, tagsRevision = revision) }
+            searchResult = { _, _ -> SearchPage(listOf(row), 0) }
+            tagWriteResult = { _, _, _ -> assignments++; emptyList() }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSearch()
+        model.updateSearch(SearchQuery(tag = tag.id))
+        model.search(); runCurrent()
+        model.openTags(); runCurrent()
+        model.openTagEditor(null)
+        model.updateTagDraft(TagDraft("Personal"))
+        assertNotNull(model.state.value.tagsPanel?.editor)
+        model.saveTag() // Queued but not started when this device hides tags.
+        model.openSettings()
+        model.updateDisplay(model.state.value.display.copy(tags = false))
+        runCurrent()
+        assertNull(model.state.value.tagsPanel)
+        assertNull(model.state.value.search?.query?.tag)
+        assertFalse(model.state.value.display.tags)
+        model.saveTag(); model.confirmTagChange(); model.copyTags()
+        model.closeSettings(); model.closeSearch()
+        model.openTags()
+        model.toggleTag(listOf(row), tag.id, PreviewSurface.Timeline, row.id)
+        runCurrent()
+        assertNull(model.state.value.tagsPanel)
+        assertEquals(0, service.tagCreateCalls)
+        assertEquals(0, assignments)
+        assertEquals(listOf(tag.id), model.state.value.tags.ids(row))
+        assertEquals(listOf(tag), model.state.value.tags.catalog!!.tags)
+        model.disconnect()
+    }
+
     @Test fun theUploadBarCountsTheWholeQueueAndCancelKeepsTheRestQueued() = runTest {
         val gate = CompletableDeferred<Unit>()
         val sent = mutableListOf<String>()
@@ -1680,6 +1722,19 @@ class FerryViewModelTest {
         override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean) = favoriteResult(id, favorite)
         var searchResult: suspend (SearchQuery, Long) -> SearchPage = { _, _ -> error("unexpected search") }
         override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long) = searchResult(query, before)
+
+        var tagCreateCalls = 0
+        override suspend fun createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft, timeline: String): TagInfo {
+            tagCreateCalls++
+            throw FerryApiException(404, "not_found", "Unexpected tag creation")
+        }
+        var tagsResult: suspend () -> TagCatalog = { throw FerryApiException(404, "not_found", "No tags") }
+        override suspend fun tags(endpoint: ServerEndpoint, token: String) = tagsResult()
+        var taggedFeedResult: (suspend (Long, Long, Long, Long, Long?) -> MessagesPage)? = null
+        override suspend fun taggedMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long, afterTag: Long?) =
+            taggedFeedResult?.invoke(after, afterRetraction, afterEdit, afterFavorite, afterTag) ?: favoriteMessages(endpoint, token, after, afterRetraction, afterEdit, afterFavorite)
+        var tagWriteResult: suspend (List<String>, List<String>, List<String>) -> List<TagChange> = { _, _, _ -> error("unexpected tag write") }
+        override suspend fun setMessageTags(endpoint: ServerEndpoint, token: String, ids: List<String>, add: List<String>, remove: List<String>) = tagWriteResult(ids,add,remove)
 
         var storageCalls = 0
         var storageResult: suspend () -> ServerStorage = { error("storage unavailable") }

@@ -30,6 +30,7 @@ func (s *server) registerTimelineRoutes(api *protectedAPI) {
 		{"PUT", "/messages/{message_id}/text", writeContent, s.editText},
 		{"POST", "/messages/{message_id}/link-preview", deviceOnly, s.linkPreview},
 		{"PUT", "/messages/{message_id}/favorite", writeContent, s.updateFavorite},
+		{"POST", "/messages/tags", writeContent, s.assignTags},
 		{"POST", "/messages/text", writeContent, s.createText},
 		{"POST", "/messages/file", writeContent, s.createFile},
 		{"GET", "/files/{message_id}", readContent, s.downloadFile},

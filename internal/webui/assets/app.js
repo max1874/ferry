@@ -40,6 +40,7 @@ const currentDeviceElement = document.querySelector("#current-device");
 const deviceList = document.querySelector("#device-list");
 const settingsButton = document.querySelector("#settings-button");
 const settingsPage = document.querySelector("#settings-page");
+const tagsButton = document.querySelector("#tags-button"), tagsPage = document.querySelector("#tags-page");
 const devicesStatus = document.querySelector("#devices-status");
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
@@ -129,6 +130,22 @@ const integrations = createIntegrations({
     deviceToken && deviceToken === readStoredToken() && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
 });
+const messageTags = createTags({session: () => localGate.open && currentDevice && timelines.ready && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  room: () => ({id: timelines.id, name: timelines.name || 'Default', rooms: timelines.rooms.map(room => ({id: room.id, name: room.name}))}),
+  refreshRooms: () => void timelines.refresh(true), recalled: retracted, messagesElement, openPage: openTagsPage, changed: tagQueriesChanged, filterChanged: tagFilterChanged,
+});
+// A tag query's membership belongs to the server. Drop a hit that lost the
+// tag; say when another message gained it.
+function tagQueriesChanged(id, ids) {
+  for (const [tags, view] of [[timelineFilter.tags, timelineFilter], [messageSearch.tag ? [messageSearch.tag] : [], messageSearch]]) {
+    if (!tags.length) continue;
+    const carries = tags.some(tag => ids.includes(tag));
+    if (view.has(id)) { if (!carries) view.invalidate(id); }
+    else if (carries) view.markChanged();
+  }
+}
+
 const currentEdits = createTimelineEdits(editVersion, id => messageData.get(id), retracted);
 const favorites = createFavorites({
   rows: rendered, recalled: retracted, messagesElement,
@@ -148,28 +165,32 @@ const messageSearch = createMessageSearch({
   fetchPage: (params, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams(params), signal),
   hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
     favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}),
-  addStar: favorites.addStar, isStale: staleSearchHit, goToMessage: openSearchMessage, observeProfiles: followSenderProfiles,
+  addStar: favorites.addStar, isStale: staleSearchHit, goToMessage: openSearchMessage, tagName: id => messageTags.tagName(id), observeProfiles: followSenderProfiles,
 });
 
 const TYPE_FILTERS = Object.freeze({media:'Media', document:'Files', link:'Links', music:'Music', voice:'Voice', gif:'GIFs'});
 const typeFilterButton = document.querySelector('#timeline-filter');
 let restoreChatPosition = null;
 const timelineFilter = createTimelineFilter({
-  isActive: () => localGate.open && currentDevice && activeView === 'timeline' && !conversationElement.hidden,
-  fetchPage: ({kinds, ...params}, signal) => {
-    if (pager.opening) throw new Error('The timeline is still opening. Try again.');
-    return readSearchJSON('/api/v1/search?' + new URLSearchParams({...params, kind:kinds[0] || 'all'}), signal);
-  },
-  hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)),
-    favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}),
-  isStale: staleSearchHit, reveal: openTimelineOriginal, observeProfiles: followSenderProfiles,
-  describe: ({kinds}) => TYPE_FILTERS[kinds[0]] || 'All',
+  isActive: () => currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !conversationElement.hidden,
+  // One type and one tag narrow the same server-owned result set.
+  fetchPage: ({kinds, tags, ...params}, signal) => readSearchJSON('/api/v1/search?' + new URLSearchParams({...params, kind:kinds[0] || 'all', ...(tags[0] ? {tag:tags[0]} : {})}), signal),
+  hydrate: page => favorites.seedSearch({...page, messages:page.messages.filter(m => !staleSearchHit(m)), favorite_changes:page.favorite_changes?.filter(c => !page.messages.some(m => m.id === c.id && staleSearchHit(m)))}), isStale: staleSearchHit, reveal: openTimelineOriginal, observeProfiles: followSenderProfiles,
+  describe: ({kinds, tags}) => [kinds.length ? kinds.map(kind => TYPE_FILTERS[kind]).join(' or ') : 'All',
+    ...(tags.length ? [`${tags.length > 1 ? 'Tags' : 'Tag'}: ${tags.map(id => messageTags.tagName(id)).join(' or ')}`] : [])].join(' · '),
   focusTarget: () => typeFilterButton,
 });
 const typeFilter = createFilterMenu({
-  root:document.querySelector('#timeline-filter-control'),button:typeFilterButton,
-  menu:document.querySelector('#timeline-filter-menu'), multiple:false, allLabel:'All',
-  onToggle: kind => changeFilter(kind), onClear: () => changeFilter(''),
+  root: document.querySelector('#timeline-filter-control'), button: typeFilterButton,
+  menu: document.querySelector('#timeline-filter-menu'), multiple: false, allLabel: 'All',
+  onToggle: kind => changeFilter({kinds: [kind], tags: timelineFilter.tags}),
+  onClear: () => changeFilter({kinds: [], tags: timelineFilter.tags}),
+});
+const tagFilter = createFilterMenu({
+  root: document.querySelector('#timeline-tag-filter-control'), button: document.querySelector('#timeline-tag-filter'),
+  menu: document.querySelector('#timeline-tag-filter-menu'), multiple: false, allLabel: 'All tags',
+  onToggle: id => changeFilter({kinds: timelineFilter.kinds, tags: [id]}),
+  onClear: () => changeFilter({kinds: timelineFilter.kinds, tags: []}),
 });
 
 
@@ -218,7 +239,7 @@ const timelines = createTimelines({
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
-  onListChange: () => syncAutoCleanup(),
+  onListChange: () => { syncAutoCleanup(); messageTags.timelinesChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -245,7 +266,7 @@ function syncAutoCleanup() {
 
 const pager = createTimelinePager({
   session: () => localGate.open && currentDevice && timelines.ready && !document.hidden && authController.signal,
-  read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
+  read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query() + messageTags.query(),
   applyHistory, applyFeed, captureAnchor: captureTimelineAnchor, changed: updateHistoryControls,
   failed(reason, older) {
     if (older) { historyError = `Could not load older messages: ${reason}`; return; }
@@ -356,7 +377,7 @@ function resetRoomContent() {
   invalidateConfirmation();
   authGeneration++; authController.abort(); authController = new AbortController();
   activeWrites.clear();
-  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
+  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageTags.reset(); messageSearch.reset(); exportManager.reset();
   resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
   sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
   updateComposer(); renderStatus();
@@ -410,7 +431,7 @@ function resetTimeline() {
   resetTimelineFilter(); restoreChatPosition = null;
   historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
   imageGallery?.close();
-  favorites.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
+  favorites.reset(); messageTags.reset(); messageSearch.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
   editCursor = 0;
   supportsEdit = false;
@@ -583,7 +604,8 @@ function createSidebar() {
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
-  favorites.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
+  tagsPage.hidden = true;
+  favorites.reset(); messageTags.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
   closeEditor();
   supportsEdit = false;
   stopDeviceReads();
@@ -644,6 +666,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 }
 
 function selectView(view) {
+  if (view === 'tags' && !preferences['show-tags']) view = 'timeline';
   if (view !== 'settings') integrations.close();
   if (view !== activeView) imageGallery?.close();
   if (!localGate.open) return;
@@ -664,6 +687,11 @@ function selectView(view) {
   searchPage.hidden = !(roomActive && view === "search");
   if (view !== "search") messageSearch.leave();
   favoritesPage.hidden = !(roomActive && view === "favorites" && preferences["show-favorites"]);
+  const tagsActive = roomActive && view === "tags";
+  if (tagsPage.hidden === tagsActive) { tagsPage.hidden = !tagsActive; messageTags.pageChanged(); }
+  tagsButton.classList.toggle("is-active", tagsActive);
+  if (tagsActive) tagsButton.setAttribute("aria-current", "page");
+  else tagsButton.removeAttribute("aria-current");
   const composerWasHidden = composerShell.hidden;
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive || timelineFilter.active;
@@ -885,6 +913,7 @@ function messageFrame(message) {
   time.title = new Date(message.created_at).toLocaleString();
   head.append(sourceIcon, time);
   expiryBadges.attach(time, message.expires_at);
+  attachTagPills(head, message);
 
   if (message.kind === "text") {
     const text = document.createElement("p");
@@ -927,7 +956,7 @@ function renderMessage(message) {
   if (article.classList.contains('is-current-device')) head.append(choice); else head.prepend(choice);
   const star = actionButton('Add to favorites', ACTION_ICON_PATHS.favorite); star.classList.add('favorite-action');
   star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
-  actions.append(star, retractControl(message)); article.append(actions);
+  actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row), retractControl(message)); article.append(actions);
   rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
   if (rendered.size === 1) renderRecallToolbar();
 }
@@ -988,7 +1017,7 @@ function removeMessage(id) {
   contextActions.removed(removedRow?.article);
   recoverDeletedEdit(id);
   retracted.add(id);
-  favorites.forget(id); messageSearch.invalidate(id); timelineFilter.invalidate(id); currentEdits.forget(id);
+  favorites.forget(id); messageTags.forget(id); messageSearch.invalidate(id); timelineFilter.invalidate(id); currentEdits.forget(id);
   messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
   const restoreFocus = article?.contains(document.activeElement);
@@ -1811,7 +1840,7 @@ function confirmFeed(payload) {
   connectionElement.textContent = 'Local'; connectionError = ''; renderStatus();
 }
 function applyHistory(page, initial) {
-  currentEdits.commit(page); followSenderProfiles(page.messages); favorites.seedHistory(page, initial);
+  currentEdits.commit(page); followSenderProfiles(page.messages); favorites.seedHistory(page, initial); messageTags.seedHistory(page, initial);
   for (let i=page.messages.length-1; i>=0; --i) renderMessage(page.messages[i]);
   historyError = '';
   if (initial) { confirmFeed(page); initialNeedsBottom = !!page.messages.length; }
@@ -1830,7 +1859,7 @@ function applyFeed(page, limit, more) {
   confirmFeed(page);
   if (follow && page.messages.length) window.scrollTo({top:document.body.scrollHeight, behavior:page.messages.length === 1 ? 'smooth':'instant'});
   if (!page.messages.length || !follow) restoreEditPlace(place, page.edited_messages?.length > 0);
-  return moreStars;
+  return messageTags.readPage(page, limit) || moreStars;
 }
 function rememberSent(place, message) {
   if (typeof message.id === "string" && message.id) place.pending.add(message.id);
@@ -2203,6 +2232,7 @@ function renderSettingsExample() {
 }
 browserSettings.bind(id => {
   renderSettingsExample();
+  if (id === 'show-tags') { messageTags.preferenceChanged(); if (activeView === 'tags' && !preferences['show-tags']) selectView('timeline'); return; }
   if (id === 'show-expiry') { expiryComposer.reset(); updateComposer(); return; }
   if (id === 'show-auto-cleanup') { syncAutoCleanup(); return; }
   if(id==='play-bar'){FerryMedia.check();return;}
@@ -2225,6 +2255,13 @@ browserSettings.bind(id => {
   resizeComposer();
 });
 renderSettingsExample();
+function openTagsPage() {
+  selectView("tags");
+  if (!tagsPage.hidden) document.querySelector("#tags-title").focus({preventScroll: true});
+}
+tagsButton.addEventListener("click", openTagsPage);
+
+document.querySelector('#tags-page .back-to-chat').addEventListener('click', () => { selectView('timeline'); tagsButton.focus({preventScroll:true}); });
 timelineButton.addEventListener("click", () => selectView("timeline"));
 settingsButton.addEventListener("click", event => {
   selectView("settings");
@@ -2787,14 +2824,32 @@ function resetTimelineFilter() {
   messagesElement.hidden = false; syncFilterControls();
 }
 function syncFilterControls() {
-  const kinds = timelineFilter.kinds, label = TYPE_FILTERS[kinds[0]] || 'All';
-  typeFilter.render({entries:Object.entries(TYPE_FILTERS).map(([value,label]) => ({value,label})),
-    chosen:kinds,disabled:!canChangeFilter(),hidden:selectingMessages || !supportsHistory,
-    text:label,name:'Filter by type: ' + label.toLowerCase()});
+  const {kinds, tags} = timelineFilter, entries = messageTags.filterTags();
+  const types = kinds.map(kind => TYPE_FILTERS[kind]), disabled = !canChangeFilter();
+  typeFilter.render({entries: Object.entries(TYPE_FILTERS).map(([value, label]) => ({value, label})), chosen: kinds, disabled, hidden: selectingMessages || !supportsHistory,
+    text: !types.length ? 'All' : types.length === 1 ? types[0] : `${types[0]} +${types.length - 1}`,
+    name: `Filter by type: ${types.length ? types.join(', ') : 'all'}`});
+  const names = tags.map(id => entries.find(entry => entry.value === id)?.label || 'Tag');
+  tagFilter.render({entries, chosen: tags, hidden: selectingMessages || !supportsHistory || !entries.length, disabled,
+    text: !names.length ? 'Tags' : names.length === 1 ? names[0] : `${names.length} tags`, name: `Filter by tag: ${names.length ? names.join(', ') : 'all tags'}`});
 }
 function syncFilterDisabled() {
   if (typeFilterButton.disabled === Boolean(canChangeFilter()) || !document.querySelector('#timeline-filter-menu').children.length) syncFilterControls();
 }
+
+// The tag catalog changed. A chosen tag that was deleted or left this timeline
+// cannot be read again: it drops out of the filter, and the rest stays applied.
+function tagFilterChanged(known) {
+  const kept = known ? timelineFilter.tags.filter(messageTags.filterTag) : timelineFilter.tags;
+  if (kept.length === timelineFilter.tags.length) { syncFilterControls(); return; }
+  invalidateConfirmation();
+  if (timelineFilter.kinds.length || kept.length) {
+    timelineFilter.show({kinds: timelineFilter.kinds, tags: kept}); syncFilterControls(); return;
+  }
+  resetTimelineFilter(); syncTimelineSurface();
+  restoreChatPosition?.(); restoreChatPosition = null; historyMotion.sync();
+}
+
 function syncTimelineSurface() {
   messagesElement.hidden = timelineFilter.active;
   const wasHidden = composerShell.hidden;
@@ -2804,21 +2859,24 @@ function syncTimelineSurface() {
   for (const [figure,request] of imageRequests) if (figure.closest('[hidden]')) request.abort();
   syncLinkPreviews();
 }
-function changeFilter(kind) {
-  if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') || kind && !Object.hasOwn(TYPE_FILTERS,kind)) {
+function changeFilter({kinds, tags}) {
+  if (!canChangeFilter() || document.hidden || document.querySelector('dialog[open]') ||
+      !kinds.every(kind => Object.hasOwn(TYPE_FILTERS, kind)) || !tags.every(messageTags.filterTag)) {
     syncFilterControls(); return;
   }
-  if (kind === (timelineFilter.kinds[0] || '')) return;
+  const same = (a, b) => a.length === b.length && a.every(value => b.includes(value));
+  if (same(kinds, timelineFilter.kinds) && same(tags, timelineFilter.tags)) { syncFilterControls(); return; }
+  const empty = !kinds.length && !tags.length;
   invalidateConfirmation(); imageGallery?.close(); touchY = null;
   if (!timelineFilter.active) {
-    const y=window.scrollY,anchor=captureTimelineAnchor();
-    restoreChatPosition=()=>{window.scrollTo({top:y,behavior:'instant'});anchor();};
-    batches.clearActions();setAttachmentMenuOpen(false);pager.leave();
+    const y = window.scrollY, anchor = captureTimelineAnchor();
+    restoreChatPosition = () => { window.scrollTo({top: y, behavior: 'instant'}); anchor(); };
+    batches.clearActions(); setAttachmentMenuOpen(false); pager.leave();
   }
-  if (!kind) resetTimelineFilter();
-  else {timelineFilter.show({kinds:[kind]});syncFilterControls();}
+  if (empty) resetTimelineFilter();
+  else { timelineFilter.show({kinds, tags}); syncFilterControls(); }
   syncTimelineSurface();
-  if (!kind) {restoreChatPosition?.();restoreChatPosition=null;}
+  if (empty) { restoreChatPosition?.(); restoreChatPosition = null; }
   historyMotion.sync();
 }
 

@@ -19,7 +19,7 @@ const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
 	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),
-	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,''), m.expires_at`
+	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')` + messageLifecycleColumns
 
 type profileRow struct {
 	row         rowScanner
@@ -35,6 +35,8 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 		row = appendedRow{row, extra}
 	}
 	var photo, name, editedBy, editorName, batchID string
+	var tags any
+	row = appendedRow{row, []any{&tags}}
 	var expiresAt sql.NullString
 	row = appendedRow{row, []any{&expiresAt}}
 	row = appendedRow{row, []any{&batchID}}
@@ -56,6 +58,9 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 		if err := (expiresAtScanner{&message}).Scan(expiresAt.String); err != nil {
 			return Message{}, "", err
 		}
+	}
+	if err := (messageTagsScanner{&message}).Scan(tags); err != nil {
+		return Message{}, "", err
 	}
 	message.BatchID = batchID
 	message.SenderID = message.SenderDeviceID

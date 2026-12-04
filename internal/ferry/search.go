@@ -140,6 +140,7 @@ var searchKinds = map[string]string{
 type searchQuery struct {
 	text   string
 	kinds  []string
+	tags   []string
 	before int64
 	limit  int
 }
@@ -150,11 +151,11 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 		return searchQuery{}, errors.New("invalid search query encoding")
 	}
 	for key, v := range values {
-		if (key != "q" && key != "before" && key != "limit" && key != "kind") || len(v) != 1 || (key != "q" && v[0] == "") {
-			return searchQuery{}, errors.New("expected only q, kind, before and limit, each at most once")
+		if (key != "q" && key != "before" && key != "limit" && key != "kind" && key != "tag") || len(v) != 1 || (key != "q" && v[0] == "") {
+			return searchQuery{}, errors.New("expected only q, kind, tag, before and limit, each at most once")
 		}
 	}
-	q := searchQuery{text: strings.TrimSpace(values.Get("q"))}
+	q := searchQuery{text: strings.TrimSpace(values.Get("q")), tags: values["tag"]}
 	kind := values.Get("kind")
 	if kind == "" {
 		kind = "all"
@@ -168,8 +169,13 @@ func parseSearchQuery(rawQuery string) (searchQuery, error) {
 	if !utf8.ValidString(q.text) || len(q.text) > 256 {
 		return searchQuery{}, errors.New("q must be valid UTF-8 and at most 256 bytes after trimming")
 	}
-	if q.text == "" && len(q.kinds) == 0 {
-		return searchQuery{}, errors.New("a non-empty q or a kind filter is required")
+	for _, tag := range q.tags {
+		if !validID(tag) {
+			return searchQuery{}, errors.New("tag must be a tag ID")
+		}
+	}
+	if q.text == "" && len(q.kinds) == 0 && len(q.tags) == 0 {
+		return searchQuery{}, errors.New("a non-empty q, a kind filter or a tag is required")
 	}
 	if q.before, err = parseNonNegativeInt64(values.Get("before"), 0); err != nil {
 		return searchQuery{}, errors.New("before must be a non-negative integer")
@@ -190,6 +196,17 @@ func (s *Store) search(ctx context.Context, q searchQuery) (snapshotMessagePage,
 		filter += ` AND ferry_contains_folded(COALESCE(m.text_body,m.file_name),?)`
 		args = append(args, searchFold(q.text))
 	}
+	if len(q.tags) > 0 {
+		exists, err := s.tagExists(ctx, q.tags[0])
+		if err != nil {
+			return snapshotMessagePage{}, err
+		}
+		if !exists {
+			return snapshotMessagePage{}, errTagNotFound
+		}
+		filter += ` AND EXISTS (SELECT 1 FROM message_tags mt WHERE mt.message_id = m.id AND mt.tag_id = ?)`
+		args = append(args, q.tags[0])
+	}
 	return s.snapshotMessagePage(ctx, q.before, q.limit, false, filter, args...)
 }
 
@@ -197,14 +214,18 @@ func (s *server) searchMessages(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q, err := parseSearchQuery(r.URL.RawQuery)
 	if err != nil {
-		writeError(w, 400, "invalid_request", err.Error())
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
 	page, err := s.store.search(r.Context(), q)
+	if errors.Is(err, errTagNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
 	if err != nil {
-		s.internalError(w, err)
+		s.domainError(w, err)
 		return
 	}
 	markCurrentSender(page.Messages, currentDevice(r).ID)
-	writeJSON(w, 200, page)
+	writeJSON(w, http.StatusOK, page)
 }

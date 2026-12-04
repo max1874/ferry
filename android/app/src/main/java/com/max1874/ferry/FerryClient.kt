@@ -46,6 +46,15 @@ interface FerryService {
     suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken = throw FerryProtocolException("Tokens are unavailable.")
     suspend fun regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String): IssuedToken = throw FerryProtocolException("Tokens are unavailable.")
     suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) { throw FerryProtocolException("Tokens are unavailable.") }
+    suspend fun tags(endpoint: ServerEndpoint, token: String): TagCatalog = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft, timeline: String): TagInfo = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun updateTag(endpoint: ServerEndpoint, token: String, tag: TagInfo, draft: TagDraft, timeline: String, expectedRevision: String): TagUpdate = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun copyTags(endpoint: ServerEndpoint, token: String, from: String, to: String, ids: List<String>, expectedRevision: String): TagCopyResult = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String): Long = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun tagUsage(endpoint: ServerEndpoint, token: String, id: String): TagUsage = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun setMessageTags(endpoint: ServerEndpoint, token: String, ids: List<String>, add: List<String>, remove: List<String>): List<TagChange> = throw FerryApiException(404, "not_found", "Tags are unavailable on this server.")
+    suspend fun taggedMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long, afterTag: Long?): MessagesPage =
+        favoriteMessages(endpoint, token, after, afterRetraction, afterEdit, afterFavorite)
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
     suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage = throw PagingUnavailable(plainFeed = true)
@@ -326,6 +335,40 @@ class FerryClient(
     override suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
         FerryJson.messages(jsonRequest(endpoint.route("/api/v1/messages",
             "live_only=1&after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&after_favorite=$afterFavorite&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
+
+    override suspend fun tags(endpoint: ServerEndpoint, token: String): TagCatalog =
+        TagJson.catalog(jsonRequest(endpoint.url("/api/v1/tags"), "GET", token, expectedStatus = 200))
+
+    override suspend fun createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft, timeline: String): TagInfo =
+        TagJson.created(jsonRequest(endpoint.url("/api/v1/tags"), "POST", token, TagJson.createBody(draft, timeline), expectedStatus = 201), draft, timeline)
+
+    override suspend fun updateTag(endpoint: ServerEndpoint, token: String, tag: TagInfo, draft: TagDraft, timeline: String, expectedRevision: String): TagUpdate {
+        FerryJson.requireId(tag.id)
+        return TagJson.updated(jsonRequest(endpoint.url("/api/v1/tags/${tag.id}"), "PATCH", token,
+            TagJson.updateBody(expectedRevision, tag, draft, timeline), expectedStatus = 200), tag.id, draft, timeline)
+    }
+
+    override suspend fun copyTags(endpoint: ServerEndpoint, token: String, from: String, to: String, ids: List<String>, expectedRevision: String): TagCopyResult =
+        TagJson.copied(jsonRequest(endpoint.url("/api/v1/tags/copy"), "POST", token, TagJson.copyBody(expectedRevision, from, to, ids),
+            expectedStatus = 200), to, ids)
+
+    override suspend fun deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String): Long {
+        FerryJson.requireId(id)
+        return TagJson.removed(jsonRequest(endpoint.url("/api/v1/tags/$id"), "DELETE", token, TagJson.deleteBody(expectedRevision), expectedStatus = 200))
+    }
+
+    override suspend fun tagUsage(endpoint: ServerEndpoint, token: String, id: String): TagUsage {
+        FerryJson.requireId(id)
+        return TagJson.usage(jsonRequest(endpoint.url("/api/v1/tags/$id/usage"), "GET", token, expectedStatus = 200))
+    }
+
+    override suspend fun setMessageTags(endpoint: ServerEndpoint, token: String, ids: List<String>, add: List<String>, remove: List<String>): List<TagChange> =
+        TagJson.changes(jsonRequest(endpoint.content("/api/v1/messages/tags"), "POST", token, TagJson.assignBody(ids, add, remove),
+            expectedStatus = 200), ids, add, remove)
+
+    override suspend fun taggedMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long, afterTag: Long?): MessagesPage =
+        FerryJson.messages(jsonRequest(endpoint.route("/api/v1/messages",
+            "live_only=1&after=$after&after_retraction=$afterRetraction&after_edit=$afterEdit&after_favorite=$afterFavorite" + (afterTag?.let { "&after_tag=$it" } ?: "") + "&limit=${FerryJson.MESSAGE_PAGE_LIMIT}"), "GET", token))
 
     override suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long): MessagesPage {
         require(after >= 0 && afterRetraction >= 0 && afterEdit >= 0)
