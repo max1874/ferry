@@ -171,3 +171,7 @@ Each browser tab owns the timeline in its URL. Sending, search, favorites, file 
 Devices shows the server address, connection information and each other device's last authenticated contact. **Revoke** asks for confirmation before disconnecting that device and invalidating its integration tokens; Cancel leaves it connected. The list retains keyboard focus during ordinary updates.
 
 The server checks for stale connections on startup and at most once per month. It forgets devices whose last contact was more than **183 days** ago, except devices with integration tokens. If no device has contacted the whole server for more than **30 days**, cleanup is skipped so restarting a long-idle server does not disconnect everyone. Forgetting a device does not delete its historical messages.
+
+## Settings by task and scope
+
+Open Settings from the profile avatar or the navigation button. **Profile & appearance** contains the shared profile and this device's appearance choices, with a live text sample. **Timeline & sending** groups content display, feature visibility and deliberate sending; its local photo/link sample changes immediately with the available controls and makes no network requests. **Access & integrations** contains the local lock, shared server settings and API tokens. The labels distinguish device preferences from changes for everyone on this server. The server's link-preview switch stays off by default; the sample cannot turn it on.

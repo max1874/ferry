@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/app.css">
     <link rel="stylesheet" href="/settings.css">
     <link rel="stylesheet" href="/settings-layout.css">
+    <link rel="stylesheet" href="/timeline-example.css">
     <link rel="stylesheet" href="/server-storage.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
     <script src="/confirmation.js" defer></script>
@@ -20,6 +21,7 @@
     <script src="/link-preview-settings.js" defer></script>
     <script src="/access-settings.js" defer></script>
     <script src="/raster-header.js" defer></script>
+    <script src="/timeline-example.js" defer></script>
     <script src="/preferences.js" defer></script>
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
@@ -511,34 +513,58 @@
           </section>
         </section>
         <section class="settings-group" aria-labelledby="settings-timeline">
-          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2><span>This browser</span></header>
-          <section class="access-settings settings-split" aria-labelledby="display-title">
+          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2><span>This browser · All timelines</span></header>
+          <section class="access-settings settings-split settings-with-preview" aria-labelledby="display-title">
             <h3 id="display-title">Timeline content</h3>
             <div class="settings-fields">
+              <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-              <p id="images-hint">Images over 8 MiB are download-only.</p>
-              <div class="settings-checks"><label><input type="checkbox" id="show-media-players" aria-describedby="show-media-players-hint" checked>Inline audio and video</label></div>
-              <p id="show-media-players-hint">Off shows audio and video as file cards to download, without a player. Playback starts only when you choose Play.</p>
-              <div class="settings-checks"><label><input type="checkbox" id="play-bar" aria-describedby="play-bar-hint" checked>Play bar</label></div>
-              <p id="play-bar-hint">Playback continues above every view while you scroll or move around. Off: leaving the view stops it.</p>
-              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-note" disabled>Show YouTube video previews</label></div>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-note" disabled>Show YouTube video previews</label></div>
               <div class="panel-copy">
-                <p id="youtube-note">Available when link previews are on for this server, under This server.</p>
-                <details class="settings-detail"><summary>Video previews and privacy</summary>
-                  <p>YouTube video previews are a separate choice. Your browser loads thumbnails from i.ytimg.com, which receives your IP address and video ID. The YouTube player loads only when you choose Play and can receive your Ferry origin as its referrer.</p>
+                <p id="youtube-preview-note">Link previews use the shared switch under This server. Turning them on lets the server contact linked sites. YouTube video previews remain this browser’s separate choice.</p>
+                <details class="settings-detail">
+                  <summary>Preview limits &amp; privacy</summary>
+                  <p id="images-hint">Images over 8 MiB are download-only.</p>
+                  <p>When the server switch is on, a visible link can make the server contact its site, including links sent from another device. The site sees your server’s IP address and the requested path and query. A preview may use up a one-time sign-in or password-reset link. Turn link previews off under This server to stop requests from every device.</p>
+                  <p>Ferry asks YouTube for video details. Your browser loads thumbnails from i.ytimg.com; the player loads only when you play a video. YouTube sees your IP address and the video ID. The referrer can identify your Ferry origin, not the page path or query.</p>
                 </details>
               </div>
+            </div>
+            <figure class="appearance-preview timeline-example" aria-labelledby="timeline-example-caption">
+              <figcaption id="timeline-example-caption">Sample send · 2 photos</figcaption>
+              <div id="timeline-example"></div>
+            </figure>
+          </section>
+          <section class="access-settings settings-split" aria-labelledby="features-title">
+            <div class="panel-copy">
+              <h3 id="features-title">Timeline features</h3>
+              <p>Off hides a feature in this browser only. Nothing changes on the server.</p>
+            </div>
+            <div class="settings-fields feature-switches">
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="show-favorites" aria-describedby="show-favorites-hint" checked>Favorites</label></div>
+                <p id="show-favorites-hint">Off hides stars and the Favorites page here. Other devices still see your stars.</p>
+              </div>
+
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="show-media-players" aria-describedby="show-media-players-hint" checked>Inline audio and video</label></div>
+                <p id="show-media-players-hint">Off shows audio and video as file cards to download, without a player.</p>
+              </div>
+              <div class="panel-copy">
+                <div class="settings-checks"><label><input type="checkbox" id="play-bar" aria-describedby="play-bar-hint" checked>Play bar</label></div>
+                <p id="play-bar-hint">Playback continues above every view while you scroll or move around. Off: leaving the view stops it.</p>
+              </div>
+
+
             </div>
           </section>
           <section class="access-settings settings-split" aria-labelledby="composer-title">
             <h3 id="composer-title">Writing and sending</h3>
             <div class="settings-fields">
-              <div class="panel-copy"><div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files sent together</label></div><p>Shows files from one Send as a group. Originals remain separate.</p></div>
-              <div class="panel-copy"><div class="settings-checks"><label><input type="checkbox" id="show-favorites" checked>Favorites</label></div><p>Off hides stars and the Favorites page here. Other devices still see your stars.</p></div>
-              <div class="settings-checks"><label><input id="offer-long-paste" type="checkbox" checked>Offer .txt for long pasted text</label></div>
+              <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
               <div class="panel-copy">
                 <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>
-                <p id="paste-hint">Pasting never sends.</p>
+                <p id="paste-hint">Pasting never sends. Files are searchable by name only.</p>
               </div>
               <div class="panel-copy">
                 <label class="settings-choice">Physical keyboard<select id="enter-mode" aria-describedby="keyboard-hint"><option value="enter">Enter to send</option><option value="modifier">Ctrl/⌘+Enter to send</option></select></label>
@@ -546,6 +572,7 @@
               </div>
             </div>
           </section>
+
         </section>
         <section class="settings-group" aria-labelledby="settings-access">
           <header class="settings-group-head"><h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2></header>
@@ -554,7 +581,7 @@
             <form class="settings-split" id="lock-settings" aria-labelledby="local-lock-title">
               <div class="panel-copy">
                 <h4 id="local-lock-title">Local app lock</h4>
-                <p>Locks this browser only, without encryption. Clearing site data removes the lock.</p>
+                <p>Locks this browser only, without encryption. Clearing site data removes the lock. You must enter the local password again to create, regenerate or revoke API tokens.</p>
               </div>
               <div class="settings-fields">
                 <p id="lock-state"></p>
@@ -617,8 +644,7 @@
               </div>
             </div>
           </section>
-        </section>
-          <section class="access-settings" aria-labelledby="integrations-title">
+                  <section class="access-settings" aria-labelledby="integrations-title">
             <h3 id="integrations-title">Integrations</h3>
             <div class="settings-split">
               <div class="panel-copy">
@@ -672,6 +698,8 @@
               <output id="integration-status" role="status"></output>
             </dialog>
           </section>
+        </section>
+
         <p class="preferences-notice" id="preferences-status" role="status"></p>
       </div>
     </main>

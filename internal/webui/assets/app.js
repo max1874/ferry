@@ -661,6 +661,7 @@ function selectView(view) {
   if (devicesActive) deviceButton.setAttribute("aria-current", "page");
   else deviceButton.removeAttribute("aria-current");
   if (settingsActive) {
+    renderSettingsExample();
     settingsButton.setAttribute("aria-current", "page");
     void accessSettings.open();
     void fileLimitSettings.load();
@@ -2176,7 +2177,11 @@ const profiles = createProfileSettings({
 const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
+function renderSettingsExample() {
+  renderTimelineExample({...preferences, links: serverLinkPreviews ? 'card' : 'address'});
+}
 browserSettings.bind(id => {
+  renderSettingsExample();
   if(id==='play-bar'){FerryMedia.check();return;}
   if(id==='show-media-players')FerryMedia.stop();
   if (id === 'images' || id === 'group-files') imageGallery?.close();
@@ -2196,6 +2201,7 @@ browserSettings.bind(id => {
   if (id === 'auto-youtube-thumbnails') linkPreviewsChanged();
   resizeComposer();
 });
+renderSettingsExample();
 timelineButton.addEventListener("click", () => selectView("timeline"));
 settingsButton.addEventListener("click", event => {
   selectView("settings");
@@ -2799,6 +2805,7 @@ function syncLinkPreviews() {
   FerryLinkPreview.setActiveView(serverLinkPreviews?root:null);
 }
 function linkPreviewsChanged() {
+  renderSettingsExample();
   document.querySelector('#auto-youtube-thumbnails').disabled = !serverLinkPreviews;
   for (const {message,body} of rendered.values()) if(message.kind==='text') renderPreviewText(body,message);
   syncLinkPreviews();
