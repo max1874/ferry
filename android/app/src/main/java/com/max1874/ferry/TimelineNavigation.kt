@@ -8,29 +8,45 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 internal fun TimelineNavigation(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit) {
     var manage by remember { mutableStateOf(false) }
-    LaunchedEffect(open) { if (open) model.loadTimelines() }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Timeline", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        Box {
-            TextButton({ manage = true }) { Text("Manage timelines") }
+    LaunchedEffect(open) { if (open) model.loadTimelines() else manage = false }
+    Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Timeline", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        if (state.timelines.isNotEmpty()) Box {
+            IconButton({ manage = true }, Modifier.semantics { contentDescription = "Manage timelines" }) {
+                StrokeIcon(listOf("M3 5h15", "M3 10h9", "M3 15h5", "M12 15l7-7 3 3-7 7-4 1z", "M17 10l3 3"), LocalContentColor.current, size = 20.dp)
+            }
             DropdownMenu(manage, { manage = false }) {
                 DropdownMenuItem({ Text("Add timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Add) }, enabled = state.timelines.size < 64)
                 DropdownMenuItem({ Text("Rename timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Rename) }, enabled = !state.timeline.isDefault && !state.timeline.protected)
                 DropdownMenuItem({ Text("Remove timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Remove) }, enabled = !state.timeline.isDefault && !state.timeline.protected)
-                DropdownMenuItem({ Text("Clear history") }, { manage = false; model.openClearHistory() }, enabled = !state.timelineBusy && !state.hasUnsentWork)
+                if (state.timeline.isDefault || state.timeline.protected) Text("Default and protected timelines can’t be renamed or removed.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp).widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     (state.timelines.ifEmpty { listOf(state.timeline) }).forEach { row ->
-        NavigationDrawerItem({ Text(row.name) }, selected = row.id == state.timelineId, onClick = { model.requestTimeline(row); close() },
-            modifier = Modifier.padding(horizontal = 12.dp))
+        val selected = row.id == state.timelineId
+        NavigationDrawerItem({ Text(row.name, maxLines = 2, overflow = TextOverflow.Ellipsis) }, selected = selected,
+            onClick = { if (!selected) { model.requestTimeline(row); close() } },
+            icon = { StrokeIcon(listOf("M4 5h16v12H8l-4 3z"), LocalContentColor.current, size = 18.dp) },
+            badge = { if (row.protected) Text("Managed", style = MaterialTheme.typography.labelSmall) },
+            modifier = Modifier.padding(horizontal = 12.dp).semantics { this.selected = selected })
     }
-    state.timelineError?.let { Text(it, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error) }
+    if (state.timelines.isEmpty() && state.timelineError == null) Text(if (state.legacyFeed)
+        "Older Ferry server: only Default, with sending, saving and deleting. Update the server for favorites, search, tags and the other newer features."
+        else "Only Default is available on this server.",
+        Modifier.padding(horizontal = 28.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+    state.timelineError?.let { Text(it, Modifier.padding(horizontal = 28.dp), color = MaterialTheme.colorScheme.error) }
     state.pendingTimeline?.let { next ->
         AlertDialog(onDismissRequest = model::cancelTimelineSwitch, title = { Text("Leave this timeline?") },
             text = { Text("Discard unsent text, edits and queued attachments and open “" + next.name + "”? Nothing is sent to another timeline.") },

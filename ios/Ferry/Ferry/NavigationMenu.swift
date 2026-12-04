@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum MenuChoice: Equatable { case tags, devices, settings, changeServer, export, clearHistory, timeline(TimelineInfo), manage(TimelineEdit) }
+enum MenuChoice: Equatable { case tags, devices, settings, changeServer, export, timeline(TimelineInfo), manage(TimelineEdit) }
 
 /// The source navigation sheet with the destinations available in this feature series.
 /// Record the choice before dismissing; the chat opens its destination after this sheet has gone.
@@ -58,10 +58,10 @@ struct NavigationMenu: View {
                     if prefs.tags && model.tags.supported != false && !model.plainFeed {
                         Button("Tags", systemImage: "tag") { choose(.tags) }.disabled(model.currentDevice == nil)
                     }
+                    if !model.plainFeed { Button("Export chat", systemImage: "square.and.arrow.down") { choose(.export) }.disabled(model.currentDevice == nil) }
                     Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
                     Button("Settings", systemImage: "slider.horizontal.3") { choose(.settings) }
                         .accessibilityIdentifier("open-settings")
-                    Button("Export chat", systemImage: "square.and.arrow.up") { choose(.export) }.disabled(model.plainFeed || model.currentDevice == nil)
                     Button("Change server", systemImage: "server.rack") { choose(.changeServer) }
                         .disabled(model.isSending || model.preparingFiles || model.recallSelection?.isBusy == true)
                 }
@@ -82,8 +82,6 @@ struct NavigationMenu: View {
             Button("Add timeline", systemImage: "plus") { choose(.manage(.add)) }
             Button("Rename timeline", systemImage: "pencil") { choose(.manage(.rename)) }.disabled(!editable)
             Button("Remove timeline", systemImage: "trash", role: .destructive) { choose(.manage(.remove)) }.disabled(!editable)
-            Button("Clear history", systemImage: "trash", role: .destructive) { choose(.clearHistory) }
-                .disabled(model.timelineBusy || model.hasUnsentWork || model.plainFeed)
             if !editable { Text("Default and protected timelines can’t be renamed or removed.") }
         } label: {
             Label("Manage timelines", systemImage: "square.and.pencil").labelStyle(.iconOnly)
