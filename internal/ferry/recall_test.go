@@ -194,3 +194,29 @@ func TestSharedRecallAlsoRemovesLegacyMessages(t *testing.T) {
 		t.Fatalf("legacy recall failed: %v %v", messages, err)
 	}
 }
+
+func TestRecallRemovesABlobOfTheWrongSize(t *testing.T) {
+	store := openTestStore(t)
+	_, hash, err := newDeviceToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := store.CreateDevice(t.Context(), "Mac", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, err := store.CreateFileForDevice(t.Context(), device, "cut.bin", "application/octet-stream", strings.NewReader("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := filepath.Join(store.blobsDir, message.ID+".blob")
+	if err := os.Truncate(blob, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RetractMessage(t.Context(), device.ID, message.ID); err != nil {
+		t.Fatalf("recall of a truncated blob: %v", err)
+	}
+	if _, err := os.Lstat(blob); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("truncated blob left behind: %v", err)
+	}
+}
