@@ -211,3 +211,11 @@ The local **Compact media controls** preference chooses a circular Play control 
 ## Android saves to Downloads
 
 Android asks before downloading an attachment, file-group ZIP or exported ZIP. On Android 10 and later it saves the completed file in **Downloads/Ferry**, with progress, cancellation and an Open action. An incomplete transfer stays unpublished and is removed when it fails or is canceled. Older Android versions keep the system Save As picker. APK downloads open the system Downloads view for the next deliberate action. Local password protection hides file names and server details in download notifications and clears earlier download previews when enabled.
+
+## Reply with a quote
+
+Choose **Reply** in a message's menu, or in a file group's menu to quote the whole send. Web, Android and iOS keep the chosen original above the text composer until you send or cancel it. The preview names the sender's shared profile name when available. Choosing Reply never sends anything, and a quoted text reply is separate from queued attachments.
+
+A sent reply stores a reference in the same timeline. Activate its quote to open the exact original, loading older history if needed; a group quote highlights the represented send. An edited original updates its quote. A deleted original, or a group that can no longer be resolved, becomes unavailable instead of linking to a different message. A group reply gives the connector its first original when used in a compatible Agent timeline.
+
+Changing timelines asks before discarding an unsent reply. Locking or ending the session clears the reply draft. On iOS, a configured local lock applies whenever the app goes into the background and discards the reply draft. Older clients keep their compatible message feed; upgrade the client to see and create structured quotes.

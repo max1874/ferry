@@ -29,6 +29,7 @@ protocol FerryServicing {
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
     func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int?
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
     func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
     func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
@@ -101,6 +102,8 @@ struct FerryClient: FerryServicing {
         payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
         payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
+        payload.replies = headers?.value(forHTTPHeaderField: "X-Ferry-Replies") == "1"
+        payload.replyGroups = headers?.value(forHTTPHeaderField: "X-Ferry-Reply-Groups") == "1"
         return payload
     }
 
@@ -228,6 +231,12 @@ struct FerryClient: FerryServicing {
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
         try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
                        body: try MessageExpiry.textBody(text, expiresIn: expiresIn))
+    }
+
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload {
+        guard TimelineJSON.hex(replyTo) else { throw ClientError.invalidResponse }
+        return try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
+                              body: try MessageExpiry.textBody(text, expiresIn: expiresIn, replyTo: replyTo, replyGroup: replyGroup))
     }
 
     func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
@@ -429,6 +438,10 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload {
+        throw TransferIssue("Replies are not supported by this client adapter.")
+    }
+
     func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken] { throw TransferIssue("Tokens are unavailable on this server.") }
     func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken { throw TransferIssue("Tokens are unavailable on this server.") }
     func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken { throw TransferIssue("Tokens are unavailable on this server.") }

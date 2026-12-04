@@ -75,7 +75,7 @@ nonisolated struct HistoryResults: Decodable, Sendable {
 struct HistoryBrowser: View {
     let model: AppModel
     var favoritesOnly = false
-    let jump: (MessagePayload) -> Void
+    let jump: (MessagePayload, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     var prefs = LocalPreferences()
     @State private var term = ""
@@ -143,6 +143,7 @@ struct HistoryBrowser: View {
                     }
                     if before > 0 { Button(favoritesOnly ? "More favorites" : "More results") { load(more: true) }.disabled(job != nil) }
                 }
+                .environment(\.openQuote, QuoteAction { locateQuote($0) })
                 .environment(\.openGallery, GalleryAction { galleryID = $0 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
@@ -194,6 +195,18 @@ struct HistoryBrowser: View {
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }
+    private func locateQuote(_ ref: ReplyRef) {
+        guard ref.live, job == nil else { return }
+        let current = revision
+        job = Task {
+            defer { if current == revision { job = nil } }
+            do {
+                let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                guard !Task.isCancelled, current == revision else { return }
+                jump(original, ref.group); dismiss()
+            } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
     private func locate(_ message: MessagePayload) {
         guard job == nil, rows.contains(message) else { return }
         let current = revision
@@ -202,7 +215,7 @@ struct HistoryBrowser: View {
             do {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, current == revision else { return }
-                jump(original); dismiss()
+                jump(original, false); dismiss()
             } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
         }
     }

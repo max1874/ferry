@@ -25,7 +25,7 @@ sealed interface LastSeen {
 }
 data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
 class DevicePhoto(val bytes: ByteArray, val revision: String?)
-data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false)
+data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false)
 
 data class FerryFile(
     val name: String,
@@ -35,6 +35,40 @@ data class FerryFile(
 ) {
     val canPreviewInline: Boolean get() = mediaType.startsWith("image/") && size in 1..MAX_INLINE_IMAGE_BYTES
     companion object { const val MAX_INLINE_IMAGE_BYTES = 8L shl 20 }
+}
+
+/** A reply's quoted original. When it was recalled, expired or cleaned up only [id] remains, with [available] false. */
+data class ReplyRef(val id: String, val available: Boolean, val sequence: Long? = null, val kind: String? = null,
+                    val senderName: String? = null, val text: String? = null, val file: ReplyFile? = null,
+                    /** A reply to a whole send: the live files of that send now. Below 2 the group no longer exists. */
+                    val groupCount: Long? = null,
+                    /** The original sender device's current shared name; never set for an Agent result. */
+                    val senderDisplayName: String? = null) {
+    /** The quote can be opened: the server resolved it with a position and a known kind (and, for a group, a group). */
+    val live: Boolean get() = available && sequence != null && sequence > 0 && (kind == "text" || kind == "file") &&
+        (groupCount == null || kind == "file" && groupCount >= 2)
+    val group: Boolean get() = groupCount != null
+    /** The run header's rule: the shared name, else the stored device name. */
+    val sender: String get() = senderDisplayName ?: senderName?.takeIf { it.isNotBlank() } ?: "Unknown device"
+    val excerpt: String get() = when {
+        kind == "file" && file != null && groupCount != null -> groupReplyExcerpt(groupCount, file.name)
+        kind == "file" && file != null -> "${file.name} · ${file.mediaType}"
+        else -> text.orEmpty()
+    }
+}
+
+/** A whole send is quoted through its first file (the Web's replyExcerpt). */
+internal fun groupReplyExcerpt(count: Number, firstName: String) = "$count files · $firstName"
+data class ReplyFile(val name: String, val mediaType: String)
+
+/**
+ * The quote's sender and excerpt as the composer preview shows them (the Web's replySender / replyExcerpt). The sender
+ * follows the run header's rule: the device's shared name, else the stored device name; the connector stays "Agent".
+ */
+internal val FerryMessage.replySender: String get() = profile?.displayName ?: senderName.ifBlank { "Unknown device" }
+internal val FerryMessage.replyExcerpt: String get() = when (this) {
+    is FerryMessage.File -> "${file.name} · ${file.mediaType}"
+    is FerryMessage.Text -> text
 }
 
 sealed interface FerryMessage {
@@ -63,6 +97,7 @@ sealed interface FerryMessage {
         val editedByDisplayName: String? = null,
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
+        val replyTo: ReplyRef? = null,
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -285,12 +320,15 @@ object FerryJson {
         .put("password", password)
         .toString().toByteArray(Charsets.UTF_8)
 
+    fun textBody(text: String, expiresIn: Long? = null, replyTo: String? = null, replyGroup: Boolean = false): ByteArray = JSONObject().put("text", text).apply {
+        require(!replyGroup || replyTo != null)
+        if (expiresIn != null) put("expires_in", expiresIn.also { require(Durations.valid(it)) })
+        if (replyTo != null) put("reply_to", replyTo.also(::requireId))
+        if (replyGroup) put("reply_to_group", true)
+    }.toString().toByteArray(Charsets.UTF_8)
+
     fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
         .put("expected_edit_sequence", expected).toString().toByteArray(Charsets.UTF_8)
-
-    fun textBody(text: String, expiresIn: Long? = null): ByteArray = JSONObject().put("text", text).apply {
-        expiresIn?.let { require(Durations.valid(it)); put("expires_in", it) }
-    }.toString().toByteArray(Charsets.UTF_8)
 
     private fun device(value: JSONObject): FerryDevice {
         val id = requiredString(value, "id")
@@ -349,7 +387,8 @@ object FerryJson {
                 val version = if (value.has("edit_sequence")) integer(value, "edit_sequence") else 0L
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
-                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value))
+                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value),
+                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -367,6 +406,22 @@ object FerryJson {
             }
             else -> throw FerryProtocolException("Unknown message kind")
         }
+    }
+
+    /** A reply_to object. A resolved original missing its position or kind is shown as unavailable, never opened. */
+    internal fun replyRef(value: Any?): ReplyRef {
+        val ref = value as? JSONObject ?: throw FerryProtocolException("Invalid reply reference")
+        val id = requiredString(ref, "id").also(::requireId)
+        val available = ref.opt("available") as? Boolean ?: throw FerryProtocolException("Invalid reply reference")
+        if (!available) return ReplyRef(id, false)
+        fun text(key: String) = if (ref.has(key) && !ref.isNull(key)) ref.get(key) as? String ?: throw FerryProtocolException("Invalid reply $key") else null
+        val sequence = if (ref.has("sequence")) (ref.get("sequence") as? Number)?.toLong() ?: throw FerryProtocolException("Invalid reply sequence") else null
+        val file = ref.optJSONObject("file")?.let { ReplyFile(requiredString(it, "name"), requiredString(it, "media_type")) }
+        // An unreadable count is shown as unavailable, as a group that no longer exists is.
+        val group = if (ref.has("group_count")) (ref.get("group_count") as? Number)?.toLong() ?: 0L else null
+        // Like the row's own sender_display_name, a malformed or blank name is ignored rather than rejecting the message.
+        val shared = (ref.opt("sender_display_name") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return ReplyRef(id, true, sequence, text("kind"), text("sender_name"), text("text"), file, group, shared)
     }
 
     private fun integer(value: JSONObject, key: String): Long = when (val raw = value.get(key)) {

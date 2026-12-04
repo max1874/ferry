@@ -65,7 +65,7 @@ internal fun <T> toggledFilter(chosen: List<T>, value: T, order: List<T>): List<
 }
 
 data class SearchPage(val messages: List<FerryMessage>, val nextBefore: Long, val favoriteChanges: List<FavoriteChange> = emptyList())
-data class SearchJump(val id: String, val request: Long)
+data class SearchJump(val id: String, val request: Long, val group: Boolean = false)
 data class ChatSearch(val query: SearchQuery = SearchQuery(), val hits: List<FerryMessage> = emptyList(), val nextBefore: Long = 0,
     val searched: Boolean = false, val changed: Boolean = false, val loading: Boolean = false, val locating: String? = null,
     val error: String? = null, val filter: Boolean = false) {

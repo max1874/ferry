@@ -206,6 +206,9 @@ struct GroupMenuItems: View {
         let model = context.model, groups = model.groups
         let files = members.filter { $0.file != nil }
         let idle = !groups.busy
+        if context.surface == .timeline, model.groupReplyTarget(files) != nil {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startGroupReply(files) }
+        }
         Button("Save group", systemImage: "square.and.arrow.down") {
             groups.save(members: files, surface: context.surface, shown: context.shown, model: model)
         }.disabled(!idle || model.isDownloading || groups.document != nil)

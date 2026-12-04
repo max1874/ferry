@@ -32,6 +32,8 @@ interface FerryService {
     /** Reads the server-wide link preview switch, or sets it to [enabled]; the answer is the stored value. */
     suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null): Boolean = false
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?): FerryMessage = sendText(endpoint, token, text)
+    suspend fun sendReply(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String, replyGroup: Boolean): FerryMessage =
+        throw FerryProtocolException("Replies are not supported by this client adapter.")
     suspend fun sendExpiringFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, expiresIn: Long?, progress: (Long) -> Unit): FerryMessage =
         sendGroupedFile(endpoint, token, file, limit, batchId, progress)
     suspend fun timelineRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Long? = null): TimelineRetention = throw FerryProtocolException("Auto-cleanup unavailable.")
@@ -140,7 +142,8 @@ class FerryClient(
     override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.route("/api/v1/session"), "GET", token, responseHeaders = { connection ->
-            features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1")
+            features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1",
+                connection.getHeaderField("X-Ferry-Replies") == "1", connection.getHeaderField("X-Ferry-Reply-Groups") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body))
     }
@@ -399,6 +402,10 @@ class FerryClient(
     override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
         jsonRequest(endpoint.route("/api/v1/messages/$id"), "DELETE", token)
     }
+
+    override suspend fun sendReply(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Long?, replyTo: String, replyGroup: Boolean): FerryMessage =
+        FerryJson.message(jsonRequest(endpoint.route("/api/v1/messages/text"), "POST", token,
+            FerryJson.textBody(text, expiresIn, replyTo, replyGroup)))
 
     override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage = sendText(endpoint, token, text, null)
 

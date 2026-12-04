@@ -41,7 +41,7 @@ struct FilteredTimeline: View {
     let model: AppModel
     let query: TimelineFilterQuery
     let close: () -> Void
-    let jump: (MessagePayload) -> Void
+    let jump: (MessagePayload, Bool) -> Void
     var prefs = LocalPreferences()
     @State private var hits: [MessagePayload] = []
     @State private var before: Int64 = 0
@@ -80,6 +80,7 @@ struct FilteredTimeline: View {
                     }
                     if before > 0 { Button("Show more") { load(more: true) }.disabled(job != nil) }
                 }
+                .environment(\.openQuote, QuoteAction { locateQuote($0) })
                 .environment(\.openGallery, GalleryAction { galleryID = $0 })
                 .frame(maxWidth: 760).padding(.horizontal, 18).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
@@ -113,6 +114,18 @@ struct FilteredTimeline: View {
             } catch { if !Task.isCancelled, current == revision { issue = error.localizedDescription } }
         }
     }
+    private func locateQuote(_ ref: ReplyRef) {
+        guard ref.live, locating == nil else { return }
+        let current = revision
+        locating = Task {
+            defer { if current == revision { locating = nil } }
+            do {
+                let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                guard !Task.isCancelled, current == revision else { return }
+                jump(original, ref.group)
+            } catch { if current == revision && !Task.isCancelled { issue = error.localizedDescription } }
+        }
+    }
     private func locate(_ message: MessagePayload) {
         guard locating == nil, rows.contains(message) else { return }
         let current = revision
@@ -121,7 +134,7 @@ struct FilteredTimeline: View {
             do {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, current == revision else { return }
-                jump(original)
+                jump(original, false)
             } catch { if !Task.isCancelled, current == revision { issue = error.localizedDescription } }
         }
     }

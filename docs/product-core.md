@@ -129,6 +129,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 Current-source user behavior and feature boundaries are recorded in the [history, files and media guide](features.md). Shared favorites are shared message state; hiding their controls is a local preference and never removes another device's stars.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Web, Android and iOS quote a message or file group without sending until Send; navigation resolves the exact original and never substitutes a missing one.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

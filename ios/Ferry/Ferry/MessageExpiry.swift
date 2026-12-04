@@ -85,8 +85,14 @@ nonisolated enum MessageExpiry {
     }
 
     /// A text send with an optional whole-second expiry.
-    static func textBody(_ text: String, expiresIn: Int?) throws -> Data {
+    static func textBody(_ text: String, expiresIn: Int?, replyTo: String? = nil, replyGroup: Bool = false) throws -> Data {
         var body: [String: Any] = ["text": text]
+        guard !replyGroup || replyTo != nil else { throw TransferIssue("Choose a message to reply to.") }
+        if let replyTo {
+            guard TimelineJSON.hex(replyTo) else { throw TransferIssue("The original message is unavailable.") }
+            body["reply_to"] = replyTo
+        }
+        if replyGroup { body["reply_to_group"] = true }
         if let expiresIn { body["expires_in"] = try checked(expiresIn) }
         return try JSONSerialization.data(withJSONObject: body)
     }

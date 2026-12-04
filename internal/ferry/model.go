@@ -56,6 +56,7 @@ type FileInfo struct {
 }
 
 type Message struct {
+	ReplyTo             *ReplyRef  `json:"reply_to,omitempty"`
 	Tags                []string   `json:"tags,omitempty"`
 	ExpiresAt           string     `json:"expires_at,omitempty"`
 	BatchID             string     `json:"batch_id,omitempty"`

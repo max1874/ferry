@@ -74,8 +74,11 @@ struct MessageRow: View {
             .frame(minHeight: checkSide) }
             Group {
                 if let text = message.text {
-                    linkedText(text).font(prefs.textSize.font)
-                        .accessibilityIdentifier("message-text")
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let ref = message.replyTo { ReplyQuoteBlock(ref: ref) }
+                        linkedText(text).font(prefs.textSize.font)
+                            .accessibilityIdentifier("message-text")
+                    }
                 } else if isImage, let file = message.file {
                     // No entry yet means the fetch is still running; an entry
                     // holding nil means it failed, and the file card stays.
@@ -192,6 +195,7 @@ struct MessageRow: View {
 
     /// Selection is a toolbar mode; a message menu acts only on this message.
     @ViewBuilder private var contextActions: some View {
+        if model.canReply(to: message) { Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startReply(to: message) } }
         if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
         if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
         if let text = message.text {

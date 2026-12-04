@@ -57,6 +57,9 @@ final class AppModel {
     var deviceName: String
     var accessPassword = ""
     var draft = "" { didSet { draftRevision &+= 1 } }
+    private(set) var replyDraft: ReplyDraft?
+    private(set) var supportsReplies = false
+    private(set) var supportsReplyGroups = false
     private(set) var phase: Phase = .setup
     private(set) var timeline: TimelineInfo = .defaultTimeline
     private(set) var timelines: [TimelineInfo] = []
@@ -180,13 +183,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        (replyDraft == nil || replyProblem == nil && files.isEmpty) && sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
     var queueRoom: Int { Self.queueLimit - files.count }
 
-    var canAddFiles: Bool { !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
+    var canAddFiles: Bool { replyDraft == nil && !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
 
     func start() async {
         guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -245,6 +248,8 @@ final class AppModel {
             files[index].batchID = batch; files[index].assignedToSend = true; files[index].expiresIn = expiry
         }
         let sending = files.map(\.id)
+        let replyTo = sending.isEmpty ? replyDraft?.id : nil
+        let replyGroup = replyTo != nil && (replyDraft?.group ?? 0) > 0
         let sentDraft = draft
         let sentDraftRevision = draftRevision
         isSending = true
@@ -262,12 +267,18 @@ final class AppModel {
         }
         do {
             if sending.isEmpty {
-                let task = Task { [client] in try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry) }
+                let task = Task { [client] in
+                    if let replyTo {
+                        return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry, replyTo: replyTo, replyGroup: replyGroup)
+                    }
+                    return try await client.sendText(endpoint: endpoint, token: token, text: sentDraft, expiresIn: expiry)
+                }
                 sendTask = task
                 let message = try await task.value
                 guard current == generation else { return }
                 append([ownReceipt(message)])
                 if sentDraftRevision == draftRevision { draft = "" }
+                if let replyTo, replyDraft?.id == replyTo { replyDraft = nil }
                 resetExpiry()
                 if expiry != nil && message.expiresAt == nil { sendError = MessageExpiry.ignored; return }
             } else {
@@ -345,6 +356,58 @@ final class AppModel {
             note += " \(interrupted.name) was cancelled after its upload finished. Check the timeline before sending it again."
         }
         sendError = note
+    }
+
+    // MARK: Reply with quote
+
+    /// The pending reply's original as the chat holds it now; nil when it left the chat.
+    var replyOriginal: MessagePayload? {
+        guard let replyDraft, replyDraft.timeline == timeline.id, !isRecalled(replyDraft.id) else { return nil }
+        return messages.first { $0.id == replyDraft.id }
+    }
+
+    /// Why the pending reply cannot be sent. Never silently turns the draft into a plain send or a command.
+    var replyProblem: String? {
+        guard let replyDraft else { return nil }
+        guard let original = replyOriginal else { return "The original message was removed. Choose “Reply” again or cancel the reply." }
+        if !replyDraft.ordinary && original.editSequence != replyDraft.editSequence {
+            return "The original changed or was removed. Choose “Reply” again or cancel the reply."
+        }
+        return nil
+    }
+
+    /// Reply is offered on a live, confirmed chat row when the server supports replies and no files are queued.
+    func canReply(to message: MessagePayload) -> Bool {
+        guard supportsReplies, isActive, !localLock.locked, phase == .connected, timelineBefore != nil,
+              messages.contains(message), !isRecalled(message.id), recallSelection == nil, !preparingFiles, !voice.busy, !camera.busy,
+              TimelineJSON.hex(message.id), message.sequence > 0, files.isEmpty, !isSending else { return false }
+        return !timeline.protected
+    }
+
+    /// A file group's Reply quotes its whole send through its first file, as on Web; nil when the group offers none.
+    func groupReplyTarget(_ members: [MessagePayload]) -> GroupReply? {
+        guard supportsReplyGroups, let target = GroupReply(members), canReply(to: target.first) else { return nil }
+        return target
+    }
+
+    /// Only the composer changes; the draft stays as it is and nothing is sent.
+    /// `group`: the number of files when the reply quotes `message`'s whole send; 0 for the message alone.
+    func startReply(to message: MessagePayload, group: Int = 0) {
+        guard canReply(to: message), group == 0 || (group >= 2 && message.file != nil && supportsReplyGroups) else { return }
+        replyDraft = ReplyDraft(id: message.id, sequence: message.sequence, editSequence: message.editSequence,
+                                timeline: timeline.id, ordinary: !timeline.protected, group: group)
+        sendError = nil
+    }
+
+    /// Reply from a file group's menu: the composer quotes the whole group.
+    func startGroupReply(_ members: [MessagePayload]) {
+        guard let target = groupReplyTarget(members) else { return }
+        startReply(to: target.first, group: target.count)
+    }
+
+    func cancelReply() {
+        guard replyDraft != nil, !isSending else { return }
+        replyDraft = nil
     }
 
     func retract(_ message: MessagePayload) async {
@@ -456,6 +519,7 @@ final class AppModel {
 
     /// Room for `count` more files. A refusal adds none of them.
     func canQueue(_ count: Int) -> Bool {
+        guard replyDraft == nil else { sendError = "Cancel the reply to add files."; return false }
         guard isActive, !localLock.locked else { return false }
         guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
         guard count > 0, count <= queueRoom else {
@@ -798,7 +862,7 @@ final class AppModel {
 
     /// Unsent work that a timeline switch would discard.
     var hasUnsentWork: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
+        replyDraft != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
     }
 
     /// Read the shared catalog. A server without named timelines leaves the app on Default only.
@@ -1289,6 +1353,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        replyDraft = nil
         tags.dropPanel()
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
@@ -1522,6 +1587,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        replyDraft = nil; supportsReplies = false; supportsReplyGroups = false
         resetExpiry(); resetAutoCleanup(); tags.reset()
         closeDevices()
         editorJob?.cancel(); editorJob = nil; timelineEditor = nil; addedTimeline = nil
@@ -1588,6 +1654,7 @@ final class AppModel {
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
             linkPreviews = info.link_previews ?? false
             supportsSenderNames = info.senderNames; supportsSenderPhotos = info.senderPhotos
+            supportsReplies = info.replies; supportsReplyGroups = info.replyGroups
             shareProfile(photo: defaults.object(forKey: LocalPreferences.photoKey) != nil,
                          name: defaults.object(forKey: LocalPreferences.aliasKey) != nil)
             phase = .connected
@@ -1926,6 +1993,16 @@ final class AppModel {
     func isCurrentHit(_ hit: MessagePayload) -> Bool { currentHistoryRow(hit) != nil }
 
     func releaseHistoryRows() { historyRecords = [:] }
+
+    func locate(id: String, sequence: Int64) async throws -> MessagePayload {
+        guard sequence > 0, TimelineJSON.hex(id) else { throw FerryClient.ClientError.invalidResponse }
+        guard let original = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: sequence, liveOnly: !self.plainFeed) }),
+              original.id == id, original.sequence == sequence, !isRecalled(id) else {
+            throw TransferIssue("That message is no longer available. Refresh the results.")
+        }
+        append([original])
+        return messages.first { $0.id == id } ?? original
+    }
 
     func locate(_ hit: MessagePayload) async throws -> MessagePayload {
         guard let original = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: hit.sequence, liveOnly: !self.plainFeed) }),

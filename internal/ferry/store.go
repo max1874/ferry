@@ -233,6 +233,9 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	if err := migrateTags(ctx, transaction); err != nil {
 		return err
 	}
+	if err := migrateReplies(ctx, transaction); err != nil {
+		return err
+	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}
@@ -510,21 +513,31 @@ func scanDevice(row rowScanner) (Device, error) {
 }
 
 func (s *Store) CreateText(ctx context.Context, senderName, text string) (Message, error) {
-	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text, 0)
+	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text, 0, replyTarget{})
 }
 
 func (s *Store) CreateTextForDevice(ctx context.Context, device Device, text string) (Message, error) {
 	return s.createTextForDevice(ctx, device, text, 0)
 }
 
+// expiresIn is zero or validated seconds; the message then expires that long after creation.
 func (s *Store) createTextForDevice(ctx context.Context, device Device, text string, expiresIn int64) (Message, error) {
+	return s.createReplyForDevice(ctx, device, text, expiresIn, replyTarget{})
+}
+
+// reply.ID is empty or the ID of a live message in the same timeline; with
+// reply.Group, a file whose batch still has at least two live files.
+func (s *Store) createReplyForDevice(ctx context.Context, device Device, text string, expiresIn int64, reply replyTarget) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn)
+	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn, reply)
 }
 
-func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64) (Message, error) {
+func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64, reply replyTarget) (Message, error) {
+	if reply.ID != "" && !validID(reply.ID) || reply.Group && reply.ID == "" {
+		return Message{}, fmt.Errorf("%w: reply_to must be a message id", ErrInvalid)
+	}
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -536,21 +549,27 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 		return Message{}, fmt.Errorf("%w: invalid sender kind", ErrInvalid)
 	}
 	if expiresIn != 0 && !validCleanupSeconds(expiresIn) {
-		return Message{}, ErrInvalid
+		return Message{}, fmt.Errorf("%w: invalid expiry", ErrInvalid)
 	}
 	id, err := newID()
 	if err != nil {
 		return Message{}, err
 	}
-	now := time.Now().UTC()
-	createdAt := now.Format(time.RFC3339Nano)
-	expiresAt := expiresAtFor(now, expiresIn)
+	created := time.Now().UTC()
+	createdAt := created.Format(time.RFC3339Nano)
+	expiresAt := expiresAtFor(created, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,text_body,created_at,expires_at)
-  SELECT t.id,?,'text',?,?,NULLIF(?,''),?,?,NULLIF(?,'')`,
-		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt}, requesterID, senderName, senderKind)
+		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at, expires_at, reply_to_id, reply_to_group)
+		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?`,
+		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt, reply.ID, reply.Group}, requesterID, senderName, senderKind, reply)
 	if err != nil {
+		if errors.Is(err, errReplyUnavailable) {
+			return Message{}, err
+		}
 		return Message{}, fmt.Errorf("insert text message: %w", err)
+	}
+	if reply.ID != "" {
+		return s.messageByID(ctx, id)
 	}
 	return Message{
 		ID:             id,
@@ -560,8 +579,8 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,
 		CreatedAt:      createdAt,
-		ExpiresAt:      expiresAt,
 		Text:           &text,
+		ExpiresAt:      expiresAt,
 	}, nil
 }
 
@@ -664,7 +683,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	sequence, err := s.insertMessage(ctx, `
   INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,file_name,media_type,file_size,blob_name,created_at,batch_id,expires_at)
   SELECT t.id,?,'file',?,?,NULLIF(?,''),?,?,?,?,?,NULLIF(?,''),NULLIF(?,'')`,
-		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, expiresAt}, requesterID, senderName, senderKind)
+		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, expiresAt}, requesterID, senderName, senderKind, replyTarget{})
 	if err != nil {
 		return Message{}, fmt.Errorf("insert file message: %w", err)
 	}
@@ -940,7 +959,7 @@ func validateStoredMessage(message Message, blobName string) error {
 	return nil
 }
 
-func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind) (int64, error) {
+func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind, reply replyTarget) (int64, error) {
 	// Scan can fail (e.g. on cancellation) after SQLite has inserted the
 	// row. Do not commit until we have its sequence: a failed upload unlinks
 	// its blob as soon as this function returns.
@@ -953,13 +972,14 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 	scope := timelineID(ctx)
 	err = tx.QueryRowContext(ctx, insert+` FROM timelines t WHERE t.id = ? AND (? = '' OR EXISTS (
 		SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?))
-	))
-	RETURNING sequence`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender))...).Scan(&sequence)
+	)) AND (? = '' OR `+replyOriginalAdmissible+`)
+	RETURNING sequence`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply.ID, reply.ID, scope, reply.Group)...).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) {
-		var available, authorized bool
+		var available, authorized, original bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id = ?),
-			? = '' OR EXISTS(SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?)))`,
-			scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender)).Scan(&available, &authorized); err != nil {
+			? = '' OR EXISTS(SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?))),
+			? = '' OR `+replyOriginalAdmissible,
+			scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply.ID, reply.ID, scope, reply.Group).Scan(&available, &authorized, &original); err != nil {
 			return 0, err
 		}
 		if !available {
@@ -967,6 +987,9 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 		}
 		if !authorized {
 			return 0, ErrUnauthorized
+		}
+		if !original {
+			return 0, errReplyUnavailable
 		}
 		return 0, ErrUnauthorized
 	}

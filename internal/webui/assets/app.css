@@ -880,3 +880,22 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 @media (max-width: 640px) {
   #composer-timeline { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+.has-reply-quote .composer { border-radius: 32px; }
+#reply-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; margin: 0 4px 6px; padding: 4px 4px 6px 10px; border-inline-start: 3px solid var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#reply-quote blockquote, #reply-note { grid-column: 1; }
+#reply-source { font-weight: 600; }
+#reply-excerpt { margin: 0; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
+#reply-remove { grid-column: 2; grid-row: 1 / span 3; display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
+#reply-remove svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#reply-note { color: var(--muted); }
+
+/* A reply's quote: a compact, clickable excerpt of the original inside the bubble. */
+.reply-ref { display: grid; gap: 1px; width: 100%; min-width: min(12rem, 60vw); margin: 0 0 6px; padding: 4px 10px; color: inherit; font: inherit; font-size: 13px; line-height: 1.35; text-align: start; background: var(--hover); border: 0; border-inline-start: 3px solid var(--muted); border-radius: 6px 12px 12px 6px; overflow-wrap: anywhere; }
+button.reply-ref { cursor: pointer; }
+button.reply-ref:hover { background: var(--border); }
+.reply-ref-sender { font-weight: 600; }
+.reply-ref-excerpt { color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
+.reply-ref.is-unavailable { color: var(--muted); font-style: italic; }
+@keyframes jump-highlight { from { outline-color: var(--contrast); } to { outline-color: transparent; } }
+article.message.jump-highlight > .message-body, .file-batch.jump-highlight { outline: 3px solid transparent; outline-offset: 2px; animation: jump-highlight 1.6s ease-out; }

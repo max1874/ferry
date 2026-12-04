@@ -42,6 +42,7 @@ struct PastedImage: Equatable {
 /// This text view also accepts an image and hands it to `onPasteImage`; text
 /// pastes as before.
 struct MessageInput: UIViewRepresentable {
+    var hint = "Send to other devices"
     @Binding var text: String
     @Binding var isFocused: Bool
     var isEnabled: Bool
@@ -61,7 +62,7 @@ struct MessageInput: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "message-input"
         view.accessibilityLabel = "Message"
-        view.placeholder.text = "Send to other devices"
+        view.placeholder.text = hint
         return view
     }
 
@@ -77,6 +78,7 @@ struct MessageInput: UIViewRepresentable {
             view.textColor = isEnabled ? .label : .secondaryLabel
             if isEnabled { view.accessibilityTraits.remove(.notEnabled) } else { view.accessibilityTraits.insert(.notEnabled) }
         }
+        view.placeholder.text = hint
         view.placeholder.isHidden = !text.isEmpty
         // Focus is applied after the current update so a field that has just
         // become editable can take the keyboard.

@@ -53,6 +53,7 @@
     <script src="/expiry.js" defer></script>
     <script src="/auto-cleanup.js" defer></script>
     <script src="/tags.js" defer></script>
+    <script src="/reply-quote.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -352,6 +353,12 @@
             </li>
           </template>
           <fieldset id="composer-controls" aria-label="Message draft">
+            <section id="reply-quote" aria-labelledby="reply-source" hidden>
+              <strong id="reply-source"></strong>
+              <button type="button" id="reply-remove" class="secondary" aria-label="Cancel reply" title="Cancel reply"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg></button>
+              <blockquote id="reply-excerpt" aria-label="Quoted message"></blockquote>
+              <small id="reply-note" role="status"></small>
+            </section>
             <ol id="attachment-queue" aria-label="Queued attachments" hidden></ol>
             <audio id="voice-preview" aria-label="Preview unsent voice message" controls preload="metadata" hidden></audio>
             <div id="voice-controls" role="group" aria-label="Voice recording" hidden>
