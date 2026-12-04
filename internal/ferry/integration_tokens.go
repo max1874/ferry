@@ -44,6 +44,14 @@ type integrationMetadata struct {
 	Last4 string `json:"last4"`
 }
 
+// Every device lists every token, with the device that issued it, so any of them can revoke it.
+type listedIntegration struct {
+	integrationMetadata
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	LastUsedAt string `json:"last_used_at,omitempty"`
+}
+
 type issuedIntegration struct {
 	integrationMetadata
 	Token string `json:"token"`
@@ -65,16 +73,16 @@ func validIntegrationScope(scope string) bool {
 // An integration carries its scope, never the owner device's management authority.
 type integrationContextKey struct{}
 type integrationCredential struct {
-	scope string
+	id, scope string
 }
 
 type integrationOwnerRow struct {
-	row   *sql.Row
-	scope *string
+	row        *sql.Row
+	credential *integrationCredential
 }
 
 func (r integrationOwnerRow) Scan(dest ...any) error {
-	return r.row.Scan(append(dest, r.scope)...)
+	return r.row.Scan(append(dest, &r.credential.id, &r.credential.scope)...)
 }
 
 func (s *Store) integrationLogin(ctx context.Context, raw string) (Device, integrationCredential, error) {
@@ -87,11 +95,11 @@ func (s *Store) integrationLogin(ctx context.Context, raw string) (Device, integ
 		return Device{}, integrationCredential{}, ErrNotFound
 	}
 	legacy := sha256.Sum256([]byte(raw))
-	row := s.db.QueryRowContext(ctx, `SELECT d.id,d.name,d.kind,d.created_at,i.scope
+	row := s.db.QueryRowContext(ctx, `SELECT d.id,d.name,d.kind,d.created_at,i.id,i.scope
 		FROM integration_tokens i JOIN devices d ON d.id=i.device_id
 		WHERE i.token_hash=?`, legacy[:])
 	var credential integrationCredential
-	owner, err := scanDevice(integrationOwnerRow{row, &credential.scope})
+	owner, err := scanDevice(integrationOwnerRow{row, &credential})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Device{}, integrationCredential{}, ErrNotFound
 	}
@@ -109,16 +117,22 @@ func (s *Store) authenticateIntegration(ctx context.Context, raw string) (Device
 	return d, cred.scope, err
 }
 
-func (s *Store) listIntegrations(ctx context.Context, deviceID string) ([]integrationMetadata, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,scope,last4 FROM integration_tokens WHERE device_id=? ORDER BY rowid`, deviceID)
+func (s *Store) listIntegrations(ctx context.Context) ([]listedIntegration, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT i.id,i.name,i.scope,i.last4,d.id,COALESCE(NULLIF(n.name,''),d.name),i.last_seen_at
+		FROM integration_tokens i JOIN devices d ON d.id=i.device_id LEFT JOIN device_names n ON n.device_id=d.id
+		ORDER BY i.rowid`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	entries := make([]integrationMetadata, 0)
+	entries := make([]listedIntegration, 0)
 	for rows.Next() {
-		var entry integrationMetadata
-		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Scope, &entry.Last4); err != nil {
+		var entry listedIntegration
+		var stored sql.NullString
+		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Scope, &entry.Last4, &entry.DeviceID, &entry.DeviceName, &stored); err != nil {
+			return nil, err
+		}
+		if entry.LastUsedAt, err = s.lastSeen(integrationSeen(entry.ID), stored); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
@@ -207,16 +221,19 @@ func (s *Store) regenerateIntegration(ctx context.Context, deviceID, id string) 
 		return issuedIntegration{}, err
 	}
 	entry.Last4 = raw[len(raw)-4:]
-	if _, err := tx.ExecContext(ctx, `UPDATE integration_tokens SET token_hash=?,last4=? WHERE device_id=? AND id=?`, digest[:], entry.Last4, deviceID, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE integration_tokens SET token_hash=?,last4=?,last_seen_at=NULL WHERE device_id=? AND id=?`, digest[:], entry.Last4, deviceID, id); err != nil {
 		return issuedIntegration{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return issuedIntegration{}, err
 	}
+	s.forgetSeen(integrationSeen(id)) // last use belonged to the old secret
 	return issuedIntegration{entry, raw}, nil
 }
 
-func (s *Store) revokeIntegration(ctx context.Context, deviceID, id string) error {
+// Any device may revoke any token (decided by Max, 2026-12-04); only the issuing device regenerates one,
+// because a regenerated secret is shown once, to whoever asked for it.
+func (s *Store) revokeIntegration(ctx context.Context, id string) error {
 	if !validID(id) {
 		return ErrNotFound
 	}
@@ -225,12 +242,20 @@ func (s *Store) revokeIntegration(ctx context.Context, deviceID, id string) erro
 		return err
 	}
 	defer tx.Rollback()
-	_, err = ownedIntegration(ctx, tx, deviceID, id)
+	result, err := tx.ExecContext(ctx, `DELETE FROM integration_tokens WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM integration_tokens WHERE device_id=? AND id=?`, deviceID, id); err != nil {
+	n, err := result.RowsAffected()
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if n == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.forgetSeen(integrationSeen(id))
+	return nil
 }

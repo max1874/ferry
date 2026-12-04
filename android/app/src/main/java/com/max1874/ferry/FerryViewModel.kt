@@ -1759,7 +1759,7 @@ class FerryViewModel(
                         val issued = if (action == TokenAction.Create) service.createIntegration(server, credential, expectedName, expectedScope, null)
                             else service.regenerateIntegration(server, credential, manager.target!!.id)
                         if (current != generation || state.value.integrations.manager !== sending) return@launch
-                        val row = issued.token
+                        val row = issued.token.copy(deviceId = state.value.currentDevice?.id)
                         if ((action == TokenAction.Create && manager.rows.any { it.id == row.id }) || (action == TokenAction.Regenerate && row.id != manager.target!!.id) ||
                             row.name != expectedName || row.scope != expectedScope) throw FerryProtocolException("Unexpected token")
                         val rows = manager.rows.filterNot { it.id == row.id } + row

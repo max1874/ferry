@@ -1,13 +1,16 @@
 package com.max1874.ferry
 
+import java.time.Instant
 import org.json.JSONObject
 
 enum class TokenScope(val wire: String, val label: String) {
     Read("read", "Read only"), ReadWrite("read_write", "Read and write")
 }
 
-/** Metadata only. A token row never carries its secret. */
-data class IntegrationToken(val id: String, val name: String, val scope: TokenScope, val last4: String, val timelineId: String? = null)
+/** Metadata only. A token row never carries its secret. A listed row names its issuing device and last use;
+ *  an issued token is this device's own. */
+data class IntegrationToken(val id: String, val name: String, val scope: TokenScope, val last4: String, val timelineId: String? = null,
+    val deviceId: String? = null, val deviceName: String? = null, val lastUsedAt: Instant? = null)
 
 /** Returned once, on creation or regeneration. Held in memory by the open manager only; never logged or saved. */
 class IssuedToken(val token: IntegrationToken, val secret: String) {
@@ -37,7 +40,11 @@ internal object IntegrationJson {
         if (!hex.matches(id) || name.isBlank() || scope == null || !last4.matches(tail) || timeline != null) {
             throw FerryProtocolException("Invalid token details")
         }
-        return IntegrationToken(id, redact(name), scope, tail, timeline)
+        val device = if (value.has("device_id")) value.get("device_id") as? String ?: "" else null
+        val deviceName = if (value.has("device_name")) value.get("device_name") as? String else null
+        val used = if (value.has("last_used_at")) Instant.parse(value.get("last_used_at") as? String ?: "") else null
+        if (device != null && !hex.matches(device)) throw FerryProtocolException("Invalid token details")
+        return IntegrationToken(id, redact(name), scope, tail, timeline, device, deviceName, used)
     }
 
     fun list(bytes: ByteArray): List<IntegrationToken> = decode(bytes) { root ->
@@ -45,7 +52,7 @@ internal object IntegrationJson {
         List(rows.length()) { index ->
             val row = rows.getJSONObject(index)
             if (row.has("token")) throw FerryProtocolException("A token list must not contain secrets")
-            token(row)
+            token(row).also { if (it.deviceId == null || it.deviceName == null) throw FerryProtocolException("A token row names its device") }
         }.also { if (it.distinctBy { row -> row.id }.size != it.size) throw FerryProtocolException("Duplicate token") }
     }
 

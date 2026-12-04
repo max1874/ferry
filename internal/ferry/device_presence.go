@@ -8,24 +8,30 @@ import (
 	"time"
 )
 
-// lastSeenWriteInterval bounds how often one device's last contact is written to disk. Clients poll every
+// lastSeenWriteInterval bounds how often one credential's last contact is written to disk. Clients poll every
 // couple of seconds; the exact time stays in memory, so a restart loses at most this much of it.
 const lastSeenWriteInterval = time.Minute
 
-// devicePresence records successful authentication with a device token.
+// devicePresence records successful authentication with a device token or an integration token.
 type devicePresence struct {
 	mu   sync.Mutex
-	seen map[string]presenceEntry
+	seen map[seenKey]presenceEntry
 }
+
+// seenKey names a credential by its table; both tables keep its last contact in last_seen_at.
+type seenKey struct{ table, id string }
+
+func deviceSeen(id string) seenKey      { return seenKey{"devices", id} }
+func integrationSeen(id string) seenKey { return seenKey{"integration_tokens", id} }
 
 type presenceEntry struct{ at, persisted time.Time }
 
-// markSeen records a device token's successful authentication at now. A failed write is returned and
-// retried on the device's next request; the in-memory time is kept either way.
-func (s *Store) markSeen(ctx context.Context, id string, now time.Time) error {
+// markSeen records a credential's successful authentication at now. A failed write is returned and
+// retried on its next request; the in-memory time is kept either way.
+func (s *Store) markSeen(ctx context.Context, id seenKey, now time.Time) error {
 	s.presence.mu.Lock()
 	if s.presence.seen == nil {
-		s.presence.seen = make(map[string]presenceEntry)
+		s.presence.seen = make(map[seenKey]presenceEntry)
 	}
 	entry := s.presence.seen[id]
 	if now.After(entry.at) {
@@ -40,7 +46,7 @@ func (s *Store) markSeen(ctx context.Context, id string, now time.Time) error {
 	if !persist {
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339Nano), id); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE `+id.table+` SET last_seen_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339Nano), id.id); err != nil {
 		s.presence.mu.Lock()
 		if current, ok := s.presence.seen[id]; ok && current.persisted.Equal(now) {
 			current.persisted = time.Time{}
@@ -52,15 +58,15 @@ func (s *Store) markSeen(ctx context.Context, id string, now time.Time) error {
 	return nil
 }
 
-func (s *Store) forgetSeen(id string) {
+func (s *Store) forgetSeen(id seenKey) {
 	s.presence.mu.Lock()
 	delete(s.presence.seen, id)
 	s.presence.mu.Unlock()
 }
 
 // lastSeen is the later of the stored and in-memory contact, or "" when neither was recorded
-// (a device not seen since this server version started recording it).
-func (s *Store) lastSeen(id string, stored sql.NullString) (string, error) {
+// (a credential not used since this server version started recording it).
+func (s *Store) lastSeen(id seenKey, stored sql.NullString) (string, error) {
 	var at time.Time
 	if stored.Valid {
 		parsed, err := time.Parse(time.RFC3339Nano, stored.String)

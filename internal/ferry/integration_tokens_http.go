@@ -9,12 +9,12 @@ import (
 )
 
 func (s *server) listIntegrations(w http.ResponseWriter, r *http.Request) {
-	entries, err := s.store.listIntegrations(r.Context(), currentDevice(r).ID)
+	entries, err := s.store.listIntegrations(r.Context())
 	if err != nil {
 		s.integrationError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]integrationMetadata{"tokens": entries})
+	writeJSON(w, http.StatusOK, map[string][]listedIntegration{"tokens": entries})
 }
 
 func (s *server) createIntegration(w http.ResponseWriter, r *http.Request) {
@@ -79,7 +79,7 @@ func (s *server) revokeIntegration(w http.ResponseWriter, r *http.Request) {
 	if !integrationEmptyBody(w, r) {
 		return
 	}
-	if err := s.store.revokeIntegration(r.Context(), currentDevice(r).ID, r.PathValue("integration_id")); err != nil {
+	if err := s.store.revokeIntegration(r.Context(), r.PathValue("integration_id")); err != nil {
 		s.integrationError(w, err)
 		return
 	}

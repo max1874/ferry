@@ -128,6 +128,7 @@ const favoritesPage = document.querySelector('#favorites-page');
 const integrations = createIntegrations({
   session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
     deviceToken && deviceToken === readStoredToken() && authController.signal,
+  deviceId: () => currentDevice?.id,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
 });
 const messageTags = createTags({session: () => localGate.open && currentDevice && timelines.ready && authController.signal,

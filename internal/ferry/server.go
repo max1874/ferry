@@ -252,13 +252,18 @@ func (s *server) requireBearer(api *protectedAPI) http.Handler {
 			device, err = s.store.AuthenticateDevice(ctx, hash)
 			if err == nil {
 				// Only the device's own token is its contact; an integration acting for it is not.
-				if seenErr := s.store.markSeen(ctx, device.ID, s.now()); seenErr != nil {
+				if seenErr := s.store.markSeen(ctx, deviceSeen(device.ID), s.now()); seenErr != nil {
 					s.logger.Printf("%v", seenErr)
 				}
 			}
 		} else if strings.HasPrefix(token, integrationTokenPrefix) {
 			var credential integrationCredential
 			device, credential, err = s.store.integrationLogin(ctx, token)
+			if err == nil {
+				if seenErr := s.store.markSeen(ctx, integrationSeen(credential.id), s.now()); seenErr != nil {
+					s.logger.Printf("%v", seenErr)
+				}
+			}
 			ctx = context.WithValue(ctx, integrationContextKey{}, credential)
 			if err == nil && !api.allowsIntegration(r, credential.scope) {
 				writeError(w, http.StatusForbidden, "insufficient_scope", "this integration token cannot perform that action")

@@ -68,8 +68,8 @@ func TestIntegrationTokenDigestRestartRotationAndCascade(t *testing.T) {
 	if err != nil || got != owner || scope != "read" {
 		t.Fatal("restart lost the integration owner or scope")
 	}
-	entries, err := s.listIntegrations(ctx, owner.ID)
-	if err != nil || len(entries) != 1 || entries[0] != issued.integrationMetadata {
+	entries, err := s.listIntegrations(ctx)
+	if err != nil || len(entries) != 1 || entries[0].integrationMetadata != issued.integrationMetadata || entries[0].DeviceID != owner.ID {
 		t.Fatal("restart lost integration metadata")
 	}
 	for _, raw := range []string{"", suffix, issued.Token + "=", issued.Token[:len(issued.Token)-1], "ferry_int_" + strings.Repeat("A", 43)} {
@@ -137,14 +137,14 @@ func TestIntegrationTokenConcurrentPerDeviceCap(t *testing.T) {
 			t.Fatalf("unexpected concurrent create error: %v", err)
 		}
 	}
-	entries, err := s.listIntegrations(ctx, owner.ID)
+	entries, err := s.listIntegrations(ctx)
 	if accepted != 32 || err != nil || len(entries) != accepted {
 		t.Fatalf("created %d tokens; listed %d, err = %v", accepted, len(entries), err)
 	}
 	if _, err := s.createIntegration(ctx, peer.ID, "Reader", "read"); err != nil {
 		t.Fatalf("another device shared the cap: %v", err)
 	}
-	if err := s.revokeIntegration(ctx, owner.ID, entries[0].ID); err != nil {
+	if err := s.revokeIntegration(ctx, entries[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.createIntegration(ctx, owner.ID, "Reader", "read"); err != nil {

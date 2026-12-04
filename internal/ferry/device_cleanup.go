@@ -127,7 +127,7 @@ func (s *Store) removeStaleDevices(ctx context.Context, now time.Time) (int, err
 		return 0, fmt.Errorf("commit device cleanup: %w", err)
 	}
 	for _, id := range stale {
-		s.forgetSeen(id)
+		s.forgetSeen(deviceSeen(id))
 	}
 	return len(stale), nil
 }

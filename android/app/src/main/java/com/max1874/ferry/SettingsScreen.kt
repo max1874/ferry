@@ -125,7 +125,7 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                         HorizontalDivider()
                         SettingsSectionTitle("Integrations")
                         Text("API tokens", style = MaterialTheme.typography.titleSmall)
-                        Text("Give apps access to shared timelines. Manage tokens on the issuing device.")
+                        Text("Give apps access to shared timelines. Every device sees and can revoke every token; only the device that issued one can regenerate it.")
                         androidx.compose.material3.OutlinedButton(model::openTokens, enabled = state.currentDevice != null && !state.lockBusy) {
                             Text("Manage API tokens")
                         }

@@ -1,6 +1,7 @@
 // Scoped API tokens share a verifier, confirmation, write and show-once lifecycle.
-// Outside the open manager keep only an ownership flag, never rows or a secret.
-function createIntegrations({session, request, lostSession}) {
+// Every device lists and revokes every token; only the issuing device regenerates one.
+// Outside the open manager keep no rows and never a secret.
+function createIntegrations({session, deviceId, request, lostSession}) {
   const $ = suffix => document.getElementById(`integration-${suffix}`);
   const dialog = $('dialog'), catalog = $('catalog'), list = $('list'), form = $('form'), reveal = $('reveal');
   const name = $('name'), scope = $('scope'), password = $('password'), secret = $('secret'), apply = $('apply');
@@ -25,8 +26,9 @@ function createIntegrations({session, request, lostSession}) {
     const rows = new Map();
     for (const item of data.tokens) {
       const row = metadata(item);
-      if (rows.has(row.id) || 'token' in item) throw new Error();
-      rows.set(row.id, row);
+      if (rows.has(row.id) || 'token' in item || typeof item.device_id !== 'string' || typeof item.device_name !== 'string' ||
+          !['undefined', 'string'].includes(typeof item.last_used_at)) throw new Error();
+      rows.set(row.id, {...row, own:item.device_id === deviceId(), device:item.device_name, used:item.last_used_at || ''});
     }
     return rows;
   }
@@ -63,9 +65,11 @@ function createIntegrations({session, request, lostSession}) {
     for (const row of v.rows?.values() || []) {
       const li = document.createElement('li'), details = document.createElement('div'), buttons = document.createElement('div');
       const title = document.createElement('strong'), meta = document.createElement('small');
-      title.textContent = row.name; meta.textContent = `${scopeName[row.scope]} · Ending in ${row.last4}`;
+      title.textContent = row.name;
+      meta.textContent = [scopeName[row.scope], `Ending in ${row.last4}`, row.own ? 'This device' : `Issued by ${row.device}`,
+        row.used ? `Last used ${new Date(row.used).toLocaleString()}` : 'Never used'].join(' · ');
       details.append(title, meta); buttons.className = 'settings-buttons';
-      for (const [kind, label] of [['regenerate', 'Regenerate'], ['revoke', 'Revoke']]) {
+      for (const [kind, label] of row.own ? [['regenerate', 'Regenerate'], ['revoke', 'Revoke']] : [['revoke', 'Revoke']]) {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary'; b.textContent = label;
         b.setAttribute('aria-label', `${label} ${row.name} ending in ${row.last4}`);
         b.onclick = () => review(v, kind, row); buttons.append(b);
@@ -114,7 +118,7 @@ function createIntegrations({session, request, lostSession}) {
     clearStep(); v.action = {kind, row, busy:false, sent:false};
     heading.textContent = apply.textContent = `${create ? 'Generate' : regenerate ? 'Regenerate' : 'Revoke'} API token`;
     $('review').textContent = create ? 'Choose the least access your integration needs.' :
-      `${row.name} · ${scopeName[row.scope]} · Ending in ${row.last4}. ` + (regenerate ?
+      `${row.name} · ${scopeName[row.scope]} · Ending in ${row.last4}${row.own ? '' : ` · Issued by ${row.device}`}. ` + (regenerate ?
         `The current token will stop working. Update your integration with the new token.` :
         'This token will stop working. This cannot be undone.');
     $('scopes').hidden = $('fields').hidden = name.disabled = scope.disabled = !apiFields;
@@ -184,7 +188,7 @@ function createIntegrations({session, request, lostSession}) {
       const row = metadata(data);
       if ((create ? v.rows.has(row.id) : row.id !== a.row.id) || row.name !== expected.name || row.scope !== expected.scope ||
           typeof data.token !== 'string' || !/^ferry_int_[A-Za-z0-9_-]{43}$/.test(data.token) || !data.token.endsWith(row.last4)) throw new Error();
-      v.rows.set(row.id, row); clearStep();
+      v.rows.set(row.id, {...row, own:true, device:'', used:''}); clearStep();
       heading.textContent = `API token for ${row.name}`;
       secret.type = 'text';
       secret.value = data.token; $('scopes').hidden = true; reveal.hidden = false; heading.focus();
