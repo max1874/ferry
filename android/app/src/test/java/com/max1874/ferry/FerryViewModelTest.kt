@@ -648,6 +648,121 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    private val systemDownloadFile = FerryMessage.File(
+        "0123456789abcdef0123456789abcdef", 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+        FerryFile("notes.md", "text/plain", 400, "/api/v1/files/0123456789abcdef0123456789abcdef"),
+    )
+
+    private fun TestScope.systemDownloadModel(service: FakeService, host: TestDownloadHost, content: ContentStore = MemoryContentStore()): FerryViewModel {
+        service.joinResult = { AccessClaim(device(), "token") }
+        service.messagesResult = { after, retraction ->
+            MessagesPage(if (after < 1) listOf(systemDownloadFile) else emptyList(), maxOf(after, 1), nextRetractionCursor = retraction)
+        }
+        val model = FerryViewModel(service, MemoryCredentials(), MemorySettings(), content, "Android", this,
+            StandardTestDispatcher(testScheduler), elapsedMillis = { 0L }, downloads = host)
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect()
+        runCurrent()
+        return model
+    }
+
+    @Test fun configuringALocalLockWithdrawsPriorDownloadPreviews() = runTest {
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService(), host)
+        model.openSettings()
+        model.changeLock("", "new local password"); runCurrent()
+        assertTrue(model.state.value.lockConfigured)
+        assertTrue(host.events.contains("privacy changed"))
+        model.disconnect()
+    }
+
+    @Test fun savingAsksBeforeCreatingAnyDestinationAndCancelStartsNothing() = runTest {
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService(), host)
+        model.askDownload(PickKind.Save, DownloadSelection(systemDownloadFile.id, systemDownloadFile.file), null, null)
+        assertTrue(model.state.value.downloadAsk is DownloadAsk.File)
+        assertEquals("Download file?", model.state.value.downloadAsk?.title)
+        assertTrue(host.events.isEmpty())
+        model.cancelDownloadAsk()
+        assertNull(model.confirmDownload())
+        assertTrue(host.events.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun aConfirmationCannotOutliveItsSession() = runTest {
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService(), host)
+        model.askDownload(PickKind.Save, DownloadSelection(systemDownloadFile.id, systemDownloadFile.file), null, null)
+        model.disconnect()
+        assertNull(model.confirmDownload())
+        assertTrue(host.events.isEmpty())
+    }
+
+    @Test fun confirmedDownloadsPublishOnlyAfterCompletionAndRetainAnOpenActionWhenNoticesAreOff() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost(notifications = false)
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { gate.await() } }, host)
+        model.askDownload(PickKind.Save, DownloadSelection(systemDownloadFile.id, systemDownloadFile.file), null, null)
+        val ask = model.confirmDownload() as DownloadAsk.File
+        assertTrue(model.saveToDownloads(ask.message))
+        runCurrent()
+        assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
+        assertNotNull(model.state.value.downloadProgress)
+        gate.complete(Unit)
+        runCurrent()
+        val saved = model.state.value.savedDownload!!
+        assertEquals("notes.md", saved.name)
+        assertTrue(host.events.contains("publish ${saved.uri}"))
+        assertNull(model.state.value.downloadProgress)
+        model.openDownload(saved)
+        assertTrue(host.events.contains("open notes.md ${saved.uri}"))
+        model.disconnect()
+    }
+
+    @Test fun cancellationRemovesThePendingDownloadWithoutMarkingItSaved() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val content = MemoryContentStore()
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { gate.await() } }, host, content)
+        assertTrue(model.saveToDownloads(systemDownloadFile))
+        runCurrent()
+        model.cancelDownload(systemDownloadFile.id)
+        runCurrent()
+        assertEquals(listOf("content://media/downloads/1"), content.deleted)
+        assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
+        assertNull(model.state.value.savedDownload)
+        assertNull(model.state.value.downloadProgress)
+        model.disconnect()
+    }
+
+    @Test fun failedPublicationKeepsNoSavedResultAndRemovesThePendingEntry() = runTest {
+        val content = MemoryContentStore()
+        val host = TestDownloadHost().apply { publishError = IllegalStateException("could not publish") }
+        val model = systemDownloadModel(FakeService(), host, content)
+        assertTrue(model.saveToDownloads(systemDownloadFile))
+        runCurrent()
+        assertEquals(listOf("content://media/downloads/1"), content.deleted)
+        assertNull(model.state.value.savedDownload)
+        assertTrue(model.state.value.downloadError!!.contains("could not publish"))
+        assertFalse(host.events.any { it.startsWith("finished") })
+        model.disconnect()
+    }
+
+    @Test fun disconnectCancelsThePendingDownloadAndDropsItsResult() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val content = MemoryContentStore()
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { gate.await() } }, host, content)
+        assertTrue(model.saveToDownloads(systemDownloadFile))
+        runCurrent()
+        model.disconnect()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(content.deleted.contains("content://media/downloads/1"))
+        assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
+        assertNull(model.state.value.savedDownload)
+    }
+
     @Test fun downloadWithoutARestoredSessionDeletesTheEmptyDestination() = runTest {
         val content = MemoryContentStore()
         val model = model(FakeService(), this, content)

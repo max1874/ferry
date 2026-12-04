@@ -1,5 +1,7 @@
 package com.max1874.ferry
 
+import android.Manifest
+import android.os.Build
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.ComponentActivity
@@ -11,7 +13,8 @@ internal data class DownloadSelection(val id: String, val file: FerryFile)
 internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val download: DownloadSelection? = null, val group: GroupSave? = null, val zip: ExportZip? = null)
 
 /** Registrations survive removal of the private composition. Request contents live only in the ViewModel. */
-internal class FerryPickers(activity: ComponentActivity, private val model: FerryViewModel) {
+internal class FerryPickers(private val activity: ComponentActivity, private val model: FerryViewModel) {
+    private val notificationPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
     private val photos = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_QUEUED_FILES)) {
         model.pickerResult(PickKind.Photos, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
     }
@@ -41,7 +44,29 @@ internal class FerryPickers(activity: ComponentActivity, private val model: Ferr
 
     fun launchGroup(group: GroupSave) = launch(PickKind.GroupZip, group = group)
 
-    fun launch(kind: PickKind, download: DownloadSelection? = null, group: GroupSave? = null, zip: ExportZip? = null) {
+    fun confirmDownload() {
+        val ask = model.confirmDownload() ?: return
+        if (model.systemDownloads) {
+            val started = when (ask) {
+                is DownloadAsk.File -> model.saveToDownloads(ask.message)
+                is DownloadAsk.Group -> model.saveGroupToDownloads(ask.request)
+                is DownloadAsk.Export -> model.saveExportZipToDownloads(ask.request)
+            }
+            if (started && Build.VERSION.SDK_INT >= 33 && activity.hasWindowFocus() && model.downloadNoticesRequestable) {
+                runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        } else when (ask) {
+            is DownloadAsk.File -> launch(PickKind.Save, DownloadSelection(ask.message.id, ask.message.file), confirmed = true)
+            is DownloadAsk.Group -> launch(PickKind.GroupZip, group = ask.request, confirmed = true)
+            is DownloadAsk.Export -> launch(PickKind.ExportZip, zip = ask.request, confirmed = true)
+        }
+    }
+
+    fun launch(kind: PickKind, download: DownloadSelection? = null, group: GroupSave? = null, zip: ExportZip? = null, confirmed: Boolean = false) {
+        if (!confirmed && kind in setOf(PickKind.Save, PickKind.GroupZip, PickKind.ExportZip)) {
+            model.askDownload(kind, download, group, zip)
+            return
+        }
         if (!model.startPicker(kind, download, group, zip)) return
         try {
             when (kind) {

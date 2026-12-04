@@ -3,7 +3,15 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Asked only after an explicit download on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Resolve the saved file viewer or the system Downloads screen on Android 11+. -->
+    <queries>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:mimeType="*/*" /></intent>
+        <intent><action android:name="android.intent.action.VIEW_DOWNLOADS" /></intent>
+    </queries>
 
     <application
         android:allowBackup="false"

@@ -116,6 +116,10 @@ data class FerryUiState(
     val recalling: Set<String> = emptySet(),
     val bulkRecall: BulkRecall? = null,
     val downloadingMessageId: String? = null,
+    val downloadProgress: DownloadProgress? = null,
+    val savedDownload: SavedDownload? = null,
+    val downloadError: String? = null,
+    val downloadAsk: DownloadAsk? = null,
     val statusMessage: String? = null,
     val sendError: String? = null,
     val credentialWarning: String? = null,
@@ -154,6 +158,7 @@ class FerryViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val exportDestination: ExportDestination? = null,
+    private val downloads: DownloadHost? = null,
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -233,6 +238,8 @@ class FerryViewModel(
     private var timelineJob: Job? = null
     private var editorJob: Job? = null
     private var downloadJob: Job? = null
+    private var downloadTicket = 0L
+    private var downloadAskGeneration = -1L
     private var exportJob: Job? = null
     private var playbackJob: Job? = null
     private var groupJob: Job? = null
@@ -835,44 +842,132 @@ class FerryViewModel(
         job.start()
     }
 
-    fun download(file: FerryFile, messageId: String, destinationUri: String) {
+    internal val systemDownloads: Boolean get() = downloads?.available == true
+    internal val downloadNoticesRequestable: Boolean get() = downloads?.requestable() == true
+
+    private fun downloadRows(surface: PreviewSurface): List<FerryMessage> = when (surface) {
+        PreviewSurface.Timeline -> state.value.messages
+        PreviewSurface.Favorites -> state.value.favoriteRows
+        PreviewSurface.Search -> state.value.search?.hits.orEmpty()
+    }
+
+    internal fun askDownload(kind: PickKind, selection: DownloadSelection?, group: GroupSave?, zip: ExportZip?) {
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null) return
+        val surface = s.activePreviewSurface
+        val ask = when (kind) {
+            PickKind.Save -> {
+                if (surface == null || selection == null) return
+                val message = downloadRows(surface).find { it.id == selection.id } as? FerryMessage.File ?: return
+                if (message.file != selection.file || message.id in s.recalling) return
+                DownloadAsk.File(message, surface)
+            }
+            PickKind.GroupZip -> {
+                if (group == null || surface == null) return
+                val members = downloadRows(surface).filterIsInstance<FerryMessage.File>().filter { it.id in group.ids }
+                if (members.size != group.ids.size || members.any { it.batchId != group.batch || it.id in s.recalling }) return
+                DownloadAsk.Group(group, surface, members.sumOf { it.file.size })
+            }
+            PickKind.ExportZip -> {
+                val panel = s.export ?: return
+                if (zip == null || panel.prepared != zip || panel.busy || !panel.zip) return
+                DownloadAsk.Export(zip, s.timeline.name)
+            }
+            else -> return
+        }
+        downloadAskGeneration = generation
+        mutableState.update { it.copy(downloadAsk = ask) }
+    }
+
+    fun cancelDownloadAsk() = mutableState.update { it.copy(downloadAsk = null) }
+
+    internal fun confirmDownload(): DownloadAsk? {
+        val ask = state.value.downloadAsk ?: return null
+        cancelDownloadAsk()
+        val s = state.value
+        if (!active || s.locked || generation != downloadAskGeneration) return null
+        val valid = when (ask) {
+            is DownloadAsk.File -> s.activePreviewSurface == ask.surface &&
+                downloadRows(ask.surface).any { it.id == ask.message.id && it is FerryMessage.File && it.file == ask.message.file && it.id !in s.recalling }
+            is DownloadAsk.Group -> s.activePreviewSurface == ask.surface && ask.request.ids.all { id ->
+                downloadRows(ask.surface).any { it.id == id && it is FerryMessage.File && it.batchId == ask.request.batch && id !in s.recalling } }
+            is DownloadAsk.Export -> s.export?.prepared == ask.request && s.export?.busy == false &&
+                endpoint?.origin == ask.request.origin && s.currentDevice?.id == ask.request.deviceId
+        }
+        if (!valid) { mutableState.update { it.copy(sendError = "The view changed. Nothing was downloaded.") }; return null }
+        return ask
+    }
+
+    fun saveToDownloads(message: FerryMessage.File): Boolean {
+        val host = downloads?.takeIf { it.available } ?: return false
+        if (!active || state.value.locked || endpoint == null || token == null || downloadJob?.isActive == true) return false
+        val uri = try { host.create(message.file.name) } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not save ${message.file.name} to Downloads/Ferry: ${readable(error)}") }
+            return false
+        }
+        download(message.file, message.id, uri, host)
+        return true
+    }
+
+    fun openDownload(saved: SavedDownload) {
+        if (!active || state.value.locked) return
+        try { downloads?.open(saved.name, saved.uri) } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not open ${saved.name}: ${readable(error)}") }
+        }
+    }
+
+    fun dismissDownloadFeedback(expected: SavedDownload? = null) = mutableState.update {
+        if (expected != null && it.savedDownload != expected) it else it.copy(savedDownload = null, downloadError = null)
+    }
+
+    fun cancelDownload(id: String) {
+        if (state.value.downloadingMessageId != id) return
+        downloadJob?.cancel()
+        downloadJob = null
+        downloadTicket++
+        mutableState.update { it.copy(downloadingMessageId = null, downloadProgress = null,
+            statusMessage = "Download cancelled. Nothing was saved.") }
+    }
+
+    fun download(file: FerryFile, messageId: String, destinationUri: String, system: DownloadHost? = null) {
         val parsed = endpoint
         val credential = token
         if (!active || mutableState.value.locked || parsed == null || credential == null) {
             val removed = contentStore.delete(destinationUri)
-            mutableState.update {
-                it.copy(
-                    sendError = if (removed) "Reconnect to Ferry, then try saving the file again."
-                    else "Reconnect to Ferry and remove the empty destination file before trying again.",
-                )
-            }
+            mutableState.update { it.copy(sendError = if (removed) "Reconnect to Ferry, then try saving the file again."
+                else "Reconnect to Ferry and remove the empty destination file before trying again.") }
             return
         }
         if (downloadJob?.isActive == true) {
             val removed = contentStore.delete(destinationUri)
-            mutableState.update {
-                it.copy(
-                    sendError = if (removed) "Wait for the current download to finish."
-                    else "Wait for the current download and remove the empty destination file.",
-                )
-            }
+            mutableState.update { it.copy(sendError = if (removed) "Wait for the current download to finish."
+                else "Wait for the current download and remove the empty destination file.") }
             return
         }
         val current = generation
-        mutableState.update { it.copy(downloadingMessageId = messageId, sendError = null) }
-        downloadJob = scope.launch {
+        val ticket = ++downloadTicket
+        val key = "download:$messageId:$ticket"
+        mutableState.update { it.copy(downloadingMessageId = messageId, downloadProgress = DownloadProgress(messageId, file.name, 0, file.size),
+            savedDownload = null, downloadError = null, sendError = null) }
+        // Enter the cleanup boundary before a lock or disconnect can cancel this newly created pending entry.
+        downloadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                service.download(parsed, credential, file, destinationUri)
-                if (current == generation) mutableState.update { it.copy(statusMessage = "Saved ${file.name}") }
-            } catch (_: CancellationException) {
-                return@launch
-            } catch (error: Exception) {
-                if (current == generation) {
+                publishDownload(system, contentStore, key, file.name, destinationUri, file.size, progress = { written ->
+                    if (current == generation && ticket == downloadTicket) mutableState.update { it.copy(
+                        downloadProgress = DownloadProgress(messageId, file.name, written, file.size)) }
+                }) { progress -> service.download(parsed, credential, file, destinationUri, progress) }
+                if (current == generation && ticket == downloadTicket) mutableState.update {
+                    it.copy(statusMessage = if (system == null) "Saved ${file.name}" else null,
+                        savedDownload = if (system != null) SavedDownload(file.name, destinationUri) else null) }
+            } catch (_: CancellationException) { return@launch }
+            catch (error: Exception) {
+                if (current == generation && ticket == downloadTicket) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                    else mutableState.update { it.copy(sendError = readable(error)) }
+                    else mutableState.update { it.copy(sendError = readable(error), downloadError = readable(error)) }
                 }
             } finally {
-                if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) }
+                if (current == generation && ticket == downloadTicket) mutableState.update {
+                    it.copy(downloadingMessageId = null, downloadProgress = null) }
             }
         }
     }
@@ -1922,7 +2017,7 @@ class FerryViewModel(
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
-            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null,
+            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null, downloadProgress = null, savedDownload = null, downloadError = null, downloadAsk = null,
             phase = if (state.currentDevice == null && token == null) ConnectionPhase.SETUP else state.phase,
             sendError = if (state.isSending) "Send interrupted. Check the timeline before retrying." else state.sendError) }
     }
@@ -1946,7 +2041,10 @@ class FerryViewModel(
                 }
                 if (!active || operation != lockRevision) return@launch
                 check(settings.read() == stored) { "The local lock changed. Try again." }
-                if (!unlock) settings.replace(next)
+                if (!unlock) {
+                    settings.replace(next)
+                    runCatching { downloads?.privacyChanged() } // Withdraw previews posted before a local lock was configured.
+                }
                 mutableState.update { it.copy(locked = false, lockConfigured = next != null, lockBusy = false,
                     settingsMessage = if (!unlock) "Local app lock updated." else null) }
                 if (unlock) { if (endpoint == null || token == null) start(); setActive(true) }
@@ -2503,6 +2601,7 @@ class FerryViewModel(
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
+                runCatching { downloads?.privacyChanged() }
                 mutableState.update { it.copy(lockConfigured = true) }
                 sealOpening()
             }
@@ -2564,7 +2663,7 @@ class FerryViewModel(
                 files = emptyList(),
                 draft = "",
                 isSending = false,
-                downloadingMessageId = null,
+                downloadingMessageId = null, downloadProgress = null, savedDownload = null, downloadError = null, downloadAsk = null,
                 sendError = null,
                 credentialWarning = null,
             )
@@ -3011,17 +3110,47 @@ class FerryViewModel(
         if (shown.any { it.batchId != batch || live.actionMessages.none { m -> m.id == it.id } }) return null
         return GroupSave(shown.map { it.id }, batch, shown.sumOf { it.file.size } + shown.size * 2048L + 65536L)
     }
-    fun saveGroup(request: GroupSave, destination: String) {
-        val server = endpoint ?: return; val credential = token ?: return; val current = generation
-        if (!active || state.value.locked || state.value.downloadingMessageId != null) { contentStore.delete(destination); return }
-        mutableState.update { it.copy(downloadingMessageId = "group:${request.batch}") }
-        downloadJob = scope.launch {
+    fun saveGroupToDownloads(request: GroupSave): Boolean {
+        val host = downloads?.takeIf { it.available } ?: return false
+        if (!active || state.value.locked || endpoint == null || token == null || downloadJob?.isActive == true) return false
+        val name = "Ferry-group-${request.batch.take(8)}.zip"
+        val uri = try { host.create(name) } catch (error: Exception) {
+            mutableState.update { it.copy(sendError = "Could not save group: ${readable(error)}") }; return false
+        }
+        saveGroup(request, uri, host)
+        return true
+    }
+
+    fun saveGroup(request: GroupSave, destination: String, system: DownloadHost? = null) {
+        val server = endpoint
+        val credential = token
+        val s = state.value
+        if (!active || s.locked || server == null || credential == null || s.downloadingMessageId != null) {
+            contentStore.delete(destination); return
+        }
+        val current = generation
+        val ticket = ++downloadTicket
+        val id = "group:${request.batch}"
+        val name = "Ferry-group-${request.batch.take(8)}.zip"
+        mutableState.update { it.copy(downloadingMessageId = id, downloadProgress = DownloadProgress(id, name, 0, null),
+            savedDownload = null, downloadError = null) }
+        downloadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                service.saveGroup(server, credential, request.ids, request.batch, destination, request.limit)
-                if (current == generation) mutableState.update { it.copy(statusMessage = "Group ZIP saved.") }
+                publishDownload(system, contentStore, "download:$id:$ticket", name, destination, null, progress = { written ->
+                    if (current == generation && ticket == downloadTicket) mutableState.update { it.copy(
+                        downloadProgress = DownloadProgress(id, name, written, null)) }
+                }) { progress -> service.saveGroup(server, credential, request.ids, request.batch, destination, request.limit, progress) }
+                if (current == generation && ticket == downloadTicket) mutableState.update {
+                    it.copy(statusMessage = if (system == null) "Group ZIP saved." else null,
+                        savedDownload = if (system != null) SavedDownload(name, destination) else null) }
             } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { if (current == generation) mutableState.update { it.copy(sendError = "Group ZIP failed: ${readable(error)}") } }
-            finally { if (current == generation) mutableState.update { it.copy(downloadingMessageId = null) } }
+            catch (error: Exception) {
+                if (current == generation && ticket == downloadTicket) {
+                    if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                    else mutableState.update { it.copy(sendError = "Group ZIP failed: ${readable(error)}", downloadError = readable(error)) }
+                }
+            } finally { if (current == generation && ticket == downloadTicket) mutableState.update {
+                it.copy(downloadingMessageId = null, downloadProgress = null) } }
         }
     }
 
@@ -3323,7 +3452,21 @@ class FerryViewModel(
         }
     }
 
-    private fun saveExportZip(request: ExportZip, destinationUri: String) {
+    fun saveExportZipToDownloads(request: ExportZip): Boolean {
+        val host = downloads?.takeIf { it.available } ?: return false
+        val s = state.value
+        val panel = s.export ?: return false
+        if (!active || s.locked || panel.prepared != request || panel.busy || !panel.zip ||
+            endpoint?.origin != request.origin || s.currentDevice?.id != request.deviceId || token == null) return false
+        val uri = try { host.create(request.name) } catch (error: Exception) {
+            mutableState.update { it.copy(export = it.export?.copy(message = "Could not save to Downloads/Ferry: ${readable(error)}")) }
+            return false
+        }
+        saveExportZip(request, uri, host)
+        return true
+    }
+
+    private fun saveExportZip(request: ExportZip, destinationUri: String, system: DownloadHost? = null) {
         val parsed = endpoint
         val credential = token
         val s = state.value
@@ -3337,22 +3480,27 @@ class FerryViewModel(
         }
         val current = generation
         val run = java.util.UUID.randomUUID().toString()
-        mutableState.update { it.copy(export = panel.copy(run = run, prepared = null, message = "Downloading ${request.name}…")) }
+        mutableState.update { it.copy(export = panel.copy(run = run, prepared = null, saved = null, message = "Downloading ${request.name}…")) }
         exportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var message = "ZIP export cancelled. Nothing was saved."
+            var saved: SavedDownload? = null
             try {
-                service.exportZip(parsed, credential, destinationUri) { written ->
-                    mutableState.update { if (it.export?.run != run || it.export.stopping) it else
-                        it.copy(export = it.export.copy(message = "Downloading ${request.name}… $written bytes")) }
+                publishDownload(system, contentStore, "download:export:$run", request.name, destinationUri, null) { progress ->
+                    service.exportZip(parsed, credential, destinationUri) { written ->
+                        progress(written)
+                        mutableState.update { if (current != generation || it.export?.run != run || it.export.stopping) it else
+                            it.copy(export = it.export.copy(message = "Downloading ${request.name}… $written bytes")) }
+                    }
                 }
-                message = "Saved ${request.name}."
+                saved = if (system != null) SavedDownload(request.name, destinationUri) else null
+                message = if (system != null) "Saved ${request.name} to Downloads/Ferry." else "Saved ${request.name}."
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
                 message = "ZIP export failed. ${readable(error)}"
             } finally {
                 mutableState.update { if (it.export?.run != run) it else it.copy(export =
-                    it.export.copy(run = null, stopping = false, message = message)) }
+                    it.export.copy(run = null, stopping = false, message = message, saved = saved)) }
             }
         }
     }
