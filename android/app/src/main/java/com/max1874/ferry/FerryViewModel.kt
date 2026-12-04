@@ -203,6 +203,7 @@ class FerryViewModel(
     private var storageJob: Job? = null
     private var devicesJob: Job? = null
     private var devicesRevision = 0L
+    private var devicesGeneration = -1L
     private var accessJob: Job? = null
     private var accessWriting = false
     private var fileLimitJob: Job? = null
@@ -1256,50 +1257,117 @@ class FerryViewModel(
         }
     }
 
-    fun openDevices() {
-        discardVoice(); discardCamera()
-        val state = mutableState.value
-        if (!active || state.locked || state.edit != null || state.serverChange != null || state.currentDevice == null || state.devices != null) return
-        closeSettings()
-        stopStorageRead(clear = true)
-        mutableState.update { it.copy(devices = DevicesPanel()) }
-        refreshDevices()
-    }
+    private fun updateDevices(change: (DevicesPanel) -> DevicesPanel) =
+        mutableState.update { s -> s.devices?.let { s.copy(devices = change(it)) } ?: s }
 
-    fun refreshDevices(quiet: Boolean = false) {
-        val snapshot = mutableState.value
-        if (!active || snapshot.locked || snapshot.devices == null || devicesJob?.isActive == true) return
+    fun openDevices() {
         val server = endpoint ?: return
-        val credential = token ?: return
-        val current = generation
-        val request = ++devicesRevision
-        mutableState.update { it.copy(devices = it.devices?.copy(loading = !quiet || it.devices?.items == null, error = null)) }
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val devices = service.devices(server, credential)
-                if (current == generation && request == devicesRevision) mutableState.update {
-                    it.copy(devices = it.devices?.copy(items = devices, listedAt = elapsedMillis(), loading = false, error = null))
-                }
-            } catch (_: CancellationException) {
-                return@launch
-            } catch (error: Exception) {
-                if (current == generation && request == devicesRevision) {
-                    if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                    else mutableState.update { it.copy(devices = it.devices?.copy(loading = false, error = readable(error))) }
-                }
-            } finally {
-                if (devicesJob === currentCoroutineContext()[Job]) devicesJob = null
-            }
-        }
-        devicesJob = job
-        job.start()
+        val s = state.value
+        if (!active || s.locked || token == null || s.currentDevice == null || s.devices != null || s.access != null ||
+            s.viewingFavorites || s.bulkRecall != null) return
+        discardCamera(); discardVoice()
+        closeSettings(); stopStorageRead(clear = true)
+        mutableState.update { it.copy(devices = DevicesPanel(address = server.origin)) }
+        refreshDevices()
     }
 
     fun closeDevices() {
         devicesRevision++
         devicesJob?.cancel(); devicesJob = null
-        mutableState.update { it.copy(devices = null) }
+        mutableState.update { if (it.devices == null) it else it.copy(devices = null) }
     }
+
+    /** Read the list again (on open and on every return to the screen). A live operation already
+     * ends with the current list; one left behind by a lock or timeline change is replaced. */
+    fun refreshDevices(quiet: Boolean = false) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (!active || state.value.locked || state.value.devices == null) return
+        if (devicesJob?.isActive == true && devicesGeneration == generation) return
+        // The periodic read while the screen is shown keeps the list, its buttons and a revoke's error as they are;
+        // its own failure is reported separately and cleared by the next list.
+        val start: (DevicesPanel) -> DevicesPanel = if (quiet) { it -> it } else { it -> it.copy(loading = true, revoking = null, error = null) }
+        launchDevices(start, failure = { "Could not load devices: ${readable(it)}" },
+            interrupted = { "Device list interrupted. Refresh to check." }) { live ->
+            val list = try { service.devices(server, credential) } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (!quiet || isUnauthorized(error)) throw error
+                    if (live()) updateDevices { it.copy(refreshError = "Could not refresh devices: ${readable(error)}") }
+                    return@launchDevices
+                }
+            if (live()) updateDevices { panel -> panel.copy(devices = list, listedAt = elapsedMillis(), refreshError = null,
+                confirm = panel.confirm?.takeIf { c -> list.any { it.id == c.id } }) }
+        }
+    }
+
+    /** Ask first. The current device is never offered: the server refuses it, and it would end this session. */
+    fun requestRevokeDevice(device: FerryDevice) {
+        val s = state.value
+        val panel = s.devices ?: return
+        if (!active || s.locked || panel.busy || device.id == s.currentDevice?.id || panel.devices?.any { it.id == device.id } != true) return
+        updateDevices { it.copy(confirm = device, error = null) }
+    }
+
+    fun cancelRevokeDevice() = updateDevices { it.copy(confirm = null) }
+
+    /** One DELETE, then the server's list again, as the Web page does. A dropped reply may follow a
+     * committed revoke, so a failure is reported and never retried. */
+    fun confirmRevokeDevice() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.devices ?: return
+        val target = panel.confirm ?: return
+        if (!active || s.locked || panel.busy) return
+        if (target.id == s.currentDevice?.id) { cancelRevokeDevice(); return }
+        var revoked = false // After this, a failure or interruption concerns only the list read.
+        launchDevices({ it.copy(confirm = null, revoking = target.id, error = null) }, failure = { error ->
+            if (revoked) "Could not load devices: ${readable(error)}"
+            else if (error is FerryApiException && error.code == "cannot_revoke_device")
+                "Ferry can’t revoke “${target.name}”: it is this device or the last joined device."
+            else "Revoke of “${target.name}” not confirmed: ${readable(error)} Refresh the list to check."
+        }, interrupted = { if (revoked) "Device list interrupted. Refresh to check." else "Revoke of “${target.name}” not confirmed. Refresh the list to check." }) { live ->
+            val note = try {
+                service.revokeDevice(server, credential, target.id); null
+            } catch (error: FerryApiException) {
+                if (error.status != 404) throw error
+                "“${target.name}” is no longer connected."
+            }
+            revoked = true
+            if (!live()) return@launchDevices
+            // 204 and 404 both mean it is no longer joined. Show that at once, then read the server's list.
+            updateDevices { it.copy(devices = it.devices?.filterNot { d -> d.id == target.id }, revoking = null, loading = true, error = note) }
+            val list = service.devices(server, credential)
+            if (live()) updateDevices { it.copy(devices = list, listedAt = elapsedMillis(), refreshError = null) }
+        }
+    }
+
+    private fun launchDevices(start: (DevicesPanel) -> DevicesPanel, failure: (Exception) -> String, interrupted: () -> String,
+                              work: suspend (live: () -> Boolean) -> Unit) {
+        devicesJob?.cancel()
+        val request = ++devicesRevision
+        val current = generation
+        devicesGeneration = current
+        updateDevices(start)
+        devicesJob = scope.launch {
+            fun live() = current == generation && request == devicesRevision && state.value.devices != null
+            try {
+                work(::live)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                else if (live()) updateDevices { it.copy(error = failure(error)) }
+            } finally {
+                // Never leave the screen busy: a request outlived by a lock or timeline change says so.
+                if (request == devicesRevision) {
+                    devicesJob = null
+                    updateDevices { it.copy(loading = false, revoking = null, error = if (current != generation) interrupted() else it.error) }
+                }
+            }
+        }
+    }
+
 
     fun openSettings() {
         discardVoice(); discardCamera()
@@ -1866,7 +1934,7 @@ class FerryViewModel(
     }
 
     fun setActive(value: Boolean) {
-        if (!value) { closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
+        if (!value) { cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
@@ -1898,7 +1966,7 @@ class FerryViewModel(
             suspendEdit()
             stopStorageRead(clear = true)
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
-            mutableState.update { it.copy(devices = it.devices?.copy(loading = false)) }
+            mutableState.update { it.copy(devices = it.devices?.copy(loading = false, revoking = null, confirm = null)) }
             lockRevision++; lockJob?.cancel(); lockJob = null
             mutableState.update { it.copy(lockBusy = false, lockError = null) }
             // Ferry's own picker covers it the way an iOS sheet does: returning with the choice does not lock.

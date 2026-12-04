@@ -19,6 +19,7 @@ interface FerryService {
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
     suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
+    suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = throw FerryProtocolException("Device revocation is unavailable.")
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice>
     suspend fun devicePhoto(endpoint: ServerEndpoint, token: String, id: String): DevicePhoto
     suspend fun setDevicePhoto(endpoint: ServerEndpoint, token: String, id: String, png: ByteArray): String
@@ -128,6 +129,9 @@ class FerryClient(
 
     override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
         FerryJson.serverStorage(jsonRequest(endpoint.route("/api/v1/server/storage"), "GET", token, responseLimit = 4096))
+
+    override suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String) =
+        deleteNoContent(endpoint, token, "/api/v1/devices/${id.also(FerryJson::requireId)}")
 
     override suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice> =
         FerryJson.devices(jsonRequest(endpoint.route("/api/v1/devices"), "GET", token))

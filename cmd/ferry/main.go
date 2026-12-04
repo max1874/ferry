@@ -105,6 +105,17 @@ func run(ctx context.Context, value config) error {
 		return err
 	}
 	defer store.Close()
+	// Device retention runs until shutdown and stops before the store closes.
+	sweeperContext, stopSweeper := context.WithCancel(ctx)
+	sweeperDone := make(chan struct{})
+	go func() {
+		defer close(sweeperDone)
+		store.RunDeviceCleanup(sweeperContext, log.Default())
+	}()
+	defer func() {
+		stopSweeper()
+		<-sweeperDone
+	}()
 	if value.lan {
 		log.Printf("LAN mode uses unencrypted HTTP; use only on a trusted network")
 	}

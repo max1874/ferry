@@ -165,3 +165,9 @@ Choose a timeline from the sidebar; the compact sidebar opens the same selector 
 Each browser tab owns the timeline in its URL. Sending, search, favorites, file previews and exports stay in that timeline. Switching waits for active transfers or changes, and asks **Discard and leave** for an unsent draft, editor or queue. A removed or invalid timeline never falls back to Default or silently sends elsewhere. If a peer removes the current timeline, copy the recovered draft or save queued files before deliberately leaving.
 
 **Clear history** reviews the current name and full message count, including unloaded history. Type `Delete all` exactly to clear; type `Delete timeline` exactly to remove a named timeline. The phrases are different, pressing Enter does not confirm, and a changed revision requires a fresh review. Clear retains the timeline and removes its messages, attachments and favorites without affecting other timelines. Copies, downloads and backups outside Ferry remain.
+
+## Devices and forgotten connections
+
+Devices shows the server address, connection information and each other device's last authenticated contact. **Revoke** asks for confirmation before disconnecting that device and invalidating its integration tokens; Cancel leaves it connected. The list retains keyboard focus during ordinary updates.
+
+The server checks for stale connections on startup and at most once per month. It forgets devices whose last contact was more than **183 days** ago, except devices with integration tokens. If no device has contacted the whole server for more than **30 days**, cleanup is skipped so restarting a long-idle server does not disconnect everyone. Forgetting a device does not delete its historical messages.

@@ -177,6 +177,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		editsSchema,
 		favoritesSchema,
 		integrationTokensSchema,
+		maintenanceSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -185,6 +186,9 @@ func (s *Store) initialize(ctx context.Context) error {
 	}
 	if err := s.migrateSchemaColumns(ctx); err != nil {
 		return err
+	}
+	if err := s.recordContactSince(ctx); err != nil {
+		return fmt.Errorf("record device contact start: %w", err)
 	}
 	return nil
 }
