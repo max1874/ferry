@@ -131,6 +131,54 @@ nonisolated class NoTransferRedirect: NSObject, URLSessionTaskDelegate, @uncheck
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// The request body bytes URLSession has sent, at most once per thousandth of the body and at its end. Only the
+// session's serial delegate queue calls it, so `step` needs no lock.
+nonisolated final class UploadProgressDelegate: NoTransferRedirect, @unchecked Sendable {
+    private let report: @Sendable (_ sent: Int64, _ expected: Int64) -> Void
+    private var step: Int64 = -1
+    init(report: @escaping @Sendable (_ sent: Int64, _ expected: Int64) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let next = min(totalBytesSent, totalBytesExpectedToSend) * 1000 / totalBytesExpectedToSend
+        guard next != step else { return }
+        step = next
+        report(totalBytesSent, totalBytesExpectedToSend)
+    }
+}
+
+/// The composer's upload bar, like the Web's and Android's: which file of the queue is going out and the bytes of the
+/// whole queue. `done` counts the bytes of the files this send already confirmed, `written` those of the file in flight.
+nonisolated struct UploadProgress: Equatable, Sendable {
+    let file: UUID
+    let position: Int
+    let count: Int
+    let name: String
+    let done: Int64
+    let size: Int64
+    let total: Int64
+    private(set) var written: Int64 = 0
+    /// Every byte of the request body is out: the server may hold the file even if no answer arrives.
+    private(set) var bodySent = false
+
+    init(file: UUID, position: Int, count: Int, name: String, done: Int64, size: Int64, total: Int64) {
+        self.file = file; self.position = position; self.count = count; self.name = name
+        self.done = done; self.size = size; self.total = total
+    }
+
+    var label: String { "Sending \(position) of \(count): \(name)" }
+    var fraction: Double { total > 0 ? min(1, max(0, Double(done + written) / Double(total))) : 0 }
+    var percent: Int { Int(fraction * 100) }
+
+    /// URLSession's count for this file's request body (multipart header and trailer included); it never moves back.
+    mutating func record(sent: Int64, of expected: Int64) {
+        guard expected > 0, sent >= 0 else { return }
+        let share = Double(min(sent, expected)) / Double(expected)
+        written = max(written, min(size, Int64(Double(size) * share)))
+        if sent >= expected { bodySent = true }
+    }
+}
+
 /// Which written byte counts a download reports: the first, one per MiB crossed, and the exact total at the end.
 nonisolated struct ByteProgress: Equatable, Sendable {
     private(set) var reported: Int64 = -1

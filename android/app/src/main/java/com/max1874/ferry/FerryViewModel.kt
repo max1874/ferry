@@ -99,6 +99,7 @@ data class FerryUiState(
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
     val files: List<QueuedFile> = emptyList(),
     val stoppingUploads: Boolean = false,
+    val upload: UploadProgress? = null,
     val preparingFile: Boolean = false,
     val isSending: Boolean = false,
     val recalling: Set<String> = emptySet(),
@@ -210,6 +211,7 @@ class FerryViewModel(
     private var restoreJob: Job? = null
     private var pollJob: Job? = null
     private var sendJob: Job? = null
+    private var sendTicket = 0L
     private var downloadJob: Job? = null
     private var exportJob: Job? = null
     private var playbackJob: Job? = null
@@ -478,6 +480,23 @@ class FerryViewModel(
         mutableState.update { if (it.isSending && it.files.isNotEmpty()) it.copy(stoppingUploads = true) else it }
     }
 
+    /** The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the
+     * interrupted one included, stay queued for another Send. */
+    fun cancelUploads() {
+        val s = state.value
+        val upload = s.upload ?: return
+        if (!s.isSending) return
+        sendTicket++
+        sendJob?.cancel(); sendJob = null
+        mutableState.update { state ->
+            // Its whole body was written: the server may have stored it without answering yet.
+            val files = if (!upload.bodySent) state.files else state.files.mapIndexed { i, entry ->
+                if (i == 0) entry.copy(error = "Cancelled after the upload finished. Check the timeline before sending it again.") else entry }
+            state.copy(files = files, isSending = false, stoppingUploads = false, upload = null,
+                sendError = "Upload cancelled. ${upload.position - 1} of ${upload.count} sent; ${files.size} still queued.")
+        }
+    }
+
     // Closes the disk snapshots of queued drops; the superclass implementation is empty.
     override fun onCleared() = invalidateSession()
 
@@ -496,25 +515,37 @@ class FerryViewModel(
         }
         val current = generation
         val sentDraftRevision = draftRevision
-        mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null) }
+        val ticket = ++sendTicket
+        val first = snapshot.files.firstOrNull()
+        val upload = first?.let { UploadProgress(ticket, 1, snapshot.files.size, it.file.name, 0, 0, it.file.size,
+            if (snapshot.files.any { entry -> entry.file.size == null }) null else snapshot.files.sumOf { entry -> entry.file.size!! }) }
+        mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null, upload = upload) }
         sendJob?.cancel()
         sendJob = scope.launch {
             try {
                 if (snapshot.files.isEmpty()) {
                     val message = service.sendText(parsed, credential, snapshot.draft)
-                    if (current != generation) return@launch
+                    if (current != generation || ticket != sendTicket) return@launch
                     append(ownReceipt(message))
                     if (sentDraftRevision == draftRevision) updateDraft("")
                 } else {
                     // The queue as it was when Send was pressed, in order. A queued text draft stays unsent.
-                    for (entry in snapshot.files) {
-                        if (current != generation) return@launch
+                    for ((index, entry) in snapshot.files.withIndex()) {
+                        if (current != generation || ticket != sendTicket) return@launch
                         if (mutableState.value.stoppingUploads) {
                             mutableState.update { it.copy(sendError = "Stopped. ${it.files.size} file(s) still queued.") }
                             break
                         }
-                        val message = service.sendGroupedFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId)
-                        if (current != generation) return@launch
+                        if (index > 0) mutableState.update { state -> state.copy(upload = state.upload?.next(entry.file.name, entry.file.size)) }
+                        val progress: (Long) -> Unit = { written ->
+                            mutableState.update { state ->
+                                val bar = state.upload
+                                if (current != generation || ticket != sendTicket || bar?.ticket != ticket) state
+                                else state.copy(upload = bar.copy(written = maxOf(bar.written, written)))
+                            }
+                        }
+                        val message = service.sendGroupedFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId, progress)
+                        if (current != generation || ticket != sendTicket) return@launch
                         append(ownReceipt(message))
                         mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
                         entry.file.droppedFile?.close()
@@ -523,7 +554,7 @@ class FerryViewModel(
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
-                if (current == generation) {
+                if (current == generation && ticket == sendTicket) {
                     if (isUnauthorized(error)) handle(error, current, authenticated = true)
                     else mutableState.update { state ->
                         // The head was not confirmed: it keeps its reason and the rest wait behind it.
@@ -535,7 +566,7 @@ class FerryViewModel(
                     }
                 }
             } finally {
-                if (current == generation) mutableState.update { it.copy(isSending = false, stoppingUploads = false) }
+                if (current == generation && ticket == sendTicket) mutableState.update { it.copy(isSending = false, stoppingUploads = false, upload = null) }
             }
         }
     }
@@ -1299,7 +1330,7 @@ class FerryViewModel(
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
-            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, downloadingMessageId = null,
+            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null,
             phase = if (state.currentDevice == null && token == null) ConnectionPhase.SETUP else state.phase,
             sendError = if (state.isSending) "Send interrupted. Check the timeline before retrying." else state.sendError) }
     }
@@ -1621,7 +1652,7 @@ class FerryViewModel(
         retractionCursor = 0
         retracted.clear()
         loadingImages.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null) }
     }
 
     internal fun setStorageHeaderVisible(visible: Boolean) {

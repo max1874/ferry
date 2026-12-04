@@ -143,3 +143,7 @@ Web offers a local preview of the queued recording. Live browser recording requi
 On Android and iOS, use the camera control, choose photo or video, and confirm the capture in the system camera. Back in Ferry, it is still an unsent queued file. Cancel or denied permission keeps the text draft and other attachments. iOS video capture is capped at ten minutes. The server's ordinary per-file size limit applies to every capture; record a shorter clip if it is too large.
 
 Capture is foreground-only. Leaving its flow, locking, changing session or moving the app to the background retires the pending capture instead of publishing a late result. Ferry does not add captured files to your photo library; camera output may contain metadata. Existing files chosen for upload retain their original bytes, and the server does not transcribe or convert recordings. See [Privacy](../PRIVACY.md).
+
+## Upload progress and cancellation
+
+A file Send locks the selected queue and shows the filename, item count and total byte progress. **Cancel** stops the active upload and leaves that file and the unsent tail queued for another explicit Send. Files already acknowledged remain sent and are refreshed immediately. If all bytes left the device before cancellation, the server may already have accepted the file: check the timeline before sending it again. Losing the session also cancels the active request. Native clients display the queue separately; keep the app in the foreground while sending.

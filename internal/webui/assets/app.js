@@ -101,6 +101,10 @@ let previewChip = null;
 let previewURL = "";
 // A file Send locks the composer to its queue; a text Send only disables Send,
 // so the message field keeps focus and can take the next message.
+let uploadState = null, sendCancel = null;
+const sendProgressBox = document.querySelector('#send-progress'), sendProgressLabel = document.querySelector('#send-progress-label');
+const sendProgressBar = document.querySelector('#send-progress-bar'), sendProgressPercent = document.querySelector('#send-progress-percent');
+const sendCancelButton = document.querySelector('#send-cancel');
 let sendProgress = "";
 let sendingText = false;
 let sendResult = "";
@@ -651,7 +655,8 @@ function authenticatedFetch(resource, options = {}) {
   if (!localGate.open) throw new DOMException("Ferry is locked.", "AbortError");
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  return fetch(resource, { redirect:"error", ...options, headers, signal: options.signal || authController.signal });
+  const {transport = fetch, ...request} = options;
+  return transport(new URL(resource, location.origin).href, { redirect:"error", ...request, headers, signal: options.signal || authController.signal });
 }
 
 function setStatus(message, error = false) {
@@ -663,8 +668,25 @@ function setStatus(message, error = false) {
 // what is happening now, and stays empty otherwise.
 function renderStatus() {
   const error = attachmentError || sendError || storageError || connectionError;
-  setStatus(sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
+  setStatus(uploadState ? '' : sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
+  renderUpload();
 }
+
+// Progress is the bytes of the whole queue this Send locked, not of one file.
+function renderUpload() {
+  const upload = uploadState;
+  sendProgressBox.hidden = !upload;
+  if (!upload) return;
+  const label = `Sending ${upload.index + 1} of ${upload.total}: ${upload.name}`;
+  if (sendProgressLabel.textContent !== label) sendProgressLabel.textContent = label;
+  const part = upload.bytes ? Math.min(1, (upload.sent + upload.loaded) / upload.bytes) : 0;
+  sendProgressBar.value = part; sendProgressPercent.textContent = `${Math.floor(part * 100)}%`;
+  sendCancelButton.disabled = Boolean(sendCancel?.signal.aborted);
+}
+sendCancelButton.addEventListener('click', () => {
+  if (!sendCancel || sendCancel.signal.aborted) return;
+  sendCancel.abort(); renderUpload();
+});
 
 function releasePreview() {
   if (!previewURL) return;
@@ -1719,13 +1741,42 @@ async function sendText(text) {
   return {id: (await response.json().catch(() => null))?.id};
 }
 
-async function sendFile(file, batchID = '') {
+// fetch cannot report upload progress on a plain HTTP LAN address; XMLHttpRequest can.
+// It answers like fetch: a Response, a TypeError when the network fails, the signal's reason when aborted.
+function progressTransport(onProgress) {
+  return (href, {method, headers, body, signal}) => new Promise((resolve, reject) => {
+    const aborted = () => signal?.reason || new DOMException('The upload was cancelled.', 'AbortError');
+    if (signal?.aborted) { reject(aborted()); return; }
+    const xhr = new XMLHttpRequest(), abort = () => xhr.abort();
+    const settle = () => signal?.removeEventListener('abort', abort);
+    xhr.open(method, href); xhr.responseType = 'text';
+    headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+    xhr.upload.addEventListener('progress', event => { if (event.lengthComputable && event.total) onProgress(event.loaded / event.total); });
+    xhr.addEventListener('load', () => {
+      settle();
+      // As with redirect: "error", an answer from another address is not Ferry's.
+      if (xhr.responseURL !== href || xhr.status < 200 || xhr.status > 599) { reject(new TypeError('Failed to fetch')); return; }
+      const reply = new Headers();
+      for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
+        const at = line.indexOf(':');
+        if (at > 0) try { reply.append(line.slice(0, at).trim(), line.slice(at + 1).trim()); } catch { /* Not a header fetch would expose. */ }
+      }
+      resolve(new Response([204, 205, 304].includes(xhr.status) ? null : xhr.responseText, {status: xhr.status, headers: reply}));
+    });
+    xhr.addEventListener('error', () => { settle(); reject(new TypeError('Failed to fetch')); });
+    xhr.addEventListener('abort', () => { settle(); reject(aborted()); });
+    signal?.addEventListener('abort', abort, {once: true});
+    xhr.send(body);
+  });
+}
+
+async function sendFile(file, batchID = '', signal = authController.signal, onProgress = null) {
   const error = fileSizeError(file);
   if (error) throw new Error(error);
   const generation = authGeneration;
   const form = new FormData();
   form.append("file", file, file.name);
-  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: batchID ? {"X-Ferry-Batch-ID":batchID} : {}, body: form, signal: authController.signal });
+  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: batchID ? {"X-Ferry-Batch-ID":batchID} : {}, body: form, signal, ...(onProgress ? {transport: progressTransport(onProgress)} : {}) });
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
@@ -2173,6 +2224,9 @@ composer.addEventListener("submit", async (event) => {
 
 async function sendOrdinary(total, text, place) {
   const generation = authGeneration;
+  const cancel = new AbortController(), identity = authController.signal, relay = () => cancel.abort();
+  identity.addEventListener('abort', relay, {once: true});
+  if (total) sendCancel = cancel;
   attachmentError = sendError = sendResult = "";
   if (total) {
     sendProgress = "Sending…";
@@ -2191,14 +2245,21 @@ async function sendOrdinary(total, text, place) {
       const fresh = [...attachmentQueue.children].filter(chip => !queuedBatchIDs.has(chip));
       const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('') : '';
       for (const chip of fresh) queuedBatchIDs.set(chip, batchID);
+      const bytes = Array.from(attachmentQueue.children).reduce((sum, chip) => sum + (queuedFiles.get(chip)?.size || 0), 0);
+      let sent = 0;
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
         const file = queuedFiles.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
+        const upload = uploadState = {index: i, total, name: file.name, sent, loaded: 0, bytes};
         renderStatus();
-        const message = await sendFile(file, queuedBatchIDs.get(chip));
+        const message = await sendFile(file, queuedBatchIDs.get(chip), cancel.signal, part => {
+          if (uploadState !== upload) return;
+          upload.loaded = part * file.size; renderUpload();
+        });
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
+        sent += file.size;
         chip.remove();
         confirmed++;
       }
@@ -2212,7 +2273,11 @@ async function sendOrdinary(total, text, place) {
     }
   } catch (error) {
     if (generation !== authGeneration) return;
-    if (total) {
+    if (total && cancel.signal.aborted) {
+      const remaining = attachmentQueue.childElementCount, file = queuedFiles.get(attachmentQueue.firstElementChild);
+      sendResult = `Sending cancelled. Sent ${total - remaining} of ${total}; ${remaining} still queued.`;
+      if (file && uploadState && uploadState.loaded >= file.size) sendResult += ` “${file.name}” may have arrived: check your timeline before sending it again.`;
+    } else if (total) {
       const remaining = attachmentQueue.childElementCount;
       const file = queuedFiles.get(attachmentQueue.firstElementChild);
       attachmentError = `Sent ${total - remaining} of ${total}; ${remaining} still queued. Stopped on “${file.name}”: ${error.message}`;
@@ -2224,13 +2289,17 @@ async function sendOrdinary(total, text, place) {
     // Show at once the files that did arrive; otherwise there is nothing new to load.
     if (!confirmed) return;
   } finally {
+    identity.removeEventListener('abort', relay);
+    const cancelFocused = document.activeElement === sendCancelButton;
+    if (sendCancel === cancel) { sendCancel = null; uploadState = null; }
     if (generation === authGeneration) {
       sendProgress = "";
       if (sendingText) activityStatus = "";
       sendingText = false;
       updateComposer();
       renderStatus();
-    }
+      if (cancelFocused) composer.focus({preventScroll: true});
+    } else renderUpload();
   }
   // A poll already in flight may have read before the POST was confirmed.
   if (generation === authGeneration) await pager.refresh();

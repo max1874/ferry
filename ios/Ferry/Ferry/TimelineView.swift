@@ -530,13 +530,17 @@ struct TimelineView: View {
     /// The files waiting for Send, in upload order, each with its own remove button.
     private var sendQueue: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(model.isSending ? "Sending…" : model.files.count == 1 ? "1 file ready to send" : "\(model.files.count) files ready to send")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                if !model.isSending {
-                    Button("Clear queue") { model.clearFiles() }.font(.caption).disabled(model.preparingFiles)
-                }
+            if let upload = model.upload {
+                UploadBar(upload: upload) { model.cancelUpload() }
+            } else {
+                HStack {
+                    Text(model.isSending ? "Sending…" : model.files.count == 1 ? "1 file ready to send" : "\(model.files.count) files ready to send")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    if !model.isSending {
+                        Button("Clear queue") { model.clearFiles() }.disabled(model.preparingFiles)
+                    }
+                }.font(.caption)
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
@@ -547,6 +551,12 @@ struct TimelineView: View {
             }
             if !model.draft.isEmpty { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
         }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 16).fill(Color(.systemBackground))
+                .overlay { RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.10)) }
+        }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1).allowsHitTesting(false) }
         .accessibilityElement(children: .contain).accessibilityIdentifier("send-queue")
     }
 
@@ -603,5 +613,23 @@ private extension View {
     func composerNotice() -> some View {
         font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
             .background(.regularMaterial, in: .rect(cornerRadius: 12))
+    }
+}
+
+private struct UploadBar: View {
+    let upload: UploadProgress
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(verbatim: upload.label).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(verbatim: "\(upload.percent)%").monospacedDigit()
+                Button("Cancel", action: cancel).buttonStyle(.borderless).accessibilityLabel("Cancel upload")
+            }.font(.caption)
+            ProgressView(value: upload.fraction).accessibilityLabel("Upload progress")
+        }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("upload-bar")
     }
 }
