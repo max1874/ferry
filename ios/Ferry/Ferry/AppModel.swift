@@ -81,6 +81,9 @@ final class AppModel {
     private(set) var sendError: String?
     private(set) var credentialWarning: String?
     private(set) var isSending = false
+    private(set) var upload: UploadProgress?
+    private var cancellingUpload = false
+    private var uploadTicket = UUID()
     /// Decoded attachments, keyed by message id. A `nil` value means the fetch
     /// or the decode failed and the row should stay on its file card instead of
     /// retrying on every redraw.
@@ -235,10 +238,15 @@ final class AppModel {
         let sentDraftRevision = draftRevision
         isSending = true
         sendError = nil
+        cancellingUpload = false
+        uploadTicket = UUID()
         defer {
             if current == generation {
                 sendTask = nil
                 isSending = false
+                if cancellingUpload { reportCancelledUpload(sending: sending) }
+                cancellingUpload = false
+                upload = nil
             }
         }
         do {
@@ -250,16 +258,21 @@ final class AppModel {
                 append([ownReceipt(message)])
                 if sentDraftRevision == draftRevision { draft = "" }
             } else {
-                for id in sending {
-                    guard current == generation, !Task.isCancelled else { return }
+                let total = files.reduce(Int64(0)) { $0 + $1.size }
+                var confirmed: Int64 = 0
+                for (index, id) in sending.enumerated() {
+                    guard current == generation, !Task.isCancelled, !cancellingUpload else { return }
                     guard let file = files.first(where: { $0.id == id }) else { continue }
                     guard file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
-                    let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file) }
+                    upload = UploadProgress(file: id, position: index + 1, count: sending.count, name: file.name, done: confirmed, size: file.size, total: total)
+                    let progress = uploadReporter(file: id)
+                    let task = Task { [client] in try await client.sendFile(endpoint: endpoint, token: token, file: file, progress: progress) }
                     sendTask = task
                     let message = try await task.value
                     guard current == generation else { return }
                     append([ownReceipt(message)])
                     files.removeAll { $0.id == id }
+                    confirmed += file.size
                 }
             }
         } catch is CancellationError {
@@ -282,6 +295,41 @@ final class AppModel {
                 if uncertain { phase = .offline }
             }
         }
+    }
+
+    /// The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one
+    /// included, stay queued for another Send. The send reports it once it has unwound.
+    func cancelUpload() {
+        guard isSending, upload != nil, !cancellingUpload else { return }
+        cancellingUpload = true
+        sendTask?.cancel()
+    }
+
+    /// The byte count of one file's upload, from URLSession's delegate queue to the bar. A late callback for an
+    /// earlier file, or after the send ended, changes nothing.
+    private func uploadReporter(file: UUID) -> @Sendable (Int64, Int64) -> Void {
+        let ticket = uploadTicket
+        let report: @Sendable (Int64, Int64) -> Void = { [weak self] sent, expected in
+            Task { @MainActor [weak self] in guard self?.uploadTicket == ticket else { return }; self?.uploadSent(sent, of: expected, file: file) }
+        }
+        return report
+    }
+
+    private func uploadSent(_ sent: Int64, of expected: Int64, file: UUID) {
+        guard var bar = upload, bar.file == file else { return }
+        bar.record(sent: sent, of: expected)
+        upload = bar
+    }
+
+    private func reportCancelledUpload(sending: [UUID]) {
+        let queued = files.filter { sending.contains($0.id) }.count
+        guard queued > 0 else { return } // The last file was confirmed before Cancel took effect.
+        var note = "Upload cancelled. \(sending.count - queued) of \(sending.count) sent; \(files.count) still queued."
+        // Its whole body went out: the server may have stored it without answering yet.
+        if let bar = upload, bar.bodySent, let interrupted = files.first(where: { $0.id == bar.file }) {
+            note += " \(interrupted.name) was cancelled after its upload finished. Check the timeline before sending it again."
+        }
+        sendError = note
     }
 
     func retract(_ message: MessagePayload) async {
@@ -922,6 +970,7 @@ final class AppModel {
         recallSelection = nil
         draft = ""
         isSending = false
+        upload = nil; cancellingUpload = false; uploadTicket = UUID()
         files = []
         sendError = nil
         credentialWarning = nil

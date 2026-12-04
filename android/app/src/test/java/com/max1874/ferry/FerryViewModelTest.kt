@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -25,6 +26,50 @@ import org.junit.rules.TemporaryFolder
 @OptIn(ExperimentalCoroutinesApi::class)
 class FerryViewModelTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun theUploadBarCountsTheWholeQueueAndCancelKeepsTheRestQueued() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        val service = FakeService().apply {
+            uploadSteps = mapOf("a" to listOf(50, 100), "b" to listOf(150), "c" to listOf(100))
+            var blocked = true
+            sendFileResult = { file -> if (file.uri == "b" && blocked) { blocked = false; gate.await() }; sent += file.uri; textMessage(sent.size) }
+        }
+        val model = connectedComposer(MemoryContentStore(mapOf("a" to 100, "b" to 300, "c" to 100)), service)
+        model.pick("a", "b", "c"); runCurrent()
+
+        model.send(); runCurrent()
+        val bar = model.state.value.upload!!
+        assertEquals("Sending 2 of 3: file", bar.label)
+        assertEquals(500L, bar.total); assertEquals(100L, bar.done); assertEquals(150L, bar.written)
+        assertEquals(50, bar.percent)
+        assertEquals(listOf("b", "c"), model.state.value.files.map { it.file.uri })
+
+        model.cancelUploads()
+        assertNull(model.state.value.upload)
+        assertFalse(model.state.value.isSending)
+        assertEquals("Upload cancelled. 1 of 3 sent; 2 still queued.", model.state.value.sendError)
+        assertNull(model.state.value.files.first().error) // Half its body was out: nothing to check.
+        gate.complete(Unit); runCurrent()
+        assertEquals(listOf("b", "c"), model.state.value.files.map { it.file.uri }) // The cancelled answer is dropped.
+
+        model.send(); runCurrent()
+        assertTrue(model.state.value.files.isEmpty())
+        assertNull(model.state.value.upload)
+        assertEquals(listOf("a", "b", "c"), sent)
+        model.disconnect()
+    }
+
+    @Test fun aTextSendShowsNoUploadBar() = runTest {
+        val pending = CompletableDeferred<FerryMessage>()
+        val model = connectedComposer(MemoryContentStore(), FakeService().apply { sendTextResult = { pending.await() } })
+        model.updateDraft("hello"); model.send(); runCurrent()
+        assertTrue(model.state.value.isSending)
+        assertNull(model.state.value.upload)
+        model.disconnect()
+    }
+
+
 
     @Test fun staleJoinCannotReconnectAfterAddressChanges() = runTest {
         val pending = CompletableDeferred<AccessClaim>()
@@ -1629,6 +1674,11 @@ class FerryViewModelTest {
         }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
         val fileWrites = mutableListOf<SelectedContent>()
+        var uploadSteps: Map<String, List<Long>> = emptyMap()
+        override suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, progress: (Long) -> Unit): FerryMessage {
+            uploadSteps[file.uri]?.forEach(progress)
+            return sendFile(endpoint, token, file, limit)
+        }
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
@@ -1688,9 +1738,9 @@ class FerryViewModelTest {
         override fun replace(record: String?) { lockRecord = record }
     }
 
-    private class MemoryContentStore : ContentStore {
+    private class MemoryContentStore(val sizes: Map<String, Long> = emptyMap()) : ContentStore {
         val deleted = mutableListOf<String>()
-        override suspend fun describe(uri: String) = SelectedContent(uri, "file", "application/octet-stream", 0)
+        override suspend fun describe(uri: String) = SelectedContent(uri, "file", "application/octet-stream", sizes[uri] ?: 0)
         override fun open(uri: String) = ByteArrayInputStream(ByteArray(0))
         override fun create(uri: String) = ByteArrayOutputStream()
         override fun delete(uri: String): Boolean { deleted += uri; return true }

@@ -669,3 +669,9 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .play-bar-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
 .play-bar-close:hover { background: rgb(255 255 255 / .16); }
 .play-bar button:focus-visible, .play-bar input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.send-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: min(704px, 100%); margin: 0 auto 8px; color: var(--muted); font-size: 13px; }
+.send-progress p { flex: 1 1 100%; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-progress progress { flex: 1 1 8rem; min-width: 0; height: 6px; accent-color: var(--contrast); }
+#send-progress-percent { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
+#send-cancel { min-height: 32px; padding: 4px 12px; }

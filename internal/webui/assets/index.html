@@ -200,6 +200,12 @@
         <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
         </button>
+        <div class="send-progress" id="send-progress" hidden>
+          <p id="send-progress-label" role="status"></p>
+          <progress id="send-progress-bar" max="1" value="0" aria-label="Upload progress"></progress>
+          <span id="send-progress-percent" aria-hidden="true"></span>
+          <button class="secondary" id="send-cancel" type="button">Cancel</button>
+        </div>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="message-editor-template">
       <form class="message-editor" aria-label="Edit posted text">

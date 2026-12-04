@@ -51,6 +51,8 @@ interface FerryService {
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long = FerryJson.MAX_FILE_BYTES): FerryMessage
     suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?): FerryMessage =
         sendFile(endpoint, token, file, limit)
+    suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, progress: (Long) -> Unit): FerryMessage =
+        sendGroupedFile(endpoint, token, file, limit, batchId)
     suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long) {
         throw FerryProtocolException("Group ZIP is unavailable.")
     }
@@ -277,7 +279,10 @@ class FerryClient(
         file: SelectedContent,
         limit: Long,
         batchId: String?,
-    ): FerryMessage = withContext(dispatcher) {
+    ): FerryMessage = sendGroupedFile(endpoint, token, file, limit, batchId, {})
+
+    override suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long,
+                                        batchId: String?, progress: (Long) -> Unit): FerryMessage = withContext(dispatcher) {
         require(limit in 1..FerryJson.MAX_FILE_BYTES)
         checkUploadSize(file.size, limit, file.name)
         val boundary = "Ferry-${UUID.randomUUID()}"
@@ -294,7 +299,7 @@ class FerryClient(
                 output.write("--$boundary\r\n".toByteArray())
                 output.write("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n".toByteArray())
                 output.write("Content-Type: ${safeMediaType(file.mediaType)}\r\n\r\n".toByteArray())
-                file.open(contentStore).use { it.copyUploadTo(output, file.size, limit, file.name, currentCoroutineContext()) }
+                file.open(contentStore).use { it.copyUploadTo(output, file.size, limit, file.name, currentCoroutineContext(), progress) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
             }
             FerryJson.message(readJsonResponse(connection))

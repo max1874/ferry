@@ -34,6 +34,7 @@ protocol FerryServicing {
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload
+    func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
 }
 
@@ -203,6 +204,10 @@ struct FerryClient: FerryServicing {
     }
 
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
+        try await sendFile(endpoint: endpoint, token: token, file: file, progress: { _, _ in })
+    }
+
+    func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload {
         let boundary = "Ferry-\(UUID().uuidString)"
         let body = try await multipartBody(file, boundary: boundary)
         defer { withExtendedLifetime(body) {} }
@@ -212,7 +217,7 @@ struct FerryClient: FerryServicing {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
-        let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: NoTransferRedirect())
+        let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: UploadProgressDelegate(report: progress))
         let message: MessagePayload = try decode(data, response, authenticated: true)
         guard message.file?.size == file.size else { throw ClientError.invalidResponse }
         return message
@@ -378,6 +383,10 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload {
+        try await sendFile(endpoint: endpoint, token: token, file: file)
+    }
+
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage {
         try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit, afterFavorite: afterFavorite)
     }
