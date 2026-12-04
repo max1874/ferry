@@ -700,6 +700,10 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 		s.domainError(w, err)
 		return
 	}
+	if err := s.withSenderProfile(r.Context(), &message); err != nil {
+		s.internalError(w, err)
+		return
+	}
 	message.IsCurrentDevice = true
 	writeJSON(w, http.StatusCreated, message)
 }
@@ -742,6 +746,10 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.domainError(w, err)
+		return
+	}
+	if err := s.withSenderProfile(r.Context(), &message); err != nil {
+		s.internalError(w, err)
 		return
 	}
 	message.IsCurrentDevice = true

@@ -42,6 +42,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let expiresAt: Date?
     let tags: [String]
     let replyTo: ReplyRef?
+    let agent: Bool
+    private enum AgentKeys: String, CodingKey { case agent }
     private enum ReplyKeys: String, CodingKey { case replyTo = "reply_to" }
     private enum TagKeys: String, CodingKey { case tags }
     let text: String?
@@ -68,7 +70,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         createdAt = try values.decode(String.self, forKey: .createdAt)
         isCurrentDevice = try values.decodeIfPresent(Bool.self, forKey: .isCurrentDevice) ?? false
         senderID = (try? values.decode(String.self, forKey: .senderID)).flatMap { ProfileIdentity.validID($0) ? $0 : nil }
-        senderDisplayName = try? values.decode(String.self, forKey: .senderDisplayName)
+        senderDisplayName = ProfileIdentity.displayName(try? values.decode(String.self, forKey: .senderDisplayName))
         senderPhoto = (try? values.decode(String.self, forKey: .senderPhoto)).flatMap { ProfileIdentity.validPhoto($0) ? $0 : nil }
         batchID = try values.decodeIfPresent(String.self, forKey: .batchID)
         editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
@@ -80,6 +82,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         let labels = try decoder.container(keyedBy: TagKeys.self)
         tags = try labels.decodeIfPresent([String].self, forKey: .tags) ?? []
         guard TagJSON.validList(tags) else { throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list") }
+        let marks = try decoder.container(keyedBy: AgentKeys.self)
+        agent = (try? marks.decode(Bool.self, forKey: .agent)) ?? false
+        if agent { senderID = nil; senderPhoto = nil; senderDisplayName = nil }
         let reply = try decoder.container(keyedBy: ReplyKeys.self)
         replyTo = reply.contains(.replyTo) && (try? reply.decodeNil(forKey: .replyTo)) != true
             ? ((try? reply.decode(ReplyRef.self, forKey: .replyTo)) ?? .unavailable) : nil

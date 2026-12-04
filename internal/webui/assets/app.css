@@ -899,3 +899,21 @@ button.reply-ref:hover { background: var(--border); }
 .reply-ref.is-unavailable { color: var(--muted); font-style: italic; }
 @keyframes jump-highlight { from { outline-color: var(--contrast); } to { outline-color: transparent; } }
 article.message.jump-highlight > .message-body, .file-batch.jump-highlight { outline: 3px solid transparent; outline-offset: 2px; animation: jump-highlight 1.6s ease-out; }
+
+/* Chat timeline runs: a gutter on the sender's side holds the run's photo; its name sits above the first row. */
+#messages > .sender-row { --sender-gutter: 38px; position: relative; margin-inline-start: var(--sender-gutter); }
+#messages > .sender-row.is-current-device { margin-inline: 0 var(--sender-gutter); }
+#messages > .file-batch.sender-row { width: min(27rem, calc(94% - var(--sender-gutter))); }
+#messages > .sender-row.run-start { margin-top: 22px; }
+/* The circle's centre sits on the name's line, so name and photo read as one header row above the first message. */
+.sender-mark { position: absolute; top: -26px; left: calc(-1 * var(--sender-gutter)); width: 30px; height: 30px; pointer-events: none; }
+#messages > .file-batch .sender-mark { top: -27px; left: calc(-1 * var(--sender-gutter) - 1px); }
+.is-current-device .sender-mark { left: auto; right: calc(-1 * var(--sender-gutter)); }
+#messages > .file-batch.is-current-device .sender-mark { left: auto; right: calc(-1 * var(--sender-gutter) - 1px); }
+.sender-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; overflow: hidden; color: var(--muted); background: var(--soft); border: 1px solid var(--border); border-radius: 50%; font-size: 13px; font-weight: 600; }
+.sender-avatar .device-icon { width: 16px; height: 16px; }
+.sender-avatar .agent-icon { width: 20px; height: 20px; stroke-width: 1.6; color: var(--contrast); }
+.sender-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.sender-avatar.has-photo img { opacity: 1; }
+.sender-label { position: absolute; top: 50%; transform: translateY(-50%); left: calc(var(--sender-gutter) + 9px); max-width: min(24rem, 60vw); overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.is-current-device .sender-label { left: auto; right: calc(var(--sender-gutter) + 9px); }

@@ -443,11 +443,19 @@ struct TimelineView: View {
                                            description: Text("Send text or a file to your other devices."))
                 }
                 GroupFeedback(model: model, surface: .timeline)
-                ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
+                let blocks = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)
+                let starts = SenderRuns.starts(blocks)
+                ForEach(blocks) { block in
+                    let first = block.members[0]
+                    VStack(alignment: .leading, spacing: 4) {
+                    if starts.contains(block.id) { SenderMark(model: model, message: first, active: composerUncovered && model.isActive) }
                     TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
                         messageRow(message, grouped: grouped, proxy: proxy)
                     }
                     .background(readingGroup && block.members.contains { $0.id == readingID } ? Color.accentColor.opacity(0.15) : Color.clear, in: .rect(cornerRadius: 12))
+                    .padding(first.isCurrentDevice ? .trailing : .leading, SenderMark.gutter)
+                    }
+
                 }
             }
             .scrollTargetLayout()

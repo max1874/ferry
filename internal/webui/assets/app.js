@@ -173,6 +173,10 @@ function replyContext() {
 const replyQuote = createReplyQuote({context:replyContext, currentRow:id => rendered.get(id), input:textInput,
   changed:updateComposer, available:c => c.active && !c.blocked && !c.files});
 const contextActions = batches.context;
+const senderRuns = createSenderRuns(messagesElement, {
+  request:authenticatedFetch, message:id => rendered.get(id)?.message, profile:id => senderProfiles.get(id),
+  agentIcon:() => createIcon(AGENT_ICON_PATHS, 'device-icon agent-icon'),
+});
 const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
 const messageSearch = createMessageSearch({
   isActive: () => localGate.open && currentDevice && activeView === 'search' && !searchPage.hidden,
@@ -327,6 +331,10 @@ const DEVICE_ICON_PATHS = Object.freeze({
   browser: ["M4 8h16", "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6", "M8 4v4"],
 });
 
+// The AI connector's default photo: Tabler's robot, drawn like the device icons.
+const AGENT_ICON_PATHS = Object.freeze(["M6 6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6", "M12 2v2", "M9 12v9", "M15 12v9",
+  "M5 16l4-2", "M15 14l4 2", "M9 18h6", "M10 8v.01", "M14 8v.01"]);
+
 // Tabler icons, like the device icons above.
 const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
@@ -454,7 +462,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
-  replyQuote.reset();
+  replyQuote.reset(); senderRuns.reset();
   FerryMedia.stop();
   FerryLinkPreview.reset();
   exportManager.reset();
@@ -632,7 +640,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
-  replyQuote.reset(); supportsReplies = supportsReplyGroups = false;
+  replyQuote.reset(); senderRuns.reset(); supportsReplies = supportsReplyGroups = false;
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   tagsPage.hidden = true;
@@ -1056,6 +1064,7 @@ function messageFrame(message) {
   }
 
   article.append(head, body);
+  senderRuns.frame(article, message);
   if (message.kind === 'text') paintEditedText(article, message);
   return {article, message, head, body};
 }
@@ -1113,13 +1122,9 @@ function updateSenderProfiles(latest) {
     const message = messageFrames.get(article);
     if (!message || !changed.has(messageSenderID(message))) continue;
     applySenderProfile(message);
-    const icon = article.querySelector('.message-source-icon'), label = article.querySelector('.sender');
-    if (icon && label) {
-      // Metadata names the source device. Sender-run profile presentation is separate.
-      icon.title = message.sender_name || 'Unknown device';
-      label.textContent = icon.title;
-    }
+    senderRuns.frame(article, message);
   }
+  senderRuns.refresh();
 }
 
 // Call only for a newly accepted API page, before mounting its rows. Cached
@@ -1154,6 +1159,7 @@ function removeMessage(id) {
   article?.remove();
   if (removedRow) batches.removed(removedRow);
   if (!rendered.delete(id)) return;
+  senderRuns.refresh();
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0 || Boolean(editor);
   if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
@@ -1972,6 +1978,7 @@ function confirmFeed(payload) {
 function applyHistory(page, initial) {
   currentEdits.commit(page); followSenderProfiles(page.messages); favorites.seedHistory(page, initial); messageTags.seedHistory(page, initial);
   for (let i=page.messages.length-1; i>=0; --i) renderMessage(page.messages[i]);
+  senderRuns.refresh();
   historyError = '';
   if (initial) { confirmFeed(page); initialNeedsBottom = !!page.messages.length; }
 }
@@ -1987,6 +1994,7 @@ function applyFeed(page, limit, more) {
   timelineFilter.feedChanged(page);
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
+  senderRuns.refresh();
   if (follow && page.messages.length) window.scrollTo({top:document.body.scrollHeight, behavior:page.messages.length === 1 ? 'smooth':'instant'});
   if (!page.messages.length || !follow) restoreEditPlace(place, page.edited_messages?.length > 0);
   return messageTags.readPage(page, limit) || moreStars;

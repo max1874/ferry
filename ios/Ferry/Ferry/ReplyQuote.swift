@@ -77,7 +77,7 @@ nonisolated enum ReplyText {
     }
 
     static func sender(_ message: MessagePayload) -> String {
-        sender(name: message.senderName, shared: message.senderDisplayName, agent: false)
+        sender(name: message.senderName, shared: message.senderDisplayName, agent: message.agent)
     }
     /// `group`: the number of files when the reply quotes the message's whole send; 0 for the message alone.
     static func excerpt(_ message: MessagePayload, group: Int = 0) -> String {

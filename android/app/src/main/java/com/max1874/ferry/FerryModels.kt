@@ -65,7 +65,7 @@ data class ReplyFile(val name: String, val mediaType: String)
  * The quote's sender and excerpt as the composer preview shows them (the Web's replySender / replyExcerpt). The sender
  * follows the run header's rule: the device's shared name, else the stored device name; the connector stays "Agent".
  */
-internal val FerryMessage.replySender: String get() = profile?.displayName ?: senderName.ifBlank { "Unknown device" }
+internal val FerryMessage.replySender: String get() = if (agent) "Agent" else profile?.displayName ?: senderName.ifBlank { "Unknown device" }
 internal val FerryMessage.replyExcerpt: String get() = when (this) {
     is FerryMessage.File -> "${file.name} · ${file.mediaType}"
     is FerryMessage.Text -> text
@@ -73,6 +73,7 @@ internal val FerryMessage.replyExcerpt: String get() = when (this) {
 
 sealed interface FerryMessage {
     val id: String
+    val agent: Boolean
     val sequence: Long
     val senderName: String
     val senderKind: DeviceKind
@@ -98,6 +99,7 @@ sealed interface FerryMessage {
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
         val replyTo: ReplyRef? = null,
+        override val agent: Boolean = false,
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -115,6 +117,7 @@ sealed interface FerryMessage {
         val batchId: String? = null,
         override val expiresAt: String? = null,
         override val tags: List<String> = emptyList(),
+        override val agent: Boolean = false,
     ) : FerryMessage
 }
 
@@ -346,6 +349,7 @@ object FerryJson {
     private fun optionalName(value: JSONObject, key: String): String? = (value.opt(key) as? String)?.trim()
         ?.takeIf { it.isNotEmpty() && validProfileName(it) }
     private fun senderProfile(value: JSONObject): SenderProfile? {
+        if (value.opt("agent") == true) return null
         val id = (value.opt("sender_id") as? String)?.takeIf(idPattern::matches) ?: return null
         return SenderProfile(id, photoRevision(value.opt("sender_photo") as? String), optionalName(value, "sender_display_name"))
     }
@@ -373,7 +377,8 @@ object FerryJson {
         val sequence = value.getLong("sequence")
         if (sequence < 1) throw FerryProtocolException("Invalid message sequence")
         val sender = requiredString(value, "sender_name")
-        val senderKind = DeviceKind.decode(requiredString(value, "sender_kind"))
+        val agent = value.opt("agent") == true
+        val senderKind = if (agent) DeviceKind.BROWSER else DeviceKind.decode(requiredString(value, "sender_kind"))
         val createdAt = requiredString(value, "created_at")
         requireTimestamp(createdAt)
         val mine = value.optBoolean("is_current_device", false)
@@ -388,7 +393,7 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
                     senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value),
-                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")))
+                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")), agent = agent)
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -401,7 +406,7 @@ object FerryJson {
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, senderProfile(value),
-                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value),
+                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value), agent = agent,
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")
