@@ -30,6 +30,10 @@ interface FerryService {
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
+    suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
+        throw FerryProtocolException("Search is unavailable on this server.")
+    suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long): FerryMessage? =
+        messages(endpoint, token, sequence - 1).messages.singleOrNull { it.id == id && it.sequence == sequence }
     suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long): MessagesPage =
         messages(endpoint, token, after, afterRetraction, afterEdit)
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange =
@@ -65,7 +69,7 @@ class FerryClient(
     override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.url("/api/v1/session"), "GET", token, responseHeaders = { connection ->
-            features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1")
+            features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features)
     }
@@ -146,6 +150,15 @@ class FerryClient(
         return FerryJson.accessRequired(jsonRequest(
             endpoint.url("/api/v1/settings/access"), if (body == null) "GET" else "PUT", token, body,
         ))
+    }
+
+    override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long): SearchPage =
+        FerryJson.searchPage(jsonRequest(endpoint.url("/api/v1/search", query.parameters(before)), "GET", token, responseLimit = FerryJson.MAX_HISTORY_BYTES), before)
+
+    override suspend fun liveMessage(endpoint: ServerEndpoint, token: String, id: String, sequence: Long): FerryMessage? {
+        FerryJson.requireId(id); require(sequence > 0)
+        val page = FerryJson.messages(jsonRequest(endpoint.url("/api/v1/messages", "after=${sequence - 1}&after_edit=0&limit=1"), "GET", token))
+        return page.messages.singleOrNull { it.id == id && it.sequence == sequence && id !in page.retractedIds }
     }
 
     override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange {

@@ -13,6 +13,7 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
@@ -207,6 +208,15 @@ struct FerryClient: FerryServicing {
                                               limit: TransferIO.fileLimit, expected: file.size)
     }
 
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.utf8.count <= 256, !query.isEmpty, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
+        let result: HistoryResults = try await json(endpoint: endpoint, path: "/api/v1/search", token: token,
+            query: [.init(name: "q", value: query), .init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))])
+        try result.validate(before: before)
+        return result
+    }
+
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
         guard ProfileIdentity.validID(batch), !ids.isEmpty, ids.count <= 200, ids.allSatisfy(ProfileIdentity.validID), Set(ids).count == ids.count else { throw ClientError.invalidResponse }
         struct Grant: Decodable { let url: String }
@@ -236,7 +246,10 @@ struct FerryClient: FerryServicing {
                                     query: [URLQueryItem] = [], body: Data? = nil,
                                     contentType: String = "application/json",
                                     deviceKind: String? = nil, structuredError: Bool = false) async throws -> T {
-        var request = URLRequest(url: endpoint.url(path: path, queryItems: query))
+        var parts = URLComponents(url: endpoint.url(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = parts.url else { throw ClientError.invalidResponse }
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -283,6 +296,9 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        throw TransferIssue("Search is unavailable on this server.")
+    }
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
         throw TransferIssue("Group ZIP is unavailable on this server.")
     }

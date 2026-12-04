@@ -41,3 +41,11 @@ Open an eligible image to browse the images already listed in the current view. 
 Use the arrows or, on touch devices, swipe between images. Web also supports the left/right arrow keys and a nearby thumbnail strip. Navigation wraps from the last image to the first and back; with only one image, there is no previous or next. The viewer loads the selected image and a bounded set of nearby thumbnails, not every original at once.
 
 In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. A failed image offers Retry. Close the viewer to return to the same place; on Web, **Escape** closes it. Gallery images follow the same 8 MiB preview limit.
+
+## Search the full history
+
+Open **Search** from the chat's magnifier and enter part of a message, URL or filename. The server searches all current history, including messages older than the loaded chat. Matching is a literal, case-insensitive substring comparison; punctuation such as percent signs is ordinary text. It searches current edited text and filenames, not file contents. Search text is sent to your Ferry server.
+
+Results are newest first and load in pages. **Go to message** opens the exact original, fetching older chat pages when needed. It does not navigate to a merely similar message. Deleted originals become unavailable rather than reappearing from a stale result.
+
+Returning to chat preserves the draft and reading position. Search results can change as peers edit or delete content, so run the search again to refresh them. On a server without search support, upgrade the server instead of treating loaded bubbles as a complete search.

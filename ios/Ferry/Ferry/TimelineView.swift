@@ -51,6 +51,9 @@ struct TimelineView: View {
     @State private var selectingText: String?
     @State private var collapsedGroups: Set<String> = []
     @State private var galleryID: String?
+    @State private var showingSearch = false
+    @State private var pendingJump: MessagePayload?
+    @State private var readingID: String?
     @State private var menuChoice: MenuChoice?
 
     private func handlePaste(_ paste: LongTextPaste) {
@@ -93,6 +96,10 @@ struct TimelineView: View {
                                        selection: model.recallSelection,
                                        toggleSelection: { model.toggleRecallSelection(message.id) })
                                 .id(message.id)
+                                .background(readingID == message.id ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+                                .onChange(of: readingID, initial: true) { _, target in
+                                    if target == message.id { proxy.scrollTo(message.id, anchor: .center) }
+                                }
                         }
                         }
                     }
@@ -154,10 +161,21 @@ struct TimelineView: View {
                 // Inside the safe area that the composer inset leaves, so the arrow sits just above it.
                 .overlay(alignment: .bottomTrailing) { jumpArrow(proxy) }
                 .safeAreaInset(edge: .bottom) { composer }
+                .sheet(isPresented: $showingSearch, onDismiss: {
+                    guard let target = pendingJump else { return }
+                    pendingJump = nil; followingNewest = false
+                    if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
+                    readingID = target.id
+                }) { HistoryBrowser(model: model) { pendingJump = $0 } }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
             .toolbar {
+                if model.recallSelection == nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }.labelStyle(.iconOnly)
+                    }
+                }
                 if prefs.favorites && model.supportsFavorites && model.recallSelection == nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
@@ -278,7 +296,7 @@ struct TimelineView: View {
     @ViewBuilder private func jumpArrow(_ proxy: ScrollViewProxy) -> some View {
         if awayFromNewest, let last = model.messages.last {
             Button("Jump to latest message", systemImage: "arrow.down") {
-                followingNewest = true
+                followingNewest = true; readingID = nil
                 awayFromNewest = false
                 withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
             }

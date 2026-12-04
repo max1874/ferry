@@ -105,6 +105,7 @@ final class AppModel {
     private(set) var supportsFavorites = false
     private(set) var starring: Set<String> = []
     private var pendingEdits: [String: MessagePayload] = [:]
+    private var historyRecords: [String: MessagePayload] = [:]
     private var editTasks: [String: Task<MessagePayload, Error>] = [:]
     private enum MessageState: Equatable { case visible, retracted }
     private var messageStates: [String: MessageState] = [:]
@@ -354,6 +355,7 @@ final class AppModel {
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
         pendingEdits[id] = nil
+        historyRecords[id] = nil
         favorites[id] = nil
         // A recalled item leaves the selection with its row. Outside a running
         // batch, selection ends once nothing is left to act on.
@@ -855,6 +857,7 @@ final class AppModel {
         cursor = 0
         retractionCursor = 0
         favoriteCursor = 0; favorites = [:]; supportsFavorites = false; starring = []
+        historyRecords = [:]
         editCursor = 0; pendingEdits = [:]; supportsTextEdits = false
         editTasks.values.forEach { $0.cancel() }; editTasks = [:]
         messageStates = [:]
@@ -953,6 +956,10 @@ final class AppModel {
                   row.senderDisplayName != source.senderDisplayName || row.senderPhoto != source.senderPhoto else { continue }
             messages[index] = row.withSenderProfile(id: id, name: source.senderDisplayName, photo: source.senderPhoto)
         }
+        for key in Array(historyRecords.keys) {
+            guard let row = historyRecords[key], let id = row.senderID, let source = latest[id] else { continue }
+            historyRecords[key] = row.withSenderProfile(id: id, name: source.senderDisplayName, photo: source.senderPhoto)
+        }
     }
 
     /// Legacy POST receipts omit profiles. Local preferences already supply this device's own
@@ -1016,7 +1023,7 @@ final class AppModel {
     func setFavorite(_ message: MessagePayload, value: Bool, confirmation: FavoriteRemoval? = nil) async {
         guard supportsFavorites, !starring.contains(message.id), messageStates[message.id] != .retracted else { return }
         if !value {
-            guard let confirmation, confirmation.applies(star: favorites[message.id], listed: messages.contains { $0.id == message.id }, session: sessionID) else { return }
+            guard let confirmation, confirmation.applies(star: favorites[message.id], listed: messages.contains { $0.id == message.id } || historyRecords[message.id] != nil, session: sessionID) else { return }
         }
         let current = generation
         starring.insert(message.id)
@@ -1029,6 +1036,38 @@ final class AppModel {
             guard current == generation, !Task.isCancelled else { return }
             sendError = "Could not update favorite: \(error.localizedDescription)"
         }
+    }
+
+    func search(_ term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+        for row in result.messages where !isRecalled(row.id) {
+            if row.editSequence >= (historyRecords[row.id]?.editSequence ?? 0) { historyRecords[row.id] = row }
+        }
+        result.favorite_changes.forEach(mergeFavorite)
+        followSenderProfiles(result.messages)
+        return result
+    }
+
+    func currentHistoryRow(_ hit: MessagePayload) -> MessagePayload? {
+        guard !isRecalled(hit.id) else { return nil }
+        let current = [messages.first { $0.id == hit.id }, pendingEdits[hit.id], historyRecords[hit.id]]
+            .compactMap { $0 }.max { $0.editSequence < $1.editSequence }
+        guard let current else { return hit }
+        guard current.editSequence <= hit.editSequence else { return nil }
+        // Text search membership belongs to the returned edit version; current profiles may still replace its metadata.
+        if let id = current.senderID { return hit.withSenderProfile(id: id, name: current.senderDisplayName, photo: current.senderPhoto) }
+        return hit
+    }
+
+    func isCurrentHit(_ hit: MessagePayload) -> Bool { currentHistoryRow(hit) != nil }
+
+    func releaseHistoryRows() { historyRecords = [:] }
+
+    func locate(_ hit: MessagePayload) async throws -> MessagePayload {
+        guard let original = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: hit.sequence) }),
+              original.id == hit.id, !isRecalled(hit.id) else { throw TransferIssue("That message is no longer available. Refresh the results.") }
+        append([original]) // A jump never advances polling cursors or changes the draft.
+        return messages.first { $0.id == hit.id } ?? original
     }
 
     func isRecalled(_ id: String) -> Bool { messageStates[id] == .retracted }
