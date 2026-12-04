@@ -106,11 +106,13 @@ for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch
   const peer = await join();
   await seed(peer, 40);
   const page = await join(touch ? {viewport: {width: 390, height: 780}, isMobile: true, hasTouch: true} : {}, () => {
-    // Count painted frames that show the arrow while the chat opens.
-    window.arrowFrames = 0;
+    // Count painted frames from the initial script, before the app opens.
+    // A DOM attribute exposes the observation across isolated browser worlds.
+    let arrowFrames = 0;
     requestAnimationFrame(function count() {
       const arrow = document.querySelector('#jump-to-bottom');
-      if (arrow && arrow.checkVisibility()) window.arrowFrames++;
+      if (arrow && arrow.checkVisibility()) arrowFrames++;
+      if (document.documentElement) document.documentElement.dataset.arrowFrames = String(arrowFrames);
       requestAnimationFrame(count);
     });
   });
@@ -131,7 +133,9 @@ for (const touch of [false, true]) test(`Jump to bottom: ${touch ? 'narrow touch
   await page.bringToFront();
   await rows.nth(39).waitFor({state: 'attached'});
   await atEnd();
-  assert.equal(await page.evaluate(() => window.arrowFrames), 0, 'Opening the chat must not flash the arrow');
+  const frames = page.locator('html[data-arrow-frames]');
+  await frames.waitFor({state: 'attached'});
+  assert.equal(await frames.getAttribute('data-arrow-frames'), '0', 'Opening the chat must not flash the arrow');
   await field.fill(draft); // A taller composer must not cover the newest message.
   await atEnd();
   const requests = [];

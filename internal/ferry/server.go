@@ -287,6 +287,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
+	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
@@ -316,6 +317,7 @@ func (s *server) accessStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-File-Groups", "1")
+	w.Header().Set("X-Ferry-History", "1")
 	w.Header().Set("X-Ferry-Search", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
@@ -471,6 +473,21 @@ func (s *server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, 400, "invalid_request", "invalid message query")
+		return
+	}
+	if query.Has("history") {
+		s.listHistory(w, r, query)
+		return
+	}
+	values, liveOnly := query["live_only"]
+	if liveOnly && (len(values) != 1 || values[0] != "1") {
+		writeError(w, 400, "invalid_request", "live_only must be 1 when supplied")
+		return
+	}
+
 	after, err := parseNonNegativeInt64(r.URL.Query().Get("after"), 0)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "after must be a non-negative integer")
@@ -515,9 +532,9 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	var messages any
 	var nextCursor int64
-	if modern || includeFavorites {
+	if modern || includeFavorites || liveOnly {
 		var rows []Message
-		rows, nextCursor, err = s.store.ListMessages(r.Context(), after, limit)
+		rows, nextCursor, err = s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
 		for i := range rows {
 			rows[i].IsCurrentDevice = rows[i].SenderDeviceID == currentDevice(r).ID
 		}

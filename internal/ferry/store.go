@@ -704,7 +704,15 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at`
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
-	messages, err := s.queryModernMessages(ctx, selectModernMessage+`WHERE m.sequence > ? ORDER BY m.sequence LIMIT ?`, after, limit)
+	return s.listMessagesAfter(ctx, after, limit, false)
+}
+
+func (s *Store) listMessagesAfter(ctx context.Context, after int64, limit int, liveOnly bool) ([]Message, int64, error) {
+	filter := ""
+	if liveOnly {
+		filter = ` AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=m.id)`
+	}
+	messages, err := s.queryModernMessages(ctx, selectModernMessage+`WHERE m.sequence > ?`+filter+` ORDER BY m.sequence LIMIT ?`, after, limit)
 	if len(messages) > 0 {
 		after = messages[len(messages)-1].Sequence
 	}

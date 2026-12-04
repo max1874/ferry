@@ -38,33 +38,3 @@ struct FavoriteControl: View {
         } message: { _ in Text("The star will be removed for all devices. The message will stay in the timeline.") }
     }
 }
-
-struct FavoritesView: View {
-    let model: AppModel
-    @State private var galleryID: String?
-    @Environment(\.dismiss) private var dismiss
-    var prefs = LocalPreferences()
-    private var rows: [MessagePayload] { model.messages.filter { model.isFavorite($0.id) }.reversed() }
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: prefs.timelineSpacing) {
-                    if rows.isEmpty { ContentUnavailableView("No favorites", systemImage: "star", description: Text("Favorite a message from its actions.")) }
-                    ForEach(rows) { message in
-                        MessageRow(model: model, message: message, image: model.images[message.id],
-                            senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
-                            loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
-                            recalling: model.retracting.contains(message.id), recall: { await model.retract(message) }, edit: nil,
-                            selection: nil, toggleSelection: {})
-                    }
-                }.frame(maxWidth: 760).padding(18).frame(maxWidth: .infinity)
-            }
-                .environment(\.openGallery, GalleryAction { galleryID = $0 })
-                .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
-                    ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID)
-                }
-                .navigationTitle("Favorites").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-    }
-}

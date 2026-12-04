@@ -49,3 +49,11 @@ Open **Search** from the chat's magnifier and enter part of a message, URL or fi
 Results are newest first and load in pages. **Go to message** opens the exact original, fetching older chat pages when needed. It does not navigate to a merely similar message. Deleted originals become unavailable rather than reappearing from a stale result.
 
 Returning to chat preserves the draft and reading position. Search results can change as peers edit or delete content, so run the search again to refresh them. On a server without search support, upgrade the server instead of treating loaded bubbles as a complete search.
+
+## Read older messages on demand
+
+With a current server, chat opens at the latest 50 messages. Scroll upward to load earlier pages while keeping the message you were reading in place. Favorites and Search have their own pages; browsing one does not reset another view's progress.
+
+New messages, edits, deletions and favorite changes arrive independently of older-page loading. If you are reading above the bottom, incoming content and your own sends do not pull you away. Use the down-arrow above the composer to return to the latest message; it does not send the draft.
+
+An older server may only provide the original forward feed. Web then offers **Load next page** to catch up before live updates resume; the native apps use their compatible feed fallback. A missing newer feature is not an empty archive. Upgrade the server and reconnect for paged history.

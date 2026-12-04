@@ -85,6 +85,7 @@ class FerryClientTest {
         val client = FerryClient(MemoryContentStore(), openConnection = { requested = it; feed })
         val page = client.messages(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", 0)
         assertTrue(requested!!.query.split('&').contains("after_edit=0"))
+        assertTrue(requested!!.query.split('&').contains("live_only=1"))
         assertEquals(size, (page.messages.single() as FerryMessage.File).file.size)
         val setting = FakeConnection(200, """{"max_file_bytes":$size}""".toByteArray(), "application/json")
         val settingsClient = FerryClient(MemoryContentStore(), openConnection = { requested = it; setting })

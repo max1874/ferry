@@ -1275,6 +1275,87 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun delayedFavoriteWriteCannotRestoreAStarRemovedByAnotherDevice() = runTest {
+        val row = textMessage(1)
+        val pending = CompletableDeferred<FavoriteChange>()
+        var revision = 0L
+        val peer = FakeService().apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(row), 0), 1, 0, 0, 0) }
+            favoriteResult = { _, _ -> pending.await() }
+            favoriteFeedResult = { after, retraction, edit, favorite ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retraction, nextEditCursor = edit,
+                    favoriteChanges = if (revision > favorite) listOf(FavoriteChange(row.id, false, revision)) else emptyList(),
+                    nextFavoriteCursor = revision)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.setFavorite(row.id, true); runCurrent()
+        assertTrue(row.id in model.state.value.favorites.pending)
+        revision = 3
+        advanceTimeBy(2_000); runCurrent()
+        pending.complete(FavoriteChange(row.id, true, 2)); runCurrent()
+        assertEquals(FavoriteChange(row.id, false, 3), model.state.value.favorites.versions[row.id])
+        assertTrue(model.state.value.favorites.pending.isEmpty())
+        model.disconnect()
+    }
+
+    @Test fun searchAndFavoriteSnapshotsCannotResurrectAnEarlierTextVersion() = runTest {
+        val original = textMessage(1)
+        val edited = original.copy(text = "no longer matches", editSequence = 7, editedBy = "Other")
+        val search = CompletableDeferred<SearchPage>()
+        val favorites = CompletableDeferred<HistoryPage>()
+        var changed = false
+        val peer = FakeService().apply {
+            historyResult = { kind, _ -> if (kind == History.TIMELINE) HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) else favorites.await() }
+            favoriteFeedResult = { after, retraction, edit, favorite ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retraction,
+                    editedMessages = if (changed && edit < 7) listOf(edited) else emptyList(), nextEditCursor = if (changed) 7 else 0,
+                    nextFavoriteCursor = favorite)
+            }
+            searchResult = { _, _ -> search.await() }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.openSearch(); model.updateSearch(SearchQuery("Text")); model.search(); runCurrent()
+        changed = true; advanceTimeBy(2_000); runCurrent()
+        search.complete(SearchPage(listOf(original), 0)); runCurrent()
+        assertTrue(model.state.value.search!!.hits.isEmpty())
+        assertTrue(model.state.value.search!!.changed)
+        model.closeSearch(); model.openFavorites(); runCurrent()
+        favorites.complete(HistoryPage(SearchPage(listOf(original), 0, listOf(FavoriteChange(original.id, true, 1))), 1, 0, 0, 1))
+        runCurrent()
+        assertEquals(edited.text, (model.state.value.favoriteRows.single() as FerryMessage.Text).text)
+        model.beginEdit(original.id); assertEquals(7L, model.state.value.edit!!.base)
+        model.disconnect()
+    }
+
+    @Test fun loadingOlderHistoryKeepsForwardCursorAndAppliesNewerEditsBeforeCreation() = runTest {
+        val head = textMessage(100)
+        val old = textMessage(50)
+        val edited = old.copy(text = "edited while page loads", editSequence = 9, editedBy = "Other")
+        val page = CompletableDeferred<HistoryPage>()
+        val cursors = mutableListOf<Long>()
+        var changed = false
+        val peer = FakeService().apply {
+            historyResult = { _, before -> if (before == 0L) HistoryPage(SearchPage(listOf(head), 100), 100, 0, 0, 0) else page.await() }
+            favoriteFeedResult = { after, retraction, edit, favorite ->
+                cursors += after
+                MessagesPage(emptyList(), after, nextRetractionCursor = retraction,
+                    editedMessages = if (changed && edit < 9) listOf(edited) else emptyList(), nextEditCursor = if (changed) 9 else 0,
+                    nextFavoriteCursor = favorite)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.loadMoreHistory(); runCurrent()
+        changed = true; advanceTimeBy(2_000); runCurrent()
+        page.complete(HistoryPage(SearchPage(listOf(old), 0), 100, 0, 0, 0)); runCurrent()
+        assertEquals(listOf(50L, 100L), model.state.value.messages.map { it.sequence })
+        assertEquals(edited.text, (model.state.value.messages.first() as FerryMessage.Text).text)
+        advanceTimeBy(2_000); runCurrent()
+        assertTrue(cursors.all { it == 100L })
+        assertEquals(0L, model.state.value.timelinePage.before)
+        model.disconnect()
+    }
+
     private fun FerryViewModel.pick(vararg uris: String) = finishFilePick(beginFilePick(), uris.toList())
 
     private fun TestScope.connectedComposer(
@@ -1329,6 +1410,17 @@ class FerryViewModelTest {
     )
 
     private class FakeService : FerryService {
+        var historyResult: (suspend (History, Long) -> HistoryPage)? = null
+        override suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long) =
+            historyResult?.invoke(kind, before) ?: throw PagingUnavailable(plainFeed = true)
+        var favoriteFeedResult: (suspend (Long, Long, Long, Long) -> MessagesPage)? = null
+        override suspend fun favoriteMessages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long, afterEdit: Long, afterFavorite: Long) =
+            favoriteFeedResult?.invoke(after, afterRetraction, afterEdit, afterFavorite) ?: messages(endpoint, token, after, afterRetraction, afterEdit)
+        var favoriteResult: suspend (String, Boolean) -> FavoriteChange = { _, _ -> error("unexpected favorite") }
+        override suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean) = favoriteResult(id, favorite)
+        var searchResult: suspend (SearchQuery, Long) -> SearchPage = { _, _ -> error("unexpected search") }
+        override suspend fun search(endpoint: ServerEndpoint, token: String, query: SearchQuery, before: Long) = searchResult(query, before)
+
         var storageCalls = 0
         var storageResult: suspend () -> ServerStorage = { error("storage unavailable") }
         override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage { storageCalls++; return storageResult() }

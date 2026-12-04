@@ -146,6 +146,26 @@ final class FerryTests: XCTestCase {
         }
     }
 
+    func testModernReadsUseLiveOnlyWhileLegacyKeepsThePlainFeed() async throws {
+        let client = FerryClient(session: URLSession(configuration: configuration()))
+        let endpoint = try ServerEndpoint("http://127.0.0.1:8080")
+        for liveOnly in [false, true] {
+            // The stub runs on URLSession's thread. A plain closure that captures from this @MainActor test
+            // inherits its isolation and traps there; @Sendable keeps it nonisolated. It only records.
+            nonisolated(unsafe) var marks: [String?] = []
+            URLStub.handler = { @Sendable request in
+                marks.append(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "live_only" }?.value)
+                let body = Data(#"{"messages":[],"next_cursor":4}"#.utf8)
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+            }
+            _ = try await client.messages(endpoint: endpoint, token: "token", after: 0, afterRetraction: 0,
+                                          afterEdit: 0, afterFavorite: 0, liveOnly: liveOnly)
+            let original = try await client.message(endpoint: endpoint, token: "token", sequence: 4, liveOnly: liveOnly)
+            XCTAssertNil(original, "A pending recall hidden by the live snapshot must not be revealed")
+            XCTAssertEqual(marks, [liveOnly ? "1" : nil, liveOnly ? "1" : nil])
+        }
+    }
+
     func testClientBuildsAuthenticatedRequestAndMapsUnauthorized() async throws {
         let session = URLSession(configuration: configuration())
         let client = FerryClient(session: session)

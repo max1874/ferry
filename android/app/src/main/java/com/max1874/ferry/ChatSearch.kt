@@ -26,3 +26,8 @@ data class ChatSearch(val query: SearchQuery = SearchQuery(), val hits: List<Fer
     fun invalidate(id: String): ChatSearch = if (hits.none { it.id == id }) this
         else copy(hits = hits.filterNot { it.id == id }, changed = true)
 }
+
+enum class History(val wire: String) { TIMELINE("timeline"), FAVORITES("favorites") }
+data class HistoryPage(val rows: SearchPage, val nextCursor: Long, val nextRetractionCursor: Long,
+    val nextEditCursor: Long, val nextFavoriteCursor: Long)
+data class PagePosition(val before: Long? = null, val loading: Boolean = false, val error: String? = null)

@@ -37,8 +37,8 @@ internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: F
 @Composable
 internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     BackHandler(onBack = model::closeFavorites)
-    val rows = timelineEntries(state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }, state.display.groupFiles)
-    GallerySurface(state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }, state, model, save) {
+    val rows = timelineEntries(state.favoriteRows, state.display.groupFiles)
+    GallerySurface(state.favoriteRows, state, model, save) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -46,10 +46,15 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (
                 TextButton(model::closeFavorites) { Text("Back to timeline") }
             }
             Text("Shared across this Ferry server. Removing a favorite keeps the original message.", style = MaterialTheme.typography.bodySmall)
-            if (rows.isEmpty()) Text("No favorites yet. Star a message in the timeline to find it here.")
+            if (state.favoritePage.loading && rows.isEmpty()) Text("Loading favorites…")
+            if (rows.isEmpty() && state.favoritePage.before == 0L) Text("No favorites yet. Star a message in the timeline to find it here.")
             state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
                 items(rows, key = { it.key }) { TimelineEntryRow(it, state, model, save) }
+                if (state.favoritePage.before != 0L) item {
+                    state.favoritePage.error?.let { ErrorText(it) }
+                    OutlinedButton(model::loadMoreFavorites, enabled = !state.favoritePage.loading) { Text(if (state.favoritePage.error == null) "Load more favorites" else "Retry favorites") }
+                }
             }
         }
     }

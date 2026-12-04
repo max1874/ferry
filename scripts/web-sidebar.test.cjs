@@ -454,7 +454,11 @@ test('tab switches retain sends and pagehide guards stale responses before the n
       const pathname = new URL(url, location.href).pathname;
       if (window.holdRequests && (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/file' ||
           pathname.startsWith('/api/v1/files/') || pathname === '/api/v1/session')) {
-        return new Promise(resolve => window.held.push({pathname, signal: options.signal, resolve}));
+        return new Promise(resolve => {
+          const entry = {pathname, signal: options.signal, settled: false};
+          entry.resolve = response => { entry.settled = true; resolve(response); };
+          window.held.push(entry);
+        });
       }
       return window.realFetch(url, options);
     };
@@ -490,7 +494,14 @@ test('tab switches retain sends and pagehide guards stale responses before the n
 
   await transition('pagehide');
   assert.ok(await page.locator('#app-shell').evaluate(el => el.hidden && el.inert));
-  assert.ok(await page.evaluate(() => window.held.every(value => value.signal.aborted)));
+  // Completed page requests release their owner links. Only requests still
+  // pending at pagehide must be aborted; late responses remain guarded below.
+  const pending = await page.evaluate(() => window.held.filter(value => !value.settled)
+    .map(value => ({pathname: value.pathname, aborted: value.signal.aborted})));
+  assert.ok(pending.some(value => value.pathname === '/api/v1/messages'));
+  assert.ok(pending.some(value => value.pathname.startsWith('/api/v1/files/')));
+  assert.ok(pending.some(value => value.pathname === '/api/v1/messages/file'));
+  assert.ok(pending.every(value => value.aborted), JSON.stringify(pending));
   await page.evaluate(() => {
     for (const value of window.held) value.resolve(Response.json({
       id: 'late-upload', messages: [{id: 'late-text', sequence: 2, kind: 'text', text: 'Must not repaint', sender_name: 'Other device', created_at: new Date().toISOString()}],
