@@ -229,6 +229,9 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	if err := migrateMessageCleanup(ctx, transaction); err != nil {
 		return err
 	}
+	if err := migrateTags(ctx, transaction); err != nil {
+		return err
+	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}

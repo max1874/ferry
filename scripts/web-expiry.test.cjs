@@ -264,7 +264,7 @@ test('auto-cleanup: preview, destructive confirmation, PUT bound to the value re
   await save.click();
   const turnOn = dialog.getByRole('button', {name: 'Turn on auto-cleanup', exact: true}); await turnOn.waitFor();
   assert.equal(await dialog.locator('#auto-cleanup-info').innerText(),
-    'Messages in “Default” older than 1 day will be deleted from all devices, including favorites. No messages are older yet.');
+    'Messages in “Default” older than 1 day will be deleted from all devices, including favorites and tagged messages. No messages are older yet.');
   assert.ok(await turnOn.evaluate(e => e.classList.contains('revoke')));
   assert.ok(await save.isHidden()); assert.ok(await dialog.getByRole('radio').first().isHidden());
   assert.deepEqual(cleanupCalls().map(c => [c.method, c.query]).slice(-1), [['GET', `?seconds=${DAY}`]]);
@@ -305,7 +305,7 @@ test('auto-cleanup: preview, destructive confirmation, PUT bound to the value re
   await indicator.click(); await dialog.getByRole('radio', {name: '5 minutes'}).check(); await save.click();
   const change = dialog.getByRole('button', {name: 'Change auto-cleanup', exact: true}); await change.waitFor();
   assert.equal(await dialog.locator('#auto-cleanup-info').innerText(),
-    'Messages in “Default” older than 5 minutes will be deleted from all devices, including favorites. 2 messages are already older and will be deleted within a few seconds.');
+    'Messages in “Default” older than 5 minutes will be deleted from all devices, including favorites and tagged messages. 2 messages are already older and will be deleted within a few seconds.');
   await cancel.click(); await cancel.click(); await dialog.waitFor({state: 'hidden'});
   assert.equal((await api(page, '/api/v1/timelines/default/retention')).json.retention_seconds, WEEK);
 

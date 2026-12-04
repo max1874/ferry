@@ -107,6 +107,7 @@ final class AppModel {
     let voice: VoiceRecording
     let camera: CameraCapture
     let groups = GroupActions()
+    let tags = TagStore()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
     private var foregroundJobs: [UUID: () -> Void] = [:]
@@ -434,6 +435,7 @@ final class AppModel {
         if playback.owner?.messageID == id { playback.stop() }
         previewMemory.forget(id)
         messageStates[id] = .retracted
+        tags.forget([id])
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
         pendingEdits[id] = nil
@@ -617,6 +619,7 @@ final class AppModel {
 
     /// A switch changed in Settings: a feature turned off leaves its choice, dialog, screen or player here.
     func timelineFeaturesChanged() {
+        if !featureEnabled("ferry.display.tags") { tags.dropPanel() }
         if !featureEnabled(LocalPreferences.expiringMessagesKey) { resetExpiry() }
         if !featureEnabled(LocalPreferences.autoCleanupKey) { closeAutoCleanup() }
         if !featureEnabled("ferry.display.inlineMedia"), let owner = playback.owner, !owner.local { playback.stop() }
@@ -1248,6 +1251,7 @@ final class AppModel {
     func setActive(_ active: Bool) {
         isActive = active
         if !active {
+            tags.leaveConfirmation(); tags.dropPanel()
             closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil
             closeClearHistory(); closeTimelineEditor()
         }
@@ -1285,6 +1289,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        tags.dropPanel()
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
         cancelServerChange()
@@ -1517,7 +1522,7 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
-        resetExpiry(); resetAutoCleanup()
+        resetExpiry(); resetAutoCleanup(); tags.reset()
         closeDevices()
         editorJob?.cancel(); editorJob = nil; timelineEditor = nil; addedTimeline = nil
         timeline = .defaultTimeline; timelines = []; pendingTimeline = nil; timelineError = nil; timelineNotice = nil
@@ -1625,6 +1630,7 @@ final class AppModel {
                 do {
                     let snapshot = try await client.history(endpoint: endpoint, token: token, favorites: false, before: 0)
                     guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
+                    tags.noteSnapshot(snapshot, initial: true, model: self)
                     append(snapshot.results.messages)
                     followSenderProfiles(snapshot.results.messages)
                     snapshot.results.favorite_changes.forEach(mergeFavorite)
@@ -1636,19 +1642,22 @@ final class AppModel {
                     supportsFavorites = true; supportsTextEdits = true
                     return true
                 } catch FerryClient.ClientError.plainFeedOnly {
-                    usesPagedHistory = false; plainFeed = true
+                    usesPagedHistory = false; plainFeed = true; tags.noteUnavailable()
                 }
             }
-            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor, liveOnly: !plainFeed)
+            let tagMark = tags.cursor
+            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor, liveOnly: !plainFeed, afterTag: tagMark)
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
+            if let tagMark, (!page.hasTagStream || page.nextTagCursor < tagMark) { throw FerryClient.ClientError.invalidResponse }
             supportsTextEdits = page.supportsEdits
             supportsFavorites = page.supportsFavorites
             for change in page.favorites {
                 if change.favorite && !messages.contains(where: { $0.id == change.id }) && historyRecords[change.id] == nil && change.sequence > (favorites[change.id]?.sequence ?? 0) { unknownStarRevision &+= 1 }
                 mergeFavorite(change)
             }
-            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor)
+            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor) || tagMark.map { page.hasTagBacklog(after: $0) } == true
             page.retractedIDs.forEach(removeMessage)
+            tags.notePage(page, model: self)
             append(page.messages)
             append(page.edits, allowInsert: false)
             followSenderProfiles(page.messages + page.edits)
@@ -1699,6 +1708,7 @@ final class AppModel {
     /// Edits update a row in place. Older polls and upload receipts cannot overwrite a newer version;
     /// deletion tombstones always win. An edit received before its original waits for that timeline row.
     private func append(_ incoming: [MessagePayload], allowInsert: Bool = true) {
+        tags.absorb(incoming, mark: 0, model: self)
         var fresh: [MessagePayload] = []
         for message in incoming {
             switch messageStates[message.id] {
@@ -1853,6 +1863,7 @@ final class AppModel {
         defer { if current == generation { earlierTask = nil } }
         let snapshot = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         guard current == generation, !Task.isCancelled else { throw CancellationError() }
+        tags.noteSnapshot(snapshot, initial: false, model: self)
         append(snapshot.results.messages)
         followSenderProfiles(snapshot.results.messages)
         snapshot.results.favorite_changes.forEach(mergeFavorite)
@@ -1862,6 +1873,7 @@ final class AppModel {
     func loadFavorites(before: Int64) async throws -> HistorySnapshot {
         guard !plainFeed else { throw FerryClient.ClientError.plainFeedOnly }
         let snapshot = try await foreground { try await $0.history(endpoint: $1, token: $2, favorites: true, before: before) }
+        tags.noteSnapshot(snapshot, initial: false, model: self)
         for row in snapshot.results.messages where !isRecalled(row.id) {
             if row.editSequence >= (historyRecords[row.id]?.editSequence ?? 0) { historyRecords[row.id] = row }
         }
@@ -1884,9 +1896,10 @@ final class AppModel {
         }.sorted { $0.sequence > $1.sequence }
     }
 
-    func search(_ term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+    func search(_ term: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
         guard !plainFeed else { throw FerryClient.ClientError.plainFeedOnly }
-        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, before: before) }
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, tag: tag, before: before) }
+        tags.absorb(result.messages, mark: 0, model: self)
         for row in result.messages where !isRecalled(row.id) {
             if row.editSequence >= (historyRecords[row.id]?.editSequence ?? 0) { historyRecords[row.id] = row }
         }

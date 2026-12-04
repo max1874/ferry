@@ -215,6 +215,7 @@ struct GroupMenuItems: View {
                 groups.start(all ? .unfavorite : .favorite, members: files, surface: context.surface, shown: context.shown, model: model)
             }.disabled(!idle)
         }
+        if prefs.tags, let context = TagMenuContext(model: model, members: files, key: "batch:" + (files.first?.batchID ?? "")) { TagsSubmenu(context: context) }
         Button("Delete group", systemImage: "trash", role: .destructive) {
             groups.start(.delete, members: files, surface: context.surface, shown: context.shown, model: model)
         }.disabled(!idle || files.contains { model.retracting.contains($0.id) })

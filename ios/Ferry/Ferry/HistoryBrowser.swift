@@ -80,6 +80,7 @@ struct HistoryBrowser: View {
     var prefs = LocalPreferences()
     @State private var term = ""
     @State private var kind = HistoryFilter.all
+    @State private var tag: String?
     @State private var hits: [MessagePayload] = []
     @State private var searchBefore: Int64 = 0
     @State private var favoriteWindow = FavoriteWindow()
@@ -90,10 +91,10 @@ struct HistoryBrowser: View {
     @State private var job: Task<Void, Never>?
     @State private var galleryID: String?
     @State private var collapsed: Set<String> = []
-    private var rows: [MessagePayload] { favoritesOnly ? favoriteWindow.rows(in: model) : hits.compactMap { model.currentHistoryRow($0) } }
+    private var rows: [MessagePayload] { favoritesOnly ? favoriteWindow.rows(in: model) : hits.compactMap { model.currentHistoryRow($0) }.filter { row in tag.map { model.tags.ids(of: row).contains($0) } ?? true } }
     private var surface: GroupSurface { favoritesOnly ? .favorites : .search }
     private var blocks: [TimelineBlock] { TimelineBlock.collect(rows, grouped: prefs.groupFiles) }
-    private var valid: Bool { !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && term.utf8.count <= 256 }
+    private var valid: Bool { (!term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || kind != .all || tag != nil) && term.utf8.count <= 256 }
 
     var body: some View {
         NavigationStack {
@@ -108,6 +109,15 @@ struct HistoryBrowser: View {
                         TextField("Message text, link or filename", text: $term)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                             .submitLabel(.search).onSubmit { if valid { load(more: false) } }
+                        Picker("Type", selection: $kind) { ForEach(HistoryFilter.allCases, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.menu)
+                        if prefs.tags && model.tags.catalog != nil {
+                            Picker("Tag", selection: $tag) {
+                                Text("Any tag").tag(String?.none)
+                                ForEach(model.tags.available(in: model.timeline.id)) { item in
+                                    Label { Text(verbatim: item.name) } icon: { TagDot(color: item.color) }.tag(Optional(item.id))
+                                }
+                            }.pickerStyle(.menu)
+                        }
                         Button("Search", systemImage: "magnifyingglass") { load(more: false) }.disabled(!valid || job != nil)
                         if term.utf8.count > 256 { Text("Use at most 256 UTF-8 bytes.").foregroundStyle(.red) }
                     }
@@ -142,11 +152,15 @@ struct HistoryBrowser: View {
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(blocks.filter { !collapsed.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID).playbackBar(model.playback)
             }
+            .sheet(isPresented: Binding(get: { model.tags.panel != nil }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
             .navigationTitle(favoritesOnly ? "Favorites" : "Search").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
             .onChange(of: model.unknownStarRevision, initial: true) { if favoritesOnly { load(more: false) } }
             .onChange(of: term) { reset() }
             .onChange(of: kind) { reset() }
+            .onChange(of: tag) { reset() }
+            .onChange(of: prefs.tags) { _, enabled in if !enabled { tag = nil } }
+            .onChange(of: model.tags.available(in: model.timeline.id).map(\.id)) { _, available in if let tag, !available.contains(tag) { self.tag = nil } }
             .onChange(of: model.sessionID) { dismiss() }
             .onDisappear { reset(); model.groups.leave(surface); model.releaseHistoryRows() }
         }
@@ -160,7 +174,7 @@ struct HistoryBrowser: View {
         if more { guard before > 0, job == nil else { return } }
         else if !(favoritesOnly && searched) { reset() }
         guard job == nil else { return }
-        let cursor = more ? before : 0, session = model.sessionID, current = revision, query = term, filter = kind
+        let cursor = more ? before : 0, session = model.sessionID, current = revision, query = term, filter = kind, selectedTag = tag
         issue = ""
         job = Task {
             defer { if current == revision { job = nil } }
@@ -170,7 +184,7 @@ struct HistoryBrowser: View {
                     guard !Task.isCancelled, session == model.sessionID, current == revision else { return }
                     favoriteWindow.apply(page, requestedBefore: cursor, model: model)
                 } else {
-                    let page = try await model.search(query, kind: filter, before: cursor)
+                    let page = try await model.search(query, kind: filter, tag: selectedTag, before: cursor)
                     guard !Task.isCancelled, session == model.sessionID, current == revision else { return }
                     var known = Set(hits.map(\.id))
                     hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })

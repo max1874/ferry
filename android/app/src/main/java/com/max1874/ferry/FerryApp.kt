@@ -172,6 +172,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 }
                 if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
+                if (!state.locked && state.tagsPanel != null) TagsScreen(state, model)
                 if (!state.locked && state.access != null) SettingsScreen(state, model, onPickPhoto = { pickers.launch(PickKind.HeaderPhoto) })
             }
         }
@@ -498,6 +499,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
     val onEdit = { model.beginEdit(message.id) }
     val onToggleSelection = { model.toggleRecallSelection(message.id) }
+    val tagSurface = LocalPreviewSurface.current
+    var tagMenu by remember(message.id, selection) { mutableStateOf(false) }
     var menu by remember(message.id, selection) { mutableStateOf<Offset?>(null) }
     var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
     val clipboard = LocalClipboardManager.current
@@ -531,6 +534,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (!grouped || selection != null) Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
                 ExpiryBadge(message.expiresAt)
                 OriginIcon(message)
+                if (state.display.tags) TagPills(state.tags.of(message, state.timelineId))
                 (message as? FerryMessage.Text)?.editLabel?.let { editor ->
                     Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor },
                         style = MaterialTheme.typography.labelSmall)
@@ -567,9 +571,13 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             failure?.let { ErrorText(it) }
             if (message.id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
             state.favorites.errors[message.id]?.let { ErrorText(it) }
+            if (state.display.tags && message.id in state.tags.pending) Text("Updating tags…", style = MaterialTheme.typography.labelSmall)
+            if (state.display.tags) state.tags.errors[message.id]?.let { ErrorText(it) }
         }
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
-            DropdownMenu(true, { menu = null }) {
+            if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
+            else DropdownMenu(true, { menu = null }) {
+                TagsMenuItem(state, !recalling) { tagMenu = true }
                 if (message is FerryMessage.Text) {
                     if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })

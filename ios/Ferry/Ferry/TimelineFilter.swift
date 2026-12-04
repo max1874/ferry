@@ -48,6 +48,7 @@ struct FilteredTimeline: View {
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID).playbackBar(model.playback)
             }
+            .sheet(isPresented: Binding(get: { model.tags.panel != nil }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
             .navigationTitle("Filter by type").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
             .onChange(of: kind, initial: true) { load(more: false) }

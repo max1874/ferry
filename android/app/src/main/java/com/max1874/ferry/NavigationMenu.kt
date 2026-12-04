@@ -30,6 +30,8 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             TimelineNavigation(state, model, open, close)
+            if (state.display.tags && !state.legacyFeed && state.tags.supported != false) NavigationDrawerItem({ Text("Tags") }, selected = false,
+                onClick = { close(); model.openTags() }, icon = { StrokeIcon(tagIconPaths, LocalContentColor.current, size = 18.dp) }, modifier = Modifier.padding(horizontal = 12.dp))
             if (!state.legacyFeed && state.timelinePage.before != null) NavigationDrawerItem({ Text("Export chat") }, selected = false,
                 onClick = { close(); model.openExport() }, modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },

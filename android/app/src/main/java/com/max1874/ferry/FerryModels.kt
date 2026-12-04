@@ -45,6 +45,7 @@ sealed interface FerryMessage {
     val createdAt: String
     val isCurrentDevice: Boolean
     val expiresAt: String?
+    val tags: List<String>
     val profile: SenderProfile?
 
     data class Text(
@@ -61,6 +62,7 @@ sealed interface FerryMessage {
         /** The editor's shared name; as with senders, the connection name stays beside it. */
         val editedByDisplayName: String? = null,
         override val expiresAt: String? = null,
+        override val tags: List<String> = emptyList(),
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -77,6 +79,7 @@ sealed interface FerryMessage {
         override val profile: SenderProfile? = null,
         val batchId: String? = null,
         override val expiresAt: String? = null,
+        override val tags: List<String> = emptyList(),
     ) : FerryMessage
 }
 
@@ -87,7 +90,8 @@ data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: L
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
                         val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long? = null,
-                        val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null)
+                        val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null,
+                        val tagChanges: List<TagChange> = emptyList(), val nextTagCursor: Long? = null, val tagsRevision: String? = null)
 
 open class FerryProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 class PagingUnavailable(val plainFeed: Boolean = false) : FerryProtocolException("This server does not support paged history.")
@@ -211,7 +215,8 @@ object FerryJson {
         val changes = List(stars.length()) { favorite(stars.getJSONObject(it)) }
         if (favoriteCursor != null && (favoriteCursor < 0 || changes.any { it.sequence <= 0 || it.sequence > favoriteCursor } || changes.zipWithNext().any { (a, b) -> a.sequence >= b.sequence }))
             throw FerryProtocolException("Invalid favorite cursor")
-        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor, changes, favoriteCursor)
+        val labels = TagJson.stream(root, MESSAGE_PAGE_LIMIT)
+        MessagesPage(messages, cursor, ids, retractionCursor, edited, editCursor, changes, favoriteCursor, labels?.changes.orEmpty(), labels?.cursor, labels?.revision)
     }
 
     fun favoriteBody(favorite: Boolean): ByteArray = JSONObject().put("favorite", favorite).toString().toByteArray(Charsets.UTF_8)
@@ -227,7 +232,8 @@ object FerryJson {
     fun history(bytes: ByteArray, kind: History, before: Long): HistoryPage = decode(bytes) { root ->
         val rows = descendingPage(root, before)
         fun cursor(key: String) = integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
-        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"))
+        val labels = TagJson.snapshot(root)
+        val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"), labels?.first, labels?.second)
         if (rows.messages.any { it.sequence > page.nextCursor || (it as? FerryMessage.Text)?.editSequence?.let { version -> version > page.nextEditCursor } == true } ||
             rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) })
             throw FerryProtocolException("Invalid history snapshot")
@@ -343,7 +349,7 @@ object FerryJson {
                 val version = if (value.has("edit_sequence")) integer(value, "edit_sequence") else 0L
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
-                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt)
+                    senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")
@@ -356,7 +362,7 @@ object FerryJson {
                     id, sequence, sender, senderKind, createdAt,
                     FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
                     mine, senderProfile(value),
-                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt,
+                    (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value),
                 )
             }
             else -> throw FerryProtocolException("Unknown message kind")

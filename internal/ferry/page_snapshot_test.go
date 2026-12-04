@@ -36,7 +36,7 @@ func TestFavoritesSnapshotContainsAllWatermarksAndHandsOff(t *testing.T) {
 	}
 	r := authenticatedRequest(t, h, "GET", "/api/v1/favorites?limit=1", "", d.Token)
 	assertStatus(t, r, 200)
-	assertJSONKeys(t, r.Body.Bytes(), "favorite snapshot", []string{"messages", "favorite_changes", "has_more", "next_before", "next_cursor", "next_retraction_cursor", "next_edit_cursor", "next_favorite_cursor"})
+	assertJSONKeys(t, r.Body.Bytes(), "favorite snapshot", []string{"messages", "favorite_changes", "has_more", "next_before", "next_cursor", "next_retraction_cursor", "next_edit_cursor", "next_favorite_cursor", "next_tag_cursor", "tags_revision"})
 	var p snapshotMessagePage
 	decodeResponse(t, r, &p)
 	if len(p.Messages) != 1 || p.Messages[0].ID != retained.ID || !p.HasMore || p.NextBefore != retained.Sequence ||

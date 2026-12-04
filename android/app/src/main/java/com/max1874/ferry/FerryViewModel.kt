@@ -73,6 +73,8 @@ data class FerryUiState(
     val expiryOverride: Long? = null,
     val autoCleanup: AutoCleanupPanel? = null,
     val access: AccessPanel? = null,
+    val tags: Tags = Tags(),
+    val tagsPanel: TagsPanel? = null,
     val integrations: IntegrationsPanel = IntegrationsPanel(),
     val devices: DevicesPanel? = null,
     val serverStorage: ServerStorage? = null,
@@ -782,7 +784,7 @@ class FerryViewModel(
                 if (!it.busy && (messages.isEmpty() || (id in it.selectedIds && ids.isEmpty()))) null
                 else it.copy(selectedIds = ids, failures = it.failures - id)
             }
-            state.copy(messages = messages, favoriteRows = state.favoriteRows.filterNot { it.id == id }, search = state.search?.invalidate(id), images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id),
+            state.copy(messages = messages, favoriteRows = state.favoriteRows.filterNot { it.id == id }, search = state.search?.invalidate(id), images = state.images - id, bulkRecall = batch, favorites = state.favorites.remove(id), tags = state.tags.remove(id),
                 // Keep a deleted message's draft readable for copying, as iOS and Web do.
                 edit = state.edit?.let { if (it.id == id) it.copy(saving = false, conflict = false, error = null) else it })
         }
@@ -891,6 +893,7 @@ class FerryViewModel(
             mutableState.update { it.copy(display = value, settingsMessage = null,
                 images = if (old.automaticImages && !value.automaticImages) emptyMap() else it.images) }
             if (!value.showStorageIndicator) stopStorageRead(clear = true)
+            if (!value.tags) { closeTags(); pruneTagFilter() }
             if (old.alias != value.alias || old.photo != value.photo || old.aliasConfigured != value.aliasConfigured || old.photoConfigured != value.photoConfigured) shareProfile()
         } catch (error: Exception) {
             mutableState.update { it.copy(settingsMessage = readable(error)) }
@@ -1877,6 +1880,8 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        stopTagWork(); closeTags()
+        updateTags { it.copy(pending = emptySet()) }
         dropAutoCleanup()
         closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory()
         discardVoice()
@@ -2012,6 +2017,399 @@ class FerryViewModel(
     }
 
     /** Keep the current session and its unsent work until a new server acknowledges the replacement. */
+    // ---- Tags ------------------------------------------------------------------------------------
+    // The catalog is server-wide and read with the session endpoint. Assignments are content requests of
+    // the open timeline, versioned like favorites. Every response passes the generation gate, so none
+    // outlives a timeline switch, a lock or the session.
+
+    private var tagCatalogJob: Job? = null
+    private var tagReload = false // something asked for a read while one was in flight
+    private var tagWantedRevision: String? = null // a page revision the read in flight may predate
+    private var tagAskedRevision: String? = null // the last page revision that asked for a read
+    private val tagAsked = mutableSetOf<String>() // tag IDs a started read already covers
+    private val tagJobs = mutableMapOf<String, Job>() // assignment writes by row key
+    private var tagsJob: Job? = null
+    private var tagsRequest = 0L
+
+    private fun updateTags(change: (Tags) -> Tags) = mutableState.update { it.copy(tags = change(it.tags)) }
+    private fun updateTagsPanel(change: (TagsPanel) -> TagsPanel) =
+        mutableState.update { s -> s.tagsPanel?.let { s.copy(tagsPanel = change(it)) } ?: s }
+
+    private fun stopTagWork() {
+        tagCatalogJob?.cancel(); tagCatalogJob = null
+        tagJobs.values.toList().forEach { it.cancel() }; tagJobs.clear()
+        tagReload = false; tagWantedRevision = null; tagAskedRevision = null; tagAsked.clear()
+    }
+
+    private fun FerryUiState.referencedTags(): Set<String> = buildSet {
+        tags.states.values.forEach { addAll(it.tags) }
+        for (row in messages + favoriteRows + search?.hits.orEmpty()) addAll(tags.ids(row))
+    }
+
+    /** Read the catalog. A request while a read is in flight reads once more afterwards, never in a loop. */
+    private fun loadTagCatalog() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        if (!active || s.locked || s.currentDevice == null || s.legacyFeed) return
+        if (tagCatalogJob != null) { tagReload = true; return }
+        tagReload = false; tagWantedRevision = null
+        tagAsked += s.referencedTags() // One read per unknown ID, whatever its outcome.
+        val current = generation
+        updateTags { it.copy(loading = true) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun live() = current == generation && tagCatalogJob === owner
+            try {
+                val catalog = service.tags(server, credential)
+                if (live()) { updateTags { it.copy(supported = true, catalog = catalog, error = null) }; pruneTagFilter() }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else if (error is FerryApiException && error.status == 404) updateTags { it.copy(supported = false, catalog = null, error = null) }
+                else updateTags { it.copy(error = "Could not load tags: ${readable(error)}") }
+            } finally {
+                if (tagCatalogJob === owner) {
+                    tagCatalogJob = null
+                    updateTags { it.copy(loading = false) }
+                    if (current == generation) {
+                        val revision = state.value.tags.catalog?.revision
+                        if (tagReload || (tagWantedRevision != null && tagWantedRevision != revision)) loadTagCatalog() else noteUnknownTags()
+                    }
+                }
+            }
+        }
+        tagCatalogJob = job
+        job.start()
+    }
+
+    /** A feed or history page names the catalog revision it saw. A different one asks for one read. */
+    private fun noteTagRevision(revision: String?) {
+        val tags = state.value.tags
+        if (revision == null || tags.supported == false || revision == tags.catalog?.revision || revision == tagAskedRevision) return
+        tagAskedRevision = revision
+        if (tagCatalogJob != null) tagWantedRevision = revision else loadTagCatalog()
+    }
+
+    /** A tag ID no started read covers asks for one read. Until the catalog lists it, it is not rendered. */
+    private fun noteUnknownTags() {
+        val s = state.value
+        val catalog = s.tags.catalog ?: return // The first read, or its failure, already speaks for these.
+        if (s.referencedTags().any { catalog[it] == null && it !in tagAsked }) loadTagCatalog()
+    }
+
+    /** Recalled IDs never return. Results by tag drop a hit that lost the tag and say when another message gained
+     * it; the server owns every other match. */
+    private fun applyTagChanges(changes: List<TagChange>) {
+        val live = changes.filter { it.id !in retracted }
+        if (live.isEmpty()) return
+        mutableState.update { s ->
+            val tags = s.tags.apply(live)
+            val filtered = s.search?.query?.tags.orEmpty()
+            val applied = live.filter { tags.states[it.id] == it && s.tags.states[it.id] != it }
+            val search = if (filtered.isEmpty()) s.search else applied.fold(s.search) { panel: ChatSearch?, change ->
+                when {
+                    panel == null -> null
+                    filtered.none { it in change.tags } -> panel.invalidate(change.id)
+                    panel.searched && panel.hits.none { it.id == change.id } -> panel.copy(changed = true)
+                    else -> panel
+                }
+            }
+            s.copy(tags = tags, search = search)
+        }
+        noteUnknownTags()
+    }
+
+    /**
+     * One atomic write per tap, on exactly the represented [members] still shown in [surface]. A tag every
+     * member has is removed from all of them; otherwise it is added to the members lacking it. [key] names
+     * the row reporting a failure: a message ID, or a group's key.
+     */
+    fun toggleTag(members: List<FerryMessage>, tagId: String, surface: PreviewSurface, key: String) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val tag = s.tags.catalog?.get(tagId) ?: return
+        if (!active || s.locked || !s.display.tags || !s.tags.canSet || s.bulkRecall != null || !tag.availableIn(s.timelineId) || key in tagJobs) return
+        val shown = members.filter { s.owns(surface, it) && it.id !in s.recalling }.distinctBy { it.id }
+        if (shown.isEmpty() || shown.any { it.id in s.tags.pending }) return
+        val lacking = shown.filter { tagId !in s.tags.ids(it) }
+        val add = lacking.isNotEmpty()
+        val ids = (if (add) lacking else shown).map { it.id }
+        if (ids.size > TagJson.MAX_MESSAGES) {
+            updateTags { it.copy(errors = it.errors + (key to "A tag change can include at most ${TagJson.MAX_MESSAGES} messages.")) }
+            return
+        }
+        val current = generation
+        updateTags { it.copy(pending = it.pending + ids, errors = it.errors - key) }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = currentCoroutineContext()[Job]
+            fun live() = current == generation && tagJobs[key] === owner
+            try {
+                if (!live() || !state.value.display.tags) return@launch
+                val changes = service.setMessageTags(parsed, credential, ids, if (add) listOf(tagId) else emptyList(),
+                    if (add) emptyList() else listOf(tagId))
+                if (live()) applyTagChanges(changes)
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                val code = (error as? FerryApiException)?.code
+                val reason = when (code) {
+                    "tag_not_allowed" -> "“${tag.name}” is no longer available in this timeline."
+                    "not_found" -> "The tag or a message is no longer available."
+                    else -> readable(error)
+                }
+                // A dropped reply may follow a committed atomic write; the tag stream settles it.
+                updateTags { it.copy(errors = it.errors + (key to "Tags not confirmed: $reason. Check the tags before retrying.")) }
+                if (code == "tag_not_allowed" || code == "not_found") loadTagCatalog()
+            } finally {
+                if (live()) {
+                    tagJobs.remove(key)
+                    updateTags { it.copy(pending = it.pending - ids.toSet()) }
+                }
+            }
+        }
+        tagJobs[key] = job
+        job.start()
+    }
+
+    fun openTags() {
+        val s = state.value
+        if (!active || s.locked || !s.display.tags || s.legacyFeed || endpoint == null || token == null || s.currentDevice == null || s.tagsPanel != null ||
+            s.access != null || s.bulkRecall != null) return
+        discardCamera(); discardVoice()
+        mutableState.update { it.copy(tagsPanel = TagsPanel()) }
+        loadTimelines() // the Copy tags… targets
+        loadTagCatalog() // current counts
+    }
+
+    fun closeTags() {
+        tagsRequest++
+        tagsJob?.cancel(); tagsJob = null
+        mutableState.update { if (it.tagsPanel == null) it else it.copy(tagsPanel = null) }
+    }
+
+    /** The screen belongs to the open timeline: a switch drops its forms and any reply still in flight. */
+    private fun resetTagsPanel() {
+        tagsRequest++
+        tagsJob?.cancel(); tagsJob = null
+        mutableState.update { s -> s.tagsPanel?.let { s.copy(tagsPanel = TagsPanel()) } ?: s }
+    }
+
+    fun refreshTags() {
+        if (state.value.tagsPanel != null) loadTagCatalog()
+    }
+
+    private fun FerryUiState.tagsIdle(panel: TagsPanel) = active && !locked && !panel.busy && panel.editor == null &&
+        panel.confirm == null && panel.copying == null
+
+    /** Add when [target] is null. Edit binds to the catalog revision shown now. */
+    fun openTagEditor(target: TagInfo?) {
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val catalog = s.tags.catalog ?: return
+        if (!s.tagsIdle(panel) || (target != null && (catalog[target.id] != target || !target.availableIn(s.timelineId)))) return
+        updateTagsPanel { it.copy(editor = TagEditor(target, catalog.revision, target?.let(TagDraft::of) ?: TagDraft()), error = null, notice = null) }
+    }
+
+    fun updateTagDraft(draft: TagDraft) = updateTagsPanel { panel ->
+        val editor = panel.editor
+        if (editor == null || panel.busy || panel.confirm != null) panel else panel.copy(editor = editor.copy(draft = draft, error = null))
+    }
+
+    fun closeTagEditor() = updateTagsPanel { if (it.busy) it else it.copy(editor = null, confirm = null) }
+
+    /** Save the form. Turning sharing off asks first, with the exact number of messages elsewhere that lose the tag. */
+    fun saveTag() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val editor = panel.editor ?: return
+        val catalog = s.tags.catalog ?: return
+        if (!active || s.locked || panel.busy || panel.confirm != null) return
+        val timeline = s.timeline
+        val draft = editor.draft
+        val target = editor.target
+        val problem = TagJson.nameProblem(draft.name)
+            ?: catalog.nameConflict(draft, timeline.id, target?.id)?.let { taken ->
+                if (taken.availableIn(timeline.id)) "A tag named “${taken.name}” already exists."
+                else "A tag named “${taken.name}” already exists in another timeline."
+            }
+            ?: if (target == null && catalog.tags.size >= TagJson.MAX_TAGS) "Ferry supports at most ${TagJson.MAX_TAGS} tags. Delete one first." else null
+        if (problem != null) { updateTagsPanel { it.copy(editor = editor.copy(error = problem)) }; return }
+        if (target == null) {
+            launchTags { live ->
+                val created = service.createTag(server, credential, draft, timeline.id)
+                if (live()) finishTagWrite("Added “${created.name}”.")
+            }
+            return
+        }
+        if (!draft.changes(target)) { updateTagsPanel { it.copy(editor = null) }; return }
+        val revision = editor.revision ?: return
+        launchTags { live ->
+            if (draft.unshares(target)) {
+                val count = service.tagUsage(server, credential, target.id).outside(timeline.id)
+                if (live()) updateTagsPanel { it.copy(confirm = TagConfirm.KeepHere(target, revision, count, draft, timeline)) }
+                return@launchTags
+            }
+            val result = service.updateTag(server, credential, target, draft, timeline.id, revision)
+            if (live()) finishTagWrite(savedNotice(result))
+        }
+    }
+
+    /** Ask with the exact number of messages that would lose the tag. */
+    fun requestDeleteTag(tag: TagInfo) {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val catalog = s.tags.catalog ?: return
+        if (!s.tagsIdle(panel) || catalog[tag.id] != tag || !tag.availableIn(s.timelineId)) return
+        val revision = catalog.revision
+        launchTags { live ->
+            val usage = service.tagUsage(server, credential, tag.id)
+            if (live()) updateTagsPanel { it.copy(confirm = TagConfirm.Delete(tag, revision, usage.total)) }
+        }
+    }
+
+    /** Cancel keeps the form open after `Keep only here`, so nothing typed is lost. */
+    fun cancelTagConfirm() = updateTagsPanel { if (it.busy) it else it.copy(confirm = null) }
+
+    fun confirmTagChange() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val confirm = panel.confirm ?: return
+        if (!active || s.locked || panel.busy) return
+        launchTags { live ->
+            when (confirm) {
+                is TagConfirm.KeepHere -> {
+                    val result = service.updateTag(server, credential, confirm.tag, confirm.draft, confirm.timeline.id, confirm.revision)
+                    if (live()) finishTagWrite(savedNotice(result))
+                }
+                is TagConfirm.Delete -> {
+                    val removed = service.deleteTag(server, credential, confirm.tag.id, confirm.revision)
+                    if (!live()) return@launchTags
+                    tagAsked += confirm.tag.id // Gone: rows still naming it wait for their stream change, not a reread.
+                    finishTagWrite("Deleted “${confirm.tag.name}”." + if (removed > 0) " Removed from ${tagMessageCount(removed)}." else "")
+                }
+            }
+        }
+    }
+
+    /** `Copy tags…`: this timeline's own tags, all checked, into another catalog timeline. */
+    fun openTagCopy() {
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val catalog = s.tags.catalog ?: return
+        val own = catalog.localTo(s.timelineId)
+        if (!s.tagsIdle(panel) || own.isEmpty()) return
+        updateTagsPanel { it.copy(copying = TagCopy(s.timelineId, catalog.revision, selected = own.map(TagInfo::id).toSet()), error = null, notice = null) }
+        loadTimelines()
+    }
+
+    fun updateTagCopy(target: String?, selected: Set<String>) = updateTagsPanel { panel ->
+        val copy = panel.copying
+        if (copy == null || panel.busy) panel else panel.copy(copying = copy.copy(target = target, selected = selected, error = null))
+    }
+
+    fun closeTagCopy() = updateTagsPanel { if (it.busy) it else it.copy(copying = null) }
+
+    fun copyTags() {
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val s = state.value
+        val panel = s.tagsPanel ?: return
+        val copy = panel.copying ?: return
+        val catalog = s.tags.catalog ?: return
+        if (!active || s.locked || panel.busy || copy.from != s.timelineId) return
+        val target = s.timelines.find { it.id == copy.target && it.id != copy.from } ?: return
+        val ids = catalog.localTo(copy.from).map(TagInfo::id).filter { it in copy.selected }
+        if (ids.isEmpty()) return
+        launchTags { live ->
+            val result = service.copyTags(server, credential, copy.from, target.id, ids, copy.revision)
+            if (!live()) return@launchTags
+            val count = result.created.size
+            finishTagWrite("Copied ${if (count == 1) "1 tag" else "$count tags"} to “${target.name}”." +
+                if (result.skipped.isNotEmpty()) " Skipped ${result.skipped.size} already there." else "")
+        }
+    }
+
+    private fun savedNotice(result: TagUpdate) =
+        "Saved “${result.tag.name}”." + if (result.removed > 0) " Removed from ${tagMessageCount(result.removed)}." else ""
+
+    private fun finishTagWrite(notice: String) {
+        updateTagsPanel { it.copy(editor = null, confirm = null, copying = null, notice = notice) }
+        loadTagCatalog()
+    }
+
+    /** A dropped reply may follow a committed write: report it, reread the catalog, and never retry. */
+    private fun tagFailure(error: Exception) {
+        val api = error as? FerryApiException
+        val message = when (api?.code) {
+            "tag_name_taken" -> "A tag with this name already exists here or in another timeline."
+            "tag_limit" -> "Ferry supports at most ${TagJson.MAX_TAGS} tags. Delete one first."
+            "timeline_not_found" -> { loadTimelines(); "That timeline no longer exists. Review the list." }
+            "tags_changed", "tag_not_allowed" -> "Tags were changed on another device. Review the current tags and try again."
+            else -> if (api?.status == 404) "This tag no longer exists." else "Not confirmed: ${readable(error)} Review the list before trying again."
+        }
+        val closes = api?.code == "tags_changed" || api?.code == "tag_not_allowed" || (api?.status == 404 && api.code != "timeline_not_found")
+        updateTagsPanel { panel ->
+            val editor = panel.editor
+            val copy = panel.copying
+            when {
+                closes -> panel.copy(editor = null, confirm = null, copying = null, error = message)
+                editor != null -> panel.copy(confirm = null, editor = editor.copy(error = message))
+                copy != null -> panel.copy(copying = copy.copy(error = message))
+                else -> panel.copy(confirm = null, error = message)
+            }
+        }
+        loadTagCatalog()
+    }
+
+    private fun launchTags(work: suspend (live: () -> Boolean) -> Unit) {
+        val shown = state.value
+        if (!active || shown.locked || !shown.display.tags || shown.tagsPanel == null) return
+        tagsJob?.cancel()
+        val request = ++tagsRequest
+        val current = generation
+        updateTagsPanel { it.copy(busy = true, error = null, notice = null) }
+        tagsJob = scope.launch {
+            fun live() = current == generation && request == tagsRequest && state.value.tagsPanel != null && state.value.display.tags
+            try {
+                if (!live()) return@launch
+                work(::live)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (current == generation && isUnauthorized(error)) handle(error, current, authenticated = true)
+                else if (live()) tagFailure(error)
+            } finally {
+                // Never leave the screen busy: a request outlived by a lock says so.
+                if (request == tagsRequest) {
+                    tagsJob = null
+                    updateTagsPanel { it.copy(busy = false, editor = it.editor.takeIf { current == generation }, confirm = it.confirm.takeIf { current == generation },
+                        copying = it.copying.takeIf { current == generation },
+                        error = if (current != generation) "Interrupted. Review the list before trying again." else it.error) }
+                }
+            }
+        }
+    }
+
+    private fun tagMessageCount(count: Long) = if (count == 1L) "1 message" else "$count messages"
+    private fun pruneTagFilter() {
+        val s = state.value
+        val panel = s.search ?: return
+        val id = panel.query.tag ?: return
+        if (s.display.tags && s.tags.catalog?.get(id)?.availableIn(s.timelineId) == true) return
+        if (panel.filter && panel.query.kind == SearchKind.ALL) closeSearch()
+        else updateSearch(panel.query.withTag(null))
+    }
+
     fun beginServerChange() {
         discardVoice(); discardCamera()
         val state = mutableState.value
@@ -2110,7 +2508,7 @@ class FerryViewModel(
     }
 
     fun setActive(value: Boolean) {
-        if (!value) { closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
+        if (!value) { stopTagWork(); closeTags(); updateTags { it.copy(pending = emptySet()) }; closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
         if (value) {
             if (!mutableState.value.lockConfigured && hasOpeningLock()) {
@@ -2186,6 +2584,8 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        stopTagWork(); closeTags()
+        mutableState.update { it.copy(tags = Tags()) }
         resetTimelineSettings()
         timelineJob?.cancel(); timelineJob = null; editorJob?.cancel(); editorJob = null
         mutableState.update { it.copy(pendingTimeline = null, timelineEditor = null, clearHistory = null) }
@@ -2344,10 +2744,12 @@ class FerryViewModel(
                 val snapshot = try { service.history(parsed, credential, History.TIMELINE) }
                     catch (error: PagingUnavailable) {
                         if (!error.plainFeed || current != generation) throw error
-                        mutableState.update { it.copy(legacyFeed = true, favorites = Favorites(), viewingFavorites = false, search = null) }
+                        mutableState.update { it.copy(legacyFeed = true, favorites = Favorites(), viewingFavorites = false, search = null, tags = Tags(supported = false)) }
                         return true
                     }
                 if (current != generation) return false
+                updateTags { it.seed(snapshot.rows.messages.filterNot { row -> row.id in retracted }, snapshot.nextTagCursor ?: 0L).copy(pollCursor = snapshot.nextTagCursor, supported = snapshot.nextTagCursor != null) }
+                noteTagRevision(snapshot.tagsRevision)
                 snapshot.rows.messages.forEach(::append)
                 applyStars(snapshot.rows.favoriteChanges)
                 cursor = snapshot.nextCursor; retractionCursor = snapshot.nextRetractionCursor; editCursor = snapshot.nextEditCursor
@@ -2355,14 +2757,19 @@ class FerryViewModel(
                     favorites = it.favorites.copy(pollCursor = snapshot.nextFavoriteCursor), phase = ConnectionPhase.CONNECTED, statusMessage = null) }
             }
             if (favoriteHeadDirty && state.value.viewingFavorites && !state.value.favoritePage.loading) loadFavorites(refresh = true)
+            val tagMark = state.value.tags.pollCursor
             val page = if (state.value.legacyFeed) service.plainFeed(parsed, credential, cursor, retractionCursor)
-                else service.favoriteMessages(parsed, credential, cursor, retractionCursor, editCursor, state.value.favorites.pollCursor ?: 0L)
+                else service.taggedMessages(parsed, credential, cursor, retractionCursor, editCursor, state.value.favorites.pollCursor ?: 0L, tagMark)
             if (current != generation) return false
+            if (tagMark != null && (page.nextTagCursor == null || page.nextTagCursor < tagMark)) throw FerryProtocolException("Invalid tag cursor.")
             val previousCursor = cursor
             val previousRetractionCursor = retractionCursor
             val previousEditCursor = editCursor
             val previousFavoriteCursor = state.value.favorites.pollCursor ?: 0L
             page.retractedIds.forEach(::removeMessage)
+            applyTagChanges(page.tagChanges)
+            if (page.nextTagCursor != null) updateTags { it.seed((page.messages + page.editedMessages).filterNot { row -> row.id in retracted }, page.nextTagCursor).copy(pollCursor = page.nextTagCursor, supported = true) }
+            noteTagRevision(page.tagsRevision)
             page.messages.forEach(::append)
             page.editedMessages.forEach(::applyEdit)
             applyStars(page.favoriteChanges)
@@ -2376,7 +2783,8 @@ class FerryViewModel(
             return (page.messages.size == FerryJson.MESSAGE_PAGE_LIMIT && cursor > previousCursor) ||
                 (page.retractedIds.size == FerryJson.MESSAGE_PAGE_LIMIT && retractionCursor > previousRetractionCursor) ||
                 (page.editedMessages.size == FerryJson.MESSAGE_PAGE_LIMIT && editCursor > previousEditCursor) ||
-                (page.favoriteChanges.size == FerryJson.MESSAGE_PAGE_LIMIT && (page.nextFavoriteCursor ?: 0L) > previousFavoriteCursor)
+                (page.favoriteChanges.size == FerryJson.MESSAGE_PAGE_LIMIT && (page.nextFavoriteCursor ?: 0L) > previousFavoriteCursor) ||
+                (page.tagChanges.size == FerryJson.MESSAGE_PAGE_LIMIT && (page.nextTagCursor ?: 0L) > (tagMark ?: 0L))
         } catch (_: CancellationException) {
             return false
         } catch (error: Exception) {
@@ -2713,6 +3121,8 @@ class FerryViewModel(
             try {
                 val page = service.history(server, credential, kind, before)
                 if (current != generation || pageJobs[kind] !== currentCoroutineContext()[Job]) return@launch
+                updateTags { it.seed(page.rows.messages.filterNot { row -> row.id in retracted }, page.nextTagCursor ?: 0L) }
+                noteTagRevision(page.tagsRevision)
                 applyStars(page.rows.favoriteChanges)
                 if (kind == History.TIMELINE) {
                     page.rows.messages.forEach(::append)

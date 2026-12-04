@@ -22,6 +22,7 @@ protocol FerryServicing {
     func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
@@ -33,6 +34,13 @@ protocol FerryServicing {
     func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo
     func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo
     func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
+    func tags(endpoint: ServerEndpoint, token: String) async throws -> TagCatalog
+    func createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft) async throws -> TagInfo
+    func updateTag(endpoint: ServerEndpoint, token: String, id: String, update: TagUpdate, expectedRevision: String) async throws -> TagSaved
+    func deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String) async throws -> Int64
+    func tagUsage(endpoint: ServerEndpoint, token: String, id: String) async throws -> TagUsage
+    func setMessageTags(endpoint: ServerEndpoint, token: String, ids: [String], add: [String], remove: [String]) async throws -> [TagChange]
+    func copyTags(endpoint: ServerEndpoint, token: String, expectedRevision: String, from: String, to: String, ids: [String]) async throws -> TagCopyResult
     func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken]
     func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken
     func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken
@@ -40,6 +48,7 @@ protocol FerryServicing {
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool, afterTag: Int64?) async throws -> MessagesPage
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
@@ -168,10 +177,15 @@ struct FerryClient: FerryServicing {
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit, afterFavorite: afterFavorite, liveOnly: liveOnly, afterTag: nil)
+    }
+
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool, afterTag: Int64?) async throws -> MessagesPage {
         var query: [URLQueryItem] = [.init(name: "after", value: String(after)), .init(name: "limit", value: String(MessagesPage.limit)),
             .init(name: "after_retraction", value: String(afterRetraction)), .init(name: "after_edit", value: String(afterEdit)),
             .init(name: "after_favorite", value: String(afterFavorite))]
         if liveOnly { query.append(.init(name: "live_only", value: "1")) }
+        if let afterTag { query.append(.init(name: "after_tag", value: String(afterTag))) }
         return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token, query: query)
     }
 
@@ -298,10 +312,14 @@ struct FerryClient: FerryServicing {
     }
 
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
+        try await search(endpoint: endpoint, token: token, term: term, kind: kind, tag: nil, before: before)
+    }
+
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.utf8.count <= 256, (!query.isEmpty || kind != .all), before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
+        guard query.utf8.count <= 256, (!query.isEmpty || kind != .all || tag != nil), tag.map(ProfileIdentity.validID) ?? true, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
         let result: HistoryResults = try await json(endpoint: endpoint, path: "/api/v1/search", token: token,
-            query: [.init(name: "q", value: query), .init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))])
+            query: (query.isEmpty && tag != nil ? [] : [.init(name: "q", value: query)]) + [.init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))] + (tag.map { [.init(name: "tag", value: $0)] } ?? []))
         try result.validate(before: before)
         return result
     }
@@ -475,5 +493,25 @@ extension FerryServicing {
     func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int? { throw FerryClient.ClientError.invalidResponse }
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
         try await sendText(endpoint: endpoint, token: token, text: text)
+    }
+}
+
+extension FerryServicing {
+    func tags(endpoint: ServerEndpoint, token: String) async throws -> TagCatalog { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func createTag(endpoint: ServerEndpoint, token: String, draft: TagDraft) async throws -> TagInfo { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func updateTag(endpoint: ServerEndpoint, token: String, id: String, update: TagUpdate, expectedRevision: String) async throws -> TagSaved { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func deleteTag(endpoint: ServerEndpoint, token: String, id: String, expectedRevision: String) async throws -> Int64 { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func tagUsage(endpoint: ServerEndpoint, token: String, id: String) async throws -> TagUsage { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func setMessageTags(endpoint: ServerEndpoint, token: String, ids: [String], add: [String], remove: [String]) async throws -> [TagChange] { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func copyTags(endpoint: ServerEndpoint, token: String, expectedRevision: String, from: String, to: String, ids: [String]) async throws -> TagCopyResult { throw FerryAPIError(status: 404, code: "not_found", message: "Tags are unavailable on this server.") }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool, afterTag: Int64?) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit, afterFavorite: afterFavorite, liveOnly: liveOnly)
+    }
+}
+
+extension FerryServicing {
+    func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, tag: String?, before: Int64) async throws -> HistoryResults {
+        guard tag == nil else { throw TransferIssue("Tag search is unavailable.") }
+        return try await search(endpoint: endpoint, token: token, term: term, kind: kind, before: before)
     }
 }

@@ -1,12 +1,13 @@
 import SwiftUI
 
-enum MenuChoice: Equatable { case devices, settings, changeServer, export, clearHistory, timeline(TimelineInfo), manage(TimelineEdit) }
+enum MenuChoice: Equatable { case tags, devices, settings, changeServer, export, clearHistory, timeline(TimelineInfo), manage(TimelineEdit) }
 
 /// The source navigation sheet with the destinations available in this feature series.
 /// Record the choice before dismissing; the chat opens its destination after this sheet has gone.
 struct NavigationMenu: View {
     let model: AppModel
     let choose: (MenuChoice) -> Void
+    var prefs = LocalPreferences()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -54,6 +55,9 @@ struct NavigationMenu: View {
                     }
                 }
                 Section {
+                    if prefs.tags && model.tags.supported != false && !model.plainFeed {
+                        Button("Tags", systemImage: "tag") { choose(.tags) }.disabled(model.currentDevice == nil)
+                    }
                     Button("Devices", systemImage: "iphone") { choose(.devices) }.disabled(model.currentDevice == nil)
                     Button("Settings", systemImage: "slider.horizontal.3") { choose(.settings) }
                         .accessibilityIdentifier("open-settings")

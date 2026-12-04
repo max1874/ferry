@@ -8,7 +8,7 @@ function cleanupWarning(name, {seconds, affected}) {
     '1 message is already older and will be deleted within a few seconds.' :
     `${affected} messages are already older and will be deleted within a few seconds.`;
   return `Messages in “${name}” older than ${FerryDurations.label(seconds)} will be deleted from all devices, ` +
-    `including favorites. ${older}`;
+    `including favorites and tagged messages. ${older}`;
 }
 
 // timeline() is the open timeline ({id, name, retention}) or null; noted() reports a value the server just returned.

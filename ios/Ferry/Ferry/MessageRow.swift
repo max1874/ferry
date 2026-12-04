@@ -63,6 +63,7 @@ struct MessageRow: View {
             // its height, so bubbles do not move when selection starts.
             if !inBatch { HStack(spacing: 6) {
                 MessageMetadata(message: message)
+                if prefs.tags { TagPills(tags: model.tags.shown(message, in: model.timeline.id)) }
                 if let selected {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                         .font(.callout).foregroundStyle(Color.accentColor)
@@ -111,6 +112,8 @@ struct MessageRow: View {
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
             }
+            if prefs.tags && model.tags.pending.contains(message.id) { Text("Updating tags…").font(.caption) }
+            if prefs.tags, let issue = model.tags.failures[message.id] { Text(issue).font(.caption).foregroundStyle(.red) }
             if copied { Text("Copied").font(.caption) }
             if prefs.favorites && model.isFavorite(message.id) { Image(systemName: "star.fill").font(.caption).accessibilityLabel("Favorite") }
         }
@@ -124,7 +127,7 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
-        .contextMenu { if selection == nil && !history { contextActions } }
+        .contextMenu { if selection == nil { if !history { contextActions } else if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) } } }
         .accessibilityActions { if selection == nil && !history { contextActions } }
         .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
             Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
@@ -188,6 +191,7 @@ struct MessageRow: View {
 
     /// Selection is a toolbar mode; a message menu acts only on this message.
     @ViewBuilder private var contextActions: some View {
+        if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
         if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
