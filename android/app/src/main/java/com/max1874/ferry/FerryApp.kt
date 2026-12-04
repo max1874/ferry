@@ -137,6 +137,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                         onDownload = { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) },
                     ) }
                 }
+                if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
                 }
@@ -323,6 +324,8 @@ private fun TimelineScreen(
                 IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                     StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
                 }
+                if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
+                    modifier = Modifier.semantics { contentDescription = "Favorites" }) { StrokeIcon(starIconPaths, LocalContentColor.current, size = 22.dp) }
                 Text("Ferry", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 if (state.messages.isNotEmpty()) {
                     TextButton(onClick = model::startRecallSelection,
@@ -356,14 +359,7 @@ private fun TimelineScreen(
                 verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp),
             ) {
                 items(state.messages, key = { it.id }) { message ->
-                    MessageRow(message, state.downloadingMessageId == message.id,
-                        state.downloadingMessageId != null, onDownload,
-                        images = state.images, onLoadImage = model::loadImage,
-                        display = state.display, currentDevice = state.currentDevice, senderPhotos = state.senderPhotos, onLoadSenderPhoto = model::requestSenderPhoto,
-                        recalling = message.id in state.recalling, onRecall = { model.recall(message) },
-                        editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile,
-                        onEdit = { model.beginEdit(message.id) },
-                        selection = batch, onToggleSelection = { model.toggleRecallSelection(message.id) })
+                    MessageRow(message, state, model, onDownload)
                 }
             }
             // Return to the newest message without sending the draft.
@@ -399,12 +395,21 @@ private fun TimelineScreen(
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
-private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy: Boolean,
-                       onDownload: (String, FerryFile) -> Unit,
-                       images: Map<String, Bitmap?>, onLoadImage: (FerryMessage.File, Boolean) -> Unit,
-                       display: DisplayOptions, currentDevice: FerryDevice?, senderPhotos: Map<String, Bitmap?>, onLoadSenderPhoto: (String, String) -> Unit,
-                       recalling: Boolean, onRecall: () -> Unit, editable: Boolean, onEdit: () -> Unit,
-                       selection: BulkRecall?, onToggleSelection: () -> Unit) {
+internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: FerryViewModel,
+                        onDownload: (String, FerryFile) -> Unit, selection: BulkRecall? = state.bulkRecall) {
+    val downloading = state.downloadingMessageId == message.id
+    val downloadBusy = state.downloadingMessageId != null
+    val images = state.images
+    val onLoadImage = model::loadImage
+    val display = state.display
+    val currentDevice = state.currentDevice
+    val senderPhotos = state.senderPhotos
+    val onLoadSenderPhoto = model::requestSenderPhoto
+    val recalling = message.id in state.recalling
+    val onRecall = { model.recall(message) }
+    val editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
+    val onEdit = { model.beginEdit(message.id) }
+    val onToggleSelection = { model.toggleRecallSelection(message.id) }
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall && selection == null) {
         AlertDialog(
@@ -473,6 +478,7 @@ private fun MessageRow(message: FerryMessage, downloading: Boolean, downloadBusy
                     CopyButton(message.text, enabled = interactive)
                     if (editable) ActionButton(editIconPaths, "Edit", enabled = interactive && !recalling, onClick = onEdit)
                 }
+                if (state.display.favorites && state.favorites.pollCursor != null) FavoriteButton(message, state, model)
                 ActionButton(recallIconPaths, if (recalling) "Deleting…" else "Delete", enabled = interactive && !recalling) {
                     confirmingRecall = true
                 }
@@ -693,7 +699,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
 }
 
 @Composable
-private fun ErrorText(value: String) {
+internal fun ErrorText(value: String) {
     Text(value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
 }
 

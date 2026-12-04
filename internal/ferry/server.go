@@ -62,6 +62,8 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
 	api.HandleFunc("GET /api/v1/messages", s.listMessages)
+	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
+	api.HandleFunc("GET /api/v1/favorites", s.listFavorites)
 	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
@@ -280,6 +282,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
 	limit, err := s.store.maxFileBytes(r.Context())
@@ -306,6 +309,7 @@ func (s *server) accessStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
 	if !hasMediaType(r.Header.Get("Content-Type"), "application/json") {
@@ -488,9 +492,22 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	favoriteValues, includeFavorites := r.URL.Query()["after_favorite"]
+	var afterFavorite int64
+	if includeFavorites {
+		if len(favoriteValues) != 1 || favoriteValues[0] == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_favorite must be one non-negative integer")
+			return
+		}
+		afterFavorite, err = parseNonNegativeInt64(favoriteValues[0], 0)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "after_favorite must be one non-negative integer")
+			return
+		}
+	}
 	var messages any
 	var nextCursor int64
-	if modern {
+	if modern || includeFavorites {
 		var rows []Message
 		rows, nextCursor, err = s.store.ListMessages(r.Context(), after, limit)
 		for i := range rows {
@@ -515,6 +532,14 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		"next_cursor":            nextCursor,
 		"retracted_ids":          retractedIDs,
 		"next_retraction_cursor": nextRetractionCursor,
+	}
+	if includeFavorites {
+		changes, next, err := s.store.favoriteChanges(r.Context(), afterFavorite, limit)
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+		page["favorite_changes"], page["next_favorite_cursor"] = changes, next
 	}
 	if modern {
 		edits, nextEditCursor, err := s.store.ListEdits(r.Context(), afterEdit, limit)

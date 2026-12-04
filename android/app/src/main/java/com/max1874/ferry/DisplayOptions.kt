@@ -22,13 +22,14 @@ data class DisplayOptions(
     val paste: PasteChoice = PasteChoice.Ask,
     val showStorageIndicator: Boolean = true,
     val storageStyle: StorageStyle = StorageStyle.Ring,
+    val favorites: Boolean = true,
 ) {
     val profileConfigured: Boolean get() = aliasConfigured || photoConfigured
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name).put("autoImages", automaticImages)
         .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, fallback: T): T =
@@ -41,7 +42,7 @@ data class DisplayOptions(
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring))
+                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true))
         }
     }
 }

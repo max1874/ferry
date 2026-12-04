@@ -77,6 +77,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: native Change server opens above the current session with Cancel. Only a confirmed replacement retires the old session and its unsent work ([Changing server](change-server.md)).
 
+Current-source user behavior and feature boundaries are recorded in the [history, files and media guide](features.md). Shared favorites are shared message state; hiding their controls is a local preference and never removes another device's stars.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

@@ -2,7 +2,7 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Effective date: 2026-10-16
+Effective date: 2026-12-03
 
 This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (listed as FerryDrop) and the Ferry Android App.
 
@@ -24,6 +24,7 @@ The Server stores what is needed to show the shared timeline:
 
 - messages and uploaded files, exactly as sent, with each file's name, type and size, and for every message the time it was sent and the name, kind (for example iPhone or Android) and ID of the device that sent it;
 - for each joined device, its name, its kind, when it joined, and a hash of its token;
+- shared favorite state for current messages;
 - a verifier for the optional shared access password.
 
 This data lives in the Server's data directory on the machine that runs it. The Server's log records startup settings and errors; it does not log message contents. Whoever runs the Server controls this data, including backups and deletion. Revoking a device in the Web app invalidates its token.

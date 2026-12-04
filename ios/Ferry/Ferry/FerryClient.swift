@@ -16,6 +16,8 @@ protocol FerryServicing {
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage
+    func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload?
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
@@ -129,6 +131,21 @@ struct FerryClient: FerryServicing {
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0, afterEdit: Int64 = 0) async throws -> MessagesPage {
         try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
                        query: [URLQueryItem(name: "after", value: String(after)), URLQueryItem(name: "limit", value: String(MessagesPage.limit)), URLQueryItem(name: "after_retraction", value: String(afterRetraction)), URLQueryItem(name: "after_edit", value: String(afterEdit))])
+    }
+
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage {
+        try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
+            query: [.init(name: "after", value: String(after)), .init(name: "limit", value: String(MessagesPage.limit)),
+                    .init(name: "after_retraction", value: String(afterRetraction)), .init(name: "after_edit", value: String(afterEdit)),
+                    .init(name: "after_favorite", value: String(afterFavorite))])
+    }
+
+    func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
+        guard ProfileIdentity.validID(id) else { throw ClientError.invalidResponse }
+        let receipt: FavoriteChange = try await json(endpoint: endpoint, path: "/api/v1/messages/\(id)/favorite", method: "PUT", token: token,
+            body: try JSONSerialization.data(withJSONObject: ["favorite": value]), structuredError: true)
+        guard receipt.id == id, receipt.favorite == value, receipt.sequence >= 0, !value || receipt.sequence > 0 else { throw ClientError.invalidResponse }
+        return receipt
     }
 
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload {
@@ -249,5 +266,15 @@ struct FerryClient: FerryServicing {
 
     private var nativeDeviceKind: String {
         UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+    }
+}
+
+// Existing service doubles and older integrations retain their feed implementation.
+extension FerryServicing {
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage {
+        try await messages(endpoint: endpoint, token: token, after: after, afterRetraction: afterRetraction, afterEdit: afterEdit)
+    }
+    func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
+        throw TransferIssue("This server does not support favorites yet.")
     }
 }

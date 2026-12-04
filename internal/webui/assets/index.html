@@ -25,7 +25,11 @@
     <script src="/server-storage.js" defer></script>
     <script src="/device-presence.js" defer></script>
     <script src="/photo-crop.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/result-pages.js" defer></script>
+  <script src="/current-edits.js" defer></script>
+  <script src="/message-results.js" defer></script>
+  <script src="/favorites.js" defer></script>
+  <script src="/app.js" defer></script>
   </head>
   <body>
     <section class="access" id="local-gate" aria-labelledby="unlock-title" hidden>
@@ -111,6 +115,9 @@
         </div>
       </section>
       <div class="recall-toolbar" id="recall-toolbar" role="group" aria-label="Message selection" hidden>
+        <button class="secondary chat-icon" id="chat-favorites" type="button" aria-label="Favorites" title="Favorites" aria-controls="favorites-page">
+          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"></path></svg>
+        </button>
         <span id="recall-result" role="status"></span>
         <button class="secondary" id="select-messages" type="button">Select messages</button>
         <span id="selection-count" role="status" hidden></span>
@@ -179,6 +186,16 @@
       </footer>
     </main>
 
+    <main class="devices-page" id="favorites-page" hidden>
+      <div class="devices-content">
+        <div class="page-bar" role="group" aria-label="Favorites controls"><button id="favorites-back" class="secondary back-to-chat" type="button" data-opener="chat-favorites"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"></path></svg>Back to timeline</button></div>
+        <header class="devices-head"><p>Ferry timeline</p><h1 id="favorites-title" tabindex="-1">Favorites</h1></header>
+        <p>Star a message in the timeline to save it here for all connected devices.</p>
+        <p id="favorites-status" role="status"></p>
+        <section class="messages" id="favorites-results" aria-label="Favorite messages"></section>
+        <button class="secondary" id="favorites-more" type="button" aria-controls="favorites-results" hidden>More favorites</button>
+      </div>
+    </main>
     <main class="devices-page" id="devices-page" hidden>
       <div class="devices-content">
         <header class="devices-head">
@@ -269,6 +286,7 @@
           <section class="access-settings settings-split" aria-labelledby="composer-title">
             <h3 id="composer-title">Writing and sending</h3>
             <div class="settings-fields">
+              <div class="panel-copy"><div class="settings-checks"><label><input type="checkbox" id="show-favorites" checked>Favorites</label></div><p>Off hides stars and the Favorites page here. Other devices still see your stars.</p></div>
               <div class="settings-checks"><label><input id="offer-long-paste" type="checkbox" checked>Offer .txt for long pasted text</label></div>
               <div class="panel-copy">
                 <label class="settings-choice">Pasted text over 64 KiB<select id="long-paste" aria-describedby="paste-hint"><option value="ask">Ask before queuing a .txt</option><option value="queue">Queue a .txt directly</option></select></label>

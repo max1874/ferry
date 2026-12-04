@@ -115,11 +115,15 @@ struct MessagesPage: Decodable, Sendable {
     let edits: [MessagePayload]
     let nextEditCursor: Int64
     let supportsEdits: Bool
+    var favorites: [FavoriteChange] = []
+    var nextFavoriteCursor: Int64 = 0
+    var supportsFavorites = false
 
-    func hasMore(after: Int64, afterRetraction: Int64, afterEdit: Int64 = 0) -> Bool {
+    func hasMore(after: Int64, afterRetraction: Int64, afterEdit: Int64 = 0, afterFavorite: Int64 = 0) -> Bool {
         (messages.count == Self.limit && nextCursor > after) ||
         (retractedIDs.count == Self.limit && nextRetractionCursor > afterRetraction) ||
-        (edits.count == Self.limit && nextEditCursor > afterEdit)
+        (edits.count == Self.limit && nextEditCursor > afterEdit) ||
+        (favorites.count == Self.limit && nextFavoriteCursor > afterFavorite)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -128,6 +132,7 @@ struct MessagesPage: Decodable, Sendable {
         case retractedIDs = "retracted_ids"
         case nextRetractionCursor = "next_retraction_cursor"
         case edits = "edited_messages", nextEditCursor = "next_edit_cursor"
+        case favorites = "favorite_changes", nextFavoriteCursor = "next_favorite_cursor"
     }
 
     init(messages: [MessagePayload], nextCursor: Int64, retractedIDs: [String] = [], nextRetractionCursor: Int64 = 0, edits: [MessagePayload] = [], nextEditCursor: Int64 = 0, supportsEdits: Bool = false) {
@@ -151,6 +156,13 @@ struct MessagesPage: Decodable, Sendable {
         }
         supportsEdits = announced != nil
         nextEditCursor = announced ?? 0
+        favorites = try values.decodeIfPresent([FavoriteChange].self, forKey: .favorites) ?? []
+        let favoriteMark = try values.decodeIfPresent(Int64.self, forKey: .nextFavoriteCursor)
+        supportsFavorites = favoriteMark != nil
+        nextFavoriteCursor = favoriteMark ?? 0
+        guard nextFavoriteCursor >= 0, favorites.allSatisfy({ $0.sequence > 0 && $0.sequence <= nextFavoriteCursor }) else {
+            throw DecodingError.dataCorruptedError(forKey: .nextFavoriteCursor, in: values, debugDescription: "Invalid favorite cursor")
+        }
     }
 }
 

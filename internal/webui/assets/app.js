@@ -100,10 +100,24 @@ let selectingMessages = false;
 let recallingSelection = false;
 // Kept after a partial attempt so its remaining selection offers Retry.
 let recallAttempt = null;
-const rendered = new Set();
+const rendered = new Map();
 const messageData = new Map();
 const preferences = browserSettings.values;
 let supportsProfiles = false;
+const favoritesButton = document.querySelector('#chat-favorites');
+const favoritesPage = document.querySelector('#favorites-page');
+const currentEdits = createTimelineEdits(editVersion, id => messageData.get(id), retracted);
+const favorites = createFavorites({
+  rows: rendered, recalled: retracted, messagesElement,
+  session: () => localGate.open && currentDevice && authController.signal,
+  actionScope: confirmationScope, put: putFavorite, reveal: openFavoriteMessage,
+  latest: id => messageData.get(id) || currentEdits.pending(id), searchRow: () => null,
+  checkOriginals: currentEdits.commit,
+  fetchPage: (before, signal) => readCurrentOriginals('/api/v1/favorites?limit=' + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
+});
+favoritesButton.addEventListener('click', () => { if (favorites.shown) selectView('favorites'); });
+document.querySelector('#favorites-back').addEventListener('click',()=>{selectView('timeline');favoritesButton.focus({preventScroll:true});});
+
 
 const DEVICE_ICON_PATHS = Object.freeze({
   iphone: ["M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5", "M11 4h2", "M12 17v.01"],
@@ -119,6 +133,7 @@ const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
   edit: ["M16 3l5 5", "M4 16L16 4a2.1 2.1 0 0 1 3 3L7 19l-4 1z"],
+  favorite: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
 
@@ -199,6 +214,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  favorites.reset(); currentEdits.clear();
   closeEditor();
   editCursor = 0;
   supportsEdit = false;
@@ -361,6 +377,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  favorites.reset(); favoritesPage.hidden = true;
   closeEditor();
   supportsEdit = false;
   stopDeviceReads();
@@ -426,6 +443,7 @@ function selectView(view) {
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === "settings";
+  favoritesPage.hidden = !(connected && view === "favorites" && preferences["show-favorites"]);
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive;
   devicesPage.hidden = !devicesActive;
@@ -452,6 +470,7 @@ function selectView(view) {
     profiles.close();
     localGate.clearPasswords();
   }
+  favorites.viewChanged();
   updateJumpToBottom();
 }
 
@@ -558,15 +577,7 @@ function formatSize(bytes) {
   return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
 }
 
-function renderMessage(message) {
-  // A hidden tab still renders what a poll already fetched: the cursor moves past it.
-  if (!localGate.open) return;
-  if (retracted.has(message.id)) return;
-  if (rendered.has(message.id)) { receiveEdit(message); return; }
-  rendered.add(message.id);
-  messageData.set(message.id, message);
-  welcome.hidden = true;
-
+function messageFrame(message) {
   const article = document.createElement("article");
   article.className = "message";
   article.classList.toggle("is-current-device", message.is_current_device === true);
@@ -588,8 +599,6 @@ function renderMessage(message) {
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   head.append(sourceIcon, sender, time);
 
-  const actions = document.createElement("div");
-  actions.className = "message-actions";
   if (message.kind === "text") {
     const text = document.createElement("p");
     text.className = "message-text";
@@ -598,28 +607,34 @@ function renderMessage(message) {
     const edited = document.createElement("span");
     edited.className = "edited-by";
     time.before(edited);
-    actions.append(editControl(message, article), copyControl(text));
   } else if (message.kind === "file") {
     displayFile(body, message);
   } else {
     return;
   }
 
-  const choice = document.createElement("input");
-  choice.type = "checkbox";
-  choice.className = "recall-choice";
-  choice.disabled = recallingSelection;
-  const description = message.kind === "text" ? message.text.slice(0, 80) : message.file.name;
-  choice.setAttribute("aria-label", `Select message from ${message.sender_name}: ${description}`);
-  // The checkbox sits on the sender's side: before the source icon on
-  // left-aligned rows, after the time on this device's right-aligned rows.
-  if (article.classList.contains("is-current-device")) head.append(choice);
-  else head.prepend(choice);
-  actions.append(retractControl(message));
-  article.append(head, body, actions);
-  messagesElement.append(article);
+  article.append(head, body);
   profiles.decorate(message, sourceIcon, sender);
-  if (message.kind === "text") paintEditedText(article, message);
+  if (message.kind === 'text') paintEditedText(article, message);
+  return {article, message, head, body};
+}
+function renderMessage(message) {
+  if (!localGate.open || retracted.has(message.id)) return;
+  if (rendered.has(message.id)) { receiveEdit(message); return; }
+  messageData.set(message.id, message); welcome.hidden = true;
+  const row = messageFrame(message); if (!row) return;
+  const {article, head, body} = row;
+  const actions = document.createElement('div'); actions.className = 'message-actions';
+  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(body.querySelector('.message-text')));
+  const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
+  choice.disabled = recallingSelection;
+  const description = message.kind === 'text' ? message.text.slice(0,80) : message.file.name;
+  choice.setAttribute('aria-label', 'Select message from ' + message.sender_name + ': ' + description);
+  if (article.classList.contains('is-current-device')) head.append(choice); else head.prepend(choice);
+  const star = actionButton('Add to favorites', ACTION_ICON_PATHS.favorite); star.classList.add('favorite-action');
+  star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
+  actions.append(star, retractControl(message)); article.append(actions);
+  rendered.set(message.id, row); messagesElement.append(article); favorites.updateRow(message.id);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
@@ -648,17 +663,12 @@ function followSenderProfiles(rows) {
 function removeMessage(id) {
   recoverDeletedEdit(id);
   retracted.add(id);
+  favorites.forget(id); currentEdits.forget(id);
   messageData.delete(id);
   const article = messagesElement.querySelector(`[data-message-id="${id}"]`);
   const restoreFocus = article?.contains(document.activeElement);
-  for (const figure of article?.querySelectorAll("figure") || []) imageObserver.unobserve(figure);
+  for (const figure of article?.querySelectorAll("figure") || []) disposeFigure(figure);
   article?.remove();
-  const objectURL = messageImages.get(id);
-  if (objectURL) {
-    document.querySelector(`.viewer[data-message-id="${id}"]`)?.dispatchEvent(new Event("click"));
-    URL.revokeObjectURL(objectURL);
-    messageImages.delete(id);
-  }
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0 || Boolean(editor);
@@ -671,7 +681,7 @@ function removeMessage(id) {
 }
 
 function editVersion(message) {
-  return Number.isSafeInteger(message.edit_sequence) && message.edit_sequence > 0 ? message.edit_sequence : 0;
+  return Number.isSafeInteger(message?.edit_sequence) && message.edit_sequence > 0 ? message.edit_sequence : 0;
 }
 
 function paintEditedText(article, message) {
@@ -694,12 +704,14 @@ function paintEditedText(article, message) {
 function receiveEdit(version) {
   if (!version || retracted.has(version.id)) return;
   const message = messageData.get(version.id);
+  if (!message) { if (currentEdits.observe(version, cursor)) favorites.updateRow(version.id, version); return; }
   if (!message || message.kind !== 'text' || version.kind !== 'text' || typeof version.text !== 'string' || editVersion(version) <= editVersion(message)) return;
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
   Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article) paintEditedText(article, message);
+  favorites.updateRow(message.id, message);
   if (editor?.message === message) refreshEditor();
 }
 
@@ -914,6 +926,7 @@ function checkedMessages() {
 
 function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
+  favoritesButton.hidden = selectingMessages || !favorites.shown;
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
   selectMessagesButton.hidden = selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
@@ -1079,13 +1092,12 @@ function fileCard(message) {
   return link;
 }
 
+function disposeFigure(figure) {
+  imageObserver.unobserve(figure); pendingImages.delete(figure);
+  const url = messageImages.get(figure); if (url) { URL.revokeObjectURL(url); messageImages.delete(figure); }
+}
 function displayFile(body, message) {
-  for (const figure of body.querySelectorAll("figure")) { imageObserver.unobserve(figure); pendingImages.delete(figure); }
-  const previous = messageImages.get(message.id);
-  if (previous) {
-    document.querySelector(`.viewer[data-message-id="${message.id}"]`)?.dispatchEvent(new Event("click"));
-    URL.revokeObjectURL(previous); messageImages.delete(message.id);
-  }
+  for (const figure of body.querySelectorAll("figure")) disposeFigure(figure);
   body.classList.remove("has-image");
   body.replaceChildren();
   const eligible = isImageFile(message.file) && message.file.size > 0 && message.file.size <= MAX_IMAGE_PREVIEW_BYTES;
@@ -1146,7 +1158,7 @@ async function loadMessageImage(figure) {
     if (generation !== authGeneration) return retryMessageImage(figure);
     if (retracted.has(message.id) || !figure.isConnected) return;
     const objectURL = URL.createObjectURL(blob);
-    messageImages.set(message.id, objectURL);
+    messageImages.set(figure, objectURL);
     const image = figure.querySelector("img");
     image.addEventListener("load", () => {
       figure.classList.remove("is-loading");
@@ -1172,6 +1184,7 @@ function retryMessageImage(figure) {
 
 // The bubble tightened its padding for an image; a card needs it back.
 function fallBackToFileCard(figure, message) {
+  disposeFigure(figure);
   figure.closest(".message-body")?.classList.remove("has-image");
   figure.replaceWith(fileCard(message));
 }
@@ -1385,7 +1398,7 @@ function loadMessages() {
 async function readMessages() {
   const generation = authGeneration, read = ++readSerial;
   try {
-    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}&limit=200`, { cache: "no-store", signal: authController.signal });
+    const response = await authenticatedFetch(`/api/v1/messages?after=${cursor}&after_retraction=${retractionCursor}&after_edit=${editCursor}${favorites.query()}&limit=200`, { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
@@ -1409,7 +1422,9 @@ async function readMessages() {
     refreshEditor();
     cursor = payload.next_cursor;
     retractionCursor = payload.next_retraction_cursor || 0;
-    if (payload.messages.length < 200) completeRead = read;
+    const moreStars = favorites.readPage(payload, 200, payload.messages.length === 200 || edits.length === 200 || payload.retracted_ids?.length === 200);
+    renderRecallToolbar();
+    if (payload.messages.length < 200 && !moreStars) completeRead = read;
     welcomeGuide.hidden = false;
     connectionElement.textContent = "Local";
     connectionError = "";
@@ -1758,6 +1773,12 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
+  favorites.preferenceChanged(id);
+  if (id === 'show-favorites') {
+    document.documentElement.classList.toggle('no-favorites', !preferences['show-favorites']);
+    if (activeView === 'favorites' && !preferences['show-favorites']) selectView('timeline');
+    renderRecallToolbar(); return;
+  }
   if (id === "storage-enabled" || id === "storage-style") sidebarLayout.footer.appearance();
   if (id === "images") for (const message of messageData.values()) {
     if (message.kind !== "file") continue;
@@ -2133,3 +2154,44 @@ const localGate = createLocalGate({
 updateComposer();
 resizeComposer();
 localGate.check();
+
+function confirmationScope(origin) {
+  if (!localGate.open || document.hidden || !currentDevice || authController.signal.aborted ||
+      !origin?.isConnected || origin.closest('[hidden]') || (!storageError && deviceToken !== readStoredToken())) return null;
+  return authGeneration + ':' + confirmationVisit + ':' + activeView;
+}
+async function putFavorite(id, favorite, signal) {
+  const response = await authenticatedFetch('/api/v1/messages/' + encodeURIComponent(id) + '/favorite', {
+    method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({favorite}), signal,
+  });
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess('This device is no longer connected.');
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+async function readCurrentOriginals(path, signal) {
+  return currentEdits.read(async () => {
+    const response = await authenticatedFetch(path, {cache:'no-store', signal});
+    signal.throwIfAborted();
+  if (response.status === 401) showAccess('This device is no longer connected.');
+    if (!response.ok) throw new Error(await readError(response));
+    return response.json();
+  }, signal);
+}
+async function openFavoriteMessage(id, sequence, signal) {
+  const generation = authGeneration;
+  if (!rendered.has(id)) {
+    const page = await readCurrentOriginals('/api/v1/messages?after=' + (sequence-1) + '&limit=1&after_edit=0', signal);
+    signal.throwIfAborted();
+    const original = page.messages?.find(m => m.id === id && m.sequence === sequence);
+    if (!original || retracted.has(id) || generation !== authGeneration) throw new Error('The original message is no longer available.');
+    currentEdits.commit(page); renderMessage(page.messages.find(m => m.id === id));
+  }
+  if (retracted.has(id)) throw new Error('The original message was deleted.');
+  selectView('timeline'); focusTimelineMessage(id);
+}
+function focusTimelineMessage(id) {
+  const row = rendered.get(id)?.article; if (!row) return;
+  row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
+  row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
+}

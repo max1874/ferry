@@ -66,11 +66,11 @@ func TestMessagesUseCompactUserBubbles(t *testing.T) {
 		t.Fatalf("app status = %d", app.Code)
 	}
 	javascript := app.Body.String()
+	// bulk-recall.test.cjs exercises actual bubble geometry and action interactions.
 	for _, contract := range []string{
 		`body.className = "message-body"`,
 		`sourceIcon.className = "message-source-icon"`,
 		`article.classList.toggle("is-current-device", message.is_current_device === true)`,
-		`article.append(head, body, actions)`,
 	} {
 		if !strings.Contains(javascript, contract) {
 			t.Errorf("app.js does not contain bubble contract %q", contract)

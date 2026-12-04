@@ -68,6 +68,9 @@ struct SettingsView: View {
             } header: {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads. Links are shown as addresses.") }
+            Section("Timeline features") {
+                Toggle("Favorites", isOn: prefs.$favorites)
+            }
             Section {
                 Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)
                 if prefs.offerTextFile {

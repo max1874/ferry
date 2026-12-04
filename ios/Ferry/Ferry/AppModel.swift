@@ -97,6 +97,10 @@ final class AppModel {
     private var retractionCursor: Int64 = 0
     private(set) var supportsTextEdits = false
     private var editCursor: Int64 = 0
+    private var favoriteCursor: Int64 = 0
+    private(set) var favorites: [String: FavoriteChange] = [:]
+    private(set) var supportsFavorites = false
+    private(set) var starring: Set<String> = []
     private var pendingEdits: [String: MessagePayload] = [:]
     private var editTasks: [String: Task<MessagePayload, Error>] = [:]
     private enum MessageState: Equatable { case visible, retracted }
@@ -342,6 +346,7 @@ final class AppModel {
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
         pendingEdits[id] = nil
+        favorites[id] = nil
         // A recalled item leaves the selection with its row. Outside a running
         // batch, selection ends once nothing is left to act on.
         if var selection = recallSelection {
@@ -828,6 +833,7 @@ final class AppModel {
         loadingImages = []
         cursor = 0
         retractionCursor = 0
+        favoriteCursor = 0; favorites = [:]; supportsFavorites = false; starring = []
         editCursor = 0; pendingEdits = [:]; supportsTextEdits = false
         editTasks.values.forEach { $0.cancel() }; editTasks = [:]
         messageStates = [:]
@@ -888,10 +894,12 @@ final class AppModel {
     private func refreshMessages(generation current: UUID) async -> Bool {
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         do {
-            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor)
+            let page = try await client.messages(endpoint: endpoint, token: token, after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor)
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return false }
             supportsTextEdits = page.supportsEdits
-            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor)
+            supportsFavorites = page.supportsFavorites
+            page.favorites.forEach(mergeFavorite)
+            let more = page.hasMore(after: cursor, afterRetraction: retractionCursor, afterEdit: editCursor, afterFavorite: favoriteCursor)
             page.retractedIDs.forEach(removeMessage)
             append(page.messages)
             append(page.edits, allowInsert: false)
@@ -899,6 +907,7 @@ final class AppModel {
             cursor = max(cursor, page.nextCursor)
             retractionCursor = max(retractionCursor, page.nextRetractionCursor)
             editCursor = max(editCursor, page.nextEditCursor)
+            favoriteCursor = max(favoriteCursor, page.nextFavoriteCursor)
             phase = .connected
             statusMessage = nil
             return more
@@ -970,6 +979,35 @@ final class AppModel {
         let overlaps = messages.last.map { $0.sequence > first.sequence } ?? false
         messages.append(contentsOf: fresh)
         if overlaps { messages.sort { $0.sequence < $1.sequence } }
+    }
+
+    func isFavorite(_ id: String) -> Bool { favorites[id]?.favorite == true }
+
+    private func mergeFavorite(_ change: FavoriteChange) {
+        guard messageStates[change.id] != .retracted, change.sequence > (favorites[change.id]?.sequence ?? 0) else { return }
+        favorites[change.id] = change
+    }
+
+    func favoriteRemoval(for message: MessagePayload) -> FavoriteRemoval? {
+        FavoriteRemoval(messageID: message.id, star: favorites[message.id], session: sessionID)
+    }
+
+    func setFavorite(_ message: MessagePayload, value: Bool, confirmation: FavoriteRemoval? = nil) async {
+        guard supportsFavorites, !starring.contains(message.id), messageStates[message.id] != .retracted else { return }
+        if !value {
+            guard let confirmation, confirmation.applies(star: favorites[message.id], listed: messages.contains { $0.id == message.id }, session: sessionID) else { return }
+        }
+        let current = generation
+        starring.insert(message.id)
+        defer { if current == generation { starring.remove(message.id) } }
+        do {
+            let change = try await foreground { try await $0.setFavorite(endpoint: $1, token: $2, id: message.id, value: value) }
+            guard current == generation else { return }
+            mergeFavorite(change)
+        } catch {
+            guard current == generation, !Task.isCancelled else { return }
+            sendError = "Could not update favorite: \(error.localizedDescription)"
+        }
     }
 
     func editText(_ original: MessagePayload, text: String) async throws {

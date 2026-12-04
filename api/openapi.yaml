@@ -289,13 +289,13 @@ paths:
         keep exactly the fields below. File messages over 64 MiB, the released Android
         app's limit, are left out before limit applies, so a page never fails to decode
         and a run of them cannot end a sync early; retractions are not filtered. New
-        message fields and larger files reach newer clients only when after_edit is
+        message fields and larger files reach newer clients only when after_edit or after_favorite is
         present. That opt-in returns ModernMessagePage with independent message,
         retraction and edit cursors. Edits include only the latest version of each
         changed text message; deleted messages and pending deletion intents are
         excluded before the edit page limit applies. All cursors echo their request
         value when their page is empty. Continue until all three pages are shorter
-        than limit.
+        than limit. after_favorite adds an independent favorite_changes stream and next_favorite_cursor; unstars are retained, replays do not allocate a version.
       parameters:
         - name: after
           in: query
@@ -304,6 +304,10 @@ paths:
           in: query
           description: Independent retraction cursor; continue until both pages are shorter than limit.
           schema: { type: integer, minimum: 0, default: 0 }
+        - name: after_favorite
+          in: query
+          description: Opts into favorite changes and the modern feed. Pass 0 initially; exactly one non-negative integer.
+          schema: { type: integer, format: int64, minimum: 0 }
         - name: after_edit
           in: query
           description: Opts in to the modern feed, which includes files above 64 MiB. Pass 0 initially. Must occur exactly once if present.
@@ -486,6 +490,44 @@ paths:
           content:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/favorite:
+    put:
+      description: Set the shared favorite state. Idempotent requests preserve the sequence. Deleting content deletes its favorite too.
+      parameters:
+        - { name: message_id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{32}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite]
+              properties:
+                favorite: { type: boolean }
+              additionalProperties: false
+      responses:
+        "200":
+          description: The committed shared state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FavoriteChange" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/v1/favorites:
+    get:
+      description: Live starred messages in descending creation order, including current edit and favorite state. A page excludes pending deletion intents.
+      parameters:
+        - { name: before, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Requested favorite page and four change-feed watermarks from the same read snapshot, plus an exclusive older-page cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnapshotMessagePage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     deviceBearer:
@@ -604,7 +646,7 @@ components:
       additionalProperties: false
     ModernMessagePage:
       type: object
-      required: [messages, next_cursor, retracted_ids, next_retraction_cursor, edited_messages, next_edit_cursor]
+      required: [messages, next_cursor, retracted_ids, next_retraction_cursor]
       properties:
         messages:
           type: array
@@ -618,6 +660,10 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ModernMessage" }
         next_edit_cursor: { type: integer, format: int64, minimum: 0 }
+        favorite_changes:
+          type: array
+          items: { $ref: "#/components/schemas/FavoriteChange" }
+        next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
       additionalProperties: false
     ModernFileInfo:
       type: object
@@ -669,6 +715,36 @@ components:
         - $ref: "#/components/schemas/ModernFileMessage"
       discriminator:
         propertyName: kind
+    FavoriteChange:
+      type: object
+      required: [id, favorite, sequence]
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        favorite: { type: boolean }
+        sequence: { type: integer, format: int64, minimum: 0 }
+      additionalProperties: false
+    SnapshotMessagePage:
+      type: object
+      required: [messages, favorite_changes, has_more, next_before, next_cursor, next_retraction_cursor, next_edit_cursor, next_favorite_cursor]
+      properties:
+        messages: { type: array, items: { $ref: "#/components/schemas/ModernMessage" } }
+        favorite_changes: { type: array, items: { $ref: "#/components/schemas/FavoriteChange" } }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64, minimum: 0 }
+        next_cursor: { type: integer, format: int64, minimum: 0 }
+        next_retraction_cursor: { type: integer, format: int64, minimum: 0 }
+        next_edit_cursor: { type: integer, format: int64, minimum: 0 }
+        next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
+      additionalProperties: false
+    MessageResultPage:
+      type: object
+      required: [messages, favorite_changes, has_more, next_before]
+      properties:
+        messages: { type: array, items: { $ref: "#/components/schemas/ModernMessage" } }
+        favorite_changes: { type: array, items: { $ref: "#/components/schemas/FavoriteChange" } }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64, minimum: 0 }
+      additionalProperties: false
     Error:
       type: object
       required: [error]
