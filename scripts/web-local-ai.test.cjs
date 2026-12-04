@@ -8,6 +8,7 @@ const {startFixture, sendText, enableLinkPreviews} = require('./web-test-fixture
 const {clickChatAction} = require('../internal/webui/test-actions.cjs');
 
 require('./web-reply-quote-cases.cjs')({enable, call, ok});
+require('./web-artifact-menu-cases.cjs')({enable, sendTurn, call, ok});
 const ID = () => randomBytes(16).toString('hex');
 const settingsPath = '/api/v1/settings/local-ai';
 require('./web-turn-activity-cases.cjs')({enable, sendTurn});
@@ -307,4 +308,86 @@ test('a live Agent reply and a changed menu do not move a reader away from older
   await newest.getByRole('button',{name:'Less',exact:true}).waitFor({state:'attached'});
   assert.ok(Math.abs(await y()-first)<=2,'Updating an offscreen menu moved the visible message');
   assert.deepEqual(errors,[]);
+});
+
+test('media: picker and drop stay local; explicit Send leases exactly the ordered bytes and optional literal caption', async t => {
+  const {page,peer,root,claim,result,readAttachment,errors} = await enable(t,true);
+  const log = writes(page), sent = [];
+  page.on('request',r => { if(r.method()==='POST' && new URL(r.url()).pathname===root+'/interactions') sent.push(r.postDataJSON()); });
+  const files = [selected('same.bin',[4,0,255]),selected('same.bin',[9,8])], caption = '/status';
+  const chooser = page.waitForEvent('filechooser'); await page.locator('#attach').click(); await page.locator('#choose-files').click();
+  await (await chooser).setFiles(files);
+  await page.locator('#text').fill(caption); await drop(page,'tail.txt');
+  assert.deepEqual(await names(page),['same.bin','same.bin','tail.txt']); assert.deepEqual(log,[]); assert.equal((await claim()).job,null);
+  await page.locator('#send').click(); await page.locator('#attachment-queue li').first().waitFor({state:'detached'});
+  assert.deepEqual(log,[...Array(3).fill(root+'/messages/file'),root+'/interactions']);
+  assert.deepEqual(await names(page),[]); assert.equal(await page.locator('#text').inputValue(),'');
+  const first = await claim(), ids = first.job.attachments.map(a=>a.id);
+  assert.equal(first.job.text,caption); assert.equal(first.job.kind,'prompt'); assert.equal(new Set(ids).size,3);
+  assert.deepEqual(sent,[{id:first.job.id,revision:first.generation,kind:'prompt',text:caption,file_ids:ids}]);
+  for (const [i,bytes] of [files[0].buffer,files[1].buffer,Buffer.from('local draft')].entries()) assert.deepEqual(await readAttachment(first,ids[i]),bytes);
+  await result(first,'Group received.');
+  // A second Send is independent, even with no caption and the same file.
+  await page.locator('#file').setInputFiles(files[0]); await page.locator('#send').click(); await page.locator('#attachment-queue li').first().waitFor({state:'detached'});
+  const second = await claim(); assert.notEqual(first.job.id,second.job.id); assert.equal(sent[1].text,'');
+  assert.equal(second.job.attachments.length,1); assert.deepEqual(await readAttachment(second,sent[1].file_ids[0]),files[0].buffer);
+  await result(second,'Single received.'); assert.equal((await claim()).job,null);
+  // An ordinary timeline still uploads files without submitting or erasing its text draft.
+  const ordinary = writes(peer); await peer.locator('#text').fill('keep on Default'); await peer.locator('#file').setInputFiles(files[0]);
+  await peer.locator('#send').click(); await peer.locator('#messages .file-title').filter({hasText:'same.bin'}).waitFor();
+  assert.equal(await peer.locator('#text').inputValue(),'keep on Default'); assert.deepEqual(ordinary,['/api/v1/messages/file']);
+  assert.equal((await claim()).job,null); assert.deepEqual(errors,[]);
+});
+
+test('media: legacy connector explicitly refuses; no covert upload, bare caption or job', async t => {
+  const {page,claim,errors} = await enable(t); const log = writes(page);
+  await page.locator('#text').fill('private caption'); await drop(page,'private.txt');
+  await page.locator('#interaction-state').filter({hasText:'does not support file turns'}).waitFor();
+  assert.ok(await page.locator('#send').isDisabled()); await page.locator('#text').press('Enter');
+  await page.locator('#composer').evaluate(form => form.requestSubmit());
+  assert.deepEqual(await names(page),['private.txt']); assert.equal(await page.locator('#text').inputValue(),'private caption');
+  assert.deepEqual(log,[]); assert.equal((await claim()).job,null); assert.deepEqual(errors,[]);
+});
+
+test('media: definite partial rejection resumes only on Send; lost interaction ACK checks the same receipt without replay', async t => {
+  const {page,root,claim,errors} = await enable(t,true), log = writes(page);
+  let attempts = 0, receipt;
+  await page.route('**'+root+'/messages/file',route => ++attempts===2 ? route.fulfill({status:400,json:{error:{code:'invalid_request',message:'Fixture upload rejected'}}}) : route.continue());
+  await page.route('**'+root+'/interactions',async route => {
+    const response = await route.fetch({maxRedirects:0}); assert.ok(response.ok()); receipt = await response.json(); await route.abort();
+  });
+  const files = [selected('one.bin',[1]),selected('two.bin',[2]),selected('three.bin',[3])];
+  await page.locator('#file').setInputFiles(files); await page.locator('#text').fill('keep until receipt'); await page.locator('#send').click();
+  await feedback(page,'1 of 3 uploads confirmed'); assert.deepEqual(await names(page),files.map(f=>f.name));
+  assert.equal((await claim()).job,null); assert.deepEqual(log,Array(2).fill(root+'/messages/file'));
+  await page.locator('#send').click(); await feedback(page,'Outcome unknown'); assert.ok(await page.locator('#send').isDisabled());
+  await drop(page,'do-not-add.txt'); await page.locator('#composer').evaluate(form=>form.requestSubmit());
+  assert.deepEqual(await names(page),files.map(f=>f.name)); assert.equal(await page.locator('#text').inputValue(),'keep until receipt');
+  await page.locator('#text').fill('a different draft'); const job = (await claim()).job; assert.equal(job.id,receipt.id);
+  assert.deepEqual(job.attachments.map(a=>a.name),files.map(f=>f.name));
+  const check = page.waitForRequest(r=>r.method()==='GET' && new URL(r.url()).pathname===root+'/interactions/'+receipt.id);
+  await page.locator('#interaction-check').click(); await check; await page.locator('#turn-toggle').click();
+  await page.locator('#turn-status').filter({hasText:'Working'}).waitFor();
+  assert.equal(await page.locator('#text').inputValue(),'a different draft'); assert.deepEqual(await names(page),[]);
+  assert.deepEqual(log,[...Array(4).fill(root+'/messages/file'),root+'/interactions']); assert.deepEqual(errors,[]);
+});
+
+test('media: ambiguous upload keeps the complete draft locked, never guesses an ID or submits a subset', async t => {
+  const {page,root,origin,device,claim,errors} = await enable(t,true), log = writes(page);
+  const files = ['first','uncertain','tail'].map(name=>selected(name,name)); let n = 0;
+  await page.route('**'+root+'/messages/file',async route => {
+    if (++n!==2) return route.continue();
+    const ack = await route.fetch({maxRedirects:0}); assert.equal(ack.status(),201);
+    await route.fulfill({status:201,json:{id:'not a file receipt'}}); // Bytes really arrived; the browser cannot identify them.
+  });
+  await page.locator('#file').setInputFiles(files); await page.locator('#text').fill('never send alone'); await page.locator('#send').click();
+  await feedback(page,'Upload outcome unknown for “uncertain”'); assert.ok(await page.locator('#interaction-check').isHidden());
+  assert.deepEqual(ok(await call(origin,device,root+'/messages'),200).messages.map(m=>m.file.name),['first','uncertain']);
+  assert.ok(await page.locator('#send').isDisabled()); assert.ok(await page.locator('.remove-file').first().isDisabled());
+  await page.locator('#composer').evaluate(form=>form.requestSubmit()); await drop(page,'do-not-add');
+  await page.locator('#interaction-new').click(); await page.locator('#app-confirm-cancel').click();
+  assert.deepEqual(await names(page),files.map(f=>f.name)); assert.equal(await page.locator('#text').inputValue(),'never send alone');
+  await page.locator('#interaction-new').click(); await page.locator('#app-confirm-accept').click(); await feedback(page,'File draft discarded.');
+  assert.deepEqual(await names(page),[]); assert.equal(await page.locator('#text').inputValue(),'');
+  assert.deepEqual(log,Array(2).fill(root+'/messages/file')); assert.equal((await claim()).job,null); assert.deepEqual(errors,[]);
 });

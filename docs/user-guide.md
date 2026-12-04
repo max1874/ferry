@@ -112,6 +112,12 @@ Disabling compatibility hides the managed timeline without deleting its history;
 
 For a connector on the Docker host while phones use a private LAN address, follow the [loopback deployment instructions](ai-connector-protocol.md#host-loopback-with-a-lan-deployment). The optional three-file Compose setup changes port mappings only; it does not start a connector or enable compatibility.
 
+### Send files to Agent
+
+When the connected worker supports media, select up to 16 files, add an optional caption, review the queue and press **Send**. Agent media has its own limits: at most 50 MiB per file and 64 MiB in total. Files uploaded by your device are also subject to the server's configurable upload limit; connector-returned artifacts use the fixed Agent media limits. A text-only connector cannot process the selected files. Queuing or uploading a file alone does not start work; Ferry submits the complete selected set as one turn after uploads are acknowledged.
+
+If an upload stops or its acknowledgement is lost, some files may already be shared in the timeline. Check the shown state and receipt before retrying; do not assume the connector received a partial set or resend confirmed files. Returned files stay downloadable as originals. The connector receives only the admitted files for its turn, not a general file-browsing credential.
+
 ## Other ways to run
 
 Run the Server/Web app from a checkout with the Go version pinned by `go.mod`:

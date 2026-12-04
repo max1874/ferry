@@ -134,7 +134,7 @@ data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJs
 data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
-                        val editedMessages: List<FerryMessage.Text> = emptyList(), val nextEditCursor: Long? = null,
+                        val editedMessages: List<FerryMessage> = emptyList(), val nextEditCursor: Long? = null,
                         val favoriteChanges: List<FavoriteChange> = emptyList(), val nextFavoriteCursor: Long? = null,
                         val tagChanges: List<TagChange> = emptyList(), val nextTagCursor: Long? = null, val tagsRevision: String? = null)
 
@@ -244,13 +244,13 @@ object FerryJson {
         val edited = buildList {
             for (index in 0 until edits.length()) {
                 val message = message(edits.getJSONObject(index))
-                if (message !is FerryMessage.Text || message.editSequence <= 0) throw FerryProtocolException("Invalid edited message")
+                if ((message !is FerryMessage.Text && !message.agent) || message.version <= 0) throw FerryProtocolException("Invalid edited message")
                 add(message)
             }
         }
         val editCursor = if (hasEdits) integer(root, "next_edit_cursor") else null
-        if (editCursor != null && (editCursor < 0 || editCursor < (edited.lastOrNull()?.editSequence ?: 0L) ||
-                edited.zipWithNext().any { (a, b) -> a.editSequence >= b.editSequence })) {
+        if (editCursor != null && (editCursor < 0 || editCursor < (edited.lastOrNull()?.version ?: 0L) ||
+                edited.zipWithNext().any { (a, b) -> a.version >= b.version })) {
             throw FerryProtocolException("Invalid edit cursor or ordering")
         }
         if (root.has("favorite_changes") != root.has("next_favorite_cursor")) throw FerryProtocolException("Incomplete favorite stream")
@@ -279,7 +279,7 @@ object FerryJson {
         fun cursor(key: String) = integer(root, key).also { if (it < 0) throw FerryProtocolException("Invalid $key") }
         val labels = TagJson.snapshot(root)
         val page = HistoryPage(rows, cursor("next_cursor"), cursor("next_retraction_cursor"), cursor("next_edit_cursor"), cursor("next_favorite_cursor"), labels?.first, labels?.second)
-        if (rows.messages.any { it.sequence > page.nextCursor || (it as? FerryMessage.Text)?.editSequence?.let { version -> version > page.nextEditCursor } == true } ||
+        if (rows.messages.any { it.sequence > page.nextCursor || it.version > page.nextEditCursor } ||
             rows.favoriteChanges.any { it.sequence > page.nextFavoriteCursor || (kind == History.FAVORITES && !it.favorite) })
             throw FerryProtocolException("Invalid history snapshot")
         page

@@ -17,7 +17,7 @@ data class AgentSubmission(
 
 /** A file turn: every original is shared on Ferry first, then one prompt names their acknowledged IDs in order. */
 data class AgentMedia(val ids: List<String> = emptyList(), val total: Int, val batch: String?, val revision: String,
-                      val uploadUnknown: Boolean = false)
+                      val uploadUnknown: Boolean = false, val bytes: Long = 0, val captionRevision: Long = -1, val inFlight: String? = null)
 
 data class AgentReceiptView(val id: String, val number: Int, val state: String?, val unavailable: Boolean = false,
                             val remaining: Int = 12, val checking: Boolean = false) {

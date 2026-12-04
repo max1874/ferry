@@ -50,7 +50,7 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	if err != nil {
 		return Message{}, "", err
 	}
-	if editSequence < 0 || (editSequence == 0) != (editedBy == "") || (editSequence > 0 && message.Kind != KindText) {
+	if editSequence < 0 || (editSequence == 0) != (editedBy == "") {
 		return Message{}, "", fmt.Errorf("stored edit metadata is invalid")
 	}
 	// Like the sender's, the editor's shared name is resolved when the row is read; edits made before the
@@ -75,6 +75,12 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	}
 	if err := (aiMarkupScanner{&message}).Scan(markup); err != nil {
 		return Message{}, "", err
+	}
+	// File bytes remain immutable. Only an attributed connector file can
+	// carry a menu edit, using the same cursor as connector text menus.
+	if editSequence > 0 && message.Kind != KindText &&
+		!(message.Kind == KindFile && message.Agent && editedBy == "Agent") {
+		return Message{}, "", fmt.Errorf("stored edit metadata is invalid")
 	}
 	message.BatchID = batchID
 	message.SenderID = message.SenderDeviceID

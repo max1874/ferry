@@ -1851,13 +1851,13 @@ class FerryViewModelTest {
     private val agent = TimelineInfo("f".repeat(32), "Agent", protected = true)
     private val work = TimelineInfo("a".repeat(32), "Work")
     private val ready = LocalAiStatus(true, agent.id, "Agent", "d".repeat(32), canOperate = true, online = true,
-        commands = listOf(AiCommand("/status", "Show status"), AiCommand("/queue", "Inspect waiting turns"), AiCommand("/next", "Run next")))
+        commands = listOf(AiCommand("/status", "Show status"), AiCommand("/queue", "Inspect waiting turns"), AiCommand("/next", "Run next")), mediaVersion = 1)
 
-    private fun TestScope.agentTimeline(peer: FakeService, vararg rows: FerryMessage): FerryViewModel {
+    private fun TestScope.agentTimeline(peer: FakeService, vararg rows: FerryMessage, content: ContentStore = MemoryContentStore()): FerryViewModel {
         peer.timelinesResult = { listOf(TimelineInfo("default", "Default"), agent, work) }
         peer.aiResult = { _, _ -> ready }
         peer.historyResult = { _, _ -> HistoryPage(SearchPage(rows.toList(), 0), rows.maxOfOrNull { it.sequence } ?: 0L, 0, 0, 0) }
-        val model = connectedComposer(MemoryContentStore(), peer)
+        val model = connectedComposer(content, peer)
         model.requestTimeline(agent); runCurrent()
         assertEquals(agent.id, model.state.value.timelineId)
         assertTrue(model.state.value.agentReady)
@@ -1923,6 +1923,56 @@ class FerryViewModelTest {
         model.chooseReply(shown, choice); runCurrent()
         assertEquals(2, peer.interactions.size)
         assertTrue("r1" in model.state.value.agent.used)
+        model.disconnect()
+    }
+
+    @Test fun agentMediaWaitsForOriginalsAndKeepsALaterCaptionDraft() = runTest {
+        val upload = CompletableDeferred<FerryMessage>()
+        val peer = FakeService().apply {
+            sendFileResult = { file -> if (file.uri == "first") imageMessage().copy(id = "1".repeat(32)) else upload.await() }
+        }
+        val model = agentTimeline(peer, content = MemoryContentStore(mapOf("first" to 8L, "second" to 12L)))
+        model.finishFilePick(model.beginFilePick(), listOf("first", "second")); runCurrent()
+        model.updateDraft("Caption"); model.send(); runCurrent()
+        assertTrue(peer.interactions.isEmpty())
+        assertEquals(listOf("1".repeat(32)), model.state.value.agent.media?.ids)
+        assertEquals(8L, model.state.value.agent.media?.bytes)
+        model.updateDraft("A later draft")
+        upload.complete(imageMessage().copy(id = "2".repeat(32), sequence = 2)); runCurrent()
+        val turn = peer.interactions.single()
+        assertEquals("prompt", turn.getString("kind"))
+        assertEquals("Caption", turn.getString("text"))
+        assertEquals(listOf("1".repeat(32), "2".repeat(32)),
+            List(turn.getJSONArray("file_ids").length()) { turn.getJSONArray("file_ids").getString(it) })
+        assertEquals("A later draft", model.state.value.draft)
+        assertTrue(model.state.value.files.isEmpty())
+        assertNull(model.state.value.agent.media)
+        model.disconnect()
+    }
+
+    @Test fun agentMediaCountsConfirmedBytesOnRetryAndNeverRepeatsAnUncertainUpload() = runTest {
+        val peer = FakeService().apply {
+            sendFileResult = { file -> if (file.uri == "first") imageMessage().copy(id = "1".repeat(32))
+                else throw FerryApiException(429, "rate_limit", "Try later") }
+        }
+        val model = agentTimeline(peer, content = MemoryContentStore(mapOf(
+            "first" to (40L shl 20), "second" to (10L shl 20), "extra" to (20L shl 20))))
+        model.finishFilePick(model.beginFilePick(), listOf("first", "second")); runCurrent()
+        model.send(); runCurrent()
+        assertEquals(40L shl 20, model.state.value.agent.media?.bytes)
+        assertFalse(model.state.value.agent.media!!.uploadUnknown)
+        model.finishFilePick(model.beginFilePick(), listOf("extra")); runCurrent()
+        model.send(); runCurrent() // 40 MiB confirmed + 10 + 20 exceeds the turn limit.
+        assertEquals(2, peer.fileWrites.size)
+        assertTrue(peer.interactions.isEmpty())
+        model.removeFile(model.state.value.files.last().id)
+        peer.sendFileResult = { throw java.io.IOException("connection reset") }
+        model.send(); runCurrent()
+        assertTrue(model.state.value.agent.media!!.uploadUnknown)
+        assertFalse(model.state.value.canSend)
+        model.send(); runCurrent()
+        assertEquals(3, peer.fileWrites.size)
+        assertTrue(peer.interactions.isEmpty())
         model.disconnect()
     }
 

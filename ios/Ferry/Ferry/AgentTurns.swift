@@ -104,7 +104,7 @@ extension AppModel {
         agentReady && agent.pending == nil && agent.media == nil && draft.isEmpty && files.isEmpty && !isSending
     }
 
-    var agentFiles: Bool { false } // File turns activate in the next issue row.
+    var agentFiles: Bool { agentStatus?.mediaVersion == 1 }
 
     /// Why the managed timeline refuses new files now; nil when they may be queued (and everywhere else).
     var agentFileRefusal: String? {

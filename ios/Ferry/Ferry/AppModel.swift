@@ -185,13 +185,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        (!timeline.protected || agentCanSend) && (replyDraft == nil || replyProblem == nil && files.isEmpty) && sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        (!timeline.protected || agentCanSend) && (replyDraft == nil || replyProblem == nil && files.isEmpty) && sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || agent.media != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
-    var queueRoom: Int { Self.queueLimit - files.count }
+    var queueRoom: Int { max(0, Self.queueLimit - files.count - (agent.media?.ids.count ?? 0)) }
 
-    var canAddFiles: Bool { !timeline.protected && replyDraft == nil && !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
+    var canAddFiles: Bool { agentFilesAllowed && replyDraft == nil && !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
 
     func start() async {
         guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -329,6 +329,9 @@ final class AppModel {
     /// The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the interrupted one
     /// included, stay queued for another Send. The send reports it once it has unwound.
     func cancelUpload() {
+        if timeline.protected, agent.pending?.id == "" {
+            interruptAgent(); refreshAgentIfDue(force: true); return
+        }
         guard isSending, upload != nil, !cancellingUpload else { return }
         cancellingUpload = true
         sendTask?.cancel()
@@ -523,7 +526,7 @@ final class AppModel {
     /// Room for `count` more files. A refusal adds none of them.
     func canQueue(_ count: Int) -> Bool {
         guard replyDraft == nil else { sendError = "Cancel the reply to add files."; return false }
-        guard !timeline.protected else { sendError = "File turns are unavailable. No files added."; return false }
+        if let refusal = agentFileRefusal { sendError = refusal; return false }
         guard isActive, !localLock.locked else { return false }
         guard !preparingFiles else { sendError = "Wait for the files being prepared. No files added."; return false }
         guard count > 0, count <= queueRoom else {
@@ -2197,7 +2200,7 @@ final class AppModel {
 
     private func sendAgent() -> Task<Void, Never>? {
         guard let status = agentStatus, agentReady, agent.pending == nil else { return nil }
-        guard files.isEmpty && agent.media == nil else { agent.feedback = "File turns are unavailable. No files were uploaded or submitted."; return nil }
+        if !files.isEmpty || agent.media != nil { return sendAgentMedia(status) }
         let text = draft
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         if text.utf8.count > 65536 { agent.feedback = "Text exceeds 64 KiB. Shorten the message."; return nil }
@@ -2303,6 +2306,96 @@ final class AppModel {
         agent.feedback = media ? "File draft discarded. Nothing was resent." : "Previous outcome unknown. Nothing was resent."
     }
 
+    /// A media v1 file turn: share every queued original through the scoped upload, then submit one prompt
+    /// naming the acknowledged IDs in order, with the caption (which may be empty).
+    private func sendAgentMedia(_ status: LocalAIStatus) -> Task<Void, Never>? {
+        guard status.mediaVersion == 1 else { agent.feedback = Self.noFileTurns; return nil }
+        let existing = agent.media
+        guard existing?.uploadUnknown != true else { return nil }
+        if let existing, existing.revision != status.revision {
+            agent.feedback = "The connector binding changed. This file draft cannot be submitted."
+            return nil
+        }
+        let queue = files
+        let total = (existing?.ids.count ?? 0) + queue.count
+        let bytes = queue.reduce(existing?.bytes ?? 0) { $0 + $1.size }
+        guard (1...16).contains(total), queue.allSatisfy({ $0.size >= 0 && $0.size <= min(maxFileBytes, 50 << 20) }), bytes <= 64 << 20 else {
+            agent.feedback = "Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted."
+            return nil
+        }
+        let caption = draft
+        if !caption.isEmpty && caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            agent.feedback = "Enter a caption or leave it empty."
+            return nil
+        }
+        if caption.utf8.count > 65536 { agent.feedback = "Caption exceeds 64 KiB. Shorten it before sending."; return nil }
+        let revision = draftRevision
+        var media = existing ?? AgentMedia(total: total, batch: total > 1 ? Self.newRequestID() : nil, revision: status.revision,
+                                           captionRevision: revision)
+        media.total = total; media.captionRevision = revision
+        let started = media
+        agent.media = started
+        agent.pending = AgentSubmission(id: "", draft: caption, draftRevision: revision, media: true)
+        isSending = true; sendError = nil; uploadTicket = UUID()
+        let ticket = UUID()
+        agentTicket = ticket
+        let task = Task { await uploadAgentMedia(queue, media: started, caption: caption, revision: revision, ticket: ticket) }
+        agentTask = task
+        return task
+    }
+
+    private func uploadAgentMedia(_ queue: [SelectedFile], media: AgentMedia, caption: String, revision: UInt64, ticket: UUID) async {
+        let current = generation, id = timeline.id
+        func live() -> Bool { current == generation && agentTicket == ticket && timeline.id == id }
+        defer { if live() { upload = nil; isSending = false } }
+        var ids = media.ids, bytes = media.bytes
+        for entry in queue {
+            guard live() else { return }
+            agent.feedback = "Uploading \(ids.count + 1) of \(media.total): \(entry.name)…"
+            agent.media?.inFlight = entry.name
+            var tagged = entry
+            tagged.batchID = media.batch
+            let original = tagged
+            upload = UploadProgress(file: entry.id, position: ids.count + 1, count: media.total, name: entry.name, done: bytes,
+                size: entry.size, total: media.bytes + queue.reduce(0) { $0 + $1.size })
+            let progress = uploadReporter(file: entry.id)
+            do {
+                let message = try await foreground { try await $0.sendFile(endpoint: $1, token: $2, file: original, progress: progress) }
+                guard live() else { return }
+                guard message.kind == .file, !ids.contains(message.id) else { throw TransferIssue("Inconsistent upload receipt.") }
+                append([ownReceipt(message)])
+                ids.append(message.id); bytes += entry.size // Kept even if the view changes while awaiting this ACK.
+                agent.media?.ids = ids; agent.media?.bytes = bytes; agent.media?.inFlight = nil
+                removeFile(entry.id)
+            } catch {
+                guard live() else { return }
+                isSending = false
+                agent.pending = nil
+                // Only a server refusal proves the original was not stored.
+                failAgentUpload(Self.readable(error), unknown: Self.definiteRefusal(error) == nil ? agent.media?.inFlight : nil)
+                return
+            }
+        }
+        guard live() else { return }
+        isSending = false; upload = nil
+        // The set belongs to the binding it was started under. The caption is the one sent; a later edit stays in the draft.
+        guard agentStatus?.revision == media.revision, agentReady else {
+            agent.pending = nil
+            agent.feedback = "\(ids.count) of \(media.total) uploads confirmed. No turn submitted. Send interrupted. Review the draft before sending."
+            return
+        }
+        agent.pending = nil
+        await submitAgent(.prompt, text: caption, callback: nil, files: ids, draft: caption, revision: revision, menu: nil, media: true)?.value
+    }
+
+    private func failAgentUpload(_ reason: String, unknown name: String?) {
+        if name != nil { agent.media?.uploadUnknown = true }
+        agent.media?.inFlight = nil
+        let confirmed = "\(agent.media?.ids.count ?? 0) of \(agent.media?.total ?? 0) uploads confirmed. No turn submitted. "
+        agent.feedback = confirmed + reason
+            + (name.map { " Upload outcome unknown for “\($0)”. Check the timeline; this set cannot be resent." } ?? "")
+    }
+
     @discardableResult private func watchReceipt(manual: Bool = false) -> Task<Void, Never>? {
         receiptTask?.cancel(); receiptTask = nil; receiptTicket = nil
         for i in agent.receipts.indices where agent.receipts[i].checking { agent.receipts[i].checking = false }
@@ -2365,9 +2458,15 @@ final class AppModel {
         agent.status = nil // Readiness is read again on return.
         for i in agent.receipts.indices where agent.receipts[i].checking { agent.receipts[i].checking = false }
         guard var p = agent.pending, p.busy else { return }
-        p.busy = false; p.unknown = true
-        agent.pending = p
-        agent.feedback = "Outcome unknown: interrupted. Check the receipt before starting another turn."
+        if p.id.isEmpty {
+            isSending = false; upload = nil
+            agent.pending = nil
+            failAgentUpload("Upload interrupted.", unknown: agent.media?.inFlight)
+        } else {
+            p.busy = false; p.unknown = true
+            agent.pending = p
+            agent.feedback = "Outcome unknown: interrupted. Check the receipt before starting another turn."
+        }
     }
 
     private func resumeAgent() {

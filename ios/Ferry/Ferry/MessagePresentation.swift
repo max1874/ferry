@@ -70,7 +70,7 @@ struct MessageMetadata: View {
             // This device's rows sit on the trailing side: the timer goes on the inner side, before the origin.
             if message.isCurrentDevice, let expiresAt { ExpiryBadge(expiresAt: expiresAt) }
             Image(systemName: symbol).accessibilityLabel(source).help(source)
-            if message.editSequence > 0 {
+            if message.kind == .text && message.editSequence > 0 {
                 let detail = message.editedBy.flatMap { $0.isEmpty ? nil : "Edited by " + (message.editedByDisplayName.map { "\($0) · " } ?? "") + $0 } ?? "Edited"
                 Text("Edited").accessibilityLabel(detail).help(detail)
             }

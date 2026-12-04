@@ -790,7 +790,7 @@ private fun SendQueue(state: FerryUiState, model: FerryViewModel) {
                     }
                 }
             }
-            if (state.draft.isNotEmpty()) Text("Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
+            if (state.draft.isNotEmpty()) Text(if (state.timelineProtected && !state.timeline.isDefault) "Your text will be sent as the file caption." else "Your text draft will be kept.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -862,7 +862,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                     shape = CircleShape,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                     modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-                        contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
+                        contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
                     },
                     colors = ButtonDefaults.buttonColors(),
                 ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }

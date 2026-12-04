@@ -59,6 +59,8 @@ AI compatibility 默认关闭。如果操作者启用此功能并把专用令牌
 
 专用连接器令牌能领取已接纳的工作并返回结果，但不能任意浏览历史或管理 Ferry。关闭兼容功能会隐藏托管时间线，不会删除消息或撤销令牌。要撤回访问权，应另行撤销令牌；连接器或其处理服务已经收到的副本不受 Ferry 控制。请参阅[使用指南](docs/user-guide.zh-Hans.md#使用-agent-时间线)和[协议](docs/ai-connector-protocol.zh-Hans.md)。
 
+协商支持媒体后，明确加入 Agent 任务的文件也会投递给连接器，连接器可能将其交给获授权的处理服务。连接器返回的文件会成为 Ferry 服务器上的共享附件。
+
 ## 网络安全
 
 Ferry 为可信的私有网络设计，除非部署者自己在前面加一层 TLS 反向代理，否则使用未加密的 HTTP。同一网络里的其他人可能观察到流量。详见 [SECURITY.zh-Hans.md](SECURITY.zh-Hans.md)。

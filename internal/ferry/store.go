@@ -91,6 +91,10 @@ func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := store.cleanupAIArtifacts(ctx, ""); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := store.cleanupRetractions(ctx); err != nil {
 		db.Close()
 		return nil, err

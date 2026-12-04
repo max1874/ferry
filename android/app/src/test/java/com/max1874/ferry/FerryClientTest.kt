@@ -297,7 +297,7 @@ class FerryClientTest {
         assertTrue(requestedUrl.endsWith("after=0&after_retraction=0&after_edit=0&limit=2"))
         assertEquals(FerryJson.MESSAGE_PAGE_LIMIT, page.messages.size)
         assertEquals(FerryJson.MESSAGE_PAGE_LIMIT, page.editedMessages.size)
-        assertTrue(page.editedMessages.all { it.text.length == MAX_TEXT_BYTES })
+        assertTrue(page.editedMessages.all { (it as FerryMessage.Text).text.length == MAX_TEXT_BYTES })
         assertTrue(body.size < FerryJson.MAX_JSON_BYTES)
     }
 

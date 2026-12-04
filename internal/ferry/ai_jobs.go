@@ -69,7 +69,9 @@ func aiCurrentClient(ctx context.Context, tx *sql.Tx, generation, client string)
 
 type aiInvocation struct {
 	ID, Revision, Kind, Text, Callback string
-	// Omit absent replies to preserve existing text-only admission digests.
+	// Omit absent media to preserve existing text-only admission digests.
+	FileIDs []string `json:",omitempty"`
+	// Omit absent replies for the same reason.
 	ReplyTo    string `json:",omitempty"`
 	ReplyGroup bool   `json:",omitempty"`
 }
@@ -90,10 +92,24 @@ func (q aiInvocation) validate() error {
 	if !validID(q.ID) || !validID(q.Revision) {
 		return ErrInvalid
 	}
-	if q.ReplyTo != "" && (q.Kind != "prompt" || !validID(q.ReplyTo)) || q.ReplyGroup && q.ReplyTo == "" {
-		return fmt.Errorf("%w: reply_to needs a text prompt", ErrInvalid)
+	if q.ReplyTo != "" && (q.Kind != "prompt" || q.FileIDs != nil || !validID(q.ReplyTo)) || q.ReplyGroup && q.ReplyTo == "" {
+		return fmt.Errorf("%w: reply_to needs a text prompt without files", ErrInvalid)
 	}
-
+	if q.FileIDs != nil {
+		if q.Kind != "prompt" || q.Callback != "" || len(q.FileIDs) == 0 || len(q.FileIDs) > aiMediaMaxFiles {
+			return ErrInvalid
+		}
+		seen := make(map[string]bool, len(q.FileIDs))
+		for _, id := range q.FileIDs {
+			if !validID(id) || seen[id] {
+				return ErrInvalid
+			}
+			seen[id] = true
+		}
+		if q.Text == "" {
+			return nil
+		}
+	}
 	switch q.Kind {
 	case "action":
 		if !validID(q.Callback) || q.Text != "" {
@@ -143,11 +159,11 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 	if !errors.Is(err, sql.ErrNoRows) {
 		return receipt, false, err
 	}
-	var version, turns, controls, boundaries, pending int
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(c.controls_version,0),q.* FROM (SELECT
+	var version, media, turns, controls, boundaries, pending int
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(c.controls_version,0),coalesce(c.media_version,0),q.* FROM (SELECT
 	 count(*) FILTER(WHERE state='queued' AND lane='turn'),count(*) FILTER(WHERE state='queued' AND lane<>'turn'),
 	 count(*) FILTER(WHERE lane='boundary'),count(*) FROM ai_jobs WHERE generation=? AND state IN ('queued','claimed')) q
-	 LEFT JOIN ai_clients c ON c.generation=? AND `+aiFresh, generation, generation).Scan(&version, &turns, &controls, &boundaries, &pending)
+	 LEFT JOIN ai_clients c ON c.generation=? AND `+aiFresh, generation, generation).Scan(&version, &media, &turns, &controls, &boundaries, &pending)
 	if err != nil {
 		return receipt, false, err
 	}
@@ -155,7 +171,17 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 		return receipt, false, errAIOffline
 	}
 	choice := aiChoice{label: q.Text, payload: q.Text, kind: q.Kind}
-
+	if len(q.FileIDs) != 0 {
+		if version != 2 || media != 1 {
+			return receipt, false, errAIMediaUnavailable
+		}
+		if q.Text == "" {
+			choice.label = fmt.Sprintf("Submitted %d attachments", len(q.FileIDs))
+			if len(q.FileIDs) == 1 {
+				choice.label = "Submitted 1 attachment"
+			}
+		}
+	}
 	if q.Kind == "action" {
 		choice, err = aiConsume(ctx, tx, timeline, generation, q.Callback)
 		if err != nil {
@@ -220,31 +246,36 @@ func (s *Store) aiAdmit(ctx context.Context, tx *sql.Tx, device Device, timeline
 	if err != nil {
 		return receipt, false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ai_jobs(id,timeline,generation,owner,admission,kind,lane,state,source,origin,origin_version,payload) VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?)`, q.ID, timeline, generation, device.ID, digest, choice.kind, lane, source, choice.message, choice.version, choice.payload)
+	_, err = tx.ExecContext(ctx, `INSERT INTO ai_jobs(id,timeline,generation,owner,admission,kind,lane,state,source,origin,origin_version,payload,file_count) VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?,?)`, q.ID, timeline, generation, device.ID, digest, choice.kind, lane, source, choice.message, choice.version, choice.payload, len(q.FileIDs))
+	if err == nil && len(q.FileIDs) != 0 {
+		err = s.aiBindFiles(ctx, tx, q, timeline, device.ID)
+	}
 	return receipt, true, err
 }
 
 type aiJob struct {
-	ID    string `json:"id"`
-	Lease string `json:"lease"`
-	Kind  string `json:"kind"`
-	Text  string `json:"text"`
+	ID          string             `json:"id"`
+	Lease       string             `json:"lease"`
+	Kind        string             `json:"kind"`
+	Text        string             `json:"text"`
+	Attachments []aiAttachmentInfo `json:"attachments,omitempty"`
 }
 type aiClaimValue struct {
-	ViewTickets bool             `json:"view_tickets,omitempty"`
-	Generation  string           `json:"generation"`
-	QueueCount  int              `json:"queue_count"`
-	Job         *aiJob           `json:"job"`
-	Cleared     *int64           `json:"cleared_count,omitempty"`
-	Queue       *aiQueueSnapshot `json:"queue_snapshot,omitempty"`
-	Ready       *int             `json:"queue_ready_count,omitempty"`
+	ViewTickets  bool             `json:"view_tickets,omitempty"`
+	MediaVersion int              `json:"media_version,omitempty"`
+	Generation   string           `json:"generation"`
+	QueueCount   int              `json:"queue_count"`
+	Job          *aiJob           `json:"job"`
+	Cleared      *int64           `json:"cleared_count,omitempty"`
+	Queue        *aiQueueSnapshot `json:"queue_snapshot,omitempty"`
+	Ready        *int             `json:"queue_ready_count,omitempty"`
 }
 
-func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool, version int, views bool) (aiClaimValue, error) {
-	reply := aiClaimValue{Generation: generation, ViewTickets: views}
+func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client string, busy bool, version, media int, views bool) (aiClaimValue, error) {
+	reply := aiClaimValue{Generation: generation, MediaVersion: media, ViewTickets: views}
 	// First poll pins a client without disclosing any potentially stale work.
 	// A concurrent second client, or a reused activation ID, cannot steal it.
-	res, err := tx.ExecContext(ctx, `INSERT INTO ai_clients(client,generation,heartbeat,controls_version) VALUES(?,?,unixepoch(),?) ON CONFLICT DO NOTHING`, client, generation, version)
+	res, err := tx.ExecContext(ctx, `INSERT INTO ai_clients(client,generation,heartbeat,controls_version,media_version) VALUES(?,?,unixepoch(),?,?) ON CONFLICT DO NOTHING`, client, generation, version, media)
 	if err != nil {
 		return reply, err
 	}
@@ -257,7 +288,7 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 	}
 	// Pin the negotiated protocol for the whole activation, including polls
 	// made after a lost response. A downgrade cannot claim an expanded job.
-	res, err = tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=unixepoch() WHERE client=? AND generation=? AND controls_version=? AND `+aiFresh, client, generation, version)
+	res, err = tx.ExecContext(ctx, `UPDATE ai_clients SET heartbeat=unixepoch() WHERE client=? AND generation=? AND controls_version=? AND media_version=? AND `+aiFresh, client, generation, version, media)
 	if err != nil {
 		return reply, err
 	}
@@ -273,6 +304,9 @@ func (s *Store) aiNext(ctx context.Context, tx *sql.Tx, generation, client strin
 		return reply, err
 	}
 	if err == nil {
+		if err = s.aiClaimFiles(ctx, tx, &job, media); err != nil {
+			return reply, err
+		}
 		job.Lease, err = newID()
 		if err != nil {
 			return reply, err
@@ -325,12 +359,25 @@ type aiPublication struct {
 	Error                               bool
 }
 
-func (p aiPublication) validate() error {
-	if !validID(p.Client) || !validID(p.Generation) || !validID(p.ID) || !validID(p.Lease) || (p.Error && len(p.Keyboard) > 0) {
+func (p aiPublication) validate(artifacts bool) error {
+	if !validID(p.Client) || !validID(p.Generation) || !validID(p.ID) || !validID(p.Lease) || (p.Error && (len(p.Keyboard) > 0 || artifacts)) {
 		return ErrInvalid
 	}
-	if err := aiValidateText(p.Text); err != nil {
-		return err
+	if !artifacts || p.Text != "" {
+		if err := aiValidateText(p.Text); err != nil {
+			return err
+		}
+	}
+	if artifacts {
+		// Only model turns have artifact custody; their keyboards may offer
+		// literal follow-ups, never native session/queue operations.
+		for _, row := range p.Keyboard {
+			for _, button := range row {
+				if button.Command != "" {
+					return ErrInvalid
+				}
+			}
+		}
 	}
 	return p.Keyboard.validate()
 }
@@ -342,40 +389,50 @@ type aiPublishGrant struct {
 	reply    sql.NullString
 }
 
-func (s *Store) aiPublicationGrant(ctx context.Context, tx *sql.Tx, timeline, generation string, p aiPublication) (aiPublishGrant, error) {
+func (s *Store) aiPublicationGrant(ctx context.Context, tx *sql.Tx, timeline, generation string, p aiPublication, artifacts bool) (aiPublishGrant, error) {
 	var g aiPublishGrant
 	if p.Generation != generation {
 		return g, errAIStale
 	}
-	if err := aiCurrentClient(ctx, tx, generation, p.Client); err != nil {
+	clientCheck := aiCurrentClient
+	if artifacts {
+		clientCheck = aiCurrentMediaClient
+	}
+	if err := clientCheck(ctx, tx, generation, p.Client); err != nil {
 		return g, err
 	}
-	err := tx.QueryRowContext(ctx, `SELECT j.state,j.publication,m.id,`+aiNativeMenuGrant+` FROM ai_jobs j JOIN ai_valid_sources v ON v.id=j.id
+	var artifactPrompt bool
+	err := tx.QueryRowContext(ctx, `SELECT j.state,(j.kind='prompt' AND j.lane='turn'),j.publication,m.id,`+aiNativeMenuGrant+` FROM ai_jobs j JOIN ai_valid_sources v ON v.id=j.id
  LEFT JOIN messages m ON m.id=j.reply AND m.timeline_id=j.timeline AND m.history_starred IS NOT NULL
- WHERE j.id=? AND j.timeline=? AND j.generation=? AND j.lease=? AND j.client=?`, p.ID, timeline, generation, p.Lease, p.Client).Scan(&g.state, &g.existing, &g.reply, &g.native)
+ WHERE j.id=? AND j.timeline=? AND j.generation=? AND j.lease=? AND j.client=?`, p.ID, timeline, generation, p.Lease, p.Client).Scan(&g.state, &artifactPrompt, &g.existing, &g.reply, &g.native)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errAIStale
 	}
 	if err != nil {
 		return g, err
 	}
-	if g.state != "claimed" && !g.reply.Valid {
+	if (artifacts && !artifactPrompt) || (g.state != "claimed" && !g.reply.Valid) {
 		return g, errAIStale
 	}
-	return g, nil
+	return g, s.aiCheckSourceFiles(ctx, tx, p.ID)
 }
 
-func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation string, p aiPublication) (string, error) {
-	g, err := s.aiPublicationGrant(ctx, tx, timeline, generation, p)
+func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation string, p aiPublication, files ...aiStagedArtifact) (string, error) {
+	g, err := s.aiPublicationGrant(ctx, tx, timeline, generation, p, len(files) != 0)
 	if err != nil {
 		return "", err
 	}
-	digest, err := aiDigest(p)
+	digest, err := aiPublicationDigest(p, files)
 	if err != nil {
 		return "", err
 	}
 	if g.state != "claimed" {
 		if bytes.Equal(g.existing, digest) {
+			if len(files) != 0 {
+				if err := s.aiCheckPublishedFiles(ctx, tx, p.ID, len(files)); err != nil {
+					return "", err
+				}
+			}
 			return g.reply.String, nil
 		}
 		return "", errAIStale
@@ -392,7 +449,14 @@ func (s *Store) aiPublish(ctx context.Context, tx *sql.Tx, timeline, generation 
 			return "", err
 		}
 	}
-
+	if len(files) != 0 {
+		if err := s.aiInstallArtifacts(ctx, tx, timeline, p.ID, files); err != nil {
+			return "", err
+		}
+		if id == "" {
+			id = files[0].id
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ai_replies(message,job) VALUES(?,?)`, id, p.ID); err != nil {
 		return "", err
 	}

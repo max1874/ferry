@@ -56,14 +56,16 @@ CREATE TRIGGER IF NOT EXISTS ai_owner_removed AFTER DELETE ON devices BEGIN
 END;
 `
 
-// Install the source fences after the command schema, on upgrades and fresh installs.
+// Created after the additive media columns exist, on both upgrades and fresh installs.
 const aiSourceSchema = `
 CREATE VIEW IF NOT EXISTS ai_valid_sources AS
  SELECT j.id FROM ai_jobs j JOIN devices d ON d.id=j.owner
  JOIN messages m ON m.id=j.source AND m.timeline_id=j.timeline AND m.sender_device_id=d.id
  LEFT JOIN messages o ON o.id=j.origin AND o.timeline_id=j.timeline
  WHERE m.history_starred IS NOT NULL AND NOT EXISTS(SELECT 1 FROM message_edits e WHERE e.message_id=m.id)
- AND (j.origin='' OR (o.history_starred IS NOT NULL AND j.origin_version=COALESCE((SELECT sequence FROM message_edits WHERE message_id=o.id),0)));
+ AND (j.origin='' OR (o.history_starred IS NOT NULL AND j.origin_version=COALESCE((SELECT sequence FROM message_edits WHERE message_id=o.id),0)))
+ AND j.file_count=(SELECT count(*) FROM ai_job_files a JOIN messages f ON f.id=a.file_id
+   WHERE a.job=j.id AND a.position<j.file_count AND a.stale=0 AND a.source_sequence=f.sequence AND f.sender_device_id=j.owner AND f.timeline_id=j.timeline AND ` + aiOriginalFile + `);
 
 CREATE TRIGGER IF NOT EXISTS ai_message_edited AFTER INSERT ON message_edits BEGIN
 ` + aiInvalidateMessage + `END;
@@ -73,7 +75,9 @@ CREATE TRIGGER IF NOT EXISTS ai_recall_intent AFTER INSERT ON retractions BEGIN
 
 const aiInvalidateMessage = `
  UPDATE ai_jobs SET state=CASE state WHEN 'claimed' THEN 'unknown' ELSE 'cancelled' END,payload=NULL
- WHERE (source=NEW.message_id OR (origin<>'' AND origin=NEW.message_id)) AND state IN ('queued','claimed');
+ WHERE (source=NEW.message_id OR (origin<>'' AND origin=NEW.message_id) OR id IN
+   (SELECT job FROM ai_job_files WHERE file_id=NEW.message_id)) AND state IN ('queued','claimed');
+ UPDATE ai_job_files SET stale=1 WHERE file_id=NEW.message_id AND stale=0;
  DELETE FROM ai_choices WHERE message=NEW.message_id;
  UPDATE ai_replies SET markup='',expires=0 WHERE message=NEW.message_id;
 `
