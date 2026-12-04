@@ -28,6 +28,7 @@ import SwiftUI
     private var generation = UUID()
     private var request: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
+    @ObservationIgnored private var audible = false
     @ObservationIgnored private var endFailure: NSObjectProtocol?
     @ObservationIgnored private var endReached: NSObjectProtocol?
     @ObservationIgnored private var clock: (player: AVPlayer, token: Any)?
@@ -69,6 +70,7 @@ import SwiftUI
         endFailure = nil; endReached = nil
         if let clock { clock.player.removeTimeObserver(clock.token); self.clock = nil }
         if case .playing(let player) = phase { player.pause(); player.replaceCurrentItem(with: nil) }
+        if audible { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); audible = false }
         owner = nil; phase = .idle
         title = ""; message = nil; reveal = nil; elapsed = 0; duration = 0; playing = false; ended = false
     }
@@ -143,6 +145,9 @@ import SwiftUI
         }
         clock = (player, token)
         phase = .playing(player)
+        // The default category obeys the Ring/Silent switch; a chosen Play should be heard.
+        let session = AVAudioSession.sharedInstance()
+        audible = (try? session.setCategory(.playback, mode: .default)) != nil && (try? session.setActive(true)) != nil
         player.play()
     }
 }
