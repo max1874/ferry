@@ -820,14 +820,15 @@ class FerryViewModel(
         }
     }
 
-    fun updateDisplay(value: DisplayOptions) {
+    fun updateDisplay(requested: DisplayOptions) {
+        val value = requested.copy(linkCards = mutableState.value.display.linkCards) // The server owns this one.
         if (!active || mutableState.value.locked || mutableState.value.access == null) return
         try {
             require(validProfileName(value.alias)) { "Use at most 64 UTF-8 bytes without control characters." }
             val old = mutableState.value.display
             settings.display = value
             if (!value.inlineMedia || !value.playBar) { playbackJob?.cancel(); playbackJob = null }
-            if (old.linkCards != value.linkCards || old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
+            if (old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
                 loadingImages.clear()
@@ -1142,6 +1143,32 @@ class FerryViewModel(
         }
     }
 
+    /** Reads the server-wide link preview switch, or sets it to [enabled]; the server's answer replaces the local copy. */
+    fun linkPreviews(enabled: Boolean? = null) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        if (!active || mutableState.value.locked || mutableState.value.currentDevice == null) return
+        val current = generation
+        scope.launch {
+            try {
+                val stored = service.linkPreviews(parsed, credential, enabled)
+                if (current == generation) applyLinkPreviews(stored)
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else if (enabled != null) mutableState.update { it.copy(settingsMessage = "Link previews were not changed. ${readable(error)}") }
+            }
+        }
+    }
+
+    private fun applyLinkPreviews(enabled: Boolean) {
+        if (mutableState.value.display.linkCards == enabled) return
+        metadata.clear(); videoImages.clear()
+        mutableState.update { it.copy(display = it.display.copy(linkCards = enabled)) }
+    }
+
     fun requestFileLimit() = performFileLimit(null)
 
     fun saveFileLimit(value: Long) {
@@ -1208,6 +1235,7 @@ class FerryViewModel(
                         if (current != generation) return@launch
                         mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
                             maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
+                        applyLinkPreviews(session.linkPreviews)
                         shareProfile()
                         return@launch
                     } catch (_: CancellationException) {
@@ -1522,6 +1550,7 @@ class FerryViewModel(
                 currentDevice = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
                 features = ServerFeatures(),
+                display = it.display.copy(linkCards = false),
                 messages = emptyList(),
                 files = emptyList(),
                 draft = "",
@@ -1662,6 +1691,7 @@ class FerryViewModel(
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
+                        applyLinkPreviews(session.linkPreviews)
                         shareProfile()
                         refresh(current)
                         startPolling()

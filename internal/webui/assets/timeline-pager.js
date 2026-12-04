@@ -114,8 +114,18 @@ function createTimelinePager({session, read, favoriteQuery, applyHistory, applyF
         changed(); restore?.();
       }
     }
-    if (drain && current()) void load(false, false);
+    if (drain && current()) await load(false, false);
   }
+
+  // A write just confirmed may have been missed by the live read in flight:
+  // refresh() waits for that read, then for one that starts after it.
+  let reading = null;
+  function poll() {
+    const idle = !feed, read = load(false, false);
+    if (idle && feed) reading = read;
+    return read;
+  }
+  async function refresh() { await reading; await poll(); await reading; }
 
   function leave() {
     older?.abort(); older = null;
@@ -124,7 +134,7 @@ function createTimelinePager({session, read, favoriteQuery, applyHistory, applyF
   }
   function invalidate() { feed?.abort(); feed = null; before = 0; paused = false; leave(); }
   return {
-    poll: () => load(false, false), more: () => paused ? load(false, true) : load(true, true),
+    poll, refresh, more: () => paused ? load(false, true) : load(true, true),
     leave, cleared() { if (mode === 'legacy') mode = 'legacy-live'; invalidate(); },
     reset(supportsHistory = true) { initialized = false; mode = supportsHistory ? 'opening' : 'legacy'; creation = recall = edit = 0; invalidate(); },
     get before() { return before; }, get paused() { return paused; }, get busy() { return paused ? !!feed : !!older; },

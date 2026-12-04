@@ -66,7 +66,7 @@ class ExportManagerTest {
         val body = if (page) {
             queries += url.query
             val after = url.query.substringAfter("after=").substringBefore('&').toLong()
-            assertEquals("after=$after&limit=2" + (if (url.query.contains("revision=")) "&revision=$revision" else ""), url.query)
+            assertEquals("after=$after&limit=${ExportManifest.PAGE}" + (if (url.query.contains("revision=")) "&revision=$revision" else ""), url.query)
             if (stale && url.query.contains("revision=")) {
                 status = 409
                 """{"error":{"code":"export_changed","message":"Timeline changed"}}""".toByteArray()
@@ -99,7 +99,7 @@ class ExportManagerTest {
         manifest += row(1, "  hello\n\n")
         file(2, "binary"); file(3, "")
         press()
-        assertEquals(listOf("after=0&limit=2", "after=2&limit=2&revision=$revision", "after=3&limit=2&revision=$revision"), queries)
+        assertEquals(listOf("after=0&limit=${ExportManifest.PAGE}", "after=2&limit=${ExportManifest.PAGE}&revision=$revision", "after=3&limit=${ExportManifest.PAGE}&revision=$revision"), queries)
         assertEquals(2, reads.size)
         assertEquals("Ferry export v1\n$archive\n", tree.text(root, ".ferry-export-v1"))
         assertEquals(0, tree.node(root, "files", leaf(3)).bytes.size)

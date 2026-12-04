@@ -74,7 +74,6 @@ let editCursor = 0;
 let supportsEdit = false;
 let editor = null;
 const retracted = new Set();
-let loading = null;
 let supportsHistory = false;
 let historyError = "", initialNeedsBottom = false, touchY = null;
 const historyPaging = document.querySelector("#history-paging"), historyMore = document.querySelector("#history-more"), historyStatus = document.querySelector("#history-status");
@@ -351,6 +350,8 @@ function resetTimeline() {
 
 // The Server's per-file limit; a file over it is refused before it joins the queue.
 let serverFileLimit = FerryFileLimit.defaultBytes;
+// The Server's link preview switch, read with the session and from Settings.
+let serverLinkPreviews = false;
 const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 function fileSizeError(file) {
@@ -504,10 +505,12 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   invalidateConfirmation();
   accessSettings.close();
   fileLimitSettings.disconnect();
+  linkPreviewSettings.clear();
   photoCrop.discard();
   profiles.reset();
   supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
+  serverLinkPreviews = false;
   FerryLinkPreview.reset();
   exportManager.reset(); exportPage.hidden=true;
   authController.abort();
@@ -585,12 +588,14 @@ function selectView(view) {
     settingsButton.setAttribute("aria-current", "page");
     void accessSettings.open();
     void fileLimitSettings.load();
+    void linkPreviewSettings.load();
     void profiles.open();
     localGate.settings();
   } else {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
     fileLimitSettings.clear();
+    linkPreviewSettings.clear();
     photoCrop.discard();
     profiles.close();
     localGate.clearPasswords();
@@ -603,7 +608,7 @@ function selectView(view) {
   updateJumpToBottom();
 }
 
-function showApp(device, maxFileBytes, headers) {
+function showApp(device, maxFileBytes, headers, linkPreviews) {
   if (!localGate.open || document.hidden) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
@@ -622,6 +627,8 @@ function showApp(device, maxFileBytes, headers) {
   pager.reset(supportsHistory);
   void profiles.connect();
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
+  serverLinkPreviews = linkPreviews === true;
+  document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
   sendProgress = sendResult = "";
   sendingText = false;
   activityStatus = "";
@@ -1511,17 +1518,22 @@ function setActionLabel(button, label) {
 
 function copyControl(textElement) {
   const button = actionButton("Copy", ACTION_ICON_PATHS.copy);
-  const show = (label, paths) => {
+  // The menu closes before this runs, so the result also goes to the status line.
+  const show = (label, paths, report = "") => {
     button.replaceChildren(createIcon(paths, "action-icon"));
     setActionLabel(button, label);
+    if (report || activityStatus === button.dataset.report) {
+      activityStatus = button.dataset.report = report;
+      renderStatus();
+    }
   };
   button.addEventListener("click", () => {
     if (copyToClipboard(textElement.textContent)) {
-      show("Copied", ACTION_ICON_PATHS.copied);
+      show("Copied", ACTION_ICON_PATHS.copied, "Copied.");
     } else {
       // Leave the text selected so the platform's copy shortcut still works.
       getSelection().selectAllChildren(textElement);
-      show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy);
+      show("Text selected; press your copy shortcut", ACTION_ICON_PATHS.copy, "Text selected; press your copy shortcut.");
     }
     clearTimeout(button.dataset.timer);
     button.dataset.timer = setTimeout(() => show("Copy", ACTION_ICON_PATHS.copy), 1600);
@@ -1740,7 +1752,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(payload.device, payload.max_file_bytes, response.headers);
+    showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1810,7 +1822,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(joined.device, joined.max_file_bytes, session.headers);
+    showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1990,6 +2002,13 @@ const fileLimitSettings = createFileLimitSettings({
   lostSession: () => showAccess("This device is no longer connected."),
   applied: bytes => { serverFileLimit = bytes; },
 });
+const linkPreviewSettings = createLinkPreviewSettings({
+  toggle: document.querySelector("#link-previews"), status: document.querySelector("#link-previews-status"), request: authenticatedFetch,
+  active: () => currentDevice && localGate.open && activeView === "settings" && !settingsPage.hidden,
+  session: () => authGeneration, writeSignal: () => authController.signal,
+  lostSession: () => showAccess("This device is no longer connected."),
+  applied: enabled => { if (serverLinkPreviews !== enabled) { serverLinkPreviews = enabled; linkPreviewsChanged(); } },
+});
 const profiles = createProfileSettings({
   invalidateCrop: () => photoCrop.discard(),
   writeSignal: () => authController.signal,
@@ -2025,10 +2044,7 @@ browserSettings.bind(id => {
     const body = messagesElement.querySelector(`[data-message-id="${message.id}"] .message-body`);
     if (body) displayFile(body, message);
   }
-  if (id === 'links' || id === 'auto-youtube-thumbnails') {
-    for (const {message,body} of rendered.values()) if(message.kind==='text') renderPreviewText(body,message);
-    syncLinkPreviews();
-  }
+  if (id === 'auto-youtube-thumbnails') linkPreviewsChanged();
   resizeComposer();
 });
 timelineButton.addEventListener("click", () => selectView("timeline"));
@@ -2217,9 +2233,7 @@ async function sendOrdinary(total, text, place) {
     }
   }
   // A poll already in flight may have read before the POST was confirmed.
-  // Wait for it, then read the sent rows while the sampled place still applies.
-  if (loading) await loading;
-  if (generation === authGeneration) await loadMessages();
+  if (generation === authGeneration) await pager.refresh();
 }
 
 textInput.addEventListener("input", () => {
@@ -2347,6 +2361,7 @@ window.addEventListener("storage", (event) => {
     fileLimitSettings.clear();
     photoCrop.discard();
     profiles.close();
+    linkPreviewSettings.clear();
     if (localGate.open && deviceToken) {
       showAccess("The saved connection changed in another tab. Reload to use the current connection.");
     }
@@ -2395,7 +2410,6 @@ const localGate = createLocalGate({
     if (interrupted) sendError = "A send was interrupted. Check the timeline before sending the remaining draft or files again.";
     document.querySelectorAll(".viewer").forEach(viewer => viewer.dispatchEvent(new Event("click")));
     resetTimeline();
-    loading = null;
     releasePreview(); previewChip = null;
     deviceList.replaceChildren();
     currentDeviceElement.textContent = "";
@@ -2606,7 +2620,7 @@ function changeFilter(kind) {
   historyMotion.sync();
 }
 
-// Address-only is the default. The visible surface owns preview requests.
+// The server's switch decides; off (the default) shows addresses only. The visible surface owns preview requests.
 function syncLinkPreviews() {
   let root=null;
   if(currentDevice && localGate.open && !document.hidden && !document.querySelector('.viewer')){
@@ -2615,10 +2629,15 @@ function syncLinkPreviews() {
     else if(!favoritesPage.hidden)root=document.querySelector('#favorites-results');
   }
   FerryMedia.check();
-  FerryLinkPreview.setActiveView(preferences.links==='card'?root:null);
+  FerryLinkPreview.setActiveView(serverLinkPreviews?root:null);
+}
+function linkPreviewsChanged() {
+  document.querySelector('#auto-youtube-thumbnails').disabled = !serverLinkPreviews;
+  for (const {message,body} of rendered.values()) if(message.kind==='text') renderPreviewText(body,message);
+  syncLinkPreviews();
 }
 function renderPreviewText(body,message){
-  renderMessageLinks(body,message,preferences,async(url,signal)=>{
+  renderMessageLinks(body,message,{cards:serverLinkPreviews,videos:preferences['auto-youtube-thumbnails']},async(url,signal)=>{
     const response=await authenticatedFetch('/api/v1/messages/'+encodeURIComponent(message.id)+'/link-preview',{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url}),cache:'no-store',signal,
     });

@@ -61,10 +61,12 @@ struct TimelineBlockView<Member: View>: View {
 
 struct DocumentSavePicker: UIViewControllerRepresentable {
     let file: TransferFile
+    /// Move rather than copy a temporary file that may be as large as the free space.
+    var move = false
     let finished: (Bool) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(finished) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
+        let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: !move)
         picker.delegate = context.coordinator
         return picker
     }

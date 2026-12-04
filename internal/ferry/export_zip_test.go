@@ -129,3 +129,37 @@ func TestSingleDownloadStatusDoesNotClaimLocalSave(t *testing.T) {
 	}
 	assertStatus(t, authenticatedRequest(t, h, "GET", l.URL, "", ""), 404)
 }
+
+// Another device's activity after issuance must not fail the download; the
+// archive keeps what existed when it was issued.
+func TestFullZIPIgnoresLaterMessages(t *testing.T) {
+	h, s := newRawTestApp(t, false)
+	d := joinTestDevice(t, h, "Exporter")
+	other := joinTestDevice(t, h, "Phone")
+	if _, err := s.CreateFileForDevice(t.Context(), d.Device, "kept.bin", "application/octet-stream", strings.NewReader("kept")); err != nil {
+		t.Fatal(err)
+	}
+	r := authenticatedRequest(t, h, "POST", "/api/v1/export/zip-link", "", d.Token)
+	assertStatus(t, r, 201)
+	var l struct {
+		URL string `json:"url"`
+	}
+	decodeResponse(t, r, &l)
+	later, err := s.CreateTextForDevice(t.Context(), other.Device, "sent after the link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateFileForDevice(t.Context(), other.Device, "later.bin", "application/octet-stream", strings.NewReader("later")); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, authenticatedRequest(t, h, "PUT", "/api/v1/messages/"+later.ID+"/favorite", `{"favorite":true}`, other.Token), 200)
+	r = authenticatedRequest(t, h, "GET", l.URL, "", "")
+	assertStatus(t, r, 200)
+	z, err := zip.NewReader(bytes.NewReader(r.Body.Bytes()), int64(r.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(z.File) != 2 || !strings.HasSuffix(z.File[1].Name, "-kept.bin") || bytes.Contains(r.Body.Bytes(), []byte("sent after the link")) {
+		t.Fatal("archive does not match the issued snapshot")
+	}
+}

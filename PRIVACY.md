@@ -38,11 +38,11 @@ This data lives in the Server's data directory on the machine that runs it. The 
 
 ## Optional link previews
 
-Link previews default to **off / Address only** on each installation. Turning them on allows the Ferry Server to request metadata for links in visible messages. The publisher can see the server's IP address and the requested URL path and query. Ferry sends no device token, shared password, browser cookies or message text with that request. It does not follow redirects or keep a preview cache. Only the exact link already in the current text can be requested.
+Link previews are one switch for the whole Ferry Server and default to **off / Address only**. Any connected device can turn it on for every device; then the Ferry Server can request metadata for links in visible messages, whichever device sent them. The publisher can see the server's IP address and the requested URL path and query. Ferry sends no device token, shared password, browser cookies or message text with that request. It does not follow redirects or keep a preview cache. Only the exact link already in the current text can be requested.
 
 YouTube video previews also default off. When enabled, Ferry can fetch public title/description data using the video's ID, and the client can request a thumbnail directly from YouTube. The thumbnail service sees the viewer's IP address and video ID. In the Web app, activating the thumbnail loads a player from youtube-nocookie.com; the player then contacts YouTube and may receive the Ferry origin under its request/referrer policy. A title or original address opens the publisher in the browser when selected.
 
-Turning previews off stops preview requests and removes their current cards/player. This setting is local: other devices make their own choice. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
+Turning previews off stops preview requests and removes their current cards/player. The switch applies to every device on the server: while it is on, the server fetches links that any device sent when a device shows them, and a one-time link, such as a sign-in or password-reset link, may be used up by that request. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
 
 
 ## Network security

@@ -17,6 +17,7 @@
     <script src="/preview-bytes.js" defer></script>
     <script src="/file-limit.js" defer></script>
     <script src="/file-limit-settings.js" defer></script>
+    <script src="/link-preview-settings.js" defer></script>
     <script src="/access-settings.js" defer></script>
     <script src="/raster-header.js" defer></script>
     <script src="/preferences.js" defer></script>
@@ -448,10 +449,9 @@
               <p id="show-media-players-hint">Off shows audio and video as file cards to download, without a player. Playback starts only when you choose Play.</p>
               <div class="settings-checks"><label><input type="checkbox" id="play-bar" aria-describedby="play-bar-hint" checked>Play bar</label></div>
               <p id="play-bar-hint">Playback continues above every view while you scroll or move around. Off: leaving the view stops it.</p>
-              <label class="settings-choice">Supported links<select id="links" aria-describedby="preview-note"><option value="address">Address only (default)</option><option value="card">Automatic previews</option></select></label>
-              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="preview-note">Show YouTube video previews</label></div>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-note" disabled>Show YouTube video previews</label></div>
               <div class="panel-copy">
-                <p id="preview-note">Enabling automatic previews makes your Ferry server contact linked sites. Those sites receive your server’s IP address and the requested path and query.</p>
+                <p id="youtube-note">Available when link previews are on for this server, under This server.</p>
                 <details class="settings-detail"><summary>Video previews and privacy</summary>
                   <p>YouTube video previews are a separate choice. Your browser loads thumbnails from i.ytimg.com, which receives your IP address and video ID. The YouTube player loads only when you choose Play and can receive your Ferry origin as its referrer.</p>
                 </details>
@@ -534,6 +534,16 @@
                 <p>Android keyboard image paste has a separate 16 MiB limit. Choose Files or Photos for larger images.</p>
               </div>
             </form>
+            <div class="settings-split" id="link-preview-settings" aria-labelledby="link-previews-title">
+              <div class="panel-copy">
+                <h4 id="link-previews-title">Link previews</h4>
+                <p id="preview-note">Applies to every device on this server. Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links point to, for links sent from any device. Those sites receive your server’s IP address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.</p>
+              </div>
+              <div class="settings-fields">
+                <div class="settings-checks"><label><input type="checkbox" id="link-previews" aria-describedby="preview-note" disabled>Show link previews</label></div>
+                <output id="link-previews-status" role="status"></output>
+              </div>
+            </div>
           </section>
         </section>
         <p class="preferences-notice" id="preferences-status" role="status"></p>

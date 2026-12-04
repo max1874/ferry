@@ -13,6 +13,8 @@ protocol FerryServicing {
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data
     func fileLimit(endpoint: ServerEndpoint, token: String) async throws -> Int64
     func setFileLimit(endpoint: ServerEndpoint, token: String, bytes: Int64, expected: Int64) async throws -> Int64
+    func linkPreviews(endpoint: ServerEndpoint, token: String) async throws -> Bool
+    func setLinkPreviews(endpoint: ServerEndpoint, token: String, enabled: Bool) async throws -> Bool
     func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
@@ -308,6 +310,20 @@ struct FerryClient: FerryServicing {
     }
     private struct FileLimitReply: Decodable { let max_file_bytes: Int64 }
 
+    /// The server-wide link preview switch.
+    func linkPreviews(endpoint: ServerEndpoint, token: String) async throws -> Bool {
+        let reply: LinkPreviewsReply = try await json(endpoint: endpoint, path: "/api/v1/settings/link-previews", token: token, structuredError: true)
+        return reply.enabled
+    }
+
+    func setLinkPreviews(endpoint: ServerEndpoint, token: String, enabled: Bool) async throws -> Bool {
+        let reply: LinkPreviewsReply = try await json(endpoint: endpoint, path: "/api/v1/settings/link-previews", method: "PUT", token: token,
+            body: try JSONSerialization.data(withJSONObject: ["enabled": enabled]), structuredError: true)
+        guard reply.enabled == enabled else { throw ClientError.invalidResponse }
+        return reply.enabled
+    }
+    private struct LinkPreviewsReply: Decodable { let enabled: Bool }
+
     private func json<T: Decodable>(endpoint: ServerEndpoint, path: String, method: String = "GET", token: String?,
                                     query: [URLQueryItem] = [], body: Data? = nil,
                                     contentType: String = "application/json",
@@ -373,6 +389,10 @@ extension FerryServicing {
     }
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
         throw FerryClient.ClientError.invalidResponse
+    }
+    func linkPreviews(endpoint: ServerEndpoint, token: String) async throws -> Bool { false }
+    func setLinkPreviews(endpoint: ServerEndpoint, token: String, enabled: Bool) async throws -> Bool {
+        throw TransferIssue("This server does not offer link previews.")
     }
     func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile {
         throw TransferIssue("ZIP export is unavailable on this server.")

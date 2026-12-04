@@ -95,6 +95,8 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
 	api.HandleFunc("GET /api/v1/settings/file-limit", s.fileLimitSettings)
 	api.HandleFunc("PUT /api/v1/settings/file-limit", s.updateFileLimitSettings)
+	api.HandleFunc("GET /api/v1/settings/link-previews", s.linkPreviewSettings)
+	api.HandleFunc("PUT /api/v1/settings/link-previews", s.updateLinkPreviewSettings)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -309,7 +311,12 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit})
+	previews, err := s.store.linkPreviewsEnabled(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit, "link_previews": previews})
 }
 
 type accessJoinRequest struct {

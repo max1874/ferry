@@ -1,7 +1,10 @@
 package com.max1874.ferry
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -86,6 +89,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -483,6 +487,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     var menu by remember(message.id, selection) { mutableStateOf<Offset?>(null) }
     var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     unstar?.let { asked -> if (selection == null) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked) } }
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall && selection == null) {
@@ -561,7 +566,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             DropdownMenu(true, { menu = null }) {
                 if (message is FerryMessage.Text) {
                     if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
-                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
@@ -694,6 +699,11 @@ private fun CopyableText(value: String, modifier: Modifier, textSize: Int) {
 // The clipboard is written only from this button. Android 12 and newer show
 // the user a toast whenever an app reads the clipboard, so Ferry never reads
 // it here; the message editor reads it only for an explicit Paste command.
+/** Android 13 and later confirm a clipboard write themselves; earlier versions need a toast. */
+private fun confirmCopy(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 private fun CopyButton(value: String, enabled: Boolean = true) {
     val clipboard = LocalClipboardManager.current

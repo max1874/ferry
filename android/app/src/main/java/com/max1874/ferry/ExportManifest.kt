@@ -13,11 +13,12 @@ data class ExportItem(val id: String, val sequence: Long, val entry: String, val
 data class ExportFile(val leaf: String, val size: Long, val url: String)
 
 internal object ExportManifest {
+    const val PAGE = 25 // the same page as the CLI and Web exporters
     private val id = Regex("[0-9a-f]{32}")
     private val token = Regex("[A-Za-z0-9._~-]+") // unreserved query characters; never interpret its contents
     fun query(after: Long, revision: String?): String {
         require(after >= 0 && (revision == null || token.matches(revision)))
-        return "after=$after&limit=2" + (revision?.let { "&revision=$it" } ?: "")
+        return "after=$after&limit=$PAGE" + (revision?.let { "&revision=$it" } ?: "")
     }
 
     // Same ASCII component as the server; map Unicode code points, not UTF-16 code units.
@@ -46,7 +47,7 @@ internal object ExportManifest {
         val rev = root.get("revision") as String
         require(id.matches(archive) && token.matches(rev) && (revision == null || rev == revision))
         val values = root.getJSONArray("items")
-        require(values.length() <= 2)
+        require(values.length() <= PAGE)
         var cursor = after
         val items = List(values.length()) { index ->
             val item = values.getJSONObject(index)

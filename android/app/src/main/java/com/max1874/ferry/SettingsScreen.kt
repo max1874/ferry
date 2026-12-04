@@ -119,6 +119,8 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
 
                         HorizontalDivider()
                         FileLimitSettings(state, model)
+                        HorizontalDivider()
+                        LinkPreviewSettings(state, model)
                     }
                 }
             }

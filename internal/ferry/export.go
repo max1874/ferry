@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 )
@@ -53,7 +54,7 @@ func (s *server) exportTimeline(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "limit must be an integer from 1 to 200")
 		return
 	}
-	page, err := s.store.exportPage(r.Context(), currentDevice(r).ID, after, limit, q.Get("revision"))
+	page, err := s.store.exportPage(r.Context(), currentDevice(r).ID, after, math.MaxInt64, limit, q.Get("revision"))
 	switch {
 	case errors.Is(err, ErrUnauthorized):
 		s.unauthorized(w)
@@ -66,7 +67,8 @@ func (s *server) exportTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, limit int, revision string) (exportPage, error) {
+// The listing ends at sequence through; revision, when set, must still be current.
+func (s *Store) exportPage(ctx context.Context, deviceID string, after, through int64, limit int, revision string) (exportPage, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return exportPage{}, err
@@ -87,9 +89,9 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after int64, li
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT `+modernMessageColumns+`, COALESCE(f.favorite,0)`+modernMessageFrom+`
-		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.sequence > ?
+		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.sequence > ? AND m.sequence <= ?
 		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
-		ORDER BY m.sequence LIMIT ?`, after, limit+1)
+		ORDER BY m.sequence LIMIT ?`, after, through, limit+1)
 	if err != nil {
 		return exportPage{}, err
 	}

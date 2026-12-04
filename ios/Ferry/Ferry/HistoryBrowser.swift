@@ -6,7 +6,7 @@ nonisolated enum HistoryFilter: String, CaseIterable, Sendable {
         switch self {
         case .all: "All"
         case .media: "Media"
-        case .document: "Documents"
+        case .document: "Files"
         case .link: "Links"
         case .music: "Music"
         case .voice: "Voice"

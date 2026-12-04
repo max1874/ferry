@@ -96,7 +96,7 @@ The CLI joins as **Ferry Export** and stores its device token in a private user 
 
 On Web, **Download all (.zip)** starts one standard ZIP containing `conversation.txt` and the matching original files. Native **Export chat → One ZIP** offers the same complete export through the system save flow. This is separate from **Save group**, which includes only the represented group members and has no transcript.
 
-A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the server. Its short-lived download link must start within two minutes. The transfer may then continue within the server's transfer budget. Each full ZIP is a new complete copy, not an incremental folder update.
+A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the server. Its short-lived download link must start within two minutes. The transfer may then continue within the server's transfer budget. It holds the messages that existed when the download was requested, so messages sent meanwhile from other devices do not stop it; editing, starring or deleting an included message does, and the partial file never opens as a complete ZIP. Each full ZIP is a new complete copy, not an incremental folder update.
 
 Keep the native app in the foreground. If you stop a save, shared history changes, or the connection fails, treat the partial output as incomplete and request a fresh export. A browser handing a download to its download manager cannot tell Ferry whether the file reached disk. Check the browser/system result before relying on the archive.
 
@@ -104,13 +104,13 @@ The Web individual-download list shows 25 attachments per page, with Previous/Ne
 
 ## Optional link previews
 
-Link previews start **off**, in **Address only** mode, on each installation. The original address remains usable. Turn on link previews in Settings only after reviewing the disclosure: visible links can cause **your Ferry server to contact the linked site**. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
+Link previews are **one switch for the whole server**, and it starts **off**, in **Address only** mode. The original address remains usable. Any connected device can turn it on under Settings › This server, after a disclosure: while it is on, visible links **sent from any device** cause **your Ferry server to contact the linked site**, and every device on the server shows cards. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
 
 Cards use published titles, descriptions and, where eligible, a small same-site image. Unsupported pages, redirects, unavailable sites or unhelpful metadata can leave only the original address. Ferry does not invent a title to make a failed preview look complete.
 
-YouTube video previews have a separate switch and also start off. When enabled, the server can fetch public video details and the client can fetch the thumbnail directly from YouTube; the thumbnail request reveals the viewer's IP address and video ID. On Web, **only activating the thumbnail** loads the embedded privacy-enhanced player. That player contacts YouTube and may receive the Ferry origin according to its request/referrer policy. A video that works on YouTube may still refuse embedded playback.
+YouTube video previews are a separate choice on each device, also off, and available only while the server switch is on. When enabled, the server can fetch public video details and the client can fetch the thumbnail directly from YouTube; the thumbnail request reveals the viewer's IP address and video ID. On Web, **only activating the thumbnail** loads the embedded privacy-enhanced player. That player contacts YouTube and may receive the Ferry origin according to its request/referrer policy. A video that works on YouTube may still refuse embedded playback.
 
-Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices affect this installation, not other devices. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.
+Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices belong to this installation, but its previews also fetch links that other devices sent, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.
 
 ## Play attached audio and video
 

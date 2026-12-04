@@ -202,7 +202,13 @@ const FerryMedia = (() => {
         await started.catch(() => { s.view?.say('Press play to start.'); s.view?.sync(); });
       } else { media.pause(); s.view?.sync(); }
     }
-    const failed = () => { const shown = s.view; stop(); shown?.say(`Cannot play this ${kind}. Try again or download the original.`); };
+    // A row shows its own failure; playback parked in the bar reports on the status line, never silently.
+    const failed = () => {
+      if (active !== s) return;
+      const shown = s.view; stop();
+      if (shown) shown.say(`Cannot play this ${kind}. Try again or download the original.`);
+      else setAttachmentError(`Cannot play “${s.name}”. Try again or download the original.`);
+    };
     active = s; session.addEventListener('abort', stop, {once: true});
     bind(s);
     view.say(`Opening ${kind}…`); view.sync();

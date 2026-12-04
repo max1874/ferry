@@ -61,7 +61,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Decided (Max, 2026-11-30)**: Web message deletion uses Ferry confirmation dialogs with Delete wording, Cancel focused first, Escape dismissal and focus return. A pending decision cannot survive a session or view change or silently apply to a changed selection. Native dropdown styling preserves browser behavior and system fallbacks; its first controls arrive with Settings ([Web confirmations and native pickers](web-dialogs.md)).
 - **Decided (Max, 2026-11-30)**: Web, Android and iOS have a dedicated **Settings** screen. Its shared access password affects new devices joining this server; it is not a local app lock. An empty password field cannot remove protection: removal is a separate confirmed action. Settings keeps chat drafts and never turns an unknown or stale server response into a successful save ([Settings](settings.md)).
 - **Decided (Max, 2026-11-30)**: file transfer streams through disk, with a server-wide maximum from 1 byte to 56 GiB, default 512 MiB, controlled by a slider and numeric field in Settings on every client. Image previews and Android keyboard paste keep separate explicit memory bounds; released clients retain their closed 64 MiB feed ([Large files](large-files.md)).
-- **Decided (Max, 2026-11-30)**: presentation preferences stay on each device; profile name and photo are explicitly shared on its server. Link previews start off and address-only. Enabling them explicitly discloses contact with linked sites; YouTube thumbnails are a separate opt-in ([Link previews](features.md#optional-link-previews)).
+- **Decided (Max, 2026-11-30)**: presentation preferences stay on each device; profile name and photo are explicitly shared on its server. YouTube thumbnails are a separate per-device opt-in ([Link previews](features.md#optional-link-previews)).
+- **Decided (Max, 2026-12-04)**: link previews are one server-wide switch, default off and address-only, shown to every device under This server. A preview fetches links that any device sent, so no single device may turn that on for the others unseen; turning it on discloses that the server contacts the sites links from every device point to.
 - **Decided (Max, 2026-11-30)**: Devices shows how long ago each device last authenticated, using the server's clock and elapsed time on the viewer's device. This provides device activity history without live online status, read receipts or automatic device removal ([Device last seen](device-presence.md)).
 - **Decided (Max, 2026-11-30)**: an optional local storage indicator reports writable capacity on the server's attachment volume. Ring is the default; line, segments and hiding are presentation preferences. Reads are bounded and stop while the app is hidden or locked; an unavailable sample never masquerades as a full or empty volume ([Server storage](server-storage.md)).
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
@@ -76,6 +77,35 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Decided (Max, 2026-11-30)**: profile photo framing supports move, zoom, rotation and reset before Save. Cancel changes no shared profile, and only the small resulting raster is published ([Photo framing](settings.md#profile-photo-framing)).
 
 - **Decided (Max, 2026-11-30)**: native Change server opens above the current session with Cancel. Only a confirmed replacement retires the old session and its unsent work ([Changing server](change-server.md)).
+
+- **Decided (Max, 2026-11-30)**: any connected device can star a message into a shared **Favorites** view; the star never copies the message, removing it asks first, and Delete removes the star with the message. Hiding Favorites is a local preference ([Shared favorites](features.md#shared-favorites)).
+
+- **Decided (Max, 2026-11-30)**: message actions live in the fork's context menus (right-click, long-press, Shift+F10), and bulk selection is its own mode; the Copy/Recall icon row may return later ([Message menus](features.md#message-menus-and-selection)).
+
+- **Decided (Max, 2026-11-30)**: files sent together can show as one group, which stays separate original messages. Group Save, Favorite, Unfavorite and Delete act only on the members shown when the action opens ([Files sent together](features.md#files-sent-together)).
+
+- **Decided (Max, 2026-11-30)**: saving a file always saves its original bytes and name; an image preview, including a HEIC rendered as JPEG, is only a preview, and a started download is never reported as saved ([Save one file](features.md#save-one-file-and-preview-images)).
+
+- **Decided (Max, 2026-11-30)**: opening an image browses the images already listed in the current view, in display order, loading only that image and nearby thumbnails ([Image gallery](features.md#browse-the-image-gallery)).
+
+- **Decided (Max, 2026-11-30)**: Search is a literal, case-insensitive substring match over all current history, server-side, newest first; Go to message opens the exact original ([Search](features.md#search-the-full-history)).
+
+- **Decided (Max, 2026-11-30)**: with a current server, chat opens at the latest 50 messages and loads older pages on scroll without moving the reader; released clients keep the closed feed ([Older messages](features.md#read-older-messages-on-demand)).
+
+- **Decided (Max, 2026-11-30)**: one type filter (Media, Files, Links, Music, Voice, GIFs) searches the whole history from names, types and text, never by opening content or visiting links ([Type filter](features.md#filter-by-content-type)).
+
+- **Decided (Max, 2026-11-30)**: a readable folder export (transcript plus originals) resumes from its receipts and is not a restorable backup; plain-HTTP browsers use the `ferry-export` CLI ([Folder export](features.md#export-a-readable-folder)).
+
+- **Decided (Max, 2026-11-30)**: a full ZIP export streams from the server without keeping an archive and holds the messages that existed when it was requested ([ZIP export](features.md#download-an-export-as-zip-or-individual-files)).
+
+- **Decided (Max, 2026-11-30)**: supported audio and video play inline from the server with Range requests and no re-encoding; playing is never reported as a download ([Inline media](features.md#play-attached-audio-and-video)).
+
+- **Decided (Max, 2026-11-30)**: a play bar carries the current attachment across in-app views until Close, the end, or the session ends; it is foreground playback, not a background media service ([Play bar](features.md#keep-playback-in-the-play-bar)).
+
+- **Decided (Max, 2026-11-30)**: the play bar's Go to message returns to the exact playing original, loading older pages when needed, without restarting playback or touching the draft ([Go to message](features.md#return-to-the-playing-message)).
+
+- **Decided (Max, 2026-11-30)**: voice, photo and video captures go into the outgoing queue for review; nothing is sent before Send ([Capture](features.md#record-or-capture-before-sending)).
+
 
 Current-source user behavior and feature boundaries are recorded in the [history, files and media guide](features.md). Shared favorites are shared message state; hiding their controls is a local preference and never removes another device's stars.
 

@@ -171,6 +171,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		"PRAGMA journal_mode = WAL",
 		schema,
 		fileLimitSchema,
+		linkPreviewSettingSchema,
 		deviceNamesSchema,
 		devicePhotosSchema,
 		editsSchema,

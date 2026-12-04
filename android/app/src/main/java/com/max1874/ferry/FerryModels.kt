@@ -78,7 +78,8 @@ sealed interface FerryMessage {
 }
 
 data class AccessClaim(val device: FerryDevice, val token: String)
-data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures())
+data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures(),
+                       val linkPreviews: Boolean = false)
 data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
@@ -125,6 +126,12 @@ object FerryJson {
     fun sessionFileLimit(bytes: ByteArray): Long = decode(bytes) {
         if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
     }
+
+    /** Absent on servers without the switch, which have no link previews either. */
+    fun sessionLinkPreviews(bytes: ByteArray): Boolean = decode(bytes) { it.optBoolean("link_previews", false) }
+
+    fun linkPreviews(bytes: ByteArray): Boolean = decode(bytes) { it.opt("enabled") as? Boolean ?: throw FerryProtocolException("Invalid enabled") }
+    fun linkPreviewsBody(enabled: Boolean): ByteArray = JSONObject().put("enabled", enabled).toString().toByteArray(Charsets.UTF_8)
 
     internal fun playbackUrl(bytes: ByteArray, endpoint: ServerEndpoint, deviceToken: String): String = decode(bytes) { root ->
         val prefix = "/api/v1/downloads/"
