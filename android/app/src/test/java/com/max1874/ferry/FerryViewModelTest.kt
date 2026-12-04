@@ -69,6 +69,32 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun replacingAFilterDropsItsLateReplyAndPreservesTheComposer() = runTest {
+        val head = textMessage(10)
+        val requests = mutableListOf<Pair<SearchQuery, Continuation<SearchPage>>>()
+        val service = FakeService().apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(head), 0), 10, 0, 0, 0) }
+            searchResult = { query, _ -> suspendCoroutine { requests += query to it } }
+        }
+        val model = connectedComposer(MemoryContentStore(mapOf("kept" to 5)), service)
+        model.updateDraft("keep this draft")
+        model.pick("kept"); runCurrent()
+        val queue = model.state.value.files
+        model.changeFilter(listOf(SearchKind.MEDIA), emptyList()); runCurrent()
+        model.changeFilter(listOf(SearchKind.LINK, SearchKind.GIF), emptyList()); runCurrent()
+        assertEquals(2, requests.size)
+        requests[1].second.resume(SearchPage(listOf(textMessage(4)), 0)); runCurrent()
+        requests[0].second.resume(SearchPage(listOf(textMessage(3)), 0)); runCurrent()
+        assertEquals(listOf(SearchKind.LINK, SearchKind.GIF), model.state.value.search!!.query.kinds)
+        assertEquals(listOf("m4"), model.state.value.search!!.hits.map { it.id })
+        assertEquals(listOf(head), model.state.value.messages)
+        model.resetFilters()
+        assertNull(model.state.value.search)
+        assertEquals("keep this draft", model.state.value.draft)
+        assertEquals(queue, model.state.value.files)
+        model.disconnect()
+    }
+
     @Test fun theUploadBarCountsTheWholeQueueAndCancelKeepsTheRestQueued() = runTest {
         val gate = CompletableDeferred<Unit>()
         val sent = mutableListOf<String>()

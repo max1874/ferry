@@ -1897,8 +1897,12 @@ final class AppModel {
     }
 
     func search(_ term: String, kind: HistoryFilter, tag: String? = nil, before: Int64) async throws -> HistoryResults {
+        try await search(term, kinds: kind == .all ? [] : [kind], tags: tag.map { [$0] } ?? [], before: before)
+    }
+
+    func search(_ term: String, kinds: [HistoryFilter], tags requestedTags: [String], before: Int64) async throws -> HistoryResults {
         guard !plainFeed else { throw FerryClient.ClientError.plainFeedOnly }
-        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kind: kind, tag: tag, before: before) }
+        let result = try await foreground { try await $0.search(endpoint: $1, token: $2, term: term, kinds: kinds, tags: requestedTags, before: before) }
         tags.absorb(result.messages, mark: 0, model: self)
         for row in result.messages where !isRecalled(row.id) {
             if row.editSequence >= (historyRecords[row.id]?.editSequence ?? 0) { historyRecords[row.id] = row }

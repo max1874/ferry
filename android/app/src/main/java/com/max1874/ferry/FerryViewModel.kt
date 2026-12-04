@@ -2401,15 +2401,6 @@ class FerryViewModel(
     }
 
     private fun tagMessageCount(count: Long) = if (count == 1L) "1 message" else "$count messages"
-    private fun pruneTagFilter() {
-        val s = state.value
-        val panel = s.search ?: return
-        val id = panel.query.tag ?: return
-        if (s.display.tags && s.tags.catalog?.get(id)?.availableIn(s.timelineId) == true) return
-        if (panel.filter && panel.query.kind == SearchKind.ALL) closeSearch()
-        else updateSearch(panel.query.withTag(null))
-    }
-
     fun beginServerChange() {
         discardVoice(); discardCamera()
         val state = mutableState.value
@@ -3161,14 +3152,69 @@ class FerryViewModel(
     }
 
 
-    fun filterType(kind: SearchKind) {
+    // ---- Timeline filter -------------------------------------------------------------------------
+
+    /** Read-only server filter of the whole timeline. Never touches the draft or the queue. Both filters propose a
+     * query: any chosen type AND any chosen tag. Empty lists restore the chat. A new query cancels the previous
+     * read, so a stale response never renders. */
+    fun changeFilter(kinds: List<SearchKind>, tags: List<String>) {
         val s = state.value
-        if (!active || s.locked || s.legacyFeed || s.timelinePage.before == null || s.bulkRecall != null) return
-        closeSearch(); closeFavorites()
-        if (kind == SearchKind.ALL) return
-        mutableState.update { it.copy(search = ChatSearch(query = SearchQuery(kind = kind), filter = true)) }
+        val current = s.search?.takeIf { it.filter }?.query
+        if (kinds.isEmpty() && tags.isEmpty()) { if (current != null) closeSearch(); return }
+        if (!active || s.timelinePage.before == null || s.locked || s.legacyFeed || s.currentDevice == null || s.viewingFavorites ||
+            (s.search != null && s.search.filter != true) || s.edit != null || s.bulkRecall != null || s.export != null) return
+        if (kinds.any { it !in SearchKind.filters } || kinds.distinct() != kinds || tags.distinct() != tags) return
+        // The tag filter offers only the tags available in this timeline; the server returns nothing for any other.
+        if (tags.any { s.tags.catalog?.get(it)?.availableIn(s.timelineId) != true } || tags.isNotEmpty() && !s.display.tags) return
+        val query = SearchQuery("", kinds, tags)
+        if (current != null && current.kinds.toSet() == kinds.toSet() && current.tags.toSet() == tags.toSet()) return
+        discardCamera(); discardVoice()
+        cancelFilterRead()
+        mutableState.update { it.copy(search = ChatSearch(query, filter = true)) }
         search()
     }
+
+    private val filterQuery: SearchQuery get() = state.value.search?.takeIf { it.filter }?.query ?: SearchQuery()
+
+    fun toggleTypeFilter(kind: SearchKind) =
+        changeFilter(toggledFilter(filterQuery.kinds, kind, SearchKind.filters), filterQuery.tags)
+
+    fun toggleTagFilter(id: String) = state.value.let { s ->
+        changeFilter(filterQuery.kinds, toggledFilter(filterQuery.tags, id, s.tags.catalog?.availableIn(s.timelineId).orEmpty().map(TagInfo::id)))
+    }
+
+    fun clearTypeFilter() = changeFilter(emptyList(), filterQuery.tags)
+    fun clearTagFilter() = changeFilter(filterQuery.kinds, emptyList())
+    /** Reset filters: clears both at once and restores the chat. */
+    fun resetFilters() = changeFilter(emptyList(), emptyList())
+
+    /** The catalog changed. A chosen tag that was deleted or left this timeline cannot be read again: it drops out of
+     * the filter, and the rest stays applied. Tags turned off on this device drop every tag; a type filter stays. */
+    private fun pruneTagFilter() {
+        val s = state.value
+        val panel = s.search ?: return
+        val query = panel.query
+        if (!panel.filter) {
+            val id = query.tag ?: return
+            if (!s.display.tags || s.tags.catalog?.get(id)?.availableIn(s.timelineId) != true) updateSearch(query.withTag(null))
+            return
+        }
+        val kept = if (!s.display.tags) emptyList() else {
+            val catalog = s.tags.catalog ?: return
+            query.tags.filter { catalog[it]?.availableIn(s.timelineId) == true }
+        }
+        if (kept.size == query.tags.size) return
+        if (query.kinds.isEmpty() && kept.isEmpty()) { closeSearch(); return }
+        cancelFilterRead()
+        mutableState.update { it.copy(search = ChatSearch(query.copy(tags = kept), filter = true)) }
+        search()
+    }
+
+    private fun cancelFilterRead() {
+        searchRevision++; searchJob?.cancel(); searchJob = null
+    }
+    fun filterType(kind: SearchKind) = changeFilter(if (kind == SearchKind.ALL) emptyList() else listOf(kind), filterQuery.tags)
+
 
     fun openExport() {
         discardVoice(); discardCamera()

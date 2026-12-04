@@ -1,38 +1,77 @@
 import SwiftUI
 
+/// The chat's two filters, as on Web: types (any) AND tags (any). Each list keeps its menu's order; empty is All.
+nonisolated struct TimelineFilterQuery: Equatable, Sendable {
+    /// The type filter's entries, in the Web's order and labels.
+    static let types: [HistoryFilter] = [.media, .document, .link, .music, .voice, .gif]
+    var kinds: [HistoryFilter] = []
+    var tags: [String] = []
+
+    var isEmpty: Bool { kinds.isEmpty && tags.isEmpty }
+
+    /// Checking an entry adds it to that filter's alternatives; the list keeps the menu's order.
+    static func toggled<Value: Equatable>(_ chosen: [Value], _ value: Value, order: [Value]) -> [Value] {
+        let next = chosen.contains(value) ? chosen.filter { $0 != value } : chosen + [value]
+        return order.filter { next.contains($0) }
+    }
+
+    /// The type button's compact label: `All`, one name, or `Media +2`.
+    var typeText: String {
+        guard let first = kinds.first else { return "All" }
+        return kinds.count == 1 ? first.label : "\(first.label) +\(kinds.count - 1)"
+    }
+    var typeName: String { "Filter by type: " + (kinds.isEmpty ? "all" : kinds.map(\.label).joined(separator: ", ")) }
+
+    /// The tag button's compact label: `Tags`, one name, or `2 tags`. `names` follows `tags`.
+    static func tagText(_ names: [String]) -> String {
+        names.isEmpty ? "Tags" : names.count == 1 ? names[0] : "\(names.count) tags"
+    }
+    static func tagName(_ names: [String]) -> String { "Filter by tag: " + (names.isEmpty ? "all tags" : names.joined(separator: ", ")) }
+
+    /// The results heading, e.g. `Media or Links · Tags: Work or Home`.
+    func title(_ names: [String]) -> String {
+        let types = kinds.isEmpty ? "All" : kinds.map(\.label).joined(separator: " or ")
+        guard !names.isEmpty else { return types }
+        return types + " · " + (names.count > 1 ? "Tags: " : "Tag: ") + names.joined(separator: " or ")
+    }
+}
+
 /// Server filtering is a separate, flat browsing surface; the chat, draft and queue stay in place.
 struct FilteredTimeline: View {
     let model: AppModel
+    let query: TimelineFilterQuery
+    let close: () -> Void
     let jump: (MessagePayload) -> Void
-    @Environment(\.dismiss) private var dismiss
     var prefs = LocalPreferences()
-    @State private var kind = HistoryFilter.media
     @State private var hits: [MessagePayload] = []
     @State private var before: Int64 = 0
     @State private var loaded = false
+    @State private var changedSinceRead = false
     @State private var issue: String?
     @State private var revision = UUID()
     @State private var job: Task<Void, Never>?
     @State private var locating: Task<Void, Never>?
     @State private var galleryID: String?
-    private var rows: [MessagePayload] { hits.compactMap { model.currentHistoryRow($0) } }
+    private var rows: [MessagePayload] {
+        hits.compactMap { model.currentHistoryRow($0) }.filter { row in
+            query.tags.isEmpty || query.tags.contains { model.tags.ids(of: row).contains($0) }
+        }
+    }
+    private var title: String { query.title(query.tags.map { model.tags.catalog?.tag($0)?.name ?? "Deleted tag" }) }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ScrollView {
                 LazyVStack(alignment: .leading, spacing: prefs.timelineSpacing) {
-                    Picker("Type", selection: $kind) {
-                        ForEach(HistoryFilter.allCases.filter { $0 != .all }, id: \.self) { Text($0.label).tag($0) }
-                    }.pickerStyle(.menu)
+                    Text(verbatim: title).font(.headline)
                     Text("All matching messages, newest first.").font(.footnote).foregroundStyle(.secondary)
                     if let issue { Text(issue).foregroundStyle(.red); Button("Retry") { load(more: false) }.disabled(job != nil) }
                     if job != nil { ProgressView("Loading…") }
                     if locating != nil { ProgressView("Finding the original message…") }
                     if loaded && hits.isEmpty { Text("No matching messages.") }
-                    if rows.count != hits.count { Text("Some results changed."); Button("Refresh") { load(more: false) } }
+                    if changedSinceRead || rows.count != hits.count { Text("Some results changed."); Button("Refresh") { load(more: false) } }
                     ForEach(rows) { message in
                         VStack(alignment: .leading, spacing: 6) {
-                            MessageRow(model: model, message: message, history: true, playerActive: galleryID == nil, image: model.images[message.id],
+                            MessageRow(model: model, message: message, history: true, tagActions: false, playerActive: galleryID == nil, image: model.images[message.id],
                                 senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                 loadImage: { await model.loadImage(for: message) }, loadFile: { await model.fileDownload(for: message) },
                                 recalling: false, recall: {}, edit: nil, selection: nil, toggleSelection: {})
@@ -48,24 +87,25 @@ struct FilteredTimeline: View {
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
                 ImageGallery(model: model, entries: GalleryIndex.eligible(rows, images: model.images), current: $galleryID).playbackBar(model.playback)
             }
-            .sheet(isPresented: Binding(get: { model.tags.panel != nil }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
-            .navigationTitle("Filter by type").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back to timeline") { dismiss() } } }
-            .onChange(of: kind, initial: true) { load(more: false) }
-            .onChange(of: model.sessionID) { dismiss() }
+            .onChange(of: query, initial: true) { load(more: false) }
+            .onChange(of: model.tags.states) { old, new in
+                if loaded && !query.tags.isEmpty && new.contains(where: { id, state in
+                    old[id] != state && query.tags.contains(where: state.ids.contains)
+                }) { changedSinceRead = true }
+            }
+            .onChange(of: model.sessionID) { close() }
             .onDisappear { job?.cancel(); locating?.cancel(); galleryID = nil; model.releaseHistoryRows() }
-        }
     }
 
     private func load(more: Bool) {
         if more { guard before > 0, job == nil else { return } }
-        else { job?.cancel(); locating?.cancel(); locating = nil; revision = UUID(); hits = []; before = 0; loaded = false; model.releaseHistoryRows() }
-        let current = revision, session = model.sessionID, filter = kind, cursor = more ? before : 0
+        else { job?.cancel(); locating?.cancel(); locating = nil; revision = UUID(); hits = []; before = 0; loaded = false; changedSinceRead = false; model.releaseHistoryRows() }
+        let current = revision, session = model.sessionID, filter = query, cursor = more ? before : 0
         issue = nil
         job = Task {
             defer { if current == revision { job = nil } }
             do {
-                let page = try await model.search("", kind: filter, before: cursor)
+                let page = try await model.search("", kinds: filter.kinds, tags: filter.tags, before: cursor)
                 guard !Task.isCancelled, current == revision, session == model.sessionID else { return }
                 var known = Set(hits.map(\.id))
                 hits.append(contentsOf: page.messages.filter { known.insert($0.id).inserted })
@@ -81,7 +121,7 @@ struct FilteredTimeline: View {
             do {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, current == revision else { return }
-                jump(original); dismiss()
+                jump(original)
             } catch { if !Task.isCancelled, current == revision { issue = error.localizedDescription } }
         }
     }

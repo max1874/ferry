@@ -300,12 +300,15 @@ private fun TimelineScreen(
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
-    val listState = rememberLazyListState(restored?.index ?: 0, restored?.offset ?: 0)
+    val chatState = rememberLazyListState(restored?.index ?: 0, restored?.offset ?: 0)
+    val filterState = rememberLazyListState()
+    val listState = if (filtered == null) chatState else filterState
+    LaunchedEffect(filtered?.query) { if (filtered != null) filterState.requestScrollToItem(0) }
     val device = state.currentDevice?.id
     val origin = state.serverAddress
-    DisposableEffect(listState, device, origin) {
+    DisposableEffect(chatState, device, origin) {
         onDispose { model.rememberReadingPosition(device, origin,
-            ReadingPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward)) }
+            ReadingPosition(chatState.firstVisibleItemIndex, chatState.firstVisibleItemScrollOffset, !chatState.canScrollForward)) }
     }
     val batch = state.bulkRecall
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -330,7 +333,7 @@ private fun TimelineScreen(
     // Decided against the layout from before the new rows; the request applies in the
     // measure that adds them, instead of animating after they were placed out of view.
     // A message arriving while the user is selecting must not scroll the rows away.
-    val rows = remember(displayed, state.display.groupFiles) { timelineEntries(displayed, state.display.groupFiles) }
+    val rows = remember(displayed, state.display.groupFiles, filtered != null) { timelineEntries(displayed, state.display.groupFiles && filtered == null) }
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
@@ -363,15 +366,16 @@ private fun TimelineScreen(
     Column(Modifier.fillMaxSize().imePadding()) {
         // One minimum height for both bars, so the list does not move when selection starts.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp).heightIn(min = 48.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batch == null) {
                 IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.semantics { contentDescription = "Open menu" }) {
                     StrokeIcon(menuIconPaths, LocalContentColor.current, size = 22.dp)
                 }
-                if (!state.legacyFeed && state.timelinePage.before != null) ContentTypeMenu(filtered?.query?.kind ?: SearchKind.ALL, model::filterType)
-                Spacer(Modifier.weight(1f))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    if (!state.legacyFeed) TimelineFilters(state, model, state.timelinePage.before != null)
+                }
                 if (filtered == null) {
                     if (state.display.favorites && state.favorites.pollCursor != null) IconButton(model::openFavorites,
                         modifier = Modifier.semantics { contentDescription = "Favorites" }) { StrokeIcon(starIconPaths, LocalContentColor.current, size = 22.dp) }
@@ -403,12 +407,8 @@ private fun TimelineScreen(
                 }
             }
         }
-        if (!state.legacyFeed && state.timelinePage.before != null && batch == null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (filtered != null) TextButton(model::closeSearch) { Text("Back to timeline") }
-            }
-        }
         if (filtered != null) {
+            Text(filterTitle(filtered.query, state), Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.titleMedium)
             Text(filtered.error ?: if (filtered.loading) "Loading matches…" else if (filtered.changed) "History changed. Refresh the filter." else "${filtered.hits.size} shown, newest first.",
                 Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.bodySmall)
             if (filtered.error != null || filtered.changed) TextButton({ model.search() }) { Text("Refresh filter") }
@@ -417,7 +417,7 @@ private fun TimelineScreen(
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) "Loading history…" else if (filtered == null) "Ready to ferry" else "No matching messages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) state.statusMessage ?: "Reading the newest messages. Send will be ready when the snapshot is confirmed." else if (filtered == null) "Send text or a file to your other devices." else "Choose another type or return to the timeline.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) state.statusMessage ?: "Reading the newest messages. Send will be ready when the snapshot is confirmed." else if (filtered == null) "Send text or a file to your other devices." else "Choose other types or tags, or reset the filters.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -496,7 +496,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val onLoadSenderPhoto = model::requestSenderPhoto
     val recalling = message.id in state.recalling
     val onRecall = { model.recall(message) }
-    val editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
+    val browseOnly = state.search?.filter == true
+    val editable = !browseOnly && state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
     val onEdit = { model.beginEdit(message.id) }
     val onToggleSelection = { model.toggleRecallSelection(message.id) }
     val tagSurface = LocalPreviewSurface.current
@@ -577,7 +578,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
-                TagsMenuItem(state, !recalling) { tagMenu = true }
+                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
+                if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
                 if (message is FerryMessage.Text) {
                     if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
@@ -585,13 +587,13 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
                 }
-                if (state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
+                if (!browseOnly && state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
                 }, {
                     menu = null
                     if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
                 }, enabled = !recalling && state.favorites.canSet(message.id))
-                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
+                if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
             }
         } }
         // While selecting, a tap anywhere on the row toggles it, even on an image or a file card.

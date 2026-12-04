@@ -793,14 +793,25 @@ paths:
   /api/v1/search:
     get:
       security: [{ deviceBearer: [] }, { integrationBearer: [] }]
-      description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents. A non-all kind can browse without text; kind and tag are each single-choice and combined with the text query. A tag can browse without text. Media includes images/video except GIF; document is other files; voice recognizes Ferry recorder names and compatible audio types. Classification never contacts URLs or reads attachment bytes.
+      description: Search every live message's current text or filename using Unicode case folding and literal substring matching. Attachment contents are never indexed. Results descend by creation sequence and exclude deletion intents. A non-all kind can browse without text. Repeat kind or tag to match any selected kind or any selected tag. Those two groups and the text query are intersected. Values must be distinct; kind=all cannot accompany another kind. A tag can browse without text. Media includes images/video except GIF; document is other files; voice recognizes Ferry recorder names and compatible audio types. Classification never contacts URLs or reads attachment bytes.
       parameters:
         - name: tag
           in: query
-          description: Tag ID; an existing tag unavailable in this timeline matches nothing. Unknown tags return 404.
-          schema: { $ref: "#/components/schemas/TagID" }
+          description: One or more distinct tag IDs; an existing tag unavailable in this timeline matches nothing. Unknown tags return 404. Multiple tags are ORed.
+          style: form
+          explode: true
+          schema: { type: array, maxItems: 64, uniqueItems: true, items: { $ref: "#/components/schemas/TagID" } }
         - { name: q, in: query, schema: { type: string }, description: At most 256 UTF-8 bytes after trimming; optional with a non-all kind or a tag. }
-        - { name: kind, in: query, schema: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif], default: all } }
+        - name: kind
+          in: query
+          description: Distinct kinds are ORed; omit the parameter for no type filter. All cannot accompany another kind.
+          style: form
+          explode: true
+          schema:
+            type: array
+            uniqueItems: true
+            maxItems: 9
+            items: { type: string, enum: [all, text, link, image, file, media, document, music, voice, gif] }
         - { name: before, in: query, schema: { type: integer, minimum: 0 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:

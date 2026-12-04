@@ -7,6 +7,7 @@ struct MessageRow: View {
     let message: MessagePayload
     var inBatch = false
     var history = false
+    var tagActions = true
     var playerActive = true
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
@@ -127,7 +128,7 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
-        .contextMenu { if selection == nil { if !history { contextActions } else if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) } } }
+        .contextMenu { if selection == nil { if !history { contextActions } else if prefs.tags && tagActions, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) } } }
         .accessibilityActions { if selection == nil && !history { contextActions } }
         .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
             Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
