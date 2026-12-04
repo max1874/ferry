@@ -444,7 +444,8 @@ test('tab switches retain sends and pagehide guards stale responses before the n
   await page.locator('#timeline-button').click();
   const token = await page.evaluate(() => localStorage.getItem('ferry_device_token'));
   // Hold responses even after their signal aborts, including after a new
-  // session starts. A cancellation alone is not sufficient to guard the UI.
+  // session starts. PNG previews read the bounded original file bytes; HEIC
+  // may use /preview. A cancellation alone is not sufficient to guard the UI.
   await page.evaluate(() => {
     window.held = [];
     window.realFetch = window.fetch.bind(window);
@@ -452,7 +453,7 @@ test('tab switches retain sends and pagehide guards stale responses before the n
     window.fetch = (url, options = {}) => {
       const pathname = new URL(url, location.href).pathname;
       if (window.holdRequests && (pathname === '/api/v1/messages' || pathname === '/api/v1/messages/file' ||
-          pathname.endsWith('/preview') || pathname === '/api/v1/session')) {
+          pathname.startsWith('/api/v1/files/') || pathname === '/api/v1/session')) {
         return new Promise(resolve => window.held.push({pathname, signal: options.signal, resolve}));
       }
       return window.realFetch(url, options);
@@ -466,7 +467,7 @@ test('tab switches retain sends and pagehide guards stale responses before the n
     edited_messages: [], next_edit_cursor: 0, favorite_changes: [], next_favorite_cursor: 0,
     has_more: false, next_before: 0,
   })));
-  await page.waitForFunction(() => window.held.some(value => value.pathname.endsWith('/preview')));
+  await page.waitForFunction(() => window.held.some(value => value.pathname.startsWith('/api/v1/files/')));
   await page.waitForFunction(() => window.held.filter(value => value.pathname === '/api/v1/messages').length >= 2);
   await page.locator('#file').setInputFiles([
     {name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('Continue this batch')},

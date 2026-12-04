@@ -53,6 +53,8 @@ const sidebarLayout = createSidebar();
 
 const messageImages = new Map();
 const pendingImages = new WeakMap();
+const imageRequests = new Map();
+const coveredFigures = new Set();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
 const imageObserver = new IntersectionObserver((entries) => {
@@ -235,6 +237,8 @@ function resetTimeline() {
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
   messageImages.clear();
   imageObserver.disconnect();
+  for (const request of imageRequests.values()) request.abort();
+  imageRequests.clear(); coveredFigures.clear();
   messagesElement.replaceChildren();
   resetMessageSelection();
   welcome.hidden = false;
@@ -638,6 +642,10 @@ function renderMessage(message) {
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
   if (message.kind === 'text') actions.append(editControl(message, article), copyControl(body.querySelector('.message-text')));
+  else if (message.kind === 'file') {
+    const save = actionButton('Save file', ACTION_ICON_PATHS.save);
+    save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
+  }
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
   choice.disabled = recallingSelection;
   const description = message.kind === 'text' ? message.text.slice(0,80) : message.file.name;
@@ -1082,17 +1090,24 @@ recallSelectedButton.addEventListener("click", async () => {
   }
 });
 
-function isImageFile(file) {
-  return typeof file.media_type === "string" && file.media_type.startsWith("image/");
+function canPreviewImage(type, size) {
+  return typeof type === "string" && type.startsWith("image/") &&
+    Number.isSafeInteger(size) && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES;
 }
 
-function fileCard(message) {
+function messageFilePath(message) {
+  const path = `/api/v1/files/${message.id}`;
+  if (!/^[a-f0-9]{32}$/.test(message.id) || message.file.download_url !== path) throw new Error("Invalid Ferry file path.");
+  return path;
+}
+
+function fileCard(message, mediaKind = null) {
   const link = document.createElement("button");
   link.className = "file-card";
   link.type = "button";
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    downloadMessageFile(message);
+    downloadMessageFile(message, link);
   });
   const icon = document.createElement("span");
   icon.className = "file-icon";
@@ -1107,32 +1122,52 @@ function fileCard(message) {
   meta.textContent = formatSize(message.file.size);
   copy.append(title, meta);
   link.append(icon, copy);
+  if (mediaKind === 'video') {
+    link.title = `Download ${message.file.name}`;
+    link.setAttribute('aria-label', link.title);
+    link.append(createIcon(ACTION_ICON_PATHS.save, 'file-download-icon'));
+  }
   return link;
 }
 
+// The bytes need the device token, so an <img src> pointing at the download URL
+// would come back 401. Release the fetch, viewer and URL with their owning figure.
 function disposeFigure(figure) {
-  imageObserver.unobserve(figure); pendingImages.delete(figure);
-  const url = messageImages.get(figure); if (url) { URL.revokeObjectURL(url); messageImages.delete(figure); }
-}
-function displayFile(body, message) {
-  for (const figure of body.querySelectorAll("figure")) disposeFigure(figure);
-  body.classList.remove("has-image");
-  body.replaceChildren();
-  const eligible = isImageFile(message.file) && message.file.size > 0 && message.file.size <= MAX_IMAGE_PREVIEW_BYTES;
-  function preview() { body.classList.add("has-image"); body.replaceChildren(imageAttachment(message)); }
-  if (eligible && preferences.images === "auto") return preview();
-  body.append(fileCard(message));
-  if (eligible) {
-    const button = document.createElement("button");
-    button.className = "secondary preview-image"; button.type = "button"; button.textContent = "Preview image";
-    button.addEventListener("click", preview); body.append(button);
+  coveredFigures.delete(figure);
+  pendingImages.delete(figure);
+  imageObserver.unobserve(figure);
+  imageRequests.get(figure)?.abort();
+  const url = messageImages.get(figure);
+  if (url) {
+    imageGallery?.removed(figure.closest('.message-body'));
+    URL.revokeObjectURL(url);
+    messageImages.delete(figure);
   }
 }
 
-// The bytes need the device token, so an <img src> pointing at the Server would
-// come back 401. Every image is fetched, turned into an object URL and revoked
-// when the timeline resets. The preview is what a browser can display: the
-// Server renders a HEIC photo, which only Safari decodes, as a JPEG.
+function displayFile(body, message) {
+  const old = body.querySelector('figure');
+  if (old) disposeFigure(old);
+  body.classList.remove('has-image');
+  body.replaceChildren();
+  function preview(manual) {
+    body.classList.add('has-image');
+    const figure = imageAttachment(message);
+    body.replaceChildren(figure);
+    if (manual) void loadMessageImage(figure);
+    else imageObserver.observe(figure);
+  }
+  const eligible = canPreviewImage(message.file.media_type, message.file.size);
+  if (eligible && preferences.images === 'auto') return preview(false);
+  body.append(fileCard(message));
+  if (eligible) {
+    const tap = document.createElement('button');
+    tap.className = 'secondary preview-image'; tap.type = 'button'; tap.textContent = 'Preview image';
+    tap.addEventListener('click', () => preview(true));
+    body.append(tap);
+  }
+}
+
 function imageAttachment(message) {
   const figure = document.createElement("figure");
   figure.className = "message-image is-loading";
@@ -1142,7 +1177,6 @@ function imageAttachment(message) {
   image.decoding = "async";
   figure.append(image);
   pendingImages.set(figure, message);
-  imageObserver.observe(figure);
   return figure;
 }
 
@@ -1150,10 +1184,11 @@ function imageAttachment(message) {
 // an answer has to be queued again or it stays a loading placeholder for good.
 async function loadMessageImage(figure) {
   const message = pendingImages.get(figure);
-  if (!localGate.open || !figure.isConnected || !message || retracted.has(message.id)) return;
+  if (!message || imageRequests.has(figure) || retracted.has(message.id) || !localGate.open || figure.closest('[hidden]')) return;
   const generation = authGeneration;
   const authSignal = authController.signal;
   const request = new AbortController();
+  imageRequests.set(figure, request);
   const abortRequest = () => request.abort();
   authSignal.addEventListener("abort", abortRequest, { once: true });
   // A request to a laptop that went to sleep or a dropped Wi-Fi link can hang
@@ -1164,17 +1199,10 @@ async function loadMessageImage(figure) {
     request.abort();
   }, IMAGE_LOAD_TIMEOUT_MS);
   try {
-    const response = await authenticatedFetch(`${message.file.download_url}/preview`, { cache: "no-store", signal: request.signal });
+    const blob = await readImagePreview(message, request.signal);
     if (generation !== authGeneration) return retryMessageImage(figure);
-    if (response.status === 401) { showAccess("This device is no longer connected."); return; }
-    if (!response.ok) throw new Error(await readError(response));
-    if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("image/")) {
-      await response.body?.cancel();
-      throw new Error("Not an image preview.");
-    }
-    const blob = await boundedPreviewBlob(response, MAX_IMAGE_PREVIEW_BYTES);
-    if (generation !== authGeneration) return retryMessageImage(figure);
-    if (retracted.has(message.id) || !figure.isConnected) return;
+    request.signal.throwIfAborted();
+    if (retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
     const objectURL = URL.createObjectURL(blob);
     messageImages.set(figure, objectURL);
     const image = figure.querySelector("img");
@@ -1183,28 +1211,63 @@ async function loadMessageImage(figure) {
       figure.removeAttribute("aria-busy");
     }, { once: true });
     image.addEventListener("error", () => fallBackToFileCard(figure, message), { once: true });
-    image.addEventListener("click", () => openViewer(objectURL, message));
+    image.tabIndex = 0;
+    image.setAttribute('role', 'button');
+    image.setAttribute('aria-label', `View or save ${message.file.name}`);
+    image.addEventListener('keydown', event => {
+      if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
+    });
+    image.setAttribute('aria-haspopup', 'dialog');
+    image.addEventListener('click', () => openViewer(objectURL, message));
     image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
     // it is on screen under the new connection.
-    if (!timedOut && (generation !== authGeneration || error.name === "AbortError")) return retryMessageImage(figure);
+    if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) return retryMessageImage(figure);
     fallBackToFileCard(figure, message);
   } finally {
     clearTimeout(timer);
+    imageRequests.delete(figure);
     authSignal.removeEventListener("abort", abortRequest);
   }
 }
 
+function resumeUncoveredFigures() {
+  if (imageGallery || document.hidden) return;
+  for (const figure of coveredFigures) retryMessageImage(figure);
+  coveredFigures.clear();
+}
+
 function retryMessageImage(figure) {
-  if (localGate.open && figure.isConnected) imageObserver.observe(figure);
+  if (figure.isConnected && pendingImages.has(figure)) imageObserver.observe(figure);
 }
 
 // The bubble tightened its padding for an image; a card needs it back.
 function fallBackToFileCard(figure, message) {
+  if (!pendingImages.has(figure)) return;
   disposeFigure(figure);
   figure.closest(".message-body")?.classList.remove("has-image");
   figure.replaceWith(fileCard(message));
+}
+
+async function readImagePreview(message, signal) {
+  const {size, media_type} = message.file;
+  if (!canPreviewImage(media_type, size)) throw new Error('Not an eligible image.');
+  // Other formats remain exact original reads. HEIC/HEIF need the Server's
+  // browser-readable rendering; downloading still uses the original route.
+  const rendering = ['image/heic', 'image/heif'].includes(media_type.toLowerCase());
+  const response = await authenticatedFetch(messageFilePath(message) + (rendering ? '/preview' : ''), {cache: 'no-store', signal});
+  signal.throwIfAborted();
+  if (response.status === 401) showAccess('This device is no longer connected.');
+  const responseType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (response.status !== 200 || !responseType?.startsWith('image/') || rendering && responseType !== 'image/jpeg') {
+    await response.body?.cancel();
+    throw new Error(response.status === 200 ? 'Not an image response.' : `Request failed (${response.status}).`);
+  }
+  const blob = await boundedPreviewBlob(response, rendering ? MAX_IMAGE_PREVIEW_BYTES : size);
+  signal.throwIfAborted();
+  if (!rendering && blob.size !== size) throw new Error('Incomplete image file.');
+  return blob;
 }
 
 function openViewer(source, message) {
@@ -1226,7 +1289,7 @@ function openViewer(source, message) {
   save.textContent = "Save";
   save.addEventListener("click", (event) => {
     event.stopPropagation();
-    downloadMessageFile(message);
+    downloadMessageFile(message, save);
   });
   overlay.append(image, save);
   const dismiss = (event) => {
@@ -1338,22 +1401,29 @@ async function responseError(response) {
 // blob: URL to the system and find no app for it. The Server instead issues a
 // short-lived link that needs no Bearer header, and the browser navigates to
 // it, so its own downloader (or the system browser it hands off to) saves it.
-async function downloadMessageFile(message) {
-  if (!localGate.open || document.hidden) return;
-  const generation = authGeneration;
+async function downloadMessageFile(message, trigger) {
+  const generation = authGeneration, visit = confirmationVisit;
+  const current = () => generation === authGeneration && visit === confirmationVisit && !retracted.has(message.id) &&
+    localGate.open && !document.hidden && trigger?.isConnected && !trigger.closest('[hidden]');
+  if (!current()) return;
+  const result = trigger?.closest('.message-result');
+  const galleryNotice = trigger.closest('.image-gallery')?.querySelector('.gallery-notice span');
+  if (galleryNotice) galleryNotice.textContent = '';
+  result?.querySelector('.download-error')?.remove();
   activityStatus = "Downloading…";
   sendError = "";
   renderStatus();
   try {
-    const response = await authenticatedFetch(`${message.file.download_url}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
-    if (generation !== authGeneration) return;
+    const response = await authenticatedFetch(`${messageFilePath(message)}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
+    if (!current()) return;
     if (response.status === 401) {
       showAccess("This device is no longer connected.");
       return;
     }
     if (!response.ok) throw new Error(await readError(response));
     const link = await response.json();
-    if (generation !== authGeneration) return;
+    if (typeof link.url !== "string" || !/^\/api\/v1\/downloads\/[A-Za-z0-9_-]{43}$/.test(link.url)) throw new Error("Invalid download link.");
+    if (!current()) return;
     const download = document.createElement("a");
     download.href = link.url;
     download.download = message.file.name;
@@ -1361,8 +1431,15 @@ async function downloadMessageFile(message) {
     download.click();
     download.remove();
   } catch (error) {
-    if (generation !== authGeneration || error.name === "AbortError") return;
-    sendError = error.message;
+    if (!current() || error.name === "AbortError") return;
+    if (result) {
+      const note = document.createElement('small');
+      note.className = 'download-error'; note.setAttribute('role', 'status');
+      note.textContent = `Could not download: ${error.message}`;
+      result.append(note);
+    } else if (galleryNotice) {
+      galleryNotice.textContent = 'Could not download: ' + error.message;
+    } else sendError = error.message;
   } finally {
     if (generation === authGeneration) {
       activityStatus = "";

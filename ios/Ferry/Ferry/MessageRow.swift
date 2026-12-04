@@ -24,6 +24,7 @@ struct MessageRow: View {
     @State private var favoriteRemoval: FavoriteRemoval?
     @Environment(\.selectText) private var selectText
     @State private var viewing = false
+    @State private var saving = FileSave()
     @State private var previewRequested = false
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
@@ -158,6 +159,7 @@ struct MessageRow: View {
         .task(id: scenePhase == .active ? message.senderPhoto : nil) {
             if scenePhase == .active { await loadSenderPhoto() }
         }
+        .modifier(FileSavePresentation(save: saving))
         .onChange(of: prefs.autoImages) { previewRequested = false }
         .accessibilityElement(children: .contain)
         .fullScreenCover(isPresented: $viewing) {
@@ -182,6 +184,10 @@ struct MessageRow: View {
                 else { Task { await model.setFavorite(message, value: true) } }
             }.disabled(model.starring.contains(message.id))
         }
+        if let file = message.file {
+            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") { saving.toggle(load: loadFile) }
+                .accessibilityLabel("Save original file \(file.name)")
+        }
         Button("Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
             .disabled(recalling).accessibilityIdentifier("recall-message")
     }
@@ -203,11 +209,14 @@ private struct FileCard: View {
     let file: FileInfo
     let load: () async -> TransferFile?
     var preview: (() -> Void)? = nil
+    @State private var save = FileSave()
 
     var body: some View {
-        if let preview {
-            Button(action: preview) { card }.buttonStyle(.plain).accessibilityHint("Preview image")
-        } else { card }
+        Button {
+            if let preview { preview() } else { save.toggle(load: load) }
+        } label: { card }
+            .buttonStyle(.plain).accessibilityHint(preview != nil ? "Preview image" : save.busy ? "Cancel download" : "Save original file")
+            .modifier(FileSavePresentation(save: save))
     }
 
     private var card: some View {
@@ -220,7 +229,7 @@ private struct FileCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            if preview == nil { SaveControl(name: file.name, load: load) }
+            if save.busy { ProgressView() }
         }
         .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
@@ -250,40 +259,4 @@ private struct ImageViewer: View {
         }
         .preferredColorScheme(.dark)
     }
-}
-
-/// The native document picker copies the completed disk file; its owner keeps it alive until dismissal.
-private struct SaveControl: View {
-    let name: String
-    let load: () async -> TransferFile?
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var document: TransferFile?
-    @State private var operation: Task<Void, Never>?
-    @State private var ticket = UUID()
-
-    var body: some View {
-        Button(operation != nil ? "Saving…" : "Save", systemImage: "square.and.arrow.down") {
-            let current = UUID(); ticket = current
-            operation = Task {
-                defer { if ticket == current { operation = nil } }
-                guard let file = await load(), !Task.isCancelled, ticket == current else { return }
-                document = file
-            }
-        }
-        .labelStyle(.titleOnly).font(.caption).buttonStyle(.plain)
-        .disabled(operation != nil).accessibilityIdentifier("save-file")
-        .sheet(item: $document) { file in FileExport(file: file) }
-        .onDisappear { operation?.cancel(); operation = nil; ticket = UUID(); document = nil }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { operation?.cancel(); operation = nil; ticket = UUID(); document = nil }
-        }
-    }
-}
-
-struct FileExport: UIViewControllerRepresentable {
-    let file: TransferFile
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        UIDocumentPickerViewController(forExporting: [file.url], asCopy: true)
-    }
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
 }
