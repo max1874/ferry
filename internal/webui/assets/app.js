@@ -44,6 +44,7 @@ const tagsButton = document.querySelector("#tags-button"), tagsPage = document.q
 const devicesStatus = document.querySelector("#devices-status");
 const welcomeGuide = document.querySelector("#welcome-guide");
 const welcomeConnectButton = document.querySelector("#welcome-connect");
+const welcomeText = document.querySelector("#welcome-guide p"), ordinaryWelcome = welcomeText.textContent;
 const serverAddressInput = document.querySelector("#server-address");
 const copyAddressButton = document.querySelector("#copy-address");
 const connectStatus = document.querySelector("#connect-status");
@@ -336,6 +337,8 @@ const localAI = createLocalAI({
     if (timelines.openManaged(id, status, current)) selectView('timeline');
   },
   changed() {
+    welcomeText.textContent = localAI.managed ? 'Write to your AI connector, or type / for its commands. Then press Send.' : ordinaryWelcome;
+    welcomeConnectButton.hidden = !!localAI.managed;
     serverNotice.textContent = localAI.managed ? 'Shared on Ferry. The AI connector receives submitted turns and may forward them to a connected service.' :
       localAI.ordinary ? ordinaryNotice : 'Shared on this Ferry server.';
     integrations.bindingChanged(); updateComposer();

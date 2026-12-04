@@ -149,6 +149,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Connector status communicates the observed bridge connection and does not introduce device presence or read receipts.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: An empty managed Agent timeline uses a conversation guide while ordinary timelines retain their device-sharing guide.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

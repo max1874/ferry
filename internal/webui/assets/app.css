@@ -920,6 +920,10 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
 
 #interaction-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; width: min(752px, 100%); margin: 0 auto 4px; padding: 2px 6px; color: var(--muted); background: var(--base); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .interactive-chat .composer-shell { background: var(--base); }
+@media (min-width: 641px) {
+  .interactive-chat .welcome { inset: max(16px, calc(50% - 125px)) 0 auto var(--content-left); }
+  .interactive-chat .welcome:not([hidden]) ~ .composer-shell { inset: auto 0 0 var(--content-left); background: var(--base); }
+}
 #interaction-state:empty, #interaction-feedback:empty { position: absolute; } /* Keep the live regions mounted, with no empty flex item. */
 #interaction-feedback { color: var(--contrast); font-weight: 550; }
 #interaction-bar button, .reply-keyboard button { max-width: 100%; min-height: 30px; padding: 4px 9px; overflow-wrap: anywhere; touch-action: manipulation; backdrop-filter: none; }

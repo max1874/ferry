@@ -277,3 +277,7 @@ Web displays attributed Agent answers with conservative headings, paragraphs, li
 ## Connector status
 
 Integrations shows a green or red dot beside the connector's online/offline text on Web, Android and iOS. It reflects Ferry's current connector observation, not device presence or a promise that a model will complete the next task. Refresh after a connection change; an unavailable or stale descriptor cannot authorize a new turn.
+
+## The empty Agent timeline
+
+An empty managed Agent timeline on Web explains that you can write to the connector or type **/** for its commands, then press **Send**. It does not offer the ordinary device-connection guide. Ordinary empty timelines keep **Connect another device**. The guide follows actual empty history and sends nothing by itself.
