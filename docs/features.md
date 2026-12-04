@@ -33,3 +33,11 @@ Use a file's download/save action to keep its original bytes and filename. On We
 **Inline images** can preview automatically or wait for **Tap to preview**. Previewing is limited to eligible images up to 8 MiB; larger or unsupported images stay available as downloads. The Web app uses a server-rendered JPEG to display HEIC/HEIF, while the uploaded file remains unchanged. Native image support depends on the device. Loading and failure are visible; use Retry or download the original if a preview cannot be shown.
 
 A browser download starting does not prove it reached disk. Check the browser or system download result. Keep the page or app open while a foreground save is being prepared; cancelling or a session change must not turn a partial transfer into a reported success.
+
+## Browse the image gallery
+
+Open an eligible image to browse the images already listed in the current view. The gallery follows their display order. It does not search the full archive, expand a collapsed group or add hidden members just because one image was opened.
+
+Use the arrows or, on touch devices, swipe between images. Web also supports the left/right arrow keys and a nearby thumbnail strip. Navigation wraps from the last image to the first and back; with only one image, there is no previous or next. The viewer loads the selected image and a bounded set of nearby thumbnails, not every original at once.
+
+In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. A failed image offers Retry. Close the viewer to return to the same place; on Web, **Escape** closes it. Gallery images follow the same 8 MiB preview limit.

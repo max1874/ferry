@@ -1,0 +1,135 @@
+// The origin supplies a snapshot of admitted message bodies in presentation order.
+// Keep only the current original and two neighbors per side; the strip is a moving
+// five-cell window with the selected button in its middle cell, even at either end.
+function showImageGallery({origin, entries, initial, trigger, read, cached, download, automatic, onClose}) {
+  const dialog = document.querySelector('#image-gallery-template').content.firstElementChild.cloneNode(true);
+  const find = selector => dialog.querySelector(selector);
+  const photo = find('.gallery-image'), save = find('.viewer-save'), strip = find('.gallery-strip');
+  const previous = find('.gallery-prev'), next = find('.gallery-next'), closeButton = find('.gallery-close');
+  const caption = find('.gallery-caption'), notice = find('.gallery-notice span'), retry = find('.gallery-retry');
+  const slots = new Map(), radius = 2;
+  let index = initial, closed = false;
+
+  function release(entry, slot) {
+    slots.delete(entry);
+    slot.controller.abort();
+    slot.thumb.removeAttribute('src');
+    slot.button.remove();
+    if (slot.ownedURL) URL.revokeObjectURL(slot.ownedURL);
+  }
+  function dismiss() {
+    if (closed) return;
+    closed = true;
+    dialog.close(); dialog.remove();
+    photo.removeAttribute('src');
+    for (const [entry, slot] of slots) release(entry, slot);
+    onClose();
+    if (localGate.open && trigger.isConnected && !trigger.closest('[hidden], details:not([open])')) trigger.focus({preventScroll: true});
+  }
+  function paintPhoto() {
+    const entry = entries[index], slot = slots.get(entry), {name} = entry.message.file;
+    const url = slot.url;
+    photo.hidden = !url;
+    if (url) {
+      photo.alt = name;
+      if (photo.getAttribute('src') !== url) photo.src = url;
+      // Save uses the original download route, even when this is a HEIC rendering.
+    } else {
+      photo.removeAttribute('src');
+    }
+    save.hidden = !url;
+    notice.textContent = url ? '' : slot.error || 'Loading image…';
+    retry.hidden = !slot.error;
+  }
+  async function load(entry, slot) {
+    slot.started = true;
+    const current = () => slots.get(entry) === slot;
+    try {
+      let url = cached(entry);
+      if (!url) {
+        const blob = await read(entry.message, slot.controller);
+        if (!current()) return;
+        url = slot.ownedURL = URL.createObjectURL(blob);
+      }
+      slot.thumb.src = url;
+      await slot.thumb.decode();
+      if (!current()) return;
+      slot.url = url; slot.thumb.hidden = false;
+    } catch (error) {
+      if (!current()) return;
+      slot.thumb.removeAttribute('src');
+      if (slot.ownedURL) { URL.revokeObjectURL(slot.ownedURL); slot.ownedURL = null; }
+      slot.error = `Could not preview image. ${error.message}`;
+      slot.button.title = slot.error;
+    }
+    if (entry === entries[index]) paintPhoto();
+  }
+  function makeSlot(entry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const number = document.createElement('span'), thumb = document.createElement('img');
+    thumb.alt = ''; thumb.hidden = true;
+    button.append(number, thumb);
+    button.addEventListener('click', () => {
+      if (slots.get(entry)?.button === button) select(entries.indexOf(entry));
+    });
+    const slot = {button, number, thumb, controller: new AbortController()};
+    slots.set(entry, slot);
+    return slot;
+  }
+  function select(i) {
+    if (closed || i < 0 || i >= entries.length) return;
+    const followFocus = strip.contains(document.activeElement) || document.activeElement === retry || document.activeElement === save ||
+      (entries.length === 1 && [previous, next].includes(document.activeElement));
+    index = i;
+    const entry = entries[i];
+    dialog.dataset.messageId = entry.message.id;
+    dialog.setAttribute('aria-label', entry.message.file.name);
+    caption.textContent = `${i + 1} / ${entries.length} · ${entry.message.file.name}`;
+    previous.disabled = next.disabled = entries.length === 1;
+    const start = Math.max(i - radius, 0), window = entries.slice(start, i + radius + 1);
+    for (const [item, slot] of slots) if (!window.includes(item)) release(item, slot);
+    for (const [offset, item] of window.entries()) {
+      const position = start + offset, active = position === i;
+      const slot = slots.get(item) || makeSlot(item);
+      slot.number.textContent = position + 1;
+      slot.button.setAttribute('aria-label', `Show ${item.message.file.name}, ${position + 1} of ${entries.length}`);
+      slot.button.setAttribute('aria-current', String(active));
+      slot.button.tabIndex = active ? 0 : -1;
+      slot.button.style.gridColumn = position - i + radius + 1;
+      strip.append(slot.button);
+      // Tap-to-preview doesn't authorize fetching neighboring files. Their numbered
+      // buttons remain navigable, becoming thumbnails when explicitly selected.
+      if (!slot.started && (active || automatic || cached(item))) void load(item, slot);
+    }
+    paintPhoto();
+    if (followFocus) slots.get(entry).button.focus({preventScroll: true});
+  }
+  save.addEventListener('click', () => {
+    if (!closed && !save.hidden) void download(entries[index].message, save);
+  });
+  retry.addEventListener('click', () => {
+    const entry = entries[index], slot = slots.get(entry);
+    if (slot?.error) { release(entry, slot); select(index); }
+  });
+  function step(delta) {
+    if (entries.length > 1) select((index + delta + entries.length) % entries.length);
+  }
+  previous.addEventListener('click', () => step(-1));
+  next.addEventListener('click', () => step(1));
+  closeButton.addEventListener('click', dismiss);
+  dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
+  dialog.addEventListener('click', event => { if (event.target === dialog || event.target.matches('.gallery-stage, .gallery-image')) dismiss(); });
+  dialog.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1);
+  });
+  document.querySelector('#app-shell').append(dialog);
+  dialog.showModal(); select(initial);
+  return {origin, close: dismiss, removed(body) {
+    const at = entries.findIndex(entry => entry.body === body);
+    if (at < 0) return;
+    if (at === index) return dismiss();
+    entries.splice(at, 1); select(index - (at < index ? 1 : 0));
+  }};
+}
