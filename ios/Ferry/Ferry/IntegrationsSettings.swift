@@ -131,7 +131,8 @@ struct TokenManager {
                         issued = try await model.settingsRequest { try await $0.regenerateIntegration(endpoint: $1, token: $2, id: target.id) }
                     }
                     guard session == model.sessionID, manager?.id == id else { return }
-                    let row = issued.token
+                    var row = issued.token
+                    row.deviceID = model.currentDevice?.id
                     guard !(action == .create && rows.contains { $0.id == row.id }), action == .create || row.id == target?.id,
                           row.name == expectedName, row.scope == expectedScope else {
                         throw TransferIssue("Unexpected token.")
@@ -172,7 +173,7 @@ struct IntegrationsSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("API tokens").font(.headline)
-            Text("Give apps access to shared timelines. Manage tokens on the issuing device.").font(.footnote)
+            Text("Give apps access to shared timelines. Every device sees and can revoke every token; only the device that issued one can regenerate it.").font(.footnote)
             Button("Manage API tokens") { model.integrations.openTokens(model: model) }
                 .disabled(model.currentDevice == nil || model.localLock.locked)
             if let notice = model.integrations.notice { Text(notice).font(.footnote) }
@@ -264,7 +265,7 @@ struct TokenManagerSheet: View {
     }
 
     private func description(_ manager: TokenManager, action: TokenAction) -> String {
-        let target = manager.target.map { "\($0.name) · \($0.scope.label) · Ending in \($0.last4)." } ?? ""
+        let target = manager.target.map { "\($0.name) · \($0.scope.label) · Ending in \($0.last4)\(own($0) ? "" : " · Issued by \($0.deviceName ?? "")")." } ?? ""
         return switch action {
         case .create: "Choose the least access your integration needs."
         case .regenerate: "\(target) The current token will stop working. Update your integration with the new token."
@@ -279,10 +280,14 @@ struct TokenManagerSheet: View {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: row.name).font(.headline)
-                        Text(verbatim: "\(row.scope.label) · Ending in \(row.last4)").font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: [row.scope.label, "Ending in \(row.last4)", own(row) ? "This device" : "Issued by \(row.deviceName ?? "")",
+                                        row.lastUsed.map { "Last used \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Never used"]
+                            .joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary)
                         HStack {
-                            Button("Regenerate") { panel.review(.regenerate, target: row) }
-                                .accessibilityLabel(Text(verbatim: "Regenerate \(row.name) ending in \(row.last4)"))
+                            if own(row) {
+                                Button("Regenerate") { panel.review(.regenerate, target: row) }
+                                    .accessibilityLabel(Text(verbatim: "Regenerate \(row.name) ending in \(row.last4)"))
+                            }
                             Spacer()
                             Button("Revoke", role: .destructive) { panel.review(.revoke, target: row) }
                                 .accessibilityLabel(Text(verbatim: "Revoke \(row.name) ending in \(row.last4)"))
@@ -298,6 +303,9 @@ struct TokenManagerSheet: View {
             Button("Refresh list") { panel.loadTokens(model: model) }.disabled(manager.loading)
         }
     }
+
+    /// Only the issuing device regenerates a token; every device may revoke it.
+    private func own(_ row: IntegrationToken) -> Bool { row.deviceID == model.currentDevice?.id }
 
     /// The user's explicit Copy: local to this device and expiring, never synced through Universal Clipboard.
     private func copy(_ secret: String) {

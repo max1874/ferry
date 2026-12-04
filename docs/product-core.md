@@ -110,6 +110,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: Chat, Search and Favorites share one message bubble with clickable http(s) addresses, the source device and edit details ([Message bubbles](features.md#message-bubbles-and-metadata)).
 
+- **Decided (Max, 2026-12-04)**: every device lists every API token with its issuing device and last use, and can revoke it; only the issuing device regenerates one, and a secret is still shown only once ([API tokens](features.md#scoped-api-tokens)).
+
 - **Decided (Max, 2026-11-30)**: API tokens are named, **Read only** or **Read and write**, shown once at creation, and can never manage devices, settings or timelines; revoking a token or its device ends access at once ([API tokens](features.md#scoped-api-tokens)).
 
 - **Decided (Max, 2026-11-30)**: a server holds up to 64 named timelines beside Default, which cannot be renamed or removed. Every read and write stays in its timeline; released apps use Default. Clearing or removing a timeline needs its typed phrase and never touches another timeline ([Shared timelines](features.md#shared-timelines)).

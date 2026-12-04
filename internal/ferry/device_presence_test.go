@@ -133,14 +133,14 @@ func TestLastSeenWriteFailureIsRetriedOnTheNextContact(t *testing.T) {
 	if _, err := store.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_seen BEFORE UPDATE OF last_seen_at ON devices BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.markSeen(t.Context(), phone.Device.ID, at); err == nil {
+	if err := store.markSeen(t.Context(), deviceSeen(phone.Device.ID), at); err == nil {
 		t.Fatal("a refused write was not reported")
 	}
 	if _, err := store.db.ExecContext(t.Context(), `DROP TRIGGER refuse_seen`); err != nil {
 		t.Fatal(err)
 	}
 	// Within the interval, but the failed write did not count as persisted.
-	if err := store.markSeen(t.Context(), phone.Device.ID, at.Add(time.Second)); err != nil {
+	if err := store.markSeen(t.Context(), deviceSeen(phone.Device.ID), at.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	var value string

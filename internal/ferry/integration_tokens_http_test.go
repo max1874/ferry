@@ -27,7 +27,7 @@ func TestIntegrationTokenManagementHTTP(t *testing.T) {
 	assertEmpty := func(deviceToken string) {
 		t.Helper()
 		r := do(http.MethodGet, "", "", deviceToken, 200)
-		var page struct{ Tokens []integrationMetadata }
+		var page struct{ Tokens []listedIntegration }
 		decodeResponse(t, r, &page)
 		assertJSONKeys(t, r.Body.Bytes(), "list", []string{"tokens"})
 		if page.Tokens == nil || len(page.Tokens) != 0 {
@@ -44,10 +44,9 @@ func TestIntegrationTokenManagementHTTP(t *testing.T) {
 	if !validID(first.ID) || first.Name != displayName || first.Scope != "read" || len(first.Last4) != 4 || !strings.HasSuffix(first.Token, first.Last4) {
 		t.Fatal("create response metadata is incorrect")
 	}
-	assertEmpty(peer.Token)
 	tail := "/" + first.ID
+	// Only the issuing device receives a new secret.
 	do(http.MethodPost, tail+"/regenerate", "", peer.Token, 404)
-	do(http.MethodDelete, tail, "", peer.Token, 404)
 	do(http.MethodPost, tail+"/regenerate", `{}`, owner.Token, 400)
 	if dev, _, err := store.authenticateIntegration(t.Context(), first.Token); err != nil || dev != owner.Device {
 		t.Fatal("unsuccessful management operation changed credential")
@@ -61,23 +60,41 @@ func TestIntegrationTokenManagementHTTP(t *testing.T) {
 		t.Fatal("regenerate response metadata is incorrect")
 	}
 	assertIntegrationNotFound(t, store, first.Token)
-	r = do(http.MethodGet, "", "", owner.Token, 200)
-	var page struct{ Tokens []json.RawMessage }
-	decodeResponse(t, r, &page)
-	if len(page.Tokens) != 1 {
-		t.Fatalf("list returned %d entries, want 1", len(page.Tokens))
+	// Every device lists every token with the device that issued it; last use appears once it is used.
+	listed := func(deviceToken string, keys ...string) listedIntegration {
+		t.Helper()
+		r := do(http.MethodGet, "", "", deviceToken, 200)
+		var page struct{ Tokens []json.RawMessage }
+		decodeResponse(t, r, &page)
+		if len(page.Tokens) != 1 {
+			t.Fatalf("list returned %d entries, want 1", len(page.Tokens))
+		}
+		assertJSONKeys(t, page.Tokens[0], "listed integration", keys)
+		var entry listedIntegration
+		if err := json.Unmarshal(page.Tokens[0], &entry); err != nil || entry.integrationMetadata != second.integrationMetadata ||
+			entry.DeviceID != owner.Device.ID || entry.DeviceName != "Mac" {
+			t.Fatal("list did not return the current metadata and issuing device")
+		}
+		return entry
 	}
-	assertJSONKeys(t, page.Tokens[0], "listed integration", []string{"id", "name", "scope", "last4"})
-	var listed integrationMetadata
-	if err := json.Unmarshal(page.Tokens[0], &listed); err != nil || listed != second.integrationMetadata {
-		t.Fatal("list did not return the current metadata")
+	listed(peer.Token, "id", "name", "scope", "last4", "device_id", "device_name")
+	if r := authenticatedRequest(t, h, http.MethodGet, "/api/v1/messages", "", second.Token); r.Code != 200 {
+		t.Fatalf("integration read: status %d", r.Code)
 	}
-	r = do(http.MethodDelete, tail, "", owner.Token, 204)
+	if used := listed(owner.Token, "id", "name", "scope", "last4", "device_id", "device_name", "last_used_at"); used.LastUsedAt == "" {
+		t.Fatal("last use was not recorded")
+	}
+	// A regenerated secret has not been used yet.
+	decodeResponse(t, do(http.MethodPost, tail+"/regenerate", "", owner.Token, 200), &second)
+	listed(peer.Token, "id", "name", "scope", "last4", "device_id", "device_name")
+	// Any device revokes any token.
+	r = do(http.MethodDelete, tail, "", peer.Token, 204)
 	if r.Body.Len() != 0 {
 		t.Fatal("revocation did not return an empty response")
 	}
 	assertIntegrationNotFound(t, store, second.Token)
 	assertEmpty(owner.Token)
+	do(http.MethodDelete, tail, "", owner.Token, 404)
 	do(http.MethodPost, tail+"/regenerate", "", owner.Token, 404)
 	r = do(http.MethodPost, "", `{"scope":"read_write","name":"Uploads"}`, peer.Token, 201)
 	var writer issuedIntegration
@@ -105,7 +122,7 @@ func TestIntegrationTokenNamesDoNotPersistOrEchoCredentials(t *testing.T) {
 			t.Fatal("credential in label was accepted or echoed")
 		}
 	}
-	entries, err := store.listIntegrations(t.Context(), dev.Device.ID)
+	entries, err := store.listIntegrations(t.Context())
 	if err != nil || len(entries) != 0 {
 		t.Fatal("credential-like label was persisted")
 	}
@@ -135,7 +152,7 @@ func TestIntegrationTokenManagementStrictInput(t *testing.T) {
 	if r.Code != 415 {
 		t.Fatalf("missing Content-Type: status %d", r.Code)
 	}
-	entries, err := store.listIntegrations(t.Context(), dev.Device.ID)
+	entries, err := store.listIntegrations(t.Context())
 	if err != nil || len(entries) != 0 {
 		t.Fatal("invalid request created an integration")
 	}

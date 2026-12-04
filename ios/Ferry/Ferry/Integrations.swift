@@ -14,8 +14,15 @@ nonisolated struct IntegrationToken: Decodable, Equatable, Identifiable, Sendabl
     let scope: TokenScope
     let last4: String
     let timelineID: String?
+    /// The issuing device and last use, which every device's list carries. An issued token is this device's own.
+    var deviceID: String?
+    let deviceName: String?
+    let lastUsed: Date?
 
-    fileprivate enum CodingKeys: String, CodingKey { case id, name, scope, last4, timelineID = "timeline_id", token }
+    fileprivate enum CodingKeys: String, CodingKey {
+        case id, name, scope, last4, timelineID = "timeline_id", token
+        case deviceID = "device_id", deviceName = "device_name", lastUsed = "last_used_at"
+    }
 
     init(from decoder: Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -24,8 +31,12 @@ nonisolated struct IntegrationToken: Decodable, Equatable, Identifiable, Sendabl
         scope = try keys.decode(TokenScope.self, forKey: .scope)
         last4 = try keys.decode(String.self, forKey: .last4)
         timelineID = try keys.decodeIfPresent(String.self, forKey: .timelineID)
+        deviceID = try keys.decodeIfPresent(String.self, forKey: .deviceID)
+        deviceName = try keys.decodeIfPresent(String.self, forKey: .deviceName)
+        let used = try keys.decodeIfPresent(String.self, forKey: .lastUsed)
+        lastUsed = used.flatMap(DeviceJSON.instant)
         guard ProfileIdentity.validID(id), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              last4.wholeMatch(of: /[A-Za-z0-9_-]{4}/) != nil, timelineID == nil else {
+              last4.wholeMatch(of: /[A-Za-z0-9_-]{4}/) != nil, timelineID == nil, (used == nil) == (lastUsed == nil) else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: keys, debugDescription: "Invalid token details")
         }
         name = IntegrationJSON.redact(raw)
@@ -57,8 +68,8 @@ nonisolated enum IntegrationJSON {
             let token: IntegrationToken
             init(from decoder: Decoder) throws {
                 let keys = try decoder.container(keyedBy: IntegrationToken.CodingKeys.self)
-                guard !keys.contains(.token) else {
-                    throw DecodingError.dataCorruptedError(forKey: .token, in: keys, debugDescription: "A token list must not contain secrets")
+                guard !keys.contains(.token), keys.contains(.deviceID), keys.contains(.deviceName) else {
+                    throw DecodingError.dataCorruptedError(forKey: .token, in: keys, debugDescription: "A token list carries no secret and names its device")
                 }
                 token = try IntegrationToken(from: decoder)
             }

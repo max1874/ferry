@@ -207,6 +207,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 		{"retractions", "timeline_id", "ALTER TABLE retractions ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
 		{"messages", "batch_id", "ALTER TABLE messages ADD COLUMN batch_id TEXT CHECK(batch_id IS NULL OR (kind = 'file' AND length(batch_id) = 32 AND batch_id NOT GLOB '*[^0-9a-f]*'))"},
 		{"devices", "last_seen_at", "ALTER TABLE devices ADD COLUMN last_seen_at TEXT"},
+		{"integration_tokens", "last_seen_at", "ALTER TABLE integration_tokens ADD COLUMN last_seen_at TEXT"},
 		{"devices", "kind", "ALTER TABLE devices ADD COLUMN kind TEXT CHECK(kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_kind", "ALTER TABLE messages ADD COLUMN sender_kind TEXT CHECK(sender_kind IN ('iphone', 'ipad', 'mac', 'android', 'windows', 'browser'))"},
 		{"messages", "sender_device_id", "ALTER TABLE messages ADD COLUMN sender_device_id TEXT CHECK(sender_device_id IS NULL OR length(sender_device_id) = 32)"},
@@ -436,7 +437,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]ListedDevice, error) {
 		if err != nil {
 			return nil, err
 		}
-		seen, err := s.lastSeen(device.ID, storedSeen)
+		seen, err := s.lastSeen(deviceSeen(device.ID), storedSeen)
 		if err != nil {
 			return nil, err
 		}
@@ -480,7 +481,7 @@ func (s *Store) DeleteDevice(ctx context.Context, requesterID, id string) error 
 		}
 		return ErrInvalid
 	}
-	s.forgetSeen(id)
+	s.forgetSeen(deviceSeen(id))
 	return nil
 }
 

@@ -8,13 +8,20 @@ class IntegrationTokensTest {
     private val id = "a".repeat(32)
     private val secret = "ferry_int_" + "b".repeat(43)
     private fun row() = JSONObject().put("id", id).put("name", "Reader").put("scope", "read").put("last4", "bbbb")
+    private fun listed() = row().put("device_id", "c".repeat(32)).put("device_name", "Old Phone")
 
     @Test fun metadataRejectsLeakedSecretsAndDuplicateIdentities() {
-        val entry = row().put("token", secret)
+        val entry = listed().put("token", secret)
         assertTrue(runCatching { IntegrationJson.list("""{"tokens":[$entry]}""".toByteArray()) }.isFailure)
-        val clean = row()
+        val clean = listed()
         assertTrue(runCatching { IntegrationJson.list("""{"tokens":[$clean,$clean]}""".toByteArray()) }.isFailure)
-        assertEquals(TokenScope.Read, IntegrationJson.list("""{"tokens":[$clean]}""".toByteArray()).single().scope)
+        assertTrue(runCatching { IntegrationJson.list("""{"tokens":[${row()}]}""".toByteArray()) }.isFailure)
+        val single = IntegrationJson.list("""{"tokens":[$clean]}""".toByteArray()).single()
+        assertEquals(TokenScope.Read, single.scope)
+        assertEquals("Old Phone", single.deviceName)
+        assertNull(single.lastUsedAt)
+        val used = listed().put("last_used_at", "2026-12-04T13:40:00.123456789Z")
+        assertEquals(java.time.Instant.parse("2026-12-04T13:40:00.123456789Z"), IntegrationJson.list("""{"tokens":[$used]}""".toByteArray()).single().lastUsedAt)
     }
 
     @Test fun issuedSecretsMustMatchMetadataAndStayOutOfDiagnostics() {

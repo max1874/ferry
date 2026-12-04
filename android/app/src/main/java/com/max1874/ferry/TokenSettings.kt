@@ -15,6 +15,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+private val usedFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 
 @Composable
 private fun Choice(label: String, selected: String, options: List<String>, enabled: Boolean = true, choose: (Int) -> Unit) {
@@ -72,7 +77,9 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                             TokenAction.Create -> "Choose the least access your integration needs."
                             TokenAction.Regenerate -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}. The current token will stop working. " +
                                 "Update your integration with the new token."
-                            TokenAction.Revoke -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}. This token will stop working. This cannot be undone."
+                            TokenAction.Revoke -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}" +
+                                (if (target == null || target.deviceId == state.currentDevice?.id) "" else " · Issued by ${target.deviceName}") +
+                                ". This token will stop working. This cannot be undone."
                         })
                         if (state.lockConfigured) {
                             LocalSecret("Current local app password", password, !manager.busy) { password = it }
@@ -91,13 +98,19 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                     else -> {
                         ScopeHelp()
                         manager.rows?.forEach { row ->
+                            // Only the issuing device regenerates a token; every device may revoke it.
+                            val own = row.deviceId == state.currentDevice?.id
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(row.name, style = MaterialTheme.typography.titleSmall)
-                                    Text("${row.scope.label} · Ending in ${row.last4}", style = MaterialTheme.typography.bodySmall)
+                                    Text(listOf(row.scope.label, "Ending in ${row.last4}", if (own) "This device" else "Issued by ${row.deviceName}",
+                                        row.lastUsedAt?.let { "Last used ${usedFormat.format(it)}" } ?: "Never used").joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
-                                TextButton({ model.reviewToken(TokenAction.Regenerate, row) },
-                                    modifier = Modifier.semantics { contentDescription = "Regenerate ${row.name} ending in ${row.last4}" }) { Text("Regenerate") }
+                                if (own) {
+                                    TextButton({ model.reviewToken(TokenAction.Regenerate, row) },
+                                        modifier = Modifier.semantics { contentDescription = "Regenerate ${row.name} ending in ${row.last4}" }) { Text("Regenerate") }
+                                }
                                 TextButton({ model.reviewToken(TokenAction.Revoke, row) },
                                     modifier = Modifier.semantics { contentDescription = "Revoke ${row.name} ending in ${row.last4}" }) {
                                     Text("Revoke", color = MaterialTheme.colorScheme.error)
