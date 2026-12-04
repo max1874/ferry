@@ -87,19 +87,18 @@ nonisolated final class ArchiveDestination: Sendable {
     }
 
     // Synchronous provider accessor. No coordination claim crosses an await;
-    // no MainActor state or unprotected captured result in the callback.
+    // no MainActor state in the callback.
     static func coordinate<T: Sendable>(_ folder: URL, _ body: @escaping @Sendable () throws -> T) throws -> T {
-        let coordinator = NSFileCoordinator(filePresenter: nil), result = Mutex<Result<T, Error>?>(nil)
-        var failure: NSError?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var failure: NSError?, answer: Result<T, Error>?
         coordinator.coordinate(writingItemAt: folder, options: .forMerging, error: &failure) { actual in
-            let answer = Result {
+            answer = Result {
                 guard actual.standardizedFileURL == folder.standardizedFileURL else { throw conflict("folder location") }
                 return try body()
             }
-            result.withLock { $0 = answer }
         }
         if let failure { throw failure }
-        guard let answer = result.withLock({ $0 }) else { throw conflict("folder access") }
+        guard let answer else { throw conflict("folder access") }
         return try answer.get()
     }
     private func verifyRoot() throws {
