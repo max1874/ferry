@@ -323,7 +323,7 @@ textarea:disabled { color: var(--faint); }
 
 @media (min-width: 641px) {
   .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto var(--content-left); background: transparent; }
-  .welcome:not([hidden]) ~ .composer-shell .footnote { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
+  .welcome:not([hidden]) ~ .composer-shell .footnote:not(:empty) { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -742,7 +742,7 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .compact-sidebar #timeline-switcher { display: flex; margin-top: 4px; cursor: pointer; }
 .timeline-dialog #timeline-chooser { margin: 14px 0; }
 
-.recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
+.recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; height: 50px; padding: 6px 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
 /* Search and Favorites keep only Back to timeline, on the right where the chat bar's controls sit. */
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
