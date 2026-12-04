@@ -30,7 +30,8 @@ async function fixture(t, site = 'http://localhost', before) {
     if (p === '/api/v1/settings/link-previews') return json({enabled:false});
     assert.equal(req.headers().authorization, 'Bearer fixture-device');
     if (p === '/api/v1/server/storage' && method === 'GET') return route.fulfill({status:404});
-    if (p === base && method === 'GET') { state.reads++; return json({tokens:state.row ? [state.row] : []}); }
+    // Like the server, a listed row names its issuing device; by default this browser.
+    if (p === base && method === 'GET') { state.reads++; return json({tokens:state.row ? [{device_id:'me', device_name:'Test browser', ...state.row}] : []}); }
     writes.push({method, path:p, body:req.postData()});
     if (p === base && method === 'POST') { state.row = {...req.postDataJSON(), id}; return json(issue(), 201); }
     if (p === `${base}/${id}/regenerate` && method === 'POST') return json(issue());
@@ -69,6 +70,19 @@ test('lazy token lifecycle, manual copy on LAN, separate confirmations and redac
     {method:'POST', path:`${base}/${id}/regenerate`, body:null}, {method:'DELETE', path:`${base}/${id}`, body:null},
   ]);
   assert.equal(await page.evaluate(() => /ferry_int_/.test(JSON.stringify([localStorage, sessionStorage]) + document.body.innerText)), false);
+});
+
+test('every device lists every token with its issuer and last use; only the issuer regenerates', async t => {
+  const {page, el, open, state, writes} = await fixture(t);
+  state.row = {id, name:'Phone script', scope:'read', last4:'aaaa', device_id:'b'.repeat(32), device_name:'Old Phone',
+    last_used_at:'2026-12-04T13:40:00.123456789Z'};
+  await open(); await el('list').locator('li').waitFor();
+  assert.match(await el('list').innerText(), /Phone script[\s\S]*Ending in aaaa · Issued by Old Phone · Last used /);
+  assert.equal(await page.getByRole('button', {name:/Regenerate Phone script/}).count(), 0);
+  await page.getByRole('button', {name:/Revoke Phone script ending in aaaa/}).click();
+  assert.match(await el('review').innerText(), /Issued by Old Phone/);
+  await el('apply').click(); await el('status').filter({hasText:'Token revoked'}).waitFor();
+  assert.deepEqual(writes, [{method:'DELETE', path:`${base}/${id}`, body:null}]);
 });
 
 test('a hidden tab discards late issuance; unknown writes require a list read, never a replay', async t => {

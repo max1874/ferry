@@ -118,7 +118,7 @@ func TestDeviceListReportsLastSeenFromDeviceTokensOnly(t *testing.T) {
 	// Revoking a device forgets its in-memory contact.
 	assertStatus(t, authenticatedRequest(t, restarted, http.MethodDelete, "/api/v1/devices/"+phone.Device.ID, "", owner.Token), http.StatusNoContent)
 	reopened.presence.mu.Lock()
-	_, kept := reopened.presence.seen[phone.Device.ID]
+	_, kept := reopened.presence.seen[deviceSeen(phone.Device.ID)]
 	reopened.presence.mu.Unlock()
 	if kept {
 		t.Fatal("a revoked device's contact stayed in memory")
