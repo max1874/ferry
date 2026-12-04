@@ -1,9 +1,9 @@
 import Foundation
 
 nonisolated enum TokenScope: String, Decodable, Sendable {
-    case read, readWrite = "read_write"
+    case read, readWrite = "read_write", ai = "ai_bridge"
     var label: String {
-        switch self { case .read: "Read only"; case .readWrite: "Read and write" }
+        switch self { case .read: "Read only"; case .readWrite: "Read and write"; case .ai: "AI token" }
     }
 }
 
@@ -36,7 +36,7 @@ nonisolated struct IntegrationToken: Decodable, Equatable, Identifiable, Sendabl
         let used = try keys.decodeIfPresent(String.self, forKey: .lastUsed)
         lastUsed = used.flatMap(DeviceJSON.instant)
         guard ProfileIdentity.validID(id), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              last4.wholeMatch(of: /[A-Za-z0-9_-]{4}/) != nil, timelineID == nil, (used == nil) == (lastUsed == nil) else {
+              last4.wholeMatch(of: /[A-Za-z0-9_-]{4}/) != nil, (scope == .ai) == (timelineID != nil), timelineID.map(ProfileIdentity.validID) ?? true, (used == nil) == (lastUsed == nil) else {
             throw DecodingError.dataCorruptedError(forKey: .id, in: keys, debugDescription: "Invalid token details")
         }
         name = IntegrationJSON.redact(raw)
@@ -154,10 +154,11 @@ nonisolated enum IntegrationJSON {
 
     static func createBody(name: String, scope: TokenScope, timeline: String?) throws -> Data {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, redact(name) == name,
-              timeline == nil else {
+              (scope == .ai) == (timeline != nil), timeline.map(ProfileIdentity.validID) ?? true else {
             throw TransferIssue("Choose a name that does not contain a token, and a valid access scope.")
         }
-        let body: [String: String] = ["name": name, "scope": scope.rawValue]
+        var body: [String: String] = ["name": name, "scope": scope.rawValue]
+        if let timeline { body["timeline_id"] = timeline }
         return try JSONSerialization.data(withJSONObject: body)
     }
 
@@ -226,5 +227,17 @@ extension FerryClient {
         let request = SmallJSON.request(endpoint.url(path: "/api/v1/settings/integrations/\(id)"), method: "DELETE", token: token)
         _ = try await SmallJSON.exchange(request, session: session, expecting: 204)
     }
+
+    /// nil reads the binding; a value writes it against the revision the user reviewed.
+    func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus {
+        let url = endpoint.url(path: "/api/v1/settings/local-ai")
+        let request: URLRequest
+        if let enabled {
+            guard let revision else { throw ClientError.invalidResponse }
+            request = SmallJSON.request(url, method: "PUT", token: token, body: try IntegrationJSON.aiBody(enabled: enabled, revision: revision))
+        } else { request = SmallJSON.request(url, method: "GET", token: token) }
+        return try IntegrationJSON.ai(try await SmallJSON.exchange(request, session: session, expecting: 200))
+    }
+
 
 }

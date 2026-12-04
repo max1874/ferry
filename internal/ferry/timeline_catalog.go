@@ -48,15 +48,17 @@ func (s *Store) timelineAvailable(ctx context.Context, id string) (bool, error) 
 		return false, nil
 	}
 	var available bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=?)`, id).Scan(&available)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id=? AND id NOT IN (SELECT timeline_id FROM ai_binding WHERE timeline_id IS NOT NULL))`, id).Scan(&available)
 	return available, err
 }
 
-const catalogWithBinding = ` FROM timelines t `
+// Token setup reserves a protected identity. Content access and enumeration
+// remain unavailable until the Agent conversation routes are installed.
+const catalogWithBinding = ` FROM timelines t LEFT JOIN ai_binding b ON b.timeline_id=t.id `
 
 func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,0,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`
-		ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,COALESCE(t.retention_seconds,0)`+catalogWithBinding+`
+		WHERE b.timeline_id IS NULL ORDER BY (t.id=?) DESC, t.name COLLATE NOCASE, t.id`, defaultTimelineID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +76,7 @@ func (s *Store) catalogEntries(ctx context.Context) ([]timelineEntry, error) {
 
 func (s *Store) catalogDetail(ctx context.Context, id string) (timelineInfo, error) {
 	var info timelineInfo
-	err := s.db.QueryRowContext(ctx, `SELECT t.id,t.name,0,t.revision,
+	err := s.db.QueryRowContext(ctx, `SELECT t.id,t.name,b.timeline_id IS NOT NULL,t.revision,
 		(SELECT COUNT(*) FROM messages m WHERE m.timeline_id=t.id AND NOT EXISTS
 		 (SELECT 1 FROM retractions r WHERE r.message_id=m.id AND r.timeline_id=t.id)),COALESCE(t.retention_seconds,0)`+catalogWithBinding+`WHERE t.id=?`, id).
 		Scan(&info.ID, &info.Name, &info.Protected, &info.Revision, &info.MessageCount, &info.RetentionSeconds)
@@ -184,7 +186,7 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 	}
 	var current string
 	var managed bool
-	err = tx.QueryRowContext(ctx, `SELECT t.revision,0`+catalogWithBinding+`WHERE t.id=?`, id).Scan(&current, &managed)
+	err = tx.QueryRowContext(ctx, `SELECT t.revision,b.timeline_id IS NOT NULL`+catalogWithBinding+`WHERE t.id=?`, id).Scan(&current, &managed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return 0, 0, ErrTimelineNotFound
@@ -216,6 +218,12 @@ func (s *Store) confirmTimelineRecall(ctx context.Context, deviceID, id, confirm
 	}
 	if inserted != count {
 		return 0, 0, fmt.Errorf("could not capture the complete scoped recall set")
+	}
+	// Clear fences leases at the durable intent, before physical cleanup.
+	if managed {
+		if _, err := tx.ExecContext(ctx, `UPDATE ai_binding SET generation=lower(hex(randomblob(16))),toggle_from=NULL WHERE timeline_id=?`, id); err != nil {
+			return 0, 0, err
+		}
 	}
 	var changed string
 	if remove {

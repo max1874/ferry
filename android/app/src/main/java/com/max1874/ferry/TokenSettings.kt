@@ -43,6 +43,8 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
     var password by remember(manager.action, manager.status) { mutableStateOf("") }
     var copied by remember(manager.issued) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val ai = manager.aiTimeline != null
+    var shown by remember(manager.issued) { mutableStateOf(!ai) }
     Dialog(onDismissRequest = { if (!manager.busy) model.closeTokens() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(0.94f), shape = MaterialTheme.shapes.large) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -55,9 +57,11 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                     issued != null -> {
                         OutlinedTextField(issued.secret, {}, readOnly = true, label = { Text("New token") },
                             modifier = Modifier.fillMaxWidth().semantics { contentDataType = ContentDataType.None },
+                            visualTransformation = if (shown) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password))
-                        Text("Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.")
+                        Text(if (ai) "Copy this token into your connector, not into chat. Ferry won’t show it again after you leave." else "Save this token now. Ferry won’t show it again. Anyone with a copy can use its permissions.")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (ai) OutlinedButton({ shown = !shown }) { Text(if (shown) "Hide token" else "Show token") }
                             OutlinedButton({ copied = copySecret(context, issued.secret) }) { Text("Copy token") }
                             Button(model::finishTokenReveal) { Text("Done") }
                         }
@@ -65,7 +69,7 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                     }
                     manager.action != null -> {
                         val target = manager.target
-                        if (manager.action == TokenAction.Create) {
+                        if (manager.action == TokenAction.Create && !ai) {
                             ScopeHelp()
                             OutlinedTextField(name, { if (it.length <= 64) name = it }, label = { Text("Token name") }, singleLine = true,
                                 placeholder = { Text("e.g. Reading list") }, enabled = !manager.busy, modifier = Modifier.fillMaxWidth())
@@ -74,7 +78,7 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                             }
                         }
                         Text(when (manager.action) {
-                            TokenAction.Create -> "Choose the least access your integration needs."
+                            TokenAction.Create -> if (ai) "Use this token in your AI connector to receive turns and reply in Agent." else "Choose the least access your integration needs."
                             TokenAction.Regenerate -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}. The current token will stop working. " +
                                 "Update your integration with the new token."
                             TokenAction.Revoke -> "${target?.name} · ${target?.scope?.label} · Ending in ${target?.last4}" +
@@ -89,14 +93,14 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                             TextButton(model::cancelTokenReview, enabled = !manager.busy && !manager.sent) { Text("Cancel") }
                             val label = manager.title
                             Button({ model.applyToken(name, scope, password); password = "" },
-                                enabled = !manager.busy && (manager.action != TokenAction.Create || name.isNotBlank()) &&
+                                enabled = !manager.busy && (manager.action != TokenAction.Create || ai || name.isNotBlank()) &&
                                     (!state.lockConfigured || password.isNotEmpty())) {
                                 Text(label)
                             }
                         }
                     }
                     else -> {
-                        ScopeHelp()
+                        if (!ai) ScopeHelp()
                         manager.rows?.forEach { row ->
                             // Only the issuing device regenerates a token; every device may revoke it.
                             val own = row.deviceId == state.currentDevice?.id
@@ -107,7 +111,7 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                                         row.lastUsedAt?.let { "Last used ${usedFormat.format(it)}" } ?: "Never used").joinToString(" · "),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
-                                if (own) {
+                                if (own && (!ai || state.integrations.ai?.let { it.enabled && it.canOperate && it.timelineId == row.timelineId } == true)) {
                                     TextButton({ model.reviewToken(TokenAction.Regenerate, row) },
                                         modifier = Modifier.semantics { contentDescription = "Regenerate ${row.name} ending in ${row.last4}" }) { Text("Regenerate") }
                                 }
@@ -119,8 +123,8 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val rows = manager.rows
-                            if (rows != null) {
-                                OutlinedButton({ model.reviewToken(TokenAction.Create) }) { Text("Generate API token") }
+                            if (rows != null && (!ai || rows.isEmpty() && state.integrations.ai?.let { it.enabled && it.canOperate } == true)) {
+                                OutlinedButton({ model.reviewToken(TokenAction.Create) }) { Text(if (ai) "Generate AI token" else "Generate API token") }
                             }
                             OutlinedButton({ model.loadTokens() }, enabled = !manager.loading) { Text("Refresh list") }
                         }

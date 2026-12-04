@@ -6,10 +6,11 @@ const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const base = '/api/v1/settings/integrations', id = 'a'.repeat(32);
 const bearer = n => 'ferry_int_' + String(n).padStart(43, 'a');
 
-async function fixture(t, site = 'http://localhost', before) {
+async function fixture(t, site = 'http://localhost', before, withAI = false) {
   const browser = await chromium.launch({executablePath: process.env.FERRY_CHROMIUM}); t.after(() => browser.close());
   const page = await browser.newPage(); page.setDefaultTimeout(5000);
-  const writes = [], errors = [], state = {reads: 0, row: null, issued: 0};
+  const writes = [], errors = [], state = {reads: 0, row: null, issued: 0, enabled:false};
+  const room = 'c'.repeat(32);
   page.on('pageerror', e => errors.push(e.message));
   const issue = () => {
     const token = bearer(++state.issued); state.row.last4 = token.slice(-4);
@@ -23,7 +24,13 @@ async function fixture(t, site = 'http://localhost', before) {
     }
     if (!p.startsWith('/api/')) return route.fulfill({path:path.join(__dirname, 'assets', p === '/' ? 'index.html' : p)});
     if (p === '/api/v1/access') return json({password_required:false});
-    if (p === '/api/v1/access/join' || p === '/api/v1/session') return json({device:{id:'me', name:'Test browser'}, token:'fixture-device'});
+    if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json:{device:{id:'me', name:'Test browser'}, token:'fixture-device'},
+      headers:withAI ? {'X-Ferry-Local-AI':'1'} : {}});
+    if (withAI && p === '/api/v1/settings/local-ai') {
+      if (method === 'PUT') { writes.push({method,path:p,body:req.postData()}); state.enabled=req.postDataJSON().enabled; }
+      return json({enabled:state.enabled,can_operate:true,online:false,revision:state.enabled?'r2':'r1',
+        timeline_id:state.enabled?room:'',timeline_name:state.enabled?'Agent':'',commands:[]});
+    }
     if (p === '/api/v1/messages') return json({messages:[], next_cursor:0});
     if (p === '/api/v1/settings/access') return json({password_required:false});
     if (p === '/api/v1/settings/file-limit') return json({max_file_bytes:536870912});
@@ -190,4 +197,30 @@ test('fresh verifier gates every operation; cancel, navigation, changed verifier
   assert.equal(await el('apply').isDisabled(), true); assert.equal(await el('password').inputValue(), '');
   await el('password').fill('local-test-pass'); await el('apply').click(); await el('status').filter({hasText:'Token revoked'}).waitFor();
   assert.equal(writes.length, 3);
+});
+
+test('AI compatibility and issuing its token are separate decisions; peers can revoke but cannot regenerate', async t => {
+  const {page,el,state,writes} = await fixture(t,undefined,undefined,true);
+  await page.locator('#ai-enabled:not([disabled])').check();
+  await page.locator('#ai-token').waitFor();
+  assert.deepEqual(writes.map(w=>w.path),['/api/v1/settings/local-ai']);
+  assert.equal(state.row,null,'enabling never creates a credential or prompt');
+  await page.locator('#ai-token').click();
+  await el('apply').filter({hasText:'Generate AI token'}).click();
+  await el('secret').waitFor();
+  assert.equal(await el('secret').getAttribute('type'),'password');
+  assert.equal(await el('secret').inputValue(),bearer(1));
+  assert.deepEqual(JSON.parse(writes[1].body),{name:'AI connector',scope:'ai_bridge',timeline_id:'c'.repeat(32)});
+  await el('done').click(); await el('close').click();
+  state.row.device_id='b'.repeat(32); state.row.device_name='Connector phone';
+  await page.locator('#ai-refresh').click(); await page.locator('#ai-token').click();
+  await el('list').locator('li').waitFor();
+  assert.match(await el('list').innerText(),/Issued by Connector phone/);
+  assert.equal(await el('list').getByRole('button',{name:/Regenerate/}).count(),0);
+  await el('list').getByRole('button',{name:/Revoke/}).click();
+  assert.match(await el('review').innerText(),/Issued by Connector phone/);
+  await el('apply').click(); await el('status').filter({hasText:'Token revoked'}).waitFor();
+  assert.equal(state.row,null);
+  assert.equal(await el('secret').inputValue(),'');
+  assert.equal(writes.some(w=>w.path.includes('/interactions')),false);
 });
