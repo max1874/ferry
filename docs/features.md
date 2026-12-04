@@ -57,3 +57,20 @@ With a current server, chat opens at the latest 50 messages. Scroll upward to lo
 New messages, edits, deletions and favorite changes arrive independently of older-page loading. If you are reading above the bottom, incoming content and your own sends do not pull you away. Use the down-arrow above the composer to return to the latest message; it does not send the draft.
 
 An older server may only provide the original forward feed. Web then offers **Load next page** to catch up before live updates resume; the native apps use their compatible feed fallback. A missing newer feature is not an empty archive. Upgrade the server and reconnect for paged history.
+
+## Filter by content type
+
+The chat filter searches the whole history. Choose one type: **Media**, **Files**, **Links**, **Music**, **Voice** or **GIFs**; **All** returns to the ordinary chat. Search offers the same choices and can browse a chosen type with an empty search field.
+
+| Type | Included content |
+| --- | --- |
+| Media | Images and videos, except GIFs |
+| Files | Other attachments outside the media and audio categories |
+| Links | Text containing an HTTP or HTTPS URL |
+| Music | Audio not recognized as a Ferry voice recording |
+| Voice | Audio with a matching Ferry recorder filename and compatible type |
+| GIFs | GIF attachments |
+
+Ferry classifies from text, names and file types. It does not listen to recordings, inspect attachment contents or visit links to choose a category. A renamed or imported recording may appear under Music.
+
+Filtered results are individual matching messages, newest first. Nonmatching files from the same send are not included. Use **Show more** for older results and **Go to message** for the original. Clearing the filter restores the ordinary chat, its draft and reading place. This version selects one type at a time.

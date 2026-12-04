@@ -1,8 +1,18 @@
 import SwiftUI
 
 nonisolated enum HistoryFilter: String, CaseIterable, Sendable {
-    case all
-    var label: String { "All" }
+    case all, media, document, link, music, voice, gif
+    var label: String {
+        switch self {
+        case .all: "All"
+        case .media: "Media"
+        case .document: "Documents"
+        case .link: "Links"
+        case .music: "Music"
+        case .voice: "Voice"
+        case .gif: "GIFs"
+        }
+    }
 }
 
 nonisolated struct HistoryResults: Decodable, Sendable {

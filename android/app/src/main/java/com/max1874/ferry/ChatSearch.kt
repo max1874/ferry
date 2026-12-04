@@ -2,11 +2,14 @@ package com.max1874.ferry
 
 import java.net.URLEncoder
 
-enum class SearchKind(val wire: String, val label: String) { ALL("all", "All") }
+enum class SearchKind(val wire: String, val label: String) {
+    ALL("all", "All"), MEDIA("media", "Media"), DOCUMENT("document", "Files"), LINK("link", "Links"),
+    MUSIC("music", "Music"), VOICE("voice", "Voice"), GIF("gif", "GIFs")
+}
 data class SearchQuery(val text: String = "", val kind: SearchKind = SearchKind.ALL) {
     val term: String get() = text.trim()
     val validation: String? get() = when {
-        term.isEmpty() -> "Enter a search term."
+        term.isEmpty() && kind == SearchKind.ALL -> "Enter a search term or choose a type."
         term.length > 256 || term.toByteArray(Charsets.UTF_8).size > 256 -> "Search terms can be at most 256 UTF-8 bytes."
         !Charsets.UTF_8.newEncoder().canEncode(term) -> "Enter valid Unicode text."
         else -> null

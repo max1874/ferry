@@ -2039,6 +2039,15 @@ class FerryViewModel(
     }
 
 
+    fun filterType(kind: SearchKind) {
+        val s = state.value
+        if (!active || s.locked || s.legacyFeed || s.timelinePage.before == null || s.bulkRecall != null) return
+        closeSearch(); closeFavorites()
+        if (kind == SearchKind.ALL) return
+        mutableState.update { it.copy(search = ChatSearch(query = SearchQuery(kind = kind), filter = true)) }
+        search()
+    }
+
     private fun normalizedDeviceName(value: String): String {
         val name = value.trim()
         if (name.isEmpty() || name.toByteArray(Charsets.UTF_8).size > 64 || name.any(Char::isISOControl)) {

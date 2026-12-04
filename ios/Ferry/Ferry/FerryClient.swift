@@ -248,7 +248,7 @@ struct FerryClient: FerryServicing {
 
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.utf8.count <= 256, !query.isEmpty, before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
+        guard query.utf8.count <= 256, (!query.isEmpty || kind != .all), before >= 0 else { throw TransferIssue("Enter up to 256 UTF-8 bytes.") }
         let result: HistoryResults = try await json(endpoint: endpoint, path: "/api/v1/search", token: token,
             query: [.init(name: "q", value: query), .init(name: "kind", value: kind.rawValue), .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))])
         try result.validate(before: before)
