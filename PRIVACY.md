@@ -61,6 +61,8 @@ The dedicated connector token can claim admitted work and return its results, bu
 
 Files explicitly included in an Agent turn are also delivered to its connector when media support is negotiated. The connector may pass them to its authorized processor. Files returned by the connector become shared attachments on the Ferry server.
 
+Optional live Agent activity is visible to all joined devices, including any summaries and tool inputs or outputs the connector chooses to share. Connectors must remove secrets and private processor data before sending it. Ferry stores this activity only in memory and serves completed snapshots for up to 120 seconds, possibly less under capacity pressure. Clients can retain bounded summaries in their current view until reset or eviction. Server restart drops its live state; activity is not included in history, search, exports or backups.
+
 ## Network security
 
 Ferry is designed for a trusted private network and uses unencrypted HTTP unless the deployer puts it behind their own TLS reverse proxy. Other people on the same network may be able to observe traffic. See [SECURITY.md](SECURITY.md).

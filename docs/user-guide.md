@@ -122,6 +122,12 @@ If an upload stops or its acknowledgement is lost, some files may already be sha
 
 Agent replies can display headings, lists, tables, links and fenced code. Formatting is presentation; it does not execute HTML or confer authority on a button. **Copy** keeps the original reply text, including its Markdown. Follow an original link or download a returned file only when you choose to do so.
 
+### Follow Agent status and activity
+
+The connector indicator reports recent contact with Ferry; it does not prove that a model is available or that a turn completed. A capable connector can show activity summaries, text and tool status while a turn is running. Every joined device can see those updates. Expand **Activity** on a completed reply when it is still available.
+
+Activity is transient, not message history. Ferry serves completed snapshots for up to 120 seconds and may evict them sooner when its bounded capacity is full. A client can retain a bounded summary in its current view until reset or eviction. Restarting the server drops its live state. Activity is excluded from search, exports and backups. The final reply and interaction receipt determine the result. An absent or interrupted activity view does not authorize replaying the turn.
+
 ## Other ways to run
 
 Run the Server/Web app from a checkout with the Go version pinned by `go.mod`:

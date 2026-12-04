@@ -430,6 +430,8 @@ struct TimelineView: View {
 
     /// Returns to the newest message without sending the draft.
     /// The chat, and below its row: functions rather than part of `body`, which Xcode 26 cannot type-check in time as one expression.
+    private static let progressEnd = "agent-progress-end"
+
     private func chat(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(spacing: prefs.timelineSpacing) {
@@ -438,7 +440,7 @@ struct TimelineView: View {
                     if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
                 }
                 if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
-                if model.messages.isEmpty && model.timelineBefore == 0 {
+                if model.messages.isEmpty && model.timelineBefore == 0 && model.agent.progress.isEmpty {
                     ContentUnavailableView("Ready to ferry", systemImage: "shippingbox",
                                            description: Text("Send text or a file to your other devices."))
                 }
@@ -454,8 +456,17 @@ struct TimelineView: View {
                     }
                     .background(readingGroup && block.members.contains { $0.id == readingID } ? Color.accentColor.opacity(0.15) : Color.clear, in: .rect(cornerRadius: 12))
                     .padding(first.isCurrentDevice ? .trailing : .leading, SenderMark.gutter)
+                    if first.agent, let summary = model.agent.activity[first.id] {
+                        AgentActivityDisclosure(summary: summary).padding(.leading, SenderMark.gutter).padding(.trailing, MessageBubble.inset)
+                    }
                     }
 
+                }
+                if model.timeline.protected && !model.agent.progress.isEmpty {
+                    ForEach(model.agent.progress, id: \.source) { turn in
+                        AgentWorkingBubble(turn: turn).padding(.leading, SenderMark.gutter)
+                    }
+                    Color.clear.frame(height: 1).id(Self.progressEnd)
                 }
             }
             .scrollTargetLayout()
@@ -511,6 +522,11 @@ struct TimelineView: View {
             // Animate a single arrival; opening the chat or catching up lands on the newest message at once.
             withAnimation(newCount - oldCount == 1 ? Animation.default : nil) { proxy.scrollTo(id, anchor: .bottom) }
         }
+        .onChange(of: model.agent.progress) { _, turns in
+            guard !turns.isEmpty, followingNewest, !readerScrolling, readingID == nil, query.isEmpty,
+                  composerUncovered, model.recallSelection == nil else { return }
+            proxy.scrollTo(Self.progressEnd, anchor: .bottom)
+        }
         // An edit can grow the newest row without adding one; a reader following the bottom keeps its end in view.
         .onChange(of: model.messages.last.map { LastRow(id: $0.id, edit: $0.editSequence) }) { old, new in
             guard let old, let new, old.id == new.id, new.edit > old.edit, model.recallSelection == nil,
@@ -550,7 +566,7 @@ struct TimelineView: View {
             Button("Jump to latest message", systemImage: "arrow.down") {
                 followingNewest = true; readingID = nil
                 awayFromNewest = false
-                withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                withAnimation { proxy.scrollTo(model.agent.progress.isEmpty ? last.id : Self.progressEnd, anchor: .bottom) }
             }
             .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
             .padding(.trailing, 16).padding(.bottom, 8)
