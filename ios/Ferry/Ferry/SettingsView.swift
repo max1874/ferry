@@ -127,7 +127,7 @@ struct SettingsView: View {
                     else { Text("Connect to a server to manage link previews.").font(.footnote) }
                     Text("Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links from any device point to.").font(.footnote)
                 }
-                AuthenticationGroup(title: "Integrations", purpose: "This device's tokens") {
+                AuthenticationGroup(title: "Integrations", purpose: "API tokens on this server") {
                     IntegrationsSettings(model: model)
                 }
             } header: {
