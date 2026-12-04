@@ -31,6 +31,7 @@ type server struct {
 	accessMu sync.Mutex
 	now      func() time.Time
 	links    downloadLinks
+	zipLinks zipLinks
 }
 
 type HandlerOptions struct {
@@ -68,6 +69,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	api.HandleFunc("POST /api/v1/messages/text", s.createText)
 	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
 	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
+	api.HandleFunc("POST /api/v1/export/group-zip-link", s.createGroupZIPLink)
 	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
 	api.HandleFunc("GET /api/v1/files/{message_id}/preview", s.previewFile)
 	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
@@ -88,6 +90,7 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
+	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
 	mux.Handle("/api/v1/", s.requireDevice(api))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
@@ -282,6 +285,7 @@ func (s *server) unauthorized(w http.ResponseWriter) {
 }
 
 func (s *server) session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-File-Groups", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
@@ -309,6 +313,7 @@ func (s *server) accessStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) join(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Ferry-File-Groups", "1")
 	w.Header().Set("X-Ferry-Favorites", "1")
 	w.Header().Set("X-Ferry-Sender-Names", "1")
 	w.Header().Set("X-Ferry-Sender-Photos", "1")
@@ -605,6 +610,12 @@ func (s *server) createText(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
+	batch := r.Header.Values("X-Ferry-Batch-ID")
+	if len(batch) > 1 || len(batch) == 1 && !validID(batch[0]) {
+		writeError(w, 400, "invalid_request", "X-Ferry-Batch-ID must be one 32-character lowercase hexadecimal value")
+		return
+	}
+
 	limit, err := s.store.maxFileBytes(r.Context())
 	if err != nil {
 		s.internalError(w, err)
@@ -620,7 +631,7 @@ func (s *server) createFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Do not close the multipart Part: Close would drain an oversized file.
-	message, err := s.store.createFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), limit, file)
+	message, err := s.store.createBatchFileForDevice(r.Context(), currentDevice(r), file.FileName(), file.Header.Get("Content-Type"), r.Header.Get("X-Ferry-Batch-ID"), limit, file)
 	if errors.Is(err, ErrUnauthorized) {
 		s.unauthorized(w)
 		return

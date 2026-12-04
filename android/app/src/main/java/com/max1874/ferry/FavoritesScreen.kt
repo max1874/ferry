@@ -37,7 +37,7 @@ internal fun FavoriteButton(message: FerryMessage, state: FerryUiState, model: F
 @Composable
 internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (String, FerryFile) -> Unit) {
     BackHandler(onBack = model::closeFavorites)
-    val rows = state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }
+    val rows = timelineEntries(state.messages.filter { state.favorites.starred(it.id) }.sortedByDescending { it.sequence }, state.display.groupFiles)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -46,8 +46,9 @@ internal fun FavoritesScreen(state: FerryUiState, model: FerryViewModel, save: (
             }
             Text("Shared across this Ferry server. Removing a favorite keeps the original message.", style = MaterialTheme.typography.bodySmall)
             if (rows.isEmpty()) Text("No favorites yet. Star a message in the timeline to find it here.")
+            state.group?.takeUnless { it.confirming }?.let { GroupFeedback(it, model) }
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(state.display.spacing.gap.dp)) {
-                items(rows, key = { it.id }) { MessageRow(it, state, model, save, selection = null) }
+                items(rows, key = { it.key }) { TimelineEntryRow(it, state, model, save) }
             }
         }
     }

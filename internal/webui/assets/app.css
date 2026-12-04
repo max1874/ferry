@@ -209,7 +209,7 @@ body.compact-sidebar { --content-left: 56px; }
 .viewer-save { position: absolute; top: 20px; right: 20px; padding: 8px 16px; color: #fff; background: rgba(255, 255, 255, .18); border: 0; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .viewer-save:hover, .viewer-save:focus-visible { background: rgba(255, 255, 255, .3); }
 
-.file-card { width: min(330px, 100%); display: flex; align-items: center; gap: 11px; padding: 2px 0; color: inherit; text-align: left; background: transparent; cursor: pointer; border: 0; border-radius: 12px; }
+.file-card { width: 100%; max-width: 330px; display: flex; align-items: center; gap: 11px; padding: 2px 0; color: inherit; text-align: left; background: transparent; cursor: pointer; border: 0; border-radius: 12px; }
 .file-card:hover .file-title { text-decoration: underline; }
 .file-icon { width: 38px; height: 42px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; color: #fff; background: #2e6da8; font-size: 10px; font-weight: 750; }
 .file-copy { min-width: 0; }
@@ -399,6 +399,61 @@ article.message:focus { outline: none; }
 article.message:focus-visible .message-body { outline: 2px solid var(--muted); outline-offset: 2px; }
 .file-batch.context-target, article.message.context-target > .message-body { outline: 3px solid var(--contrast); outline-offset: 0; }
 @media (max-width: 640px) { .page-bar { margin: -28px -4px 2px 4px; } }
+
+.file-batch {
+  align-self: flex-start; min-width: 0; width: min(27rem, 94%);
+  padding: 4px; background: var(--soft); border: 1px solid var(--border); border-radius: 20px 20px 20px 8px;
+}
+.file-batch.is-current-device { align-self: flex-end; border-radius: 20px 20px 8px; }
+.file-batch > summary { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 16px; list-style: none; cursor: pointer; font-size: var(--message-size, 15px); }
+.file-batch > summary::-webkit-details-marker { display: none; }
+.file-batch > summary:hover { background: var(--hover); }
+.file-batch > summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+.file-batch > summary::after { content: ''; width: 6px; height: 6px; margin: 0 3px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.file-batch[open] > summary::after { transform: rotate(45deg); }
+.file-batch > summary strong { flex: none; margin-inline-start: auto; }
+.group-feedback-panel { position: sticky; bottom: 8px; z-index: 4; display: flex; gap: 8px; align-items: start; width: fit-content; max-width: 100%; margin: 8px auto; padding: 8px 12px; background: var(--raised); border: 1px solid var(--focus-border); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+.composer-shell .group-feedback-panel { position: static; max-width: min(704px, 100%); margin-block: 0 6px; }
+.group-feedback { min-width: 0; max-height: 28vh; overflow: auto; font-size: 14px; overflow-wrap: anywhere; }
+.group-feedback ul { max-height: 16vh; overflow: auto; margin-block: 6px; padding-inline-start: 1.5em; }
+.group-feedback-panel .secondary { min-height: 32px; font-size: 13px; }
+.group-feedback a { color: inherit; }
+.file-batch .batch-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
+.file-batch .batch-meta .sender { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-batch .batch-meta :is(.message-source-icon, .time) { flex: none; white-space: nowrap; }
+.file-batch .batch-members, .file-batch .batch-files, .file-batch .batch-photos { display: grid; min-width: 0; }
+.file-batch .batch-members { gap: 4px; }
+.file-batch .batch-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.file-batch :is(.batch-photos, .batch-files):empty { display: none; }
+.file-batch .message { position: relative; align-items: stretch; min-width: 0; }
+.file-batch .message > .message-head { display: contents; }
+/* The sender and timestamp are shared, the selection inputs are not. Overlay the native
+   input on its own tile/row rather than inserting another header or column. */
+.file-batch .recall-choice { position: absolute; inset: 5px 5px auto auto; z-index: 1; }
+.file-batch .message-head > :is(.message-source-icon, .sender, .time) { display: none; }
+.file-batch .message > .message-body { width: 100%; max-width: none; padding: 0; border: 0; border-radius: 8px; background: transparent; }
+.file-batch .message-image { width: 100%; min-width: 0; min-height: 0; aspect-ratio: 4 / 3; border-radius: 10px; background: var(--hover); }
+.file-batch .message-image img { width: 100%; height: 100%; max-width: none; max-height: none; object-fit: cover; }
+.file-batch .batch-photos > :only-child, .file-batch .batch-photos > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+.file-batch .batch-photos > :is(:only-child, :first-child:nth-last-child(3)) .message-image { aspect-ratio: 16 / 9; }
+.file-batch .batch-photos[data-many] { grid-template-columns: repeat(auto-fit, minmax(min(8rem, calc(50% - 2px)), 1fr)); }
+.file-batch .batch-files { padding-inline: 6px; }
+.file-batch .batch-files > .message { flex-flow: row wrap; align-items: center; gap: 4px; padding-block: 5px; }
+.file-batch .batch-files > .message + .message { border-top: 1px solid var(--border); }
+/* Only the file card's line shares its corner with the selection checkbox; a player below it spans the row. */
+.file-batch .batch-files .message-body { flex: 1 1 10rem; }
+.file-batch .batch-files .file-card { width: 100%; max-width: none; padding-inline-end: 32px; }
+.file-batch .batch-files .preview-image { margin-top: 4px; }
+.file-batch :is(.favorite-error, .recall-failure) { min-width: 0; overflow-wrap: anywhere; }
+.message-image img { max-width: min(320px, calc(100vw - 116px)); }
+[data-text-size="small"] { --message-size: 13px; }
+[data-text-size="large"] { --message-size: 19px; }
+.message-text, .file-title, .edit-text { font-size: var(--message-size, 15px); }
+[data-density="compact"] :is(.messages, .batch-members) { gap: 6px; }
+[data-density="compact"] .message-body:not(.has-image) { --bubble-inline: 12px; padding: 5px var(--bubble-inline); }
+
+.batch-choice { display:none; flex: none; width:20px; height:20px; margin:0; accent-color:var(--contrast); }
+.is-selecting .batch-choice { display:inline-block; }
 
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }

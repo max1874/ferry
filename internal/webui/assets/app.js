@@ -88,6 +88,7 @@ let attachmentError = "";
 // The ordered list owns its entries. Equal filenames (even the same File
 // picked twice) are independent, and removing a chip releases that entry.
 const queuedFiles = new WeakMap();
+const queuedBatchIDs = new WeakMap();
 let previewChip = null;
 let previewURL = "";
 // A file Send locks the composer to its queue; a text Send only disables Send,
@@ -117,9 +118,9 @@ const favorites = createFavorites({
   fetchPage: (before, signal) => readCurrentOriginals('/api/v1/favorites?limit=' + RESULT_PAGE_SIZE + (before ? '&before=' + before : ''), signal),
 });
 favoritesButton.addEventListener('click', () => { if (favorites.shown) selectView('favorites'); });
-const contextActions = messageContext(messagesElement,
-  () => currentDevice && localGate.open && activeView === 'timeline' && !document.hidden && !selectingMessages && !editor,
-  () => null);
+let imageGallery = null;
+const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable:true});
+const contextActions = batches.context;
 document.querySelector('#favorites-back').addEventListener('click',()=>{selectView('timeline');favoritesButton.focus({preventScroll:true});});
 
 
@@ -137,6 +138,7 @@ const ACTION_ICON_PATHS = Object.freeze({
   copy: ["M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z", "M4.012 16.737A2.005 2.005 0 0 1 3 15V5c0-1.1.9-2 2-2h10c.75 0 1.158.385 1.5 1"],
   copied: ["M5 12l5 5L20 7"],
   edit: ["M16 3l5 5", "M4 16L16 4a2.1 2.1 0 0 1 3 3L7 19l-4 1z"],
+  save: ["M12 3v12m-5-5 5 5 5-5", "M4 16v4h16v-4"],
   favorite: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
 });
@@ -220,7 +222,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
-  favorites.reset(); currentEdits.clear();
+  favorites.reset(); currentEdits.clear(); batches.reset();
   closeEditor();
   editCursor = 0;
   supportsEdit = false;
@@ -441,7 +443,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 
 function selectView(view) {
   if (!localGate.open) return;
-  if (view !== activeView) invalidateConfirmation();
+  if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }
   if (view !== "timeline") closeEditor();
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
@@ -644,7 +646,7 @@ function renderMessage(message) {
   const star = actionButton('Add to favorites', ACTION_ICON_PATHS.favorite); star.classList.add('favorite-action');
   star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
   actions.append(star, retractControl(message)); article.append(actions);
-  rendered.set(message.id, row); messagesElement.append(article); favorites.updateRow(message.id);
+  rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
   if (rendered.size === 1) renderRecallToolbar();
 }
 
@@ -671,7 +673,8 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
-  contextActions.removed(rendered.get(id)?.article);
+  const removedRow = rendered.get(id);
+  contextActions.removed(removedRow?.article);
   recoverDeletedEdit(id);
   retracted.add(id);
   favorites.forget(id); currentEdits.forget(id);
@@ -680,6 +683,7 @@ function removeMessage(id) {
   const restoreFocus = article?.contains(document.activeElement);
   for (const figure of article?.querySelectorAll("figure") || []) disposeFigure(figure);
   article?.remove();
+  if (removedRow) batches.removed(removedRow);
   if (!rendered.delete(id)) return;
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0 || Boolean(editor);
@@ -883,9 +887,9 @@ async function saveEdit(e) {
   }
 }
 
-async function recallMessage(id) {
+async function recallMessage(id, signal = authController.signal) {
   const generation = authGeneration;
-  const response = await authenticatedFetch(`/api/v1/messages/${id}`, { method: "DELETE", signal: authController.signal });
+  const response = await authenticatedFetch(`/api/v1/messages/${id}`, { method: "DELETE", signal });
   if (generation !== authGeneration) return;
   if (response.status === 401) { showAccess("This device is no longer connected."); return; }
   if (!response.ok) throw new Error(await readError(response));
@@ -936,6 +940,7 @@ function checkedMessages() {
 }
 
 function renderRecallToolbar() {
+  batches.syncSelection();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   favoritesButton.hidden = selectingMessages || !favorites.shown;
   recallToolbar.hidden = !rendered.size && !recallingSelection && !recallResult.textContent;
@@ -1481,13 +1486,13 @@ async function sendText(text) {
   return {id: (await response.json().catch(() => null))?.id};
 }
 
-async function sendFile(file) {
+async function sendFile(file, batchID = '') {
   const error = fileSizeError(file);
   if (error) throw new Error(error);
   const generation = authGeneration;
   const form = new FormData();
   form.append("file", file, file.name);
-  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", body: form, signal: authController.signal });
+  const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: batchID ? {"X-Ferry-Batch-ID":batchID} : {}, body: form, signal: authController.signal });
   if (generation !== authGeneration) return false;
   if (response.status === 401) showAccess("This device is no longer connected.");
   if (!response.ok) throw new Error(await readError(response));
@@ -1787,6 +1792,7 @@ const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: va
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
 browserSettings.bind(id => {
   favorites.preferenceChanged(id);
+  if (id === 'group-files') { contextActions.close(); batches.refresh(); }
   if (id === 'show-favorites') {
     document.documentElement.classList.toggle('no-favorites', !preferences['show-favorites']);
     if (activeView === 'favorites' && !preferences['show-favorites']) selectView('timeline');
@@ -1941,12 +1947,15 @@ async function sendOrdinary(total, text, place) {
     if (total) {
       // Lock this Send to the queue as it was when Send was pressed. Each file is
       // acknowledged before the next starts; a failure leaves it and the rest queued.
+      const fresh = [...attachmentQueue.children].filter(chip => !queuedBatchIDs.has(chip));
+      const batchID = fresh.length > 1 ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('') : '';
+      for (const chip of fresh) queuedBatchIDs.set(chip, batchID);
       for (let i = 0; i < total; i++) {
         const chip = attachmentQueue.firstElementChild;
         const file = queuedFiles.get(chip);
         sendProgress = `Sending ${i + 1} of ${total}: ${file.name}…`;
         renderStatus();
-        const message = await sendFile(file);
+        const message = await sendFile(file, queuedBatchIDs.get(chip));
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
         chip.remove();
@@ -2205,6 +2214,7 @@ async function openFavoriteMessage(id, sequence, signal) {
 }
 function focusTimelineMessage(id) {
   const row = rendered.get(id)?.article; if (!row) return;
+  batches.reveal(row);
   row.tabIndex = -1; row.scrollIntoView({block:'center', behavior:'instant'}); row.focus({preventScroll:true});
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
 }

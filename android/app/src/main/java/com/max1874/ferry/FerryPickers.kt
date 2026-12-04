@@ -6,9 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
-internal enum class PickKind { Photos, Files, HeaderPhoto, Save }
+internal enum class PickKind { Photos, Files, HeaderPhoto, Save, GroupZip }
 internal data class DownloadSelection(val id: String, val file: FerryFile)
-internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val download: DownloadSelection? = null)
+internal data class PickRequest(val kind: PickKind, val ticket: String? = null, val download: DownloadSelection? = null, val group: GroupSave? = null)
 
 /** Registrations survive removal of the private composition. Request contents live only in the ViewModel. */
 internal class FerryPickers(activity: ComponentActivity, private val model: FerryViewModel) {
@@ -26,14 +26,24 @@ internal class FerryPickers(activity: ComponentActivity, private val model: Ferr
             it.resultCode == Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
     }
 
-    fun launch(kind: PickKind, download: DownloadSelection? = null) {
-        if (!model.startPicker(kind, download)) return
+    private val groupZip = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.pickerResult(PickKind.GroupZip, listOfNotNull(it.data?.data?.takeIf { uri ->
+            it.resultCode == Activity.RESULT_OK && uri.scheme == "content" }?.toString()))
+    }
+    fun launchGroup(group: GroupSave) = launch(PickKind.GroupZip, group = group)
+
+    fun launch(kind: PickKind, download: DownloadSelection? = null, group: GroupSave? = null) {
+        if (!model.startPicker(kind, download, group)) return
         try {
             when (kind) {
                 PickKind.Photos -> photos.launch(PickVisualMediaRequest.Builder()
                     .setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo).setOrderedSelection(true).build())
                 PickKind.Files -> files.launch(arrayOf("*/*"))
                 PickKind.HeaderPhoto -> photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                PickKind.GroupZip -> groupZip.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, "Ferry-group-${group!!.batch.take(8)}.zip")
+                })
                 PickKind.Save -> save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = download!!.file.mediaType.ifBlank { "application/octet-stream" }

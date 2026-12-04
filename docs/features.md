@@ -17,3 +17,11 @@ Removing a star asks for confirmation and keeps the message. **Delete** removes 
 On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Text actions include **Edit**, **Copy**, adding or removing a favorite, and **Delete**. On Android and iOS, **Select text** opens the full text so you can select a substring without changing the posted message.
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
+
+## Files sent together
+
+**Group files sent together** is on by default in Settings. Files queued for the same Send can appear in one expandable group, with a photo mosaic where eligible. A group still consists of separate original messages. Turning grouping off changes this device's layout, without altering files or their shared state.
+
+Open the group header or background menu for a group action; open a file's own menu to act on only that file. The group action applies to the members represented in that view when you open it, including the represented members of a collapsed group. It does not silently add newly arrived files or hidden siblings.
+
+**Save group** downloads one ZIP of those originals, up to 200 files, without a chat transcript. **Favorite group** adds missing stars. **Unfavorite group** and **Delete group** ask once with the affected count. Cancelling changes nothing; removing stars keeps the files. In bulk selection, the group checkbox indicates none, some or all selected, and individual checkboxes let you adjust the set. If an operation is incomplete, review the reported files before retrying.
