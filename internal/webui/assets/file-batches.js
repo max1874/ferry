@@ -4,7 +4,7 @@ function fileBatchLayout(timeline, grouping, {newestFirst = false, selectable = 
   const groups = new Map();
   const actions = createGroupActions(timeline);
   const context = messageContext(timeline, () => currentDevice && localGate.open && !timeline.closest('[hidden], fieldset:disabled') &&
-    !(selectable && selectingMessages), line => {
+    !(selectable && selectingMessages) && !editor, line => {
     const group = groups.get(line.dataset.batchId);
     if (group?.view?.line !== line) return null;
     // History pages and live stars can mount out of order. Freeze the action
