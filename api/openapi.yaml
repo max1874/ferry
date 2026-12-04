@@ -504,6 +504,8 @@ paths:
         Playback uses a canonical safe media type, never changes stored bytes, and never marks a
         download as sent. Matroska/MKV remains download-only. Ordinary downloads retain the original
         MIME and attachment filename. Every request rechecks admission expiry, message and issuer.
+        Each admitted play=1 request keeps the link for 30 more minutes, up to 12 hours after
+        it was issued, so a player can keep reading ranges; ordinary downloads never extend it.
         Malformed, unknown, expired, revoked and recalled capabilities return 404.
       parameters:
         - name: ticket
