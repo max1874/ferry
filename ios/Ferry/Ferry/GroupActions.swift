@@ -246,7 +246,7 @@ struct GroupActionPresentation: ViewModifier {
         // Buttons change the phase themselves; the binding never cancels a confirmation it did not see.
         let presented = Binding(get: { confirming != nil }, set: { _ in })
         let document = Binding(get: { groups.showing(surface) != nil ? groups.document : nil },
-                               set: { if $0 == nil { groups.finishSave(saved: false) } })
+                               set: { if $0 == nil { Task { groups.finishSave(saved: false) } } }) // After the picker's own answer, as in ArchiveExport.
         return content
             .alert(confirming?.mode == .delete ? "Delete group files?" : "Remove group favorites?",
                    isPresented: presented, presenting: confirming) { action in

@@ -89,7 +89,8 @@ struct ArchiveExportView: View {
     @State private var zipBytes: Int64 = 0
     var body: some View {
         // Dismissing the picker any way releases the private ZIP.
-        let saving = Binding(get: { zip }, set: { if $0 == nil { finishZip(saved: false) } })
+        // The sheet clears this before the picker reports, in the same turn: let a Save land first.
+        let saving = Binding(get: { zip }, set: { if $0 == nil { Task { finishZip(saved: false) } } })
         NavigationStack {
             Form {
                 Section("Export as") {
