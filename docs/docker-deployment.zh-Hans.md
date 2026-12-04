@@ -4,6 +4,19 @@
 
 部署指南是 README。本文记录它背后的容器边界：监听地址、反向代理、保护这些边界的检查，以及塑造它们的决策。最初 2026-08-30 在测试服务器上的交付及配对时代的证据放在后面，作为历史保留。
 
+## 构建当前检出的源码
+
+默认 Compose 配置和发布包继续选择正式镜像。源码目录应同时使用两个配置文件：
+
+```sh
+docker compose -f compose.yaml -f compose.build.yaml config
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
+
+构建覆盖文件选择当前目录，将镜像命名为 `ferry:local`，并使用 `pull_policy: never`；过时的 `FERRY_IMAGE` 不会替换为已发布的应用镜像。备份须使用同一组文件，自定义覆盖文件列在最后。`scripts/check-compose.sh` 无需守护进程即可渲染两种配置，检查服务、端口和数据卷约定。
+
+Docker 构建上下文仅包含服务端、Go 依赖信息及内嵌 Web 资源。环境文件、用户数据、原生签名文件及无关工具不进入构建上下文，无需更改工作流或发布包流程。
+
 ## 监听地址选项
 
 | `FERRY_LISTEN_HOST` | 容器内的监听地址 | 谁能访问 Ferry | 适用场景 |

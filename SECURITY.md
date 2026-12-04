@@ -27,3 +27,11 @@ A TLS reverse proxy on a private network or VPN is supported through `-trusted-o
 Listening on every interface (`-lan -listen 0.0.0.0:…`, or `FERRY_LISTEN_HOST=0.0.0.0` in Docker) is an explicit opt-in. In a bridge container it is still limited by the published port; on a host, or with host networking, every interface the firewall allows can reach Ferry.
 
 Do not publish Ferry directly to the Internet. Use a host firewall, a specific private listener address, a high port, and access controls appropriate for the network. TLS, hostile-network hardening and a stable security-support policy are future milestones.
+
+## Shared content and integration tokens
+
+Named timelines organize content among the same trusted devices; they are not access-controlled private rooms. Any joined device may change shared content and retention settings. Deletion and expiry cannot recall downloaded copies, exports or backups.
+
+Use an integration token for a tool instead of a device token. Read-only and read/write scopes do not grant device, settings or timeline administration. All joined devices can list and revoke integration tokens; only their issuer can regenerate them. Revoking the issuer also invalidates its tokens. Keep secrets out of URLs, screenshots and logs.
+
+A local app lock is a client-side access barrier, not a server permission role or encrypted storage. Its notification-preview protection does not remove copies already saved elsewhere. [User guide](docs/user-guide.md) and [Privacy](PRIVACY.md) describe these boundaries.

@@ -9,3 +9,4 @@ services:
     build:
       context: .
     image: ferry:local
+    pull_policy: never

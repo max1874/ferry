@@ -2,7 +2,7 @@
 
 > English | [简体中文](PRIVACY.zh-Hans.md)
 
-Effective date: 2026-12-03
+Effective date: 2026-12-04
 
 This policy covers the Ferry Server, the Web app it serves, the Ferry iOS App (listed as FerryDrop) and the Ferry Android App.
 
@@ -44,6 +44,14 @@ YouTube video previews also default off. When enabled, Ferry can fetch public ti
 
 Turning previews off stops preview requests and removes their current cards/player. The switch applies to every device on the server: while it is on, the server fetches links that any device sent when a device shows them, and a one-time link, such as a sign-in or password-reset link, may be used up by that request. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
 
+
+## Profiles, organization and notifications
+
+Shared profile names and photos, timeline and tag metadata, expiry/cleanup settings, edits and favorites are server data. A quote references its source message rather than storing another copy of its attachment. Integration-token records contain a hash, scope, issuer and last-use metadata; the full secret is returned only when created or regenerated.
+
+Display preferences, notification preferences and local-lock verification data stay on each installation. The lock gates the interface; it does not encrypt exports, downloads or the server's files. When a local lock is configured, notification content previews are suppressed.
+
+Notifications query your Ferry server using the existing connection. A Web tab must remain open; Android scheduled work and iOS background refresh depend on operating-system scheduling and permission. There is no project-operated push service. Optional previews can place message text or a filename in the operating system's notification interface; they start off and are suppressed while a local lock is configured.
 
 ## Network security
 

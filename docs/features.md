@@ -160,7 +160,7 @@ Ferry displays the secret only after creation or regeneration; save it then. Onl
 
 ## Shared timelines
 
-Choose a timeline from the sidebar; the compact sidebar opens the same selector in **Manage timelines**. Add, rename or remove named timelines there. A server supports at most **64 timelines**, and names are limited to **64 UTF-8 bytes**. Default cannot be renamed or removed. Renaming preserves history and rejects a stale previously observed name.
+Choose a timeline from the sidebar; the compact sidebar opens the same selector in **Manage timelines**. Add, rename or remove named timelines there. A server supports at most **64 timelines including Default**, and names are limited to **64 UTF-8 bytes**. Default cannot be renamed or removed. Renaming preserves history and rejects a stale previously observed name.
 
 Each browser tab owns the timeline in its URL. Sending, search, favorites, file previews and exports stay in that timeline. Switching waits for active transfers or changes, and asks **Discard and leave** for an unsent draft, editor or queue. A removed or invalid timeline never falls back to Default or silently sends elsewhere. If a peer removes the current timeline, copy the recovered draft or save queued files before deliberately leaving.
 

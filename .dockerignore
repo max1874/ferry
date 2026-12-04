@@ -1,6 +1,18 @@
-.git
-.DS_Store
-ferry-data
-ios
-artifacts
-**/artifacts
+# Send only the server and its embedded Web app to the builder. In particular,
+# never send .env, data, backups, signing files, .local-tools or .verification.
+**
+!go.mod
+!go.sum
+!docker-entrypoint.sh
+!cmd/ferry/*.go
+!internal/ferry/*.go
+!internal/limits/*.go
+!internal/webui/*.go
+**/*_test.go
+!internal/webui/assets/*.html
+!internal/webui/assets/*.css
+!internal/webui/assets/*.js
+!internal/webui/assets/*.png
+!internal/webui/assets/*-LICENSE.txt
+**/.env
+**/.env.*

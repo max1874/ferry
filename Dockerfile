@@ -8,7 +8,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY cmd ./cmd
+COPY cmd/ferry ./cmd/ferry
 COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ferry ./cmd/ferry
 
@@ -23,7 +23,7 @@ RUN addgroup -S ferry \
     && chown ferry:ferry /data
 
 COPY --from=build /out/ferry /usr/local/bin/ferry
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 USER ferry
 VOLUME ["/data"]
