@@ -233,3 +233,9 @@ In **Settings → Writing and sending → Notifications**, **Agent replies** sta
 Ferry does not notify about your own messages, old history, edits, deletions, stars or tag changes, or a timeline you are viewing. Opening a notification follows the normal switch review and preserves unsent work until you choose to discard it. A configured local lock suppresses message previews even if preview display is enabled.
 
 Notifications read new messages from your Ferry server with the stored device credential; they send no messages and download no attachments. There is no cloud push relay. Web requires an open tab, a secure context and browser support. Android schedules a roughly 15-minute background job and can follow this device's pending Agent turn with a foreground service for at most 30 minutes. iOS uses the background refresh time the system grants. Mobile background checks can run without the foreground app, but their timing depends on the operating system; force-stop, unavailable network and restricted background execution can prevent delivery. Cursors and preferences are stored, not message bodies.
+
+## Performance and browser updates
+
+The Web app revalidates its packaged resources with the server so an unchanged resource can reuse its cached bytes and a changed one receives a fresh copy. Reload after a server upgrade. This does not cache private message responses as public assets.
+
+File-group lookups use a dedicated database index. Native timeline rendering avoids redundant row work while keeping the same scroll and own-send behavior. Regression fixtures are bounded; duplicate source-shape checks are removed while interaction, recovery and protocol checks remain.

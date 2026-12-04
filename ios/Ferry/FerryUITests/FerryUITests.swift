@@ -2,29 +2,6 @@ import XCTest
 
 @MainActor
 final class FerryUITests: XCTestCase {
-    func testMacminiDeploymentJourney() throws {
-        let bundle = Bundle(for: Self.self)
-        let server = try XCTUnwrap(bundle.object(forInfoDictionaryKey: "FERRY_UI_SERVER") as? String)
-        let password = bundle.object(forInfoDictionaryKey: "FERRY_UI_PASSWORD") as? String ?? ""
-        let app = XCUIApplication()
-        app.launch()
-
-        replace(app.textFields["server-address"], with: server)
-        replace(app.textFields["device-name"], with: "iPhone 17 Pro")
-        replace(app.secureTextFields["access-password"], with: password)
-        app.buttons["connect-device"].tap()
-
-        assertCurrentDevice("iPhone 17 Pro", in: app)
-
-        let input = app.textViews["message-input"]
-        XCTAssertTrue(input.waitForExistence(timeout: 3))
-        input.tap()
-        input.typeText("from iphone via macmini 42817")
-        app.buttons["send-message"].tap()
-        XCTAssertTrue(message("from iphone via macmini 42817", in: app).waitForExistence(timeout: 10))
-        XCTAssertTrue(message("from web via macmini 42817", in: app).waitForExistence(timeout: 60))
-    }
-
     func testRealServerJourney() throws {
         let bundle = Bundle(for: Self.self)
         let server = try XCTUnwrap(bundle.object(forInfoDictionaryKey: "FERRY_UI_SERVER") as? String)

@@ -3,6 +3,7 @@ package ferry
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -161,5 +162,46 @@ func TestFullZIPIgnoresLaterMessages(t *testing.T) {
 	}
 	if len(z.File) != 2 || !strings.HasSuffix(z.File[1].Name, "-kept.bin") || bytes.Contains(r.Body.Bytes(), []byte("sent after the link")) {
 		t.Fatal("archive does not match the issued snapshot")
+	}
+}
+
+func TestZIPTranscriptSpansPages(t *testing.T) {
+	h, store := newRawTestApp(t, false)
+	a := joinTestDevice(t, h, "Reader")
+	const rows = zipTranscriptPage + 1
+	const stamp = "2026-01-02T03:04:05Z"
+	_, err := store.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+		INSERT INTO messages(id,kind,sender_name,text_body,created_at) SELECT printf('%032x',i),'text','Writer',printf('Row %d — 界',i),? FROM n`, rows, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want strings.Builder
+	for i := 1; i <= rows; i++ {
+		fmt.Fprintf(&want, "[%s] Writer\nRow %d — 界\n\n", stamp, i)
+	}
+	issued := authenticatedRequest(t, h, "POST", "/api/v1/export/zip-link", "", a.Token)
+	assertStatus(t, issued, http.StatusCreated)
+	var link struct {
+		URL string `json:"url"`
+	}
+	decodeResponse(t, issued, &link)
+	u := link.URL
+	w := authenticatedRequest(t, h, http.MethodGet, u, "", "")
+	assertStatus(t, w, http.StatusOK)
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(z.File) != 1 || z.File[0].Name != "conversation.txt" {
+		t.Fatal("expected only the transcript")
+	}
+	r, err := z.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err := io.ReadAll(r)
+	if err != nil || string(got) != want.String() {
+		t.Fatalf("incorrect paged transcript: %q, %v", got, err)
 	}
 }

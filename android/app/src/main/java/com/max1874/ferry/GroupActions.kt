@@ -83,7 +83,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (line in lines) key(line.files.last().id) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (file in line.files) key(file.id) { Box(Modifier.weight(1f)) { MessageRow(file, state, model, save, grouped = true, tile = line.tile) } }
+                            for (file in line.files) key(file.id) { Box(Modifier.weight(1f)) { MessageRow(file, rememberRowState(state, listOf(file)), model, save, grouped = true, tile = line.tile) } }
                             if (line.tile) repeat(columns - line.files.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
