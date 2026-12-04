@@ -160,6 +160,24 @@ const typeFilter = createFilterMenu({
   onToggle: kind => changeFilter(kind), onClear: () => changeFilter(''),
 });
 
+
+const exportButton=document.querySelector('#export-button'), exportPage=document.querySelector('#export-page');
+const exportManager=FerryExport.manager({
+  session:()=> localGate.open && currentDevice && activeView==='export' && authController.signal,
+  request:async(path,signal,method='GET')=>{
+    const response=await authenticatedFetch(path,{method,cache:'no-store',signal});
+    signal.throwIfAborted();
+    if(response.status===401)showAccess('This device is no longer connected.');
+    if(response.status!==(method==='POST'?201:200)){
+      if(response.status===409)throw new Error('The timeline changed. Retry for a fresh export.');
+      throw new Error('Request failed ('+response.status+').');
+    }
+    return response;
+  },
+});
+exportButton.addEventListener('click',()=>selectView('export'));
+document.querySelector('#export-back').addEventListener('click',()=>{selectView('timeline');exportButton.focus({preventScroll:true});});
+
 const pager = createTimelinePager({
   session: () => localGate.open && currentDevice && !document.hidden && authController.signal,
   read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
@@ -283,6 +301,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  exportManager.reset();
   resetTimelineFilter(); restoreChatPosition = null;
   historyError = ""; initialNeedsBottom = false; touchY = null; pager.reset(supportsHistory);
   imageGallery?.close();
@@ -466,6 +485,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   profiles.reset();
   supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
+  exportManager.reset(); exportPage.hidden=true;
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -518,6 +538,10 @@ function selectView(view) {
   const timelineActive = connected && view === "timeline";
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === "settings";
+  const exportActive=connected && view==='export';
+  exportPage.hidden=!exportActive;if(!exportActive)exportManager.stop();
+  exportButton.classList.toggle('is-active',exportActive);
+  if(exportActive)exportButton.setAttribute('aria-current','page');else exportButton.removeAttribute('aria-current');
   searchPage.hidden = !(connected && view === "search");
   if (view !== "search") messageSearch.leave();
   favoritesPage.hidden = !(connected && view === "favorites" && preferences["show-favorites"]);
@@ -561,6 +585,7 @@ function showApp(device, maxFileBytes, headers) {
   profiles.reset();
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
+  exportManager.reset(); exportPage.hidden=true;
   authController.abort();
   authController = new AbortController();
   authGeneration += 1;
@@ -592,7 +617,7 @@ function authenticatedFetch(resource, options = {}) {
   if (!localGate.open) throw new DOMException("Ferry is locked.", "AbortError");
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  return fetch(resource, { ...options, headers, signal: options.signal || authController.signal });
+  return fetch(resource, { redirect:"error", ...options, headers, signal: options.signal || authController.signal });
 }
 
 function setStatus(message, error = false) {
@@ -2271,6 +2296,9 @@ window.addEventListener("storage", (event) => {
     fileLimitSettings.clear();
     photoCrop.discard();
     profiles.close();
+    if (localGate.open && deviceToken) {
+      showAccess("The saved connection changed in another tab. Reload to use the current connection.");
+    }
   }
 });
 window.addEventListener("resize", resizeComposer);

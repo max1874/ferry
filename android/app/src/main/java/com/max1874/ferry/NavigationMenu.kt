@@ -29,6 +29,8 @@ internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Bo
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            if (!state.legacyFeed && state.timelinePage.before != null) NavigationDrawerItem({ Text("Export chat") }, selected = false,
+                onClick = { close(); model.openExport() }, modifier = Modifier.padding(horizontal = 12.dp))
             NavigationDrawerItem({ Text("Devices") }, selected = false, onClick = { close(); model.openDevices() },
                 icon = { StrokeIcon(devicesIconPaths, LocalContentColor.current, size = 18.dp) },
                 modifier = Modifier.padding(horizontal = 12.dp))

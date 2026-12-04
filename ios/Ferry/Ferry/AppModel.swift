@@ -86,6 +86,8 @@ final class AppModel {
     /// `nil` outside selection mode.
     private(set) var recallSelection: RecallSelection?
 
+    private var exportTask: Task<String, Error>?
+    var exporting: Bool { exportTask != nil }
     let groups = GroupActions()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -590,8 +592,8 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active { earlierTask?.cancel(); exportTask?.cancel() }
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
-        if !active { earlierTask?.cancel() }
         localLock.setActive(active)
         if active && !localLock.locked {
             if token != nil && phase != .setup { startPolling() }
@@ -623,7 +625,7 @@ final class AppModel {
         cancelServerChange()
         localLock.close()
         foregroundJobs.values.forEach { $0() }
-        earlierTask?.cancel()
+        earlierTask?.cancel(); exportTask?.cancel()
         groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
         pollTask?.cancel(); pollTask = nil
@@ -839,6 +841,7 @@ final class AppModel {
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
+        exportTask?.cancel(); exportTask = nil
         groups.reset()
         cancelServerChange()
         pollTask?.cancel()
@@ -1068,6 +1071,40 @@ final class AppModel {
             guard current == generation, !Task.isCancelled else { return }
             sendError = "Could not update favorite: \(error.localizedDescription)"
         }
+    }
+
+    // iOS document-picker URLs carry implicit scope; macOS-only bookmark
+    // options are not needed. Never persist an active grant or start a transfer here.
+    func rememberExportFolder(_ url: URL, session: UUID) throws {
+        guard generation == session, !localLock.locked, let endpoint else { throw CancellationError() }
+        guard url.startAccessingSecurityScopedResource() else { throw TransferIssue("Folder access expired. Choose the folder again.") }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        defaults.set(data, forKey: "ferry.export.folder:" + endpoint.origin)
+    }
+
+    func exportFolder() throws -> URL? {
+        guard !localLock.locked, let endpoint, let data = defaults.data(forKey: "ferry.export.folder:" + endpoint.origin) else { return nil }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard !stale else { throw TransferIssue("Saved folder access expired. Choose the folder again.") }
+        return url
+    }
+
+    func export(folder: URL, progress: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
+        guard exportTask == nil else { throw TransferIssue("Another export is still finishing.") }
+        let current = generation
+        let task = Task {
+            try await ArchiveExport.shared.run(folder: folder) { after, revision in
+                try await self.foreground { try await $0.manifest(endpoint: $1, token: $2, after: after, revision: revision) }
+            } fetch: { id, file in
+                let info = FileInfo(name: "attachment", mediaType: "application/octet-stream", size: file.size, downloadURL: file.download_url)
+                return try await self.foreground { try await $0.download(endpoint: $1, token: $2, file: info) }
+            } progress: { if current == self.generation && self.isActive && !self.localLock.locked { progress($0) } }
+        }
+        exportTask = task
+        defer { if current == generation { exportTask = nil } }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     func loadEarlier() async throws {

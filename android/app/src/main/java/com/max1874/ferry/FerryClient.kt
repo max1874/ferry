@@ -58,7 +58,35 @@ class FerryClient(
     private val contentStore: ContentStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
-) : FerryService {
+) : FerryService, ExportApi {
+    override suspend fun exportPage(endpoint: ServerEndpoint, token: String, after: Long, revision: String?): ExportPage =
+        ExportManifest.parse(jsonRequest(endpoint.url("/api/v1/export", ExportManifest.query(after, revision)), "GET", token), after, revision)
+
+    override suspend fun exportBytes(endpoint: ServerEndpoint, token: String, file: ExportFile, output: java.io.OutputStream) =
+        withContext(dispatcher) {
+            require(file.size in 0..FerryJson.MAX_FILE_BYTES)
+            val connection = configured(endpoint.url(file.url), "GET", token)
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            val cancellation = disconnectOnCancellation(connection)
+            try {
+                val status = connection.responseCode
+                if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+                val length = connection.getHeaderField("Content-Length")
+                if (length != null && length.toLongOrNull() != file.size) throw FerryProtocolException("Unexpected download length.")
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(BUFFER_BYTES); var written = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = input.read(buffer); if (count < 0) break
+                        written += count
+                        if (written > file.size) throw FerryProtocolException("Downloaded file is larger than declared.")
+                        output.write(buffer, 0, count)
+                    }
+                    if (written != file.size) throw FerryProtocolException("Downloaded file size does not match the manifest.")
+                }
+            } finally { cancellation?.dispose(); connection.disconnect() }
+        }
+
     override suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim {
         val response = jsonRequest(
             endpoint.url("/api/v1/access/join"), "POST", null,

@@ -594,6 +594,22 @@ paths:
               schema: { $ref: "#/components/schemas/SnapshotMessagePage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+  /api/v1/export:
+    get:
+      description: Export a revision-fenced manifest of current text and original attachments in chronological order. Each page is a consistent SQL snapshot; pass its revision to every later page and a final empty-page fence. A changed revision returns 409 export_changed. No credentials, database bytes or attachment contents appear in the manifest.
+      parameters:
+        - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: revision, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Current manifest page, stable archive identity and current revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     deviceBearer:
@@ -824,6 +840,33 @@ components:
         next_retraction_cursor: { type: integer, format: int64, minimum: 0 }
         next_edit_cursor: { type: integer, format: int64, minimum: 0 }
         next_favorite_cursor: { type: integer, format: int64, minimum: 0 }
+      additionalProperties: false
+    ExportPage:
+      type: object
+      required: [archive_id, revision, items, next_cursor, has_more]
+      properties:
+        archive_id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        revision: { type: string }
+        next_cursor: { type: integer, format: int64, minimum: 0 }
+        has_more: { type: boolean }
+        items: { type: array, items: { $ref: "#/components/schemas/ExportItem" } }
+      additionalProperties: false
+    ExportItem:
+      type: object
+      required: [id, sequence, entry]
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        sequence: { type: integer, format: int64, minimum: 1 }
+        entry: { type: string, description: English transcript entry with timestamp, source connection name, current text or original filename and relative file path. }
+        file:
+          type: object
+          required: [name, path, size, download_url]
+          properties:
+            name: { type: string }
+            path: { type: string, description: Collision-safe files/ID-sanitized-basename path. }
+            size: { type: integer, minimum: 0, maximum: 60129542144 }
+            download_url: { type: string }
+          additionalProperties: false
       additionalProperties: false
     Error:
       type: object

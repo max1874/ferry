@@ -47,6 +47,7 @@ struct TimelineView: View {
     @State private var decidingPaste = false
     @State private var path: [Destination] = []
     @State private var showingMenu = false
+    @State private var showingExport = false
     @State private var showingFavorites = false
     @State private var selectingText: String?
     @State private var collapsedGroups: Set<String> = []
@@ -248,6 +249,7 @@ struct TimelineView: View {
                 case .settings: SettingsView(model: model)
                 }
             }
+            .sheet(isPresented: $showingExport) { ArchiveExportView(model: model) }
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
             }
@@ -325,6 +327,7 @@ struct TimelineView: View {
         switch choice {
         case .devices: path.append(.devices)
         case .settings: path.append(.settings)
+        case .export: showingExport = true
         case .changeServer: model.beginServerChange()
         }
     }
