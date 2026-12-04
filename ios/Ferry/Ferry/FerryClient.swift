@@ -240,8 +240,10 @@ struct FerryClient: FerryServicing {
 
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         guard before >= 0 else { throw ClientError.invalidResponse }
-        let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline"),
-            .init(name: "before", value: String(before)), .init(name: "limit", value: String(HistoryResults.limit))]
+        // The newest page omits `before`: the server reads an explicit 0 as a malformed cursor.
+        let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline")]
+            + (before > 0 ? [.init(name: "before", value: String(before))] : [])
+            + [.init(name: "limit", value: String(HistoryResults.limit))]
         let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages", queryItems: query), token: token)
         let owner = try await ForegroundHTTP.fetch(request, session: session, name: "history", limit: 24 << 20)
         let data = try withExtendedLifetime(owner) { try Data(contentsOf: owner.url) }
