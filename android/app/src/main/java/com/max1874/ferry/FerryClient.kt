@@ -22,6 +22,8 @@ interface FerryService {
         throw FerryProtocolException("Notifications are unavailable.")
     suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long =
         throw FerryProtocolException("Notifications are unavailable.")
+    suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null, revision: String? = null): LocalAiStatus =
+        throw FerryProtocolException("AI compatibility is unavailable.")
     suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
     suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = throw FerryProtocolException("Device revocation is unavailable.")
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice>
@@ -163,6 +165,11 @@ class FerryClient(
 
     private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
         FerryJson.messages(jsonRequest(endpoint.content("/api/v1/messages", "live_only=1&$query"), "GET", token))
+
+    override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?): LocalAiStatus =
+        IntegrationJson.ai(if (enabled == null) jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "GET", token, expectedStatus = 200)
+            else jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "PUT", token, IntegrationJson.aiBody(enabled, checkNotNull(revision)),
+                expectedStatus = 200))
 
     override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
         FerryJson.serverStorage(jsonRequest(endpoint.route("/api/v1/server/storage"), "GET", token, responseLimit = 4096))

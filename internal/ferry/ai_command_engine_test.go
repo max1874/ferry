@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
-	"net/http"
 	"testing"
 )
 
@@ -98,31 +96,6 @@ func (f *commandFixture) publish(p aiPublication) (string, error) {
 		return "", err
 	}
 	return body.(map[string]string)["message_id"], nil
-}
-
-func TestCommandInfrastructureHasNoPublicActivation(t *testing.T) {
-	h, store := newRawTestApp(t, false)
-	owner := joinTestDevice(t, h, "Owner")
-	for _, path := range []string{"/api/v1/settings/local-ai", "/api/v1/ai/claim"} {
-		method := http.MethodGet
-		if path == "/api/v1/ai/claim" {
-			method = http.MethodPost
-		}
-		assertStatus(t, authenticatedRequest(t, h, method, path, "{}", owner.Token), http.StatusNotFound)
-	}
-	response := authenticatedRequest(t, h, http.MethodGet, "/api/v1/session", "", owner.Token)
-	assertStatus(t, response, http.StatusOK)
-	if response.Header().Get("X-Ferry-Local-AI") != "" {
-		t.Fatal("advertised dormant infrastructure")
-	}
-	body := fmt.Sprintf(`{"name":"premature","scope":"ai_bridge","timeline_id":%q}`, replyTestID(t))
-	assertStatus(t, authenticatedRequest(t, h, http.MethodPost, integrationSettingsPath, body, owner.Token), http.StatusBadRequest)
-	var enabled bool
-	var jobs, bindings int
-	err := store.db.QueryRow(`SELECT enabled,(SELECT count(*) FROM ai_jobs),(SELECT count(*) FROM ai_binding WHERE timeline_id IS NOT NULL) FROM ai_binding`).Scan(&enabled, &jobs, &bindings)
-	if err != nil || enabled || jobs != 0 || bindings != 0 {
-		t.Fatalf("public calls activated work: %v %d %d %v", enabled, jobs, bindings, err)
-	}
 }
 
 func TestCommandProvenanceAndConcurrentOneShotMenu(t *testing.T) {

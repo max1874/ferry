@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
+    func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus
     func notificationArrivals(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
@@ -446,6 +447,7 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func localAI(endpoint: ServerEndpoint, token: String, enabled: Bool?, revision: String?) async throws -> LocalAIStatus { throw TransferIssue("AI compatibility is unavailable.") }
     func notificationArrivals(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
         throw TransferIssue("Notifications are unavailable.")
     }

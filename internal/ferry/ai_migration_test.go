@@ -2,6 +2,8 @@ package ferry
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -120,5 +122,74 @@ func TestLocalAIMigrationRejectsUnknownCascadesAtomically(t *testing.T) {
 	 WHERE h.expired=1 AND i.name='Old Reader' AND NOT EXISTS(SELECT 1 FROM pragma_table_info('integration_tokens') WHERE name='timeline_id')
 	 AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name IN ('ai_binding','legacy_integration_tokens','timelines'))`).Scan(&n); err != nil || n != 1 {
 		t.Fatal("failure modified legacy state", err)
+	}
+}
+
+func TestLocalAIBridgeOrphanNeverPivotsAfterReopen(t *testing.T) {
+	dir, ctx := t.TempDir(), t.Context()
+	s := openIntegrationStore(t, dir)
+	h := NewHandler(s, HandlerOptions{})
+	owner := catalogJoin(t, h)
+	initial := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
+	retired := aiTestIssue(t, h, owner.Token, initial.TimelineID, 201)
+	var stored []byte
+	if err := s.db.QueryRow(`SELECT token_hash FROM integration_tokens WHERE id=?`, retired.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	plain := sha256.Sum256([]byte(retired.Token))
+	fingerprint := s.bridgeDigest(retired.Token)
+	if bytes.Equal(stored, plain[:]) || !bytes.Equal(stored, fingerprint[:]) {
+		t.Fatal("AI credential does not use its keyed fingerprint")
+	}
+	// Seed the state left by pre-protection servers when an empty managed
+	// timeline was removed. Its credential still exists with the retired ID.
+	if _, err := s.db.Exec(`UPDATE ai_binding SET enabled=0,timeline_id=NULL,toggle_from=NULL,generation=lower(hex(randomblob(16))) WHERE timeline_id=?`, initial.TimelineID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM timelines WHERE id=?`, initial.TimelineID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := aiTestToggle(t, h, owner.Token, aiTestStatus(t, h, owner.Token).Revision, true, 200)
+	fresh := aiTestIssue(t, h, owner.Token, replacement.TimelineID, 201)
+	if replacement.TimelineID == initial.TimelineID || retired.ID == fresh.ID {
+		t.Fatal("reused retired identity")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openIntegrationStore(t, dir)
+	h = NewHandler(s, HandlerOptions{})
+	reopened := aiTestStatus(t, h, owner.Token)
+	if !reopened.Enabled || reopened.TimelineID != replacement.TimelineID || reopened.Revision == replacement.Revision || reopened.Online {
+		t.Fatal("restart lost prior state or failed to fence work")
+	}
+	entries, err := s.listIntegrations(ctx)
+	if err != nil || len(entries) != 2 || entries[0].integrationMetadata != retired.integrationMetadata || entries[1].integrationMetadata != fresh.integrationMetadata {
+		t.Fatal("reopen changed old or live scope associations", err)
+	}
+	aiTestGrant(t, s, aiTestPrincipal(t, s, retired.Token), ErrTimelineNotFound)
+	if aiTestGrant(t, s, aiTestPrincipal(t, s, fresh.Token), nil) != reopened.Revision {
+		t.Fatal("live token lost after reopen")
+	}
+	expired := integrationSettingsPath + "/" + retired.ID
+	aiTestCall(t, h, owner.Token, "POST", expired+"/regenerate", "", 404)
+	aiTestCall(t, h, owner.Token, "DELETE", expired, "", 204)
+	if aiTestStatus(t, h, owner.Token).Revision != reopened.Revision {
+		t.Fatal("revoking an obsolete association disturbed live work")
+	}
+	// Direct mutation would bypass the issue API. Refuse it at the storage boundary too.
+	for _, q := range []string{`UPDATE integration_tokens SET timeline_id=? WHERE id=?`, `UPDATE integration_tokens SET device_id=? WHERE id=?`} {
+		if _, err := s.db.Exec(q, initial.TimelineID, fresh.ID); err == nil {
+			t.Fatal("mutable bridge grant")
+		}
+	}
+	off := aiTestToggle(t, h, owner.Token, reopened.Revision, false, 200)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openIntegrationStore(t, dir)
+	restored, _, err := s.readAIStatus(context.Background(), s.db)
+	if err != nil || restored.Enabled || restored.TimelineID != off.TimelineID || restored.Revision == off.Revision {
+		t.Fatal("restore enabled AI or failed to keep disabled identity", err)
 	}
 }

@@ -130,6 +130,8 @@ const integrations = createIntegrations({
   session: () => localGate.open && currentDevice && activeView === 'settings' && !settingsPage.hidden &&
     deviceToken && deviceToken === readStoredToken() && authController.signal,
   deviceId: () => currentDevice?.id,
+  bridgeBinding: () => localAI.bridgeBinding, bridgeTimeline: () => localAI.bridgeTimeline,
+  bridgeRevision: () => localAI.bridgeRevision,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
 });
 const messageTags = createTags({session: () => localGate.open && currentDevice && timelines.ready && authController.signal,
@@ -315,6 +317,17 @@ const historyMotion = createHistoryPrefetch({
   load: loadHistoryPage,
 });
 
+
+// Settings reserves the managed binding and issues its connector credential.
+// Opening and submitting to that timeline joins in the Agent timeline row.
+const localAI = createLocalAI({
+  session: () => currentDevice && localGate.open && authController.signal, room: () => timelines.id,
+  settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  listed: () => false, openRoom() {}, bindingChanged() { void timelines.refresh(true); },
+  refreshTokens: () => integrations.refreshSummary(true),
+  changed() { integrations.bindingChanged(); },
+});
 
 const notifications = createNotifications({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
@@ -681,7 +694,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authController = new AbortController();
   authGeneration += 1;
   sendPlace = lastScroll = null;
-  currentDevice = null;
+  currentDevice = null; localAI.reset(false);
   sendProgress = sendResult = "";
   sendingText = false;
   resetMessageSelection();
@@ -766,6 +779,7 @@ function selectView(view) {
     void fileLimitSettings.load();
     void linkPreviewSettings.load();
     void profiles.open();
+    void localAI.refresh();
     localGate.settings();
   } else {
     settingsButton.removeAttribute("aria-current");
@@ -801,6 +815,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
+  localAI.reset(headers?.get("X-Ferry-Local-AI") === "1");
   supportsHistory = headers?.get("X-Ferry-History") === "1";
   pager.reset(supportsHistory);
   void profiles.connect();
@@ -2188,6 +2203,7 @@ function pollServer() {
     if (document.hidden) return;
     void sidebarLayout.footer.poll();
     void timelines.refresh();
+    if (activeView === 'settings') void localAI.refresh();
   } else if (deviceToken && !document.hidden) {
     loadSession();
   }

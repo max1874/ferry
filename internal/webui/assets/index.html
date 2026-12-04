@@ -59,6 +59,7 @@
     <script src="/reply-quote.js" defer></script>
     <script src="/turn-activity.js" defer></script>
     <script src="/timeline-interactions.js" defer></script>
+    <script src="/local-ai.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -881,6 +882,22 @@
                 <p>Give apps access to shared messages. Every device sees and can revoke every token; only the device that issued one can regenerate it.</p>
               </div>
               <button class="secondary" id="manage-integrations" type="button" aria-haspopup="dialog" aria-controls="integration-dialog">Manage API tokens</button>
+            </div>
+            <div class="settings-split" id="ai-settings">
+              <div class="panel-copy">
+                <h4>Agent timeline</h4>
+                <p id="ai-description">Allow a connector on the shared Agent timeline. Enabling this won’t issue a token or send a prompt.</p>
+                <p><a href="https://github.com/Xalalau/pi-ferry" target="_blank" rel="noopener noreferrer">Example: pi-ferry</a></p>
+              </div>
+              <div class="settings-fields">
+                <div class="settings-checks"><label><input type="checkbox" id="ai-enabled" aria-describedby="ai-description ai-status" disabled>AI compatibility</label></div>
+                <output id="ai-status" role="status"></output>
+                <div class="settings-buttons">
+                  <button class="secondary" id="ai-token" type="button" aria-haspopup="dialog" aria-controls="integration-dialog" hidden>Generate AI token</button>
+                  <button class="secondary" id="ai-open" type="button" hidden>Open Agent</button>
+                  <button class="secondary" id="ai-refresh" type="button" hidden>Refresh status</button>
+                </div>
+              </div>
             </div>
             <output id="integrations-notice" role="status"></output>
             <dialog class="timeline-dialog" id="integration-dialog" aria-labelledby="integration-heading">

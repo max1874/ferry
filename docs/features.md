@@ -245,3 +245,11 @@ File-group lookups use a dedicated database index. Native timeline rendering avo
 A connector-capable timeline can advertise a command menu and reply buttons. **Commands** fills the draft; only **Send** submits that draft. Activating an inline reply button submits its registered one-use choice immediately, without filling the composer. Recognized commands use the negotiated command form. Unknown slash text stays literal, and ordinary timelines always treat slash text as a normal message. Reading history, selecting a command, editing a message and viewing a menu never start a turn.
 
 The server owns command availability, queue state and one-use reply choices. Stale buttons cannot silently act on a replacement item. Queue controls can keep or skip waiting work and adjust its dispatch priority without rewriting the prompt. **/abort** requests interruption of active work; **/stop** also cancels waiting work when advertised. Session changes must settle outstanding work. An uncertain send is checked by its receipt ID, never automatically submitted a second time. Controls stay unavailable until a supported online connector and operator permission are present.
+
+## Set up an AI connector token
+
+AI compatibility starts off. In **Settings → Integrations**, enable **AI compatibility**, then separately choose **Generate AI token**. Enabling alone reserves the managed binding but creates no credential and submits no work. At most one active AI token belongs to that binding. Install a connector that implements Ferry's protocol; pi-ferry is an example, not a required provider.
+
+All devices can list the AI token with its issuing device and last use and can revoke it; only the issuer can regenerate it. A secret is revealed once, with a deliberate copy action. If a local lock is configured, entering its current password is required again for credential actions. An unknown write outcome requires a refreshed list before another decision.
+
+The connector token has a separate restricted scope: it is not a device credential or a general history token. Revoking it stops future authenticated connector access. Connector conversation controls appear only with the server's managed-chat capability; setup never turns ordinary chat into an AI request.

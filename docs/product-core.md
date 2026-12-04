@@ -139,6 +139,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Command menus only prepare explicit sends; queue revisions and one-use choices prevent stale UI from authorizing different work.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: AI setup is separate from issuing a restricted connector credential; token visibility and revocation are global, regeneration remains issuer-only.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

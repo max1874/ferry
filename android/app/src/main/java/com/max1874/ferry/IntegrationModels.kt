@@ -4,7 +4,7 @@ import java.time.Instant
 import org.json.JSONObject
 
 enum class TokenScope(val wire: String, val label: String) {
-    Read("read", "Read only"), ReadWrite("read_write", "Read and write")
+    Read("read", "Read only"), ReadWrite("read_write", "Read and write"), Ai("ai_bridge", "AI token")
 }
 
 /** Metadata only. A token row never carries its secret. A listed row names its issuing device and last use;
@@ -48,7 +48,7 @@ internal object IntegrationJson {
         val scope = TokenScope.entries.firstOrNull { it.wire == value.get("scope") }
         val tail = value.get("last4") as? String ?: ""
         val timeline = if (value.has("timeline_id")) value.get("timeline_id") as? String else null
-        if (!hex.matches(id) || name.isBlank() || scope == null || !last4.matches(tail) || timeline != null) {
+        if (!hex.matches(id) || name.isBlank() || scope == null || !last4.matches(tail) || (scope == TokenScope.Ai) != (timeline != null) || (timeline != null && !hex.matches(timeline))) {
             throw FerryProtocolException("Invalid token details")
         }
         val device = if (value.has("device_id")) value.get("device_id") as? String ?: "" else null
@@ -75,8 +75,8 @@ internal object IntegrationJson {
     }
 
     fun createBody(name: String, scope: TokenScope, timeline: String?): ByteArray {
-        require(name.isNotBlank() && redact(name) == name && timeline == null)
-        return JSONObject().put("name", name).put("scope", scope.wire)
+        require(name.isNotBlank() && redact(name) == name && (scope == TokenScope.Ai) == (timeline != null) && (timeline == null || hex.matches(timeline)))
+        return JSONObject().put("name", name).put("scope", scope.wire).apply { if (timeline != null) put("timeline_id", timeline) }
             .toString().toByteArray()
     }
 
@@ -136,13 +136,37 @@ internal object IntegrationJson {
         JSONObject().put("enabled", enabled).put("revision", revision).toString().toByteArray()
 }
 
-data class IntegrationsPanel(val manager: TokenManager? = null, val notice: String? = null)
+data class IntegrationsPanel(
+    val ai: LocalAiStatus? = null,
+    val aiSupported: Boolean = true,
+    val aiBusy: Boolean = false,
+    val aiError: String? = null,
+    /** Whether this server has an AI token for the bound timeline; null until known. */
+    val aiTokenExists: Boolean? = null,
+    val manager: TokenManager? = null,
+    val notice: String? = null,
+)
+
 enum class TokenAction { Create, Regenerate, Revoke }
-data class TokenManager(val rows: List<IntegrationToken>? = null, val loading: Boolean = true,
-    val action: TokenAction? = null, val target: IntegrationToken? = null, val busy: Boolean = false,
-    val sent: Boolean = false, val issued: IssuedToken? = null, val status: String? = null) {
-    val title: String get() = issued?.let { "API token for ${it.token.name}" } ?: when (action) {
-        TokenAction.Create -> "Generate API token"; TokenAction.Regenerate -> "Regenerate API token"
-        TokenAction.Revoke -> "Revoke API token"; null -> "API tokens"
+
+data class TokenManager(
+    /** Null manages API tokens; otherwise the managed timeline whose AI token this is. */
+    val aiTimeline: String? = null,
+    val rows: List<IntegrationToken>? = null,
+    val loading: Boolean = true,
+    val action: TokenAction? = null,
+    val target: IntegrationToken? = null,
+    val busy: Boolean = false,
+    /** A write was sent; its outcome is unknown until the reply. Never replay it. */
+    val sent: Boolean = false,
+    val issued: IssuedToken? = null,
+    val status: String? = null,
+) {
+    val title: String get() = when {
+        issued != null -> "${if (aiTimeline != null) "AI" else "API"} token for ${issued.token.name}"
+        action != null -> "${when (action) { TokenAction.Create -> "Generate"; TokenAction.Regenerate -> "Regenerate"; TokenAction.Revoke -> "Revoke" }} " +
+            (if (aiTimeline != null) "AI token" else "API token")
+        aiTimeline != null -> "AI token"
+        else -> "API tokens"
     }
 }

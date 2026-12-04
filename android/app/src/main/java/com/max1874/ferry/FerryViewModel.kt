@@ -237,6 +237,7 @@ class FerryViewModel(
     private var sendJob: Job? = null
     private var sendTicket = 0L
     private var tokenJob: Job? = null
+    private var aiJob: Job? = null
     private var timelineJob: Job? = null
     private var editorJob: Job? = null
     private var downloadJob: Job? = null
@@ -1693,6 +1694,8 @@ class FerryViewModel(
     }
 
     fun closeSettings() {
+        aiJob?.cancel(); aiJob = null
+        updateIntegrations { it.copy(aiBusy = false) }
         closeTokens()
         lockRevision++; lockJob?.cancel(); lockJob = null
         mutableState.update { it.copy(lockBusy = false, lockError = null) }
@@ -1708,14 +1711,52 @@ class FerryViewModel(
     private fun updateIntegrations(change: (IntegrationsPanel) -> IntegrationsPanel) =
         mutableState.update { it.copy(integrations = change(it.integrations)) }
 
-    fun openTokens() {
+    /** Read the AI binding, then whether this server has its token. Enabling never issues a token or sends a prompt. */
+    fun refreshAi(enabled: Boolean? = null) {
+        val server = endpoint ?: return
+        val credential = token ?: return
         val s = state.value
-        if (!active || s.locked || s.access == null || s.currentDevice == null || s.integrations.manager != null || s.lockBusy) return
-        updateIntegrations { it.copy(manager = TokenManager(), notice = null) }
-        loadTokens()
+        if (!active || s.locked || s.access == null || s.currentDevice == null || s.integrations.aiBusy) return
+        if (s.legacyFeed) { updateIntegrations { it.copy(ai = null, aiSupported = false, aiError = null) }; return } // Known without asking.
+        val write = enabled != null
+        val revision = s.integrations.ai?.revision
+        if (write && (revision == null || s.integrations.ai?.canOperate != true || s.integrations.ai.enabled == enabled)) return
+        val current = generation
+        updateIntegrations { it.copy(aiBusy = true, aiError = null, notice = null) }
+        aiJob = scope.launch {
+            try {
+                val status = service.localAi(server, credential, enabled, revision)
+                if (current != generation || state.value.access == null) return@launch
+                if (write && status.enabled != enabled) throw FerryProtocolException("Unexpected switch confirmation.")
+                updateIntegrations { it.copy(ai = status, aiSupported = true, aiBusy = false, aiTokenExists = null) }
+                // The catalog lists the managed timeline only while it is enabled.
+                if (write) loadTimelines()
+                if (status.timelineId.isNotEmpty()) {
+                    val owned = try {
+                        service.integrations(server, credential).any { it.scope == TokenScope.Ai && it.timelineId == status.timelineId }
+                    } catch (error: CancellationException) { throw error } catch (_: Exception) { null }
+                    if (current == generation) updateIntegrations { if (it.ai?.timelineId == status.timelineId) it.copy(aiTokenExists = owned) else it }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                val missing = error is FerryApiException && error.status == 404
+                updateIntegrations { it.copy(ai = if (write) null else it.ai, aiBusy = false, aiSupported = !missing,
+                    aiError = if (missing) null else "Status not confirmed. Refresh to check.") }
+            }
+        }
     }
 
-    fun loadTokens() {
+    fun openTokens(aiTimeline: String? = null) {
+        val s = state.value
+        if (!active || s.locked || s.access == null || s.currentDevice == null || s.integrations.manager != null || s.lockBusy) return
+        if (aiTimeline != null && s.integrations.ai?.timelineId != aiTimeline) return
+        updateIntegrations { it.copy(manager = TokenManager(aiTimeline), notice = null) }
+        loadTokens(generate = aiTimeline != null)
+    }
+
+    fun loadTokens(generate: Boolean = false) {
         val server = endpoint ?: return
         val credential = token ?: return
         val manager = state.value.integrations.manager ?: return
@@ -1727,10 +1768,11 @@ class FerryViewModel(
             try {
                 val all = service.integrations(server, credential)
                 if (current != generation || state.value.integrations.manager !== loading) return@launch
-                val rows = all
+                val rows = all.filter { if (manager.aiTimeline != null) it.scope == TokenScope.Ai && it.timelineId == manager.aiTimeline else it.scope != TokenScope.Ai }
                 val listed = loading.copy(rows = rows, loading = false,
-                    status = if (rows.isEmpty()) "No API tokens yet." else null)
-                updateIntegrations { it.copy(manager = listed) }
+                    status = if (rows.isEmpty()) (if (manager.aiTimeline != null) "No AI token on this server." else "No API tokens yet.") else null)
+                updateIntegrations { it.copy(manager = listed, aiTokenExists = if (manager.aiTimeline != null) rows.isNotEmpty() else it.aiTokenExists) }
+                if (generate && rows.isEmpty() && canIssueAi(manager.aiTimeline)) reviewToken(TokenAction.Create)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation || state.value.integrations.manager !== loading) return@launch
@@ -1742,10 +1784,17 @@ class FerryViewModel(
         }
     }
 
+    private fun canIssueAi(timeline: String?): Boolean {
+        val ai = state.value.integrations.ai
+        return timeline == null || (ai != null && ai.enabled && ai.canOperate && ai.timelineId == timeline)
+    }
+
     fun reviewToken(action: TokenAction, target: IntegrationToken? = null) {
         val manager = state.value.integrations.manager ?: return
         val rows = manager.rows ?: return
         if (manager.busy || manager.issued != null || (target != null && target !in rows) || (action != TokenAction.Create && target == null)) return
+        if (action == TokenAction.Regenerate && target?.deviceId != state.value.currentDevice?.id) return
+        if (manager.aiTimeline != null && action != TokenAction.Revoke && (!canIssueAi(manager.aiTimeline) || (action == TokenAction.Create && rows.isNotEmpty()))) return
         updateIntegrations { it.copy(manager = manager.copy(action = action, target = target, status = null, sent = false)) }
     }
 
@@ -1763,11 +1812,17 @@ class FerryViewModel(
         val manager = state.value.integrations.manager ?: return
         val action = manager.action ?: return
         if (!active || state.value.locked || manager.busy || manager.rows == null) return
-        val expectedName = if (action != TokenAction.Create) manager.target!!.name else name.trim()
-        val expectedScope = if (action != TokenAction.Create) manager.target!!.scope else scope
+        if (action == TokenAction.Regenerate && manager.target?.deviceId != state.value.currentDevice?.id) return
+        val ai = manager.aiTimeline
+        val expectedName = if (action != TokenAction.Create) manager.target!!.name else if (ai != null) "AI connector" else name.trim()
+        val expectedScope = if (action != TokenAction.Create) manager.target!!.scope else if (ai != null) TokenScope.Ai else scope
         if (expectedName.isEmpty() || expectedName.length > 64 || IntegrationJson.redact(expectedName) != expectedName ||
-            expectedName.any(Char::isISOControl)) {
+            (expectedScope == TokenScope.Ai) != (ai != null) || expectedName.any(Char::isISOControl)) {
             updateIntegrations { it.copy(manager = manager.copy(status = "Choose a name that does not contain a token, and a valid access scope.")) }
+            return
+        }
+        if (action != TokenAction.Revoke && !canIssueAi(ai)) {
+            updateIntegrations { it.copy(manager = manager.copy(status = "AI settings changed. Cancel and review the current settings.")) }
             return
         }
         val current = generation
@@ -1792,17 +1847,19 @@ class FerryViewModel(
                         service.revokeIntegration(server, credential, manager.target!!.id)
                         if (current != generation || state.value.integrations.manager !== sending) return@launch
                         val rows = manager.rows.filterNot { it.id == manager.target.id }
-                        updateIntegrations { it.copy(manager = TokenManager(rows, loading = false, status = "Token revoked.")) }
+                        updateIntegrations { it.copy(manager = TokenManager(ai, rows, loading = false, status = "Token revoked."),
+                            aiTokenExists = if (ai != null) rows.isNotEmpty() else it.aiTokenExists) }
                     }
                     else -> {
-                        val issued = if (action == TokenAction.Create) service.createIntegration(server, credential, expectedName, expectedScope, null)
+                        val issued = if (action == TokenAction.Create) service.createIntegration(server, credential, expectedName, expectedScope, ai)
                             else service.regenerateIntegration(server, credential, manager.target!!.id)
                         if (current != generation || state.value.integrations.manager !== sending) return@launch
                         val row = issued.token.copy(deviceId = state.value.currentDevice?.id)
                         if ((action == TokenAction.Create && manager.rows.any { it.id == row.id }) || (action == TokenAction.Regenerate && row.id != manager.target!!.id) ||
-                            row.name != expectedName || row.scope != expectedScope) throw FerryProtocolException("Unexpected token")
+                            row.name != expectedName || row.scope != expectedScope || (ai != null && row.timelineId != ai)) throw FerryProtocolException("Unexpected token")
                         val rows = manager.rows.filterNot { it.id == row.id } + row
-                        updateIntegrations { it.copy(manager = TokenManager(rows, loading = false, issued = issued)) }
+                        updateIntegrations { it.copy(manager = TokenManager(ai, rows, loading = false, issued = issued),
+                            aiTokenExists = if (ai != null) true else it.aiTokenExists) }
                     }
                 }
             } catch (error: CancellationException) { throw error }
@@ -1811,12 +1868,14 @@ class FerryViewModel(
                 if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 val code = (error as? FerryApiException)?.code
                 val known = when {
+                    code == "ai_bridge_exists" -> "An AI token already exists. Refresh the list."
                     code == "integration_limit" -> "The token limit for this device has been reached."
+                    ai != null && (error as? FerryApiException)?.status == 403 -> "Use an authorized device to manage this AI token."
                     else -> null
                 }
                 val failure = known ?: ((if (action != TokenAction.Create && (error as? FerryApiException)?.status == 404) "This token is no longer available."
                     else "Change not confirmed.") + " Refresh the list before making another change. If you missed a new token, regenerate it.")
-                updateIntegrations { it.copy(manager = TokenManager(rows = null, loading = false, status = failure)) }
+                updateIntegrations { it.copy(manager = TokenManager(ai, rows = null, loading = false, status = failure)) }
             }
         }
     }

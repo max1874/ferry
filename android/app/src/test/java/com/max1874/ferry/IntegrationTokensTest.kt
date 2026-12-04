@@ -30,4 +30,18 @@ class IntegrationTokensTest {
         assertTrue(runCatching { IntegrationJson.issued(row().put("last4", "cccc").put("token", secret).toString().toByteArray()) }.isFailure)
         assertEquals("[redacted]", IntegrationJson.redact(secret))
     }
+    @Test fun aiTokenSharesGlobalIssuerMetadataAndRequiresItsBinding() {
+        val timeline = "d".repeat(32)
+        val entry = listed().put("scope", "ai_bridge").put("timeline_id", timeline)
+        val listed = IntegrationJson.list("""{"tokens":[$entry]}""".toByteArray()).single()
+        assertEquals(TokenScope.Ai, listed.scope)
+        assertEquals("c".repeat(32), listed.deviceId)
+        assertEquals(timeline, listed.timelineId)
+        val body = JSONObject(String(IntegrationJson.createBody("AI connector", TokenScope.Ai, timeline)))
+        assertEquals("ai_bridge", body.getString("scope"))
+        assertEquals(timeline, body.getString("timeline_id"))
+        assertTrue(runCatching { IntegrationJson.createBody("AI", TokenScope.Ai, null) }.isFailure)
+        assertTrue(runCatching { IntegrationJson.createBody("Reader", TokenScope.Read, timeline) }.isFailure)
+    }
+
 }

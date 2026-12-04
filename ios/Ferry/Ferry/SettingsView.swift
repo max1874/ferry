@@ -109,7 +109,7 @@ struct SettingsView: View {
             Section {
                 AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
                     LocalLockControls(lock: model.localLock)
-                    Text("Creating, regenerating or revoking API tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.")
+                    Text("Creating, regenerating or revoking API or AI tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.")
                         .font(.footnote)
                     Text("On iOS, this lock activates whenever Ferry goes to the background and discards the reply draft.").font(.footnote)
                 }
