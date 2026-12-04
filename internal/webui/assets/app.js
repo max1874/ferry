@@ -664,8 +664,10 @@ function selectView(view) {
   searchPage.hidden = !(roomActive && view === "search");
   if (view !== "search") messageSearch.leave();
   favoritesPage.hidden = !(roomActive && view === "favorites" && preferences["show-favorites"]);
+  const composerWasHidden = composerShell.hidden;
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive || timelineFilter.active;
+  if (composerWasHidden && !composerShell.hidden) resizeComposer();
   devicesPage.hidden = !devicesActive;
   if (!devicesActive) stopDeviceReads();
   settingsPage.hidden = !settingsActive;
