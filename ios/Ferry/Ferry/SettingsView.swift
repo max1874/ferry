@@ -119,7 +119,7 @@ struct SettingsView: View {
         .confirmationDialog("Enable link previews?", isPresented: $confirmLinkCards, titleVisibility: .visible) {
             Button("Enable previews") { prefs.linkCards = true }
             Button("Cancel", role: .cancel) { }
-        } message: { Text("Your Ferry server will contact the sites linked in visible messages to load previews. This may reveal those URLs and your server’s IP address to those sites.") }
+        } message: { Text("Your Ferry server will contact the sites linked in visible messages to load previews. This may reveal those URLs and your server’s IP address to those sites. This includes links sent from other devices, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.") }
         .onAppear { aliasDraft = prefs.alias }
         .fileImporter(isPresented: $pickingPhoto, allowedContentTypes: [.png, .jpeg]) { result in
             guard photoSession == model.sessionID, !model.localLock.locked else { return }

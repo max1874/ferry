@@ -34,7 +34,7 @@ class SiteLinkTest {
         for (url in listOf("https://youtu.be/$id?si=secret", "https://M.YOUTUBE.COM:443/shorts/$id#tracking",
             "https://www.youtube.com/watch?t=5&v=$id&tracking=yes", "https://youtube.com/watch?other=%2Fgo&v=$id")) {
             val link = messageLinks("see\t$url\u00a0later").single()
-            assertEquals(url, link.url); assertEquals(video, link.video); assertTrue(link.enabled(DisplayOptions(linkCards = true)))
+            assertEquals(url, link.url); assertEquals(video, link.video); assertTrue(link.enabled(DisplayOptions(linkCards = true, automaticYouTubeThumbnails = true)))
             assertFalse(link.enabled(DisplayOptions(linkCards = false))); assertFalse(link.enabled(DisplayOptions(linkCards = true, automaticYouTubeThumbnails = false)))
         }
         assertEquals("https://i.ytimg.com/vi/$id/hqdefault.jpg", video.thumbnailUrl)

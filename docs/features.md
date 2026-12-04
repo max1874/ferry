@@ -110,7 +110,7 @@ Cards use published titles, descriptions and, where eligible, a small same-site 
 
 YouTube video previews have a separate switch and also start off. When enabled, the server can fetch public video details and the client can fetch the thumbnail directly from YouTube; the thumbnail request reveals the viewer's IP address and video ID. On Web, **only activating the thumbnail** loads the embedded privacy-enhanced player. That player contacts YouTube and may receive the Ferry origin according to its request/referrer policy. A video that works on YouTube may still refuse embedded playback.
 
-Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices affect this installation, not other devices. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.
+Switching back to Address only stops preview requests and removes the current preview/player. Leaving the view, locking or hiding the client retires its active preview work. These choices belong to this installation, but its previews also fetch links that other devices sent, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. See [Privacy](../PRIVACY.md) for the distinction between shared Ferry content and optional requests to publishers.
 
 ## Play attached audio and video
 

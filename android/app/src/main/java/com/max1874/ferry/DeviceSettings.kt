@@ -39,7 +39,7 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
     var confirmLinks by remember { mutableStateOf(false) }
     if (confirmLinks) androidx.compose.material3.AlertDialog(onDismissRequest = { confirmLinks = false },
         title = { Text("Enable link previews?") },
-        text = { Text("Ferry Server will contact linked websites when their addresses are visible. Those sites can see the server’s network address. YouTube thumbnails are fetched from i.ytimg.com by this device, without Ferry credentials. Your original messages stay unchanged.") },
+        text = { Text("Ferry Server will contact linked websites when their addresses are visible. Those sites can see the server’s network address. This includes links sent from other devices, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. YouTube thumbnails are fetched from i.ytimg.com by this device, without Ferry credentials. Your original messages stay unchanged.") },
         confirmButton = { TextButton({ confirmLinks = false; model.updateDisplay(display.copy(linkCards = true)) }) { Text("Enable") } },
         dismissButton = { TextButton({ confirmLinks = false }) { Text("Cancel") } })
     var alias by remember(display.alias) { mutableStateOf(display.alias) }

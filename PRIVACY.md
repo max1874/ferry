@@ -42,7 +42,7 @@ Link previews default to **off / Address only** on each installation. Turning th
 
 YouTube video previews also default off. When enabled, Ferry can fetch public title/description data using the video's ID, and the client can request a thumbnail directly from YouTube. The thumbnail service sees the viewer's IP address and video ID. In the Web app, activating the thumbnail loads a player from youtube-nocookie.com; the player then contacts YouTube and may receive the Ferry origin under its request/referrer policy. A title or original address opens the publisher in the browser when selected.
 
-Turning previews off stops preview requests and removes their current cards/player. This setting is local: other devices make their own choice. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
+Turning previews off stops preview requests and removes their current cards/player. Each device makes its own choice, but while it is on, the server also fetches links that other devices sent when this device shows them, and a one-time link, such as a sign-in or password-reset link, may be used up by that request. Opening an original link or saving to an external destination remains your own action. See the [feature guide](docs/features.md#optional-link-previews).
 
 
 ## Network security

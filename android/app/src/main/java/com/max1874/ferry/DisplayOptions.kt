@@ -25,7 +25,7 @@ data class DisplayOptions(
     val favorites: Boolean = true,
     val groupFiles: Boolean = true,
     val linkCards: Boolean = false,
-    val automaticYouTubeThumbnails: Boolean = true,
+    val automaticYouTubeThumbnails: Boolean = false,
     val inlineMedia: Boolean = true,
     val playBar: Boolean = true,
 ) {
@@ -47,7 +47,7 @@ data class DisplayOptions(
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), optBoolean("linkCards", false), optBoolean("autoYouTube", true), optBoolean("inlineMedia", true), optBoolean("playBar", true))
+                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), optBoolean("linkCards", false), optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true))
         }
     }
 }

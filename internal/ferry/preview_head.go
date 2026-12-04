@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const htmlSpace = " \t\n\r\f"
@@ -227,6 +228,10 @@ func addressOnly(text string) bool {
 }
 
 func pageDetail(raw string, page *url.URL, limit int) string {
+	// A page that declares its charset only in a meta tag may not be UTF-8.
+	if !utf8.ValidString(raw) {
+		return ""
+	}
 	text := plainPreviewText(raw)
 	trim := strings.TrimRight(text, "/")
 	host := strings.TrimPrefix(page.Host, "www.")
