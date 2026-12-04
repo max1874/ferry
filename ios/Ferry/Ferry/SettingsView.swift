@@ -77,20 +77,23 @@ struct SettingsView: View {
             } header: {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device · All timelines", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads.") }
-            Section("Timeline features") {
-                Toggle("Expiring messages", isOn: prefs.$expiringMessages)
-                Text("Off hides the timer and sends new messages without expiry. Badges stay on expiring messages: the server still deletes them.").font(.footnote)
-                Toggle("Auto-cleanup", isOn: prefs.$autoCleanup)
-                Text("Off hides Auto-cleanup here. Auto-cleanup already set on the server keeps running.").font(.footnote)
-                Text("Off hides a feature on this device only. Nothing changes on the server.").font(.footnote).foregroundStyle(.secondary)
-                Toggle("Tags", isOn: prefs.$tags).onChange(of: prefs.tags) { model.timelineFeaturesChanged() }
-                Text("Off hides tags here. Tags on the server and other devices stay unchanged.").font(.footnote)
+            Section {
                 Toggle("Favorites", isOn: prefs.$favorites)
+                Text("Off hides stars and the Favorites screen here. Other devices still see your stars.").font(.footnote)
+                Toggle("Tags", isOn: prefs.$tags).onChange(of: prefs.tags) { model.timelineFeaturesChanged() }
+                Text("Off hides tag pills, Tags menus, the Tags screen and the tag filter here. Tags stay on the server.").font(.footnote)
                 Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
+                Text("Off shows audio and video as plain files to save, without a player.").font(.footnote)
                 Toggle("Play bar", isOn: prefs.$playBar).onChange(of: prefs.playBar) { model.playback.stop() }
-                Text("Playback continues above each screen while you scroll or move around. Off stops playback when its message leaves the screen.").font(.footnote)
+                Text("Playback continues above every screen while you scroll or move around. Off: scrolling its message away or leaving the screen stops it.").font(.footnote)
                 Toggle("Compact media controls", isOn: prefs.$compactMedia)
-                Text("Off shows audio and video as files to save. Playback starts only after Play.").font(.footnote)
+                Text("Off puts Play in its own button under the file instead of a circle at the end of its bar.").font(.footnote)
+                Toggle("Expiring messages", isOn: prefs.$expiringMessages)
+                Text("Off hides the expiry timer, so new messages don’t expire. Badges stay on expiring messages: the server still deletes them.").font(.footnote)
+                Toggle("Auto-cleanup", isOn: prefs.$autoCleanup)
+                Text("Off hides Auto-cleanup in ⋯ and beside the timeline name. Auto-cleanup set on the server keeps running.").font(.footnote)
+            } header: { Text("Timeline features") } footer: {
+                Text("Off hides a feature on this device only. Nothing changes on the server.")
             }
             Section {
                 Toggle("Offer .txt for long pasted text", isOn: prefs.$offerTextFile)

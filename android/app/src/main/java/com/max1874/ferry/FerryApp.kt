@@ -556,7 +556,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         if (kind != null) Column(Modifier.fillMaxWidth()) {
                             InlinePlayback(message, kind, model, LocalPreviewSurface.current,
                                 interactive && state.playbackRowActive(message.id, LocalPreviewSurface.current),
-                                LocalPreviewViewport.current) { play ->
+                                LocalPreviewViewport.current, compact = display.compactMedia) { play ->
                                 FileCard(message, downloading, downloadBusy, onDownload, interactive, play = play)
                             }
                         } else if (message.file.canPreviewInline && (display.automaticImages || tapped)) {

@@ -98,19 +98,21 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         TimelineContentPreview(display)
         HorizontalDivider()
         SettingsSectionTitle("Timeline features")
-        CheckOption("Expiring messages", display.expiringMessages) { model.updateDisplay(display.copy(expiringMessages = it)) }
-        Text("Off hides the timer and sends new messages without expiry. Existing expiry badges stay: the server still deletes those messages.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Auto-cleanup", display.autoCleanup) { model.updateDisplay(display.copy(autoCleanup = it)); if (!it) model.closeAutoCleanup() }
-        Text("Off hides this device’s controls. Auto-cleanup already set on the server keeps running.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Tags", display.tags) { model.updateDisplay(display.copy(tags = it)) }
-        Text("Off hides tags here. Tags on the server and other devices stay unchanged.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
-        Text("Off hides stars and Favorites here. Other devices still see your stars.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
-        Text("Keep playing while scrolling or changing screens inside Ferry. Turning this off keeps playback with its visible row.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Inline audio and video players", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
-        Text("Playback starts only when you tap Play and stops when Ferry leaves the foreground. MKV remains a download.", style = MaterialTheme.typography.bodySmall)
         Text("Off hides a feature on this device only. Nothing changes on the server.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
+        Text("Off hides stars and the Favorites screen here. Other devices still see your stars.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Tags", display.tags) { model.updateDisplay(display.copy(tags = it)) }
+        Text("Off hides tag pills, Tags menus, the Tags screen and the tag filter here. Tags stay on the server.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Inline audio and video", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
+        Text("Off shows audio and video as plain files to save, without a player.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
+        Text("Playback continues above every screen while you scroll or move around. Off: scrolling its message away or leaving the screen stops it.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Compact media controls", display.compactMedia) { model.updateDisplay(display.copy(compactMedia = it)) }
+        Text("Off puts Play in its own button under the file instead of a circle at the end of its bar.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Expiring messages", display.expiringMessages) { model.updateDisplay(display.copy(expiringMessages = it)) }
+        Text("Off hides the expiry timer, so new messages don’t expire. Badges stay on expiring messages: the server still deletes them.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Auto-cleanup", display.autoCleanup) { model.updateDisplay(display.copy(autoCleanup = it)); if (!it) model.closeAutoCleanup() }
+        Text("Off hides Auto-cleanup in ⋮ and beside the timeline name. Auto-cleanup set on the server keeps running.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         SettingsSectionTitle("Writing and sending")
         CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
