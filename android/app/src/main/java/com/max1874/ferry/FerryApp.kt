@@ -65,6 +65,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.contentType
@@ -138,6 +141,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                     ) }
                 }
                 if (!state.locked && state.viewingFavorites && state.display.favorites) FavoritesScreen(state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) }
+                if (!state.locked) state.selectTextTarget?.let { SelectTextDialog(it, state.display, model::closeSelectText) }
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
                 }
@@ -410,6 +414,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val editable = state.editSupported && state.edit == null && !state.isSending && !state.preparingFile
     val onEdit = { model.beginEdit(message.id) }
     val onToggleSelection = { model.toggleRecallSelection(message.id) }
+    var menu by remember(message.id, selection) { mutableStateOf<Offset?>(null) }
+    var unstar by remember(message.id) { mutableStateOf<FavoriteChange?>(null) }
+    val clipboard = LocalClipboardManager.current
+    unstar?.let { asked -> if (selection == null) RemoveFavoriteDialog({ unstar = null }) { unstar = null; model.removeFavorite(message.id, asked) } }
     var confirmingRecall by remember { mutableStateOf(false) }
     if (confirmingRecall && selection == null) {
         AlertDialog(
@@ -427,7 +435,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val interactive = selection == null
     val selected = selection != null && message.id in selection.selectedIds
     val failure = selection?.failures?.get(message.id)
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().then(if (interactive) Modifier.messageContext { menu = it } else Modifier)) {
         // While selecting, the overlay below speaks for the row, so its own content and controls leave the
         // accessibility tree and stay out of reach.
         Column(Modifier.fillMaxWidth().then(if (interactive) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = side) {
@@ -471,19 +479,27 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             failure?.let { ErrorText(it) }
-            // The offset puts the outer glyph on the content's edge. While selecting, the row keeps its
-            // place, hidden and disabled, so bubbles do not move.
-            Row(Modifier.offset(x = if (mine) 9.dp else (-9).dp).alpha(if (interactive) 1f else 0f)) {
-                if (message is FerryMessage.Text) {
-                    CopyButton(message.text, enabled = interactive)
-                    if (editable) ActionButton(editIconPaths, "Edit", enabled = interactive && !recalling, onClick = onEdit)
-                }
-                if (state.display.favorites && state.favorites.pollCursor != null) FavoriteButton(message, state, model)
-                ActionButton(recallIconPaths, if (recalling) "Deleting…" else "Delete", enabled = interactive && !recalling) {
-                    confirmingRecall = true
-                }
-            }
+            if (message.id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
+            state.favorites.errors[message.id]?.let { ErrorText(it) }
         }
+        menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
+            DropdownMenu(true, { menu = null }) {
+                if (message is FerryMessage.Text) {
+                    if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)) })
+                    if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
+                } else if (message is FerryMessage.File) {
+                    DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
+                }
+                if (state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
+                    Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
+                }, {
+                    menu = null
+                    if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
+                }, enabled = !recalling && state.favorites.canSet(message.id))
+                DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
+            }
+        } }
         // While selecting, a tap anywhere on the row toggles it, even on an image or a file card.
         if (selection != null) {
             val description = when (message) {
@@ -596,9 +612,7 @@ private fun ImageAttachment(message: FerryMessage.File, bitmap: Bitmap?, resolve
 
 @Composable
 private fun CopyableText(value: String, modifier: Modifier, textSize: Int) {
-    SelectionContainer {
-        Text(value, modifier = modifier, style = MaterialTheme.typography.bodyLarge, fontSize = textSize.sp, lineHeight = (textSize + 7).sp)
-    }
+    Text(value, modifier = modifier, style = MaterialTheme.typography.bodyLarge, fontSize = textSize.sp, lineHeight = (textSize + 7).sp)
 }
 
 // The clipboard is written only from this button. Android 12 and newer show

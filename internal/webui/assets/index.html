@@ -29,6 +29,8 @@
   <script src="/current-edits.js" defer></script>
   <script src="/message-results.js" defer></script>
   <script src="/favorites.js" defer></script>
+  <script src="/message-context.js" defer></script>
+  <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
   <body>
@@ -119,11 +121,20 @@
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"></path></svg>
         </button>
         <span id="recall-result" role="status"></span>
-        <button class="secondary" id="select-messages" type="button">Select messages</button>
+        <div class="chat-more">
+          <button class="secondary chat-icon" id="chat-more" type="button" aria-label="More options" title="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-more-menu" hidden>
+            <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 19a1 1 0 1 0 2 0 1 1 0 1 0-2 0"></path></svg>
+          </button>
+          <div id="chat-more-menu" role="menu" aria-labelledby="chat-more" tabindex="-1" hidden>
+            <button id="select-messages" type="button" role="menuitem"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8"></path><path d="m8 11 4 4 9-10"></path></svg><span>Select messages</span></button>
+          </div>
+        </div>
+
         <span id="selection-count" role="status" hidden></span>
         <button class="secondary" id="cancel-selection" type="button" hidden>Cancel</button>
         <button class="revoke" id="recall-selected" type="button" disabled hidden>Delete</button>
       </div>
+      <p class="sr-only" id="message-actions-hint">Right-click, hold, or press Enter or Shift+F10 for message actions. Use Select messages for multiple messages.</p>
       <div class="messages" id="messages"></div>
       <footer class="composer-shell" id="composer-shell" hidden>
         <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>

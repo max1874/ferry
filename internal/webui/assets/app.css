@@ -152,10 +152,6 @@ body.compact-sidebar { --content-left: 56px; }
 .messages { width: min(704px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .recall-toolbar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); margin: -60px auto 16px; padding: 6px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); background: var(--base); font-size: 13px; }
 .recall-toolbar button:disabled { opacity: .5; cursor: default; }
-.page-bar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); height: 50px; margin: -52px auto 2px; padding: 6px 0;
-  display: flex; align-items: center; justify-content: flex-end; background: var(--base); }
-.back-to-chat { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
-.back-to-chat .action-icon { width: 16px; height: 16px; }
 #recall-result { margin-right: auto; }
 /* The checkbox takes its place only while selecting; otherwise the metadata line uses that space.
    The line keeps the checkbox's height in both modes, and the action row keeps its place hidden,
@@ -165,7 +161,7 @@ body.compact-sidebar { --content-left: 56px; }
 .recall-choice { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--contrast); }
 .is-selecting .recall-choice { display: inline-block; }
 .is-selecting .message, .is-selecting .recall-choice { cursor: pointer; }
-.is-selecting .message-actions { visibility: hidden; }
+.is-selecting .message-actions { display: none; }
 .is-selecting .recall-failure:not(:empty) { display: block; margin: 4px 9px; font-size: 12px; }
 #recall-result.error, .recall-failure { color: #b32a20; }
 .message { display: flex; flex-direction: column; align-items: flex-start; }
@@ -179,14 +175,18 @@ body.compact-sidebar { --content-left: 56px; }
 .sender { font-weight: 500; }
 .time { color: inherit; }
 .time::before { margin-right: 5px; content: "·"; }
-/* 10px side margin puts each 18px icon's edge on the bubble's text edge. */
-.message-actions { display: flex; gap: 2px; margin: 2px 10px 0; }
-.message-action { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; color: var(--muted); background: none; border: 0; border-radius: 8px; cursor: pointer; }
-.message-action:hover, .message-action:focus-visible { color: inherit; background: var(--hover); outline: none; }
+.message-actions { position: fixed; z-index: 20; display: grid; min-width: min(12rem, 90vw); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: 5px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
+.message-action { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; color: inherit; font-size: 14px; text-align: start; background: transparent; border: 0; border-radius: 7px; cursor: pointer; }
+.message-action::after { content: attr(aria-label); }
+.message-action:hover, .message-action:focus-visible { background: var(--hover); }
+.messages:not(.supports-favorites) .favorite-action { display: none; }
+.no-favorites :is(.favorite-action, .favorite-star) { display: none; }
+.favorite-action[aria-pressed="true"] svg { fill: currentColor; }
+.favorite-error { margin: 4px 9px; font-size: 13px; }
 .message-action:disabled { opacity: .45; cursor: default; }
 @media (pointer: coarse) {
-  .message-actions { margin: 0 6px; }
-  .message-action { width: 40px; height: 40px; }
+  .message-action { min-height: 44px; }
+  .message-body, .file-batch > summary { -webkit-touch-callout: none; }
 }
 .action-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-text { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
@@ -350,7 +350,6 @@ textarea:disabled { color: var(--faint); }
   .sidebar { max-width: calc(100vw - 32px); }
   .conversation { padding: 72px 12px max(132px, var(--composer-clearance, 0px)); }
   .devices-page { padding: 40px 16px 64px; }
-  .page-bar { margin: -28px -4px 2px 4px; }
   .devices-head { margin-bottom: 28px; }
   .devices-head h1 { font-size: 30px; }
   .access-settings { margin-top: 28px; padding: 18px; }
@@ -391,4 +390,24 @@ textarea:disabled { color: var(--faint); }
 .result-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
 .result-controls button { min-height: 32px; padding: 3px 9px; font-size: 12px; }
 .result-controls .unstar { padding-inline: 7px; }
+
+.page-bar { position: sticky; top: 0; z-index: 5; width: min(704px, 100%); height: 50px; margin: -52px auto 2px; padding: 6px 0;
+  display: flex; align-items: center; justify-content: flex-end; background: var(--base); }
+.back-to-chat { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
+.back-to-chat .action-icon { width: 16px; height: 16px; }
+article.message:focus { outline: none; }
+article.message:focus-visible .message-body { outline: 2px solid var(--muted); outline-offset: 2px; }
+.file-batch.context-target, article.message.context-target > .message-body { outline: 3px solid var(--contrast); outline-offset: 0; }
+@media (max-width: 640px) { .page-bar { margin: -28px -4px 2px 4px; } }
+
+/* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
+.chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
+#chat-more[aria-expanded="true"] { background: var(--soft); }
+.chat-more { position: relative; flex: none; }
+#chat-more-menu { position: absolute; z-index: 1; top: calc(100% + 6px); right: 0; display: grid; gap: 2px; min-width: 12rem; max-width: calc(100vw - 24px); padding: 5px; color: var(--contrast); background: var(--raised); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
+#chat-more-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; background: transparent; border: 0; border-radius: 7px; font-size: 14px; text-align: start; white-space: nowrap; cursor: pointer; }
+#chat-more-menu button:enabled:is(:hover, :focus-visible) { background: var(--hover); }
+#chat-more-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+#chat-more-menu .action-icon { flex: none; }
+@media (pointer: coarse) { #chat-more-menu button { min-height: 44px; } }
 .unstar svg { width: 15px; height: 15px; fill: currentColor; }
