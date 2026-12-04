@@ -249,7 +249,7 @@ exportButton.addEventListener('click',()=>selectView('export'));
 document.querySelector('#export-back').addEventListener('click',()=>{selectView('timeline');exportButton.focus({preventScroll:true});});
 
 function voiceSession() {
-  return localAI.ordinary && currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
+  return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
     chatVisible() && !selectingMessages && !editor && !sendProgress && !interactions.attachmentsLocked &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
@@ -345,6 +345,12 @@ const interactions = createTimelineInteractions({
   quote:replyQuote, context:replyContext, input:textInput, send:sendButton, changed:updateComposer,
   currentRow:id => rendered.get(id), request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
+  upload:uploadMediaFile, fileError:fileSizeError, recalled:id => retracted.has(id),
+  captureFiles() {
+    const chips = Array.from(attachmentQueue.children);
+    return {files:chips.map(chip => queuedFiles.get(chip)), clear:() => chips.forEach(chip => chip.remove()),
+      current:() => attachmentQueue.childElementCount === chips.length && chips.every((chip,i) => attachmentQueue.children[i] === chip)};
+  },
   prefill(text) { textInput.value = text; resizeComposer(); updateComposer(); },
   accepted(draft) {
     if (draft !== undefined && textInput.value === draft) { textInput.value = ''; resizeComposer(); }
@@ -559,14 +565,14 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || interactions.attachmentsLocked || !localAI.ordinary || voice.busy || !chatVisible() || !files.length) return;
-  if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
+  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || interactions.attachmentsLocked || voice.busy || !chatVisible() || !files.length) return;
+  if (fromDrop && localAI.ordinary && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
   let firstError = "";
   let rejected = 0;
   for (const file of files) {
-    const error = fileSizeError(file);
+    const error = localAI.ordinary && fileSizeError(file);
     if (error) {
       if (!rejected) firstError = error;
       rejected++;
@@ -961,14 +967,15 @@ function updateComposer() {
   composer.classList.toggle("has-attachment", count > 0);
   composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   const typing = document.activeElement === textInput;
-  textInput.disabled = count > 0 || voice.busy;
+  textInput.disabled = (count > 0 && localAI.ordinary) || voice.busy;
   sendButton.disabled = Boolean(sendProgress) || sendingText || voice.busy || (!count && !textInput.value.trim());
   // A paste that queues a file disables the field it came from; Send is the next step.
   if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
   expiryComposer.sync(selectingMessages || !localAI.ordinary);
   syncFilterDisabled();
-  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked || !localAI.ordinary);
+  attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked);
+  for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
   interactions.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
@@ -2116,6 +2123,34 @@ function progressTransport(onProgress) {
   });
 }
 
+async function uploadMediaFile(file, batch, identity) {
+  // Include the response body in the deadline; the short JSON receipt timeout
+  // would prematurely abandon a legitimate multi-MiB file on a slow LAN.
+  const controller = new AbortController(), abort = () => controller.abort();
+  identity.throwIfAborted(); identity.addEventListener('abort', abort, {once:true});
+  const timer = setTimeout(abort, 5 * 60 * 1000), {signal} = controller;
+  try {
+    const form = new FormData(); form.append('file', file, file.name);
+    const response = await authenticatedFetch('/api/v1/messages/file', {method:'POST', body:form,
+      headers:batch ? {'X-Ferry-Batch-ID':batch} : {}, signal});
+    signal.throwIfAborted();
+    if (response.status === 401) { showAccess('This device is no longer connected.'); identity.throwIfAborted(); }
+    if (response.status !== 201) {
+      const error = await responseError(response); signal.throwIfAborted();
+      // Only known pre-commit Ferry upload rejections release this file for
+      // another explicit attempt. A proxy's own JSON error is not a receipt.
+      error.rejected = (response.status === 400 && error.code === 'invalid_request') ||
+        (response.status === 413 && error.code === 'payload_too_large');
+      throw error;
+    }
+    const ack = await response.json(); signal.throwIfAborted();
+    if (typeof ack?.id !== 'string' || !/^[a-f0-9]{32}$/.test(ack.id) || ack.kind !== 'file' || ack.agent ||
+      ack.is_current_device !== true || (batch ? typeof ack.batch_id !== 'string' || !/^[a-f0-9]{32}$/.test(ack.batch_id) : ack.batch_id !== undefined) ||
+      ack.file?.size !== file.size || ack.file.download_url !== `/api/v1/files/${ack.id}`) throw new Error('Invalid file upload receipt.');
+    return ack;
+  } finally { clearTimeout(timer); identity.removeEventListener('abort', abort); }
+}
+
 async function sendFile(file, batchID = '', signal = authController.signal, onProgress = null, expiresIn = 0) {
   const error = fileSizeError(file);
   if (error) throw new Error(error);
@@ -2586,7 +2621,11 @@ composer.addEventListener("submit", async (event) => {
   lastScroll = scrollPlace();
   try {
     if (localAI.ordinary) await sendOrdinary(total, text, place);
-    else if (!total) { notifications.agentTurn(localAI.capability); await interactions.sendDraft(); }
+    else {
+      notifications.agentTurn(localAI.capability);
+      if (total) { setAttachmentMenuOpen(false); await interactions.sendMedia(); }
+      else await interactions.sendDraft();
+    }
   } finally {
     place.sending = false;
     if (sendPlace === place) releaseSendPlace();
@@ -2796,7 +2835,7 @@ document.addEventListener("keydown", (event) => {
 });
 attachmentQueue.addEventListener("click", event => {
   const button = event.target.closest(".remove-file");
-  if (!button || sendProgress) return;
+  if (!button || sendProgress || interactions.attachmentsLocked) return;
   const chip = button.closest(".file-chip");
   const next = chip.nextElementSibling || chip.previousElementSibling;
   chip.remove();

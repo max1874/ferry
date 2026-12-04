@@ -59,6 +59,8 @@ AI compatibility is off by default. If an operator enables it and supplies its d
 
 The dedicated connector token can claim admitted work and return its results, but cannot browse arbitrary history or administer Ferry. Disabling compatibility hides the managed timeline without erasing messages or revoking the token. Revoke the token separately to withdraw access; copies already received by the connector or its processor remain outside Ferry's control. See the [user guide](docs/user-guide.md#use-the-agent-timeline) and [protocol](docs/ai-connector-protocol.md).
 
+Files explicitly included in an Agent turn are also delivered to its connector when media support is negotiated. The connector may pass them to its authorized processor. Files returned by the connector become shared attachments on the Ferry server.
+
 ## Network security
 
 Ferry is designed for a trusted private network and uses unencrypted HTTP unless the deployer puts it behind their own TLS reverse proxy. Other people on the same network may be able to observe traffic. See [SECURITY.md](SECURITY.md).

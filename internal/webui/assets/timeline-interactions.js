@@ -39,8 +39,9 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
   // Ordinary timelines reply through the normal text send; files are not combined with a reply.
   const quote = suppliedQuote || createReplyQuote({context, currentRow, input, changed,
     available:c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c))});
-  // File turns join this protocol in the Agent files row.
-  const canSendMedia = () => false;
+  const mediaReady = c => !quote.state && canOperate(c) && c.files && c.cap.media_version === 1 && c.cap.timeline_id === c.room && /^[a-f0-9]{32}$/.test(c.room);
+  const canSendMedia = c => mediaReady(c) && (!pending || pending.media && !pending.busy && !pending.unknown && !pending.uploadUnknown &&
+    current(pending) && pending.revision === c.cap.revision && pending.media.current() && !pending.ids.some(recalled));
   const newID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
   function closeMenu(focus = false) {
     const restore = focus || menu.contains(document.activeElement);
@@ -168,6 +169,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     bar.hidden = c.ordinary || !c.active;
     activity.sync(c);
     input.placeholder = quote.state ? 'Write your reply' : c.cap ? c.files ? 'Optional caption' : c.hint : normalHint;
+    if (pending?.uploading && !sameSend(pending, c)) pending.uploading.stopped = true;
     const label = !c.ordinary && !c.files && c.cap && literal ? 'Send as text' : 'Send';
     send.setAttribute('aria-label', label); send.title = label;
     send.classList.toggle('literal-send', label === 'Send as text');
@@ -244,6 +246,59 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     feedback = 'Submitting…'; closeMenu(); changed();
     return exchange(p, {id, revision:c.cap.revision, ...payload});
   }
+  // Each explicit Send owns its scope through the *last* byte ACK. A later
+  // visit/heartbeat may enable a fresh user decision, never resume this one.
+  function sameSend(p, c) {
+    return current(p) && mediaReady(c) && p.revision === c.cap.revision && p.uploading.visit === c.visit &&
+      p.draft === input.value && p.media.current() && !p.ids.some(recalled) && !composing && !document.querySelector('dialog[open]');
+  }
+  async function sendMedia() {
+    const c = context(), draft = input.value;
+    if (!canSendMedia(c) || composing || document.querySelector('dialog[open]') || !c.signal || c.signal.aborted) return;
+    notice = null;
+    const media = pending?.media || captureFiles(), {files} = media;
+    if (!files.length || files.length > 16 || files.some(f => f.size > 50 * 1024 ** 2) || files.reduce((n,f) => n + f.size, 0) > 64 * 1024 ** 2) {
+      draftNotice('Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted.'); changed(); return;
+    }
+    // The server's own maximum file size can be lower than the connector's.
+    const tooLarge = files.map(fileError).find(Boolean);
+    if (tooLarge) { draftNotice(`${tooLarge} Nothing was submitted.`); changed(); return; }
+    if (draft && !draft.trim()) { draftNotice('Enter a caption or leave it empty.'); changed(); return; }
+    if (new Blob([draft]).size > 65536) { draftNotice('Caption exceeds 64 KiB. Shorten it before sending.'); changed(); return; }
+    const p = pending ||= {media, room:c.room, revision:c.cap.revision, signal:c.signal, ids:[], batch:files.length > 1 ? newID() : ''};
+    p.busy = true; p.draft = draft; p.scope = draftScope(); p.uploading = {visit:c.visit}; closeMenu();
+    const eligible = () => !p.uploading.stopped && sameSend(p, context());
+    let inFlight = false;
+    try {
+      while (p.ids.length < files.length && eligible()) {
+        const file = files[p.ids.length];
+        feedback = `Uploading ${p.ids.length + 1} of ${files.length}: ${file.name}…`; changed();
+        inFlight = true;
+        const ack = await upload(file, p.batch, p.signal);
+        if (!current(p)) return;
+        // Ferry qualifies the grouping key by device; it is not an echo of
+        // our header. Check consistency, but submit only individual file IDs.
+        if (p.ids.includes(ack.id) || (p.ids.length && p.serverBatch !== ack.batch_id)) throw new Error('Inconsistent upload receipt.');
+        p.serverBatch = ack.batch_id;
+        p.ids.push(ack.id); // Keep even if the view or grant changed while awaiting this ACK.
+        inFlight = false;
+      }
+      if (!eligible()) throw new Error('Send interrupted. Review the draft before sending.');
+    } catch (error) {
+      if (current(p)) {
+        p.busy = false;
+        feedback = `${p.ids.length} of ${files.length} uploads confirmed. No turn submitted. ` + error.message;
+        if (!error.rejected && inFlight) {
+          p.uploadUnknown = true;
+          feedback += ` Upload outcome unknown for “${files[p.ids.length].name}”. Check the timeline; this set cannot be resent.`;
+        }
+        changed();
+      }
+      return;
+    } finally { p.uploading = null; }
+    p.id = newID(); feedback = 'Submitting…'; changed();
+    return exchange(p, {id:p.id, revision:p.revision, kind:'prompt', text:draft, file_ids:p.ids});
+  }
   check.onclick = () => {
     const p = pending;
     if (!p?.unknown || p.busy || !current(p) || !context().active || document.hidden) return;
@@ -265,8 +320,8 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     if (p.draft !== undefined && input.value === p.draft) prefill('');
     changed(); input.focus({preventScroll:true});
   };
-  return {sync, markup, remove, closeMenu,
-    quoteAvailable: c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c)),
+  return {sync, markup, remove, closeMenu, sendMedia,
+    quoteAvailable:c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c)),
     quoteAction:quote.action, get quoteDraft() { return quote.state; },
     get attachmentsLocked() { return !!pending || !!quote.state; },
     reset() { quote.reset(); activity.reset(); pending = notice = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },

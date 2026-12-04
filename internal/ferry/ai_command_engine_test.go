@@ -72,7 +72,7 @@ func (f *commandFixture) admit(device Device, q aiInvocation) (aiReceiptValue, e
 }
 func (f *commandFixture) next(busy bool) (aiClaimValue, error) {
 	result, _, err := f.server.aiTransaction(f.connector, true, func(ctx context.Context, tx *sql.Tx, _, generation string) (any, int, error) {
-		claim, err := f.store.aiNext(ctx, tx, generation, f.client, busy, 2, true)
+		claim, err := f.store.aiNext(ctx, tx, generation, f.client, busy, 2, 0, true)
 		return claim, 200, err
 	})
 	if err != nil {
@@ -88,7 +88,7 @@ func (f *commandFixture) publication(job *aiJob, text string) aiPublication {
 	return aiPublication{Client: f.client, Generation: f.generation, ID: job.ID, Lease: job.Lease, Text: text}
 }
 func (f *commandFixture) publish(p aiPublication) (string, error) {
-	if err := p.validate(); err != nil {
+	if err := p.validate(false); err != nil {
 		return "", err
 	}
 	body, _, err := f.server.aiPublishCommitted(f.connector, p)

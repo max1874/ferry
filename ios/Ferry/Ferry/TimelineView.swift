@@ -696,7 +696,7 @@ struct TimelineView: View {
                     }
                 }
             }
-            if !model.draft.isEmpty { Text("Send publishes the queued files first. Your text draft stays here.").font(.caption) }
+            if !model.draft.isEmpty { Text(model.timeline.protected && !model.timeline.isDefault ? "Your text will be sent as the file caption." : "Send publishes the queued files first. Your text draft stays here.").font(.caption) }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background {

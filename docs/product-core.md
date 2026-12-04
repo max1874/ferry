@@ -143,6 +143,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: The managed Agent timeline is shared server history plus explicitly submitted connector turns; it remains distinct from user-created timelines and survives disabling AI.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Agent media uses exact ordered admitted originals and atomic result publication; ambiguous uploads and turns never auto-replay.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

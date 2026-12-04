@@ -80,18 +80,30 @@ except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
 
 ## 线上协议
 
-以下路径均以 `/api/v1` 为前缀。请求携带 `Authorization: Bearer <token>`，有 JSON 请求体时使用 `Content-Type: application/json`。交互和连接器请求中的 JSON必须是严格对象（不允许重复或多余字段；上限 512 KiB）。Ferry 的请求 ID、客户端 ID、消息 ID、回调句柄、租约和代号（generation）都是 32 位小写十六进制字符串。成功加入或读取会话时，响应头 `X-Ferry-Local-AI: 1` 仅表示设置端点可用，不代表有操作权限或连接器已就绪。在受保护的路由上，缺少令牌或令牌无效返回 `401`，令牌有效但权限范围不符则返回 `403 insufficient_scope`。完整结构、限制和状态码见 [OpenAPI 契约](../api/openapi.yaml)。
+以下路径均以 `/api/v1` 为前缀。请求携带 `Authorization: Bearer <token>`，有 JSON 请求体时使用 `Content-Type: application/json`。交互和连接器请求中的 JSON（包括 multipart 结果元数据）必须是严格对象（不允许重复或多余字段；上限 512 KiB）。Ferry 的请求 ID、客户端 ID、消息 ID、回调句柄、租约和代号（generation）都是 32 位小写十六进制字符串。成功加入或读取会话时，响应头 `X-Ferry-Local-AI: 1` 仅表示设置端点可用，不代表有操作权限或连接器已就绪。在受保护的路由上，缺少令牌或令牌无效返回 `401`，令牌有效但权限范围不符则返回 `403 insufficient_scope`。完整结构、限制和状态码见 [OpenAPI 契约](../api/openapi.yaml)。
 
 | 调用方 | 请求 | 含义 |
 | --- | --- | --- |
 | 已加入的操作者 | `GET /settings/local-ai`，再用 `{enabled:true, revision}` 调用 `PUT /settings/local-ai` | 检查 `can_operate`；使用返回的 `timeline_id` 和当前 `revision`，不要按名称查找。启用不等于收到有效心跳；禁用时 `online` 为 false。 |
 | 签发设备 | `POST /settings/integrations`，请求体 `{name, scope:"ai_bridge", timeline_id}` | `201` 返回仅显示一次的 `token` 和令牌元数据。每条托管时间线最多绑定一个 AI 令牌。只有签发设备能通过无请求体的 `POST /settings/integrations/{integration_id}/regenerate` 获取替代密钥。任何已加入设备都能通过无请求体的 `DELETE /settings/integrations/{integration_id}` 撤销令牌，关闭功能后仍可操作。 |
 | 已加入的操作者 | `POST /timelines/{timeline_id}/interactions`，请求体 `{id, revision, kind, text}` 或 `{id, revision, kind:"action", callback_data}` | 每次明确提交时生成随机 `id`。`prompt` 始终是字面文本；`command` 必须匹配已公布的命令及参数。新提交返回 `201`，确认之前完全相同的提交返回 `200`。 |
-| 连接器 | `POST /ai/claim`，请求体 `{client_id, busy}`，可加 `controls_version` | `200 {generation, queue_count, job}`。首次用新的随机 `client_id` 轮询会绑定本次连接并返回 `job:null`。之后当前无任务可领时也返回 `job:null`（不是 `204`，也不是错误）。否则 `job` 为 `{id, lease, kind, text}`。`queue_count` 只统计本次领取后仍等待的轮次，不含控制命令或已领取轮次。领取 `/stop` 或 `/queue clear` 时还会返回 `cleared_count`，即使其为零。 |
+| 连接器 | `POST /ai/claim`，请求体 `{client_id, busy}`，可加 `controls_version` | `200 {generation, queue_count, job}`。支持媒体的 V2 客户端还按下文协商媒体 v1。首次用新的随机 `client_id` 轮询会绑定本次连接并返回 `job:null`。之后当前无任务可领时也返回 `job:null`（不是 `204`，也不是错误）。否则 `job` 为 `{id, lease, kind, text}`。`queue_count` 只统计本次领取后仍等待的轮次，不含控制命令或已领取轮次。领取 `/stop` 或 `/queue clear` 时还会返回 `cleared_count`，即使其为零。 |
 | 连接器 | 以 JSON 调用 `POST /ai/result`，请求体 `{client_id, generation, id, lease, text}` | 原样带回领取时的标识符。结果只能是非空白的最终显示文本（≤65,536 UTF-8 字节）；不要发内部推理、流片段、工具事件或密钥。可附 `inline_keyboard`；已知失败用安全的 `text` 和 `error:true`，不带按钮。`200 {message_id}` 标识实际的助手消息。已接受的相同发布可再次确认而不重复生成消息；不要重新执行任务。 |
 | 发起交互的设备 | `GET /timelines/{timeline_id}/interactions/{id}` | 即使已禁用或离线也可查询自己的回执：`queued`、`claimed`、`completed`、`failed`、`cancelled` 或 `unknown`。超时、确认丢失或结果不确定时，**停止并按 ID 核对**；不要重发、回放历史、降级领取或再次执行结果未知的轮次。清空托管时间线也会删除回执；`404` 不能证明任务从未执行。 |
 
 **心跳与调度。** 轮询间隔必须短于 15 秒，忙碌时也一样。实际连接器在长轮次中须用 `busy:true` 继续轮询：可以领控制命令，不会领到另一轮次或会话切换任务。同一时刻只发一个领取请求。领取非轮次命令后，不结算就不能领取其他任务。连接器进程退出后，先等待其心跳过期，再启动新进程。心跳过期会取消排队任务，将已领取任务标为未知，并停用该 `client_id`。代号变化（包括重启、清空托管时间线、关闭 AI 或轮换令牌）会使旧结果失效。失败时不要转投其他时间线、后端或会话。
+
+### 可选的媒体 v1
+
+**先协商，再发送文件。** 在**每次** V2 领取（包括忙碌心跳）中发送 `X-Ferry-AI-Media: 1` 请求头，或等价的 JSON 字段 `media_version:1`。若需兼容旧 V2 服务端，优先使用请求头：旧服务端可以忽略它，继续处理文本，而无需接受未知的 JSON 字段。只有成功领取的响应中返回 `media_version:1` 才算协商成功。对设备而言，`/settings/local-ai` 中出现这个可选字段表示**当前在线连接器**支持媒体。仅有 `online:true`、16 个命令或设置端点都不够。媒体版本在本次连接期间固定不变。同一客户端改报另一种有效能力会得到 `409 ai_stale`；声明本身无效（例如控制协议 V1 配媒体 v1）则返回 `400`。连接器在线但只支持文本时，Ferry 在受理阶段拒绝文件提问（`409 ai_media_unavailable`）。响应丢失时不要去掉该请求头或字段再发一次。
+
+1. **设备 → Ferry：** 用户点 Send 后，逐个通过 `POST /timelines/{timeline_id}/messages/file` 上传并保存返回的**消息** `id`。全部上传成功后提交一个 `kind:"prompt"` 交互，`file_ids:[...]` 按选择顺序排列，`text` 为说明文字，无说明用 `""`。只接受同一托管时间线内由提交设备发送的 1–16 个互不重复的原文件；收发两端均为**每个文件最多 50 MiB、合计最多 64 MiB**。批次 ID 只用于显示，不能作为授权。上传中断可能留下已共享的文件消息，但不能将其中一部分送入队列。某个上传未收到确认时，不可猜测 ID、重传已确认的文件或丢掉文件只提交说明。
+2. **Ferry → 连接器：** 媒体任务的 `job.attachments` 按提交顺序列出 `{id,name,media_type,size}`。逐项带令牌调用 `POST /ai/attachment`，请求体为 `{client_id,generation,id,lease,file_id}`；`id` 是任务 ID，`file_id` 是本项的文件消息 ID。`200` 返回原始字节，不是 JSON。不使用 GET、重定向、URL、通用文件令牌，也不扫描历史。开始处理前必须收齐所有文件并逐个核对字节数。暂存区只限本轮访问，使用本机生成的路径；文件名和声明类型仅为元数据，不是路径或指令。不自动执行或解包。若支持模型图像输入，应使用经过验证的真实字节，而非文件名。
+3. **处理前核验：** 全部文件均已下载并核对后，用同一个 AI 令牌调用 `POST /ai/attachment/check`。请求体**只能包含**当前提问的 `{client_id,generation,id,lease}`，不带 `file_id`。成功响应是 `200` 和 JSON `{"authorized":true}`，不会再传文件字节。仅限在已协商媒体的连接中、当前已领取且有效的 `prompt` 任务。每次把音频交给语音处理程序前都要核验；启动模型轮次前也须核验，即使转写前已经核验成功。如果根据这些文件得出的答案还要发给语音服务，发出前也须再次核验。端点不存在、遭拒、超时或响应无效都不算确认；不要把数据交给下一个处理程序，也不要只提交说明文字。核验不会领取任务、延长租约或授权其他任务。
+4. **连接器 → Ferry：** 纯文本结果或已知失败仍使用原 JSON 协议。只有已协商媒体 v1 且持有 `kind:"prompt"` 租约时才能返回文件；原提问不必含附件。`action` 和所有 `command`（含 `/continue`）都用 JSON 返回结果，对这些任务提交 multipart 会被拒绝（`409 ai_stale`）。对符合条件的提问，只发**一个** `multipart/form-data` 请求到 `POST /ai/result`：第一项必须是名为 `result`、无文件名的表单字段，其内容为 JSON `{client_id,generation,id,lease,text[,inline_keyboard]}`；之后按顺序为每个文件发送一个**同名 `file`** 的文件项，附安全的基本文件名（≤255 UTF-8 字节，不使用保留设备名，不含路径分隔符、控制字符、首尾空白或末尾句点）和具体的内容类型。发送原始字节，不使用传输编码；multipart 元数据中不要包含 `error` 字段。有文件时 `text` 可为 `""`；没有文件时文本不能全为空白。服务端在接收文件前和提交时校验权限。文件和随附文字一起可见，均由服务端标记 `agent:true`。若有文字，`200 {message_id}` 标识文本消息，否则标识第一个文件。只有该代表项可以附带可选菜单。模型写出的路径、网址或标记不等于文件结果。
+
+**失败和存留期限。** 未收齐输入就不要启动模型。若处理明确失败且租约仍有效，用 JSON 返回 `error:true` 和安全的错误文本，不附文件或按钮。结果上传失败时，不得显示半批文件。若 POST 的结果不明，先停下；发起设备可查回执和共享输出。不要重复执行、再传一份或自动改发到别处。完成、失败、取消时都要清理私有临时文件；后续轮次不可依赖这些路径。处理前的核验只说明 Ferry 核验那一刻的状态，不是跨 Ferry 与远端模型或语音服务的原子操作；授权可能在后续处理中被撤销，原件也可能被撤回。发布结果时会再次核验权限，但核验和撤回都无法抹去工具、用户、服务方或备份已经得到的副本。
+
 
 ### 有类型的控制：选择协议版本，而非自定义命令列表
 

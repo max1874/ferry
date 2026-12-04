@@ -137,13 +137,14 @@ data class FerryUiState(
     val agentReady: Boolean get() = agentStatus?.let { it.enabled && it.canOperate && it.online } == true &&
         bulkRecall == null && edit == null && !capturing && !locked && phase == ConnectionPhase.CONNECTED && timelinePage.before != null
     val agentChoiceReady: Boolean get() = agentReady && agent.pending == null && agent.media == null && draft.isEmpty() && files.isEmpty()
-    val agentFiles: Boolean get() = false // File admission is the next issue row.
+    val agentFiles: Boolean get() = agentStatus?.mediaVersion == 1
+    val agentFilesAllowed: Boolean get() = !timelineProtected || agentFiles && agent.pending == null && agent.media?.uploadUnknown != true
 
     val timelineBusy: Boolean get() = agent.pending?.busy == true || isSending || downloadingMessageId != null || export?.busy == true ||
         bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true || autoCleanup?.saving == true
     val hasUnsentWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
-    internal val captureEligible: Boolean get() = !timelineProtected && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
+    internal val captureEligible: Boolean get() = agentFilesAllowed && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (legacyFeed || timelinePage.before != null) && reply == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val actionMessages: List<FerryMessage> get() = messages + favoriteRows + search?.hits.orEmpty()
     val editTarget: FerryMessage.Text? get() = edit?.let { editor -> actionMessages.find { it.id == editor.id } as? FerryMessage.Text }
@@ -151,10 +152,10 @@ data class FerryUiState(
         currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null && edit == null
     val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
-    val canAddFiles: Boolean get() = !timelineProtected && reply == null && !capturing && !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    val canAddFiles: Boolean get() = agentFilesAllowed && reply == null && !capturing && !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = (!timelineProtected || agentReady && agent.pending == null && files.isEmpty()) && (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
-            (files.isNotEmpty() || draft.any { !it.isWhitespace() })
+        get() = (!timelineProtected || agentReady && agent.pending == null && agent.media?.uploadUnknown != true && (files.isEmpty() && agent.media == null || agentFiles)) && (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+            (files.isNotEmpty() || agent.media != null || draft.any { !it.isWhitespace() })
 }
 
 class FerryViewModel(
@@ -191,7 +192,7 @@ class FerryViewModel(
     private var editCursor = 0L
     private val favoriteJobs = mutableMapOf<String, Job>()
     // An edit can arrive before its creation row during catch-up. Retain it only until that row is read.
-    private val pendingEdits = mutableMapOf<String, FerryMessage.Text>()
+    private val pendingEdits = mutableMapOf<String, FerryMessage>()
     private var editJob: Job? = null
     private val retracted = mutableSetOf<String>()
     private var generation = 0L
@@ -417,10 +418,12 @@ class FerryViewModel(
     private fun canPrepare(count: Int): Boolean {
         val state = mutableState.value
         if (state.reply != null) return rejectDrop("Cancel the reply to add files.")
-        if (state.timelineProtected) return rejectDrop("File turns are unavailable. No files added.")
+        if (!state.agentFilesAllowed) return rejectDrop(if (!state.agentFiles)
+            "This connector does not support file turns. Files are not sent to the connector or uploaded to Ferry."
+            else "Wait for the current turn to settle. No files added.")
         if (!active || state.locked || state.currentDevice == null || state.bulkRecall != null) return false
         if (state.capturing || state.isSending || state.preparingFile) return rejectDrop("Wait for the current operation to finish. No files added.")
-        if (count > MAX_QUEUED_FILES - state.files.size) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
+        if (count > MAX_QUEUED_FILES - state.files.size - (state.agent.media?.ids?.size ?: 0)) return rejectDrop("Queue up to $MAX_QUEUED_FILES files. No files added.")
         return count > 0
     }
 
@@ -526,6 +529,9 @@ class FerryViewModel(
     /** The upload bar's Cancel: stops the file in flight now. Confirmed files stay sent; the rest, the
      * interrupted one included, stay queued for another Send. */
     fun cancelUploads() {
+        if (state.value.timelineProtected && state.value.agent.pending?.id == "") {
+            interruptAgent(); refreshAgentIfDue(force = true); return
+        }
         val s = state.value
         val upload = s.upload ?: return
         if (!s.isSending) return
@@ -1796,14 +1802,14 @@ class FerryViewModel(
             if (reply != null && s.replyProblem != null) return
             submitAgent(if (reply == null && AgentCommands.isCommand(status, text)) "command" else "prompt", text, null, emptyList(), text, null,
                 reply = reply)
-        } else agentNotice("File turns are unavailable. No files were uploaded or submitted.")
+        } else sendAgentMedia(status)
     }
 
     private fun submitAgent(kind: String, text: String?, callback: String?, files: List<String>, draft: String?, menu: String?,
-                            media: Boolean = false, reply: PendingReply? = null) {
+                            media: Boolean = false, reply: PendingReply? = null, sentRevision: Long = draftRevision) {
         val status = state.value.agentStatus ?: return
         val id = newRequestId()
-        val pending = AgentSubmission(id, draft = draft, draftRevision = draftRevision, menu = menu, media = media, reply = reply)
+        val pending = AgentSubmission(id, draft = draft, draftRevision = sentRevision, menu = menu, media = media, reply = reply)
         updateAgent { it.copy(pending = pending, feedback = "Submitting…") }
         agentExchange(pending, IntegrationJson.interactionBody(id, status.revision, kind, text, callback, files, reply?.id,
             replyGroup = (reply?.group ?: 0) > 0))
@@ -1864,10 +1870,92 @@ class FerryViewModel(
         val p = s.agent.pending
         if (p?.busy == true || (p?.unknown != true && s.agent.media == null)) return
         val media = s.agent.media != null
-        if (p?.draft != null && p.draftRevision == draftRevision) updateDraft("")
+        if ((p?.draftRevision ?: s.agent.media?.captionRevision) == draftRevision) updateDraft("")
         if (media) discardSelection()
         updateAgent { it.copy(pending = null, media = null, feedback = if (media) "File draft discarded. Nothing was resent."
             else "Previous outcome unknown. Nothing was resent.") }
+    }
+
+    private fun sendAgentMedia(status: LocalAiStatus) {
+        val s = state.value
+        if (status.mediaVersion != 1) { agentNotice("This connector does not support file turns. Files are not sent to the connector or uploaded to Ferry."); return }
+        val existing = s.agent.media
+        if (existing?.uploadUnknown == true) return
+        if (existing != null && existing.revision != status.revision) {
+            agentNotice("The connector binding changed. This file draft cannot be submitted."); return
+        }
+        val queue = s.files
+        val total = (existing?.ids?.size ?: 0) + queue.size
+        val sizes = queue.map { it.file.size }
+        if (total !in 1..16 || sizes.any { it == null || it < 0 || it > minOf(s.maxFileBytes, 50L shl 20) } || (existing?.bytes ?: 0L) + sizes.sumOf { it ?: 0L } > 64L shl 20) {
+            agentNotice("Choose 1–16 files, up to 50 MiB each and 64 MiB together. Nothing was submitted."); return
+        }
+        val caption = s.draft
+        if (caption.isNotEmpty() && caption.isBlank()) { agentNotice("Enter a caption or leave it empty."); return }
+        if (exceedsMessageLimit(caption)) { agentNotice("Caption exceeds 64 KiB. Shorten it before sending."); return }
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val media = (existing ?: AgentMedia(total = total, batch = if (total > 1) newRequestId() else null, revision = status.revision)).copy(total = total, captionRevision = draftRevision)
+        val current = generation
+        val ticket = ++agentUploadTicket
+        val timeline = s.timelineId
+        val uploading = AgentSubmission("", draft = caption, draftRevision = draftRevision, media = true)
+        updateAgent { it.copy(pending = uploading, media = media) }
+        mutableState.update { it.copy(isSending = true, sendError = null, stoppingUploads = false) }
+        agentJob = scope.launch {
+            var ids = media.ids
+            var bytes = media.bytes
+            var inFlight: QueuedFile? = null
+            try {
+                for (entry in queue) {
+                    if (current != generation || ticket != agentUploadTicket || state.value.timelineId != timeline) return@launch
+                    if (state.value.stoppingUploads) {
+                        updateAgent { it.copy(pending = null, feedback = "Uploads stopped. Confirmed files stay shared; no turn submitted.") }
+                        return@launch
+                    }
+                    updateAgent { it.copy(feedback = "Uploading ${ids.size + 1} of ${media.total}: ${entry.file.name}…") }
+                    inFlight = entry
+                    updateAgent { it.copy(media = it.media?.copy(inFlight = entry.file.name)) }
+                    mutableState.update { it.copy(upload = UploadProgress(ticket, ids.size + 1, total, entry.file.name, bytes, 0,
+                        entry.file.size, media.bytes + sizes.sumOf { size -> size ?: 0L })) }
+                    val progress: (Long) -> Unit = { written -> mutableState.update { state ->
+                        val bar = state.upload
+                        if (current == generation && ticket == agentUploadTicket && bar?.ticket == ticket)
+                            state.copy(upload = bar.copy(written = maxOf(bar.written, written))) else state
+                    } }
+                    val message = service.sendGroupedFile(parsed, credential, entry.file, minOf(s.maxFileBytes, 50L shl 20), media.batch, progress)
+                    if (current != generation || ticket != agentUploadTicket) return@launch
+                    if (message.id in ids || message !is FerryMessage.File) throw FerryProtocolException("Inconsistent upload receipt.")
+                    append(ownReceipt(message))
+                    ids = ids + message.id
+                    bytes += entry.file.size ?: 0L // Keep acknowledged originals across a definite refusal.
+                    inFlight = null
+                    mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
+                    entry.file.droppedFile?.close()
+                    updateAgent { it.copy(media = it.media?.copy(ids = ids, bytes = bytes, inFlight = null)) }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                if (current != generation || ticket != agentUploadTicket) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                val rejected = error is FerryApiException && error.code != "http_error" && error.status in 400..499 && error.status != 408
+                val unknown = inFlight != null && !rejected
+                updateAgent { it.copy(pending = null, media = it.media?.copy(ids = ids, bytes = bytes, uploadUnknown = unknown, inFlight = null),
+                    feedback = "${ids.size} of ${media.total} uploads confirmed. No turn submitted. ${readable(error)}" +
+                        if (unknown) " Upload outcome unknown for “${inFlight?.file?.name}”. Check the timeline; this set cannot be resent." else "") }
+                return@launch
+            } finally {
+                if (current == generation && ticket == agentUploadTicket) mutableState.update { it.copy(isSending = false, upload = null, stoppingUploads = false) }
+            }
+            val now = state.value
+            if (current != generation || ticket != agentUploadTicket || now.timelineId != timeline || now.agentStatus?.revision != media.revision || !now.agentReady) {
+                updateAgent { it.copy(pending = null, feedback = "${ids.size} of ${media.total} uploads confirmed. No turn submitted. " +
+                    "Send interrupted. Review the draft before sending.") }
+                return@launch
+            }
+            updateAgent { it.copy(pending = null) }
+            submitAgent("prompt", caption, null, ids, caption, null, media = true, sentRevision = uploading.draftRevision)
+        }
     }
 
     /** Follow the newest receipt for a short while; a failed read says nothing about the outcome. */
@@ -1910,13 +1998,20 @@ class FerryViewModel(
         watchReceipt(manual = true)
     }
 
+    private var agentUploadTicket = 0L
+
     private fun interruptAgent() {
+        agentUploadTicket++
         agentJob?.cancel(); agentJob = null
         agentStatusJob?.cancel(); agentStatusJob = null
         receiptJob?.cancel(); receiptJob = null; nextAgentRead = 0L
+        val upload = state.value.agent.pending?.let { it.busy && it.id.isEmpty() } == true
+        if (upload) mutableState.update { it.copy(isSending = false, upload = null, stoppingUploads = false) }
         updateAgent { a -> a.copy(status = null,
-            pending = a.pending?.let { if (it.busy) it.copy(busy = false, unknown = true) else it },
-            feedback = if (a.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else a.feedback,
+            pending = if (upload) null else a.pending?.let { if (it.busy) it.copy(busy = false, unknown = true) else it },
+            media = if (upload) a.media?.copy(uploadUnknown = a.media.uploadUnknown || a.media.inFlight != null, inFlight = null) else a.media,
+            feedback = if (upload) "Upload interrupted. No turn submitted. Check the timeline; an unconfirmed file set cannot be resent."
+                else if (a.pending?.busy == true) "Outcome unknown: interrupted. Check the receipt before starting another turn." else a.feedback,
             receipts = a.receipts.map { it.copy(checking = false) }) }
     }
 
@@ -3255,15 +3350,14 @@ class FerryViewModel(
     private fun append(message: FerryMessage) {
         if (message.id in retracted) return
         val pending = pendingEdits[message.id]
-        val preferred = if (message is FerryMessage.Text && pending != null && pending.editSequence > message.editSequence) pending else message
+        val preferred = if (pending != null && pending.sequence == message.sequence && pending.version > message.version) pending else message
         mutableState.update { state ->
             val old = state.messages.find { it.id == preferred.id }
             when {
                 old == null -> state.copy(messages = (state.messages + preferred).sortedBy { it.sequence })
                 old.sequence != preferred.sequence -> state
                 else -> {
-                    val newest = if (old is FerryMessage.Text && preferred is FerryMessage.Text &&
-                        preferred.editSequence > old.editSequence) preferred else old
+                    val newest = if (preferred.version > old.version) preferred else old
                     // Names/photos can change without a text edit. A legacy receipt has no profile
                     // and must not erase one already read from the modern feed.
                     val updated = newest.withProfile(preferred.profile ?: old.profile)
@@ -3274,14 +3368,14 @@ class FerryViewModel(
         state.value.messages.find { it.id == message.id }?.let { noteMenus(listOf(it)) }
     }
 
-    private fun applyEdit(message: FerryMessage.Text) {
-        mutableState.update { it.copy(favoriteRows = it.favoriteRows.map { row -> if (row.id == message.id && (row as? FerryMessage.Text)?.editSequence?.let { v -> v < message.editSequence } == true) message else row }) }
+    private fun applyEdit(message: FerryMessage) {
+        mutableState.update { it.copy(favoriteRows = it.favoriteRows.map { row -> if (row.id == message.id && row.version < message.version) message else row }) }
         mutableState.update { s ->
-            val hit = s.search?.hits?.find { it.id == message.id } as? FerryMessage.Text
-            if (hit != null && hit.editSequence < message.editSequence) s.copy(search = s.search?.invalidate(message.id)) else s
+            val hit = s.search?.hits?.find { it.id == message.id }
+            if (hit != null && hit.version < message.version) s.copy(search = s.search?.invalidate(message.id)) else s
         }
         if (message.id in retracted) return
-        if (message.editSequence > (pendingEdits[message.id]?.editSequence ?: 0L)) pendingEdits[message.id] = message
+        if (message.version > (pendingEdits[message.id]?.version ?: 0L)) pendingEdits[message.id] = message
         if (mutableState.value.messages.any { it.id == message.id }) append(message)
     }
 
@@ -3610,14 +3704,13 @@ class FerryViewModel(
     /** A delayed history or search snapshot cannot replace an edit already observed elsewhere. */
     private fun observeRow(row: FerryMessage): FerryMessage? {
         if (row.id in retracted) return null
-        if (row !is FerryMessage.Text) return row
-        val known = (state.value.actionMessages.filterIsInstance<FerryMessage.Text>().filter { it.id == row.id } +
-            listOfNotNull(pendingEdits[row.id])).maxByOrNull { it.editSequence }
-        val latest = if (known != null && known.editSequence > row.editSequence) known else row
-        if (latest.editSequence > (pendingEdits[row.id]?.editSequence ?: 0L)) pendingEdits[row.id] = latest
+        val known = (state.value.actionMessages.filter { it.id == row.id } +
+            listOfNotNull(pendingEdits[row.id])).maxByOrNull { it.version }
+        val latest = if (known != null && known.version > row.version) known else row
+        if (latest.version > (pendingEdits[row.id]?.version ?: 0L)) pendingEdits[row.id] = latest
         if (state.value.messages.any { it.id == latest.id }) append(latest)
         mutableState.update { s -> s.copy(favoriteRows = s.favoriteRows.map {
-            if (it.id == latest.id && (it as? FerryMessage.Text)?.editSequence?.let { v -> v < latest.editSequence } == true) latest else it
+            if (it.id == latest.id && it.version < latest.version) latest else it
         }) }
         return latest
     }

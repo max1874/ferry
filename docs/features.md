@@ -261,3 +261,11 @@ After AI compatibility is enabled, open the managed **Agent** timeline from the 
 Web, Android and iOS submit deliberate text turns, advertised commands and reply choices to the connector. The connector returns attributed replies shared with the server's connected devices. **Shared on Ferry** also means the connector receives submitted turns and may forward them to its chosen service. Ferry does not select the provider or run inference. Trust the connector's processing before sending sensitive content.
 
 An offline connector or stale permission blocks a new turn instead of rerouting it. Uncertain sends use receipt lookup. Disabling compatibility, clearing the managed history or revoking credentials invalidates stale work and buttons. Final replies remain ordinary stored history for search, favorites and export. Link previews use the existing server-wide switch, default off, with the same disclosure as every other timeline.
+
+## Send and receive Agent files
+
+An online connector that advertises media support can receive one ordered file set per **Send**, with an optional literal caption. Picking, dropping or recording only queues local files. Limits are 1–16 files, at most 50 MiB per file and 64 MiB together. Device uploads also obey a lower configured server file limit; connector-returned artifacts use the fixed media limits. The caption is at most 64 KiB. Separate Sends never silently combine.
+
+Uploads are confirmed individually before the turn is submitted. Already uploaded files are shared Ferry messages and remain if turn admission fails. If an upload's outcome is unknown, inspect the timeline and discard or review the draft; Ferry does not resend the uncertain bytes or run only the caption. A rejected turn is not proof that earlier uploads disappeared.
+
+The connector can read only the exact admitted originals for its live lease, not arbitrary history. Returned files and optional final text publish together for that lease, with Agent attribution, and keep their original bytes. Saving a result on another device uses the normal file save flow. Cancelling or deleting cannot undo bytes a connector already received or external work it already performed.
