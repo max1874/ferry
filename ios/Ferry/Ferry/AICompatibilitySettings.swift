@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AICompatibilitySettings: View {
     let model: AppModel
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         let panel = model.integrations
         VStack(alignment: .leading, spacing: 8) {
@@ -20,6 +21,9 @@ struct AICompatibilitySettings: View {
                        exists || ai.enabled && ai.canOperate {
                         Button(exists ? "Manage AI token" : "Generate AI token") { panel.openTokens(model: model, aiTimeline: ai.timelineID) }
                             .disabled(panel.aiBusy)
+                    }
+                    if let ai = panel.ai, ai.enabled, model.timelines.contains(where: { $0.id == ai.timelineID }) {
+                        Button("Open " + ai.timelineName) { dismiss(); model.openAgent(ai) }.disabled(panel.aiBusy)
                     }
                     if model.currentDevice != nil {
                         Button("Refresh status") { panel.refreshAI(model: model) }.disabled(panel.aiBusy)

@@ -85,4 +85,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     print(json.dumps([[i.filename, i.compress_type, base64.b64encode(z.read(i)).decode('ascii')] for i in z.infolist()]))`, await download.path()], {encoding:'utf8'}));
 }
 
-module.exports = {startFixture, sendText, readZIPMembers};
+// Preview journeys opt in through the same controls as a person. All other
+// fixtures retain the packaged server's privacy-preserving default.
+async function enableLinkPreviews(page, {youtube = true} = {}) {
+  await page.locator('#settings-button').click();
+  const toggle = page.locator('#link-previews');
+  await page.locator('#link-previews:enabled').waitFor();
+  if (!await toggle.isChecked()) await toggle.click();
+  await page.locator('#link-previews:checked:enabled').waitFor();
+  if (youtube) await page.locator('#auto-youtube-thumbnails').check();
+  await page.locator('#timeline-button').click();
+}
+
+module.exports = {startFixture, sendText, readZIPMembers, enableLinkPreviews};

@@ -266,6 +266,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     changed(); input.focus({preventScroll:true});
   };
   return {sync, markup, remove, closeMenu,
+    quoteAvailable: c => !composing && (c.ordinary ? c.active && !c.blocked && !c.files : canSend(c)),
     quoteAction:quote.action, get quoteDraft() { return quote.state; },
     get attachmentsLocked() { return !!pending || !!quote.state; },
     reset() { quote.reset(); activity.reset(); pending = notice = null; feedback = ''; composing = false; groupState = ''; menus.clear(); closeMenu(); },

@@ -22,6 +22,10 @@ interface FerryService {
         throw FerryProtocolException("Notifications are unavailable.")
     suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long =
         throw FerryProtocolException("Notifications are unavailable.")
+    suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt =
+        throw FerryProtocolException("Agent interactions are unavailable.")
+    suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt =
+        throw FerryProtocolException("Agent receipts are unavailable.")
     suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null, revision: String? = null): LocalAiStatus =
         throw FerryProtocolException("AI compatibility is unavailable.")
     suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
@@ -165,6 +169,17 @@ class FerryClient(
 
     private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
         FerryJson.messages(jsonRequest(endpoint.content("/api/v1/messages", "live_only=1&$query"), "GET", token))
+
+    override suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt {
+        FerryJson.requireId(timeline)
+        return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions"), "POST", token, body, responseLimit = 4096), id)
+    }
+
+    override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
+        FerryJson.requireId(timeline); FerryJson.requireId(id)
+        return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions/$id"), "GET", token,
+            responseLimit = 4096, expectedStatus = 200), id)
+    }
 
     override suspend fun localAi(endpoint: ServerEndpoint, token: String, enabled: Boolean?, revision: String?): LocalAiStatus =
         IntegrationJson.ai(if (enabled == null) jsonRequest(endpoint.url("/api/v1/settings/local-ai"), "GET", token, expectedStatus = 200)

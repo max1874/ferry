@@ -55,8 +55,8 @@ paths:
           description: Device connected; token is returned once for origin-scoped client storage.
           headers:
             X-Ferry-Local-AI: { $ref: '#/components/headers/LocalAICapability' }
-            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends accept reply_to and modern messages resolve its live quote. Hide Reply when absent. }
-            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends also accept reply_to_group. Without it offer Reply only on individual messages. }
+            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends and Agent prompts accept reply_to; modern messages resolve its live quote. Hide Reply when absent. }
+            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends and Agent prompts also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
@@ -81,8 +81,8 @@ paths:
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
             X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
             X-Ferry-Local-AI: { $ref: '#/components/headers/LocalAICapability' }
-            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends accept reply_to and modern messages resolve its live quote. Hide Reply when absent. }
-            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends also accept reply_to_group. Without it offer Reply only on individual messages. }
+            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends and Agent prompts accept reply_to; modern messages resolve its live quote. Hide Reply when absent. }
+            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends and Agent prompts also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
@@ -215,7 +215,7 @@ paths:
     put:
       security: [{ deviceBearer: [ai_operator] }]
       summary: Enable or disable AI compatibility without deleting the managed timeline
-      description: Use the binding revision from GET. If no timeline is bound, enabling allocates one without adopting an existing Agent by name. Disabling keeps the managed ID. In this setup stage the reserved timeline remains hidden and its content routes are unavailable until the Agent conversation feature is installed. JSON body limit 2048 bytes.
+      description: Use the binding revision from GET. If no timeline is bound, enabling allocates one without adopting an existing Agent by name. Disabling hides the managed catalog entry but keeps its ID and history; re-enabling lists that same timeline again. JSON body limit 2048 bytes.
       requestBody:
         required: true
         content:
@@ -921,7 +921,7 @@ paths:
         "200":
           description: |
             Default first, followed by named timelines. Names are shared across every joined device.
-            No message counts in this listing. The reserved Agent identity is hidden until its conversation feature is installed.
+            No message counts in this listing. The protected Agent timeline is listed only while AI compatibility is enabled; existing content access by ID is unchanged.
           content:
             application/json:
               schema:
@@ -1418,6 +1418,192 @@ paths:
     $ref: '#/paths/~1api~1v1~1messages~1tags'
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
 
+  /api/v1/timelines/{timeline_id}/interactions:
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+    post:
+      security: [{ deviceBearer: [ai_operator] }]
+      summary: Deliberately submit one prompt, advertised command or reply choice
+      description: |
+        Only the enabled managed timeline accepts interactions. A prompt is literal, even if it starts with a slash.
+        A command must match the active catalogue and argument grammar; rejection never dispatches it as a prompt.
+        For an action, Ferry resolves callback_data to the registered prompt or command, records only the button label
+        as the user's message and consumes the whole menu atomically with admission. While the binding is current,
+        an identical submission by the same device returns its existing receipt. After an uncertain outcome, check
+        the receipt by ID rather than resending. Queue item and page controls are button-only: submit the
+        opaque callback_data, not a source ID, row number or typed /queue subcommand. Ferry checks the
+        originating reply's grant and, for an item, the still-waiting source and its exact queue version.
+
+        Reply: a text prompt may name reply_to, a live message in this managed timeline. The timeline shows
+        the operator's text with a structured reply_to; the connector's job text is that text followed by the
+        original (first 2,000 characters, or a file's name and type) labelled as reference text, not instructions.
+
+        A session boundary (/new, /disconnect, /sessions with a number or ID, or any registered /pick ticket)
+        requires no queued or claimed work. While a boundary is queued or claimed, only the exact /queue
+        command (typed or resolved from a registered command button) may be newly admitted. A literal prompt,
+        matching label, item/page callback, /queue clear or /view ticket does not qualify. Refusal does not
+        consume the menu. Session listings, paging and /view navigation are not themselves boundaries.
+        A busy worker may claim an inspection while the boundary waits; an idle worker claims the boundary
+        first. A claimed boundary serializes execution until settled. Claiming it invalidates earlier menus
+        but does not cancel already admitted inspections. Clearing waiting turns does not cancel a boundary.
+        If a claimed boundary's outcome becomes unknown (e.g. its source is recalled), Ferry retires the
+        activation. Reconcile receipts before starting a fresh worker; do not repeat the switch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIInteraction' }
+      responses:
+        "201": { $ref: '#/components/responses/AIReceipt', description: New interaction admitted. }
+        "200": { $ref: '#/components/responses/AIReceipt', description: Existing receipt for this submission. }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error' }
+        "409": { $ref: '#/components/responses/Error', description: 'ai_disabled — the binding is disabled; ai_session_busy — the boundary or other work must settle first; ai_offline — no live connector; ai_stale — e.g. the binding revision changed, the request ID conflicts, a button expired, a source changed. No new source message or partial turn on refusal.' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/Error', description: 'ai_capacity — at most 16 waiting turns (including /continue) and 8 waiting controls.' }
+  /api/v1/timelines/{timeline_id}/interactions/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/TimelineID' }
+      - { name: id, in: path, required: true, schema: { $ref: '#/components/schemas/AIID' } }
+    get:
+      security: [{ deviceBearer: [ai_operator] }]
+      summary: Reconcile this device’s own interaction by ID without dispatching it again
+      description: Requires current operator permission but not an online connector or enabled binding. Clearing the managed history removes its receipts; a missing receipt is not proof the job never ran.
+      responses:
+        "200": { $ref: '#/components/responses/AIReceipt' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error' }
+  /api/v1/ai/claim:
+    post:
+      security: [{ aiBridgeBearer: [] }]
+      summary: Heartbeat and claim at most one explicit interaction
+      parameters:
+        - name: X-Ferry-AI-Views
+          in: header
+          schema: { type: string, const: '1' }
+          description: 'Optional V2 offer for this poll only. Send exactly one header with value 1; there is no JSON equivalent. A valid offer returns view_tickets=true; omission leaves it out, including on later polls of the same activation. A malformed header or an offer on V1 returns 400. Older servers can ignore the header.'
+      description: |
+        Use a fresh client_id per connector activation. The first claim pins the generation and controls version and
+        returns no job. Poll more often than every 15 seconds. For V2 send controls_version=2 on every poll; a missing
+        field selects V1. The controls version is pinned to this activation. Changing it for the
+        same client yields 409 ai_stale. Older servers can reject the new field; use matching versions,
+        never retry a claim as V1 or redispatch an uncertain turn. A busy worker can receive controls,
+        not another turn or a session boundary. Although claimed as a command,
+        /continue is one normal-priority turn, dispatched only with busy=false and no other claimed job.
+        Turns run in arrival order within each priority. A claimed non-turn command (including /compact)
+        serializes further claims until settled; continue heartbeating.
+
+        On this server a V2 /queue claim carries queue_snapshot; a granted item or page click also arrives
+        as kind=command, text=/queue. Ferry has already checked the selection and applied any permitted
+        change at claim. Render the snapshot; do not execute the callback, rewrite a prompt or steer an
+        active turn. Only a V2 /next claim carries queue_ready_count. V1 remains count-only; do not infer
+        item grants from a count when a snapshot is absent. On an older V2 server without queue_ready_count,
+        /next uses queue_count; a present queue_ready_count of zero must never fall back to queue_count.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, busy]
+              additionalProperties: false
+              properties:
+                client_id: { $ref: '#/components/schemas/AIID' }
+                busy: { type: boolean }
+                controls_version: { type: integer, enum: [1, 2], default: 1 }
+      responses:
+        "200":
+          description: Current generation, waiting count and optional leased job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIClaim' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+  /api/v1/ai/result:
+    post:
+      security: [{ aiBridgeBearer: [] }]
+      summary: Publish final text or a known failure for a leased job
+      description: |
+        Use JSON with nonblank final display text. For a known failure, send error=true with safe
+        text and no buttons. Work is acknowledged only after the live grant, lease, generation and
+        source are checked in the publication transaction.
+        The same accepted JSON publication can be acknowledged again without creating another reply. Never rerun
+        work to retry publication. Stale leases or job sources cannot publish. If a waiting item offered
+        by a queue snapshot is no longer valid at publication, Ferry withholds the submitted text and
+        keyboard, records a queue-changed failure and still acknowledges the lease. On snapshot results,
+        /next and /queue clear command buttons are stripped; request those operations separately.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIResult' }
+      responses:
+        "200": { $ref: '#/components/responses/AIPublished' }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/Error' }
+  /api/v1/ai/menu:
+    post:
+      security: [{ aiBridgeBearer: [] }]
+      summary: Replace the connector’s own live reply menu at the expected edit version
+      description: The original job determines whether command buttons are allowed. Replacement cannot issue or rearm queue item/page grants or add /next or /queue clear command buttons to a snapshot reply. A claimed session boundary also prevents attaching a new menu to an earlier reply, even one that had no buttons.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id, generation, message_id, expected_edit_sequence, inline_keyboard]
+              additionalProperties: false
+              properties:
+                client_id: { $ref: '#/components/schemas/AIID' }
+                generation: { $ref: '#/components/schemas/AIGeneration' }
+                message_id: { $ref: '#/components/schemas/AIID' }
+                expected_edit_sequence: { type: integer, format: int64, minimum: 0 }
+                inline_keyboard:
+                  $ref: '#/components/schemas/AIPrivateKeyboard'
+                  description: An empty array removes the menu. Queue item and page controls cannot be minted by replacement.
+                  items:
+                    items:
+                      properties:
+                        command: { not: { $ref: '#/components/schemas/AIQueueButtonCommand' } }
+      responses:
+        "200":
+          description: The existing connector reply and its new menu edit sequence.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message_id, edit_sequence]
+                additionalProperties: false
+                properties:
+                  message_id: { $ref: '#/components/schemas/AIID' }
+                  edit_sequence: { type: integer, format: int64, minimum: 1 }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/TimelineNotFound' }
+        "409": { $ref: '#/components/responses/Error' }
+        "413": { $ref: '#/components/responses/Error' }
+        "415": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/Error' }
+        "500": { $ref: '#/components/responses/Error', description: 'A rejected queue-grant replacement can surface as internal_error; the menu edit rolls back.' }
+  # Share the legacy content operations without duplicating their bodies or
+  # operation parameters. The referenced items deliberately have no path-level
+  # parameters field; these scoped variants add it for timeline_id.
 components:
   headers:
     LocalAICapability:
@@ -1467,6 +1653,10 @@ components:
       description: The ID from the server-wide token list, not the secret.
       schema: { $ref: '#/components/schemas/IntegrationMetadata/properties/id' }
   securitySchemes:
+    aiBridgeBearer:
+      type: http
+      scheme: bearer
+      description: Dedicated AI token for a compatible connector (scope ai_bridge), bound to the immutable ID of the managed timeline. Only claim, result and menu operations accept this token; no device or API token qualifies for them.
     integrationBearer:
       type: http
       scheme: bearer
@@ -1476,6 +1666,171 @@ components:
       scheme: bearer
       description: A joined device using its own session token. AI operator actions never inherit authority from an integration token.
   schemas:
+    AINonblankText:
+      type: string
+      description: Must contain a character other than Unicode White_Space and fit in 65536 UTF-8 bytes. JSON Schema string lengths count characters, not bytes.
+      pattern: '[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]'
+      not: { pattern: 'ferry_int_[A-Za-z0-9_-]{43}' }
+    AICommandText:
+      type: string
+      description: Exact single-line V2 form; no trimming or case folding. A name is limited to 80 UTF-8 bytes. Model membership, supported thinking levels, session selection and confirmation are checked by the worker, not inferred from the catalogue.
+      not: { pattern: '[\u0000-\u001f\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]|ferry_int_[A-Za-z0-9_-]{43}' }
+      anyOf:
+        - pattern: '^/(start|help|new|disconnect|status|settings|compact|continue|next|abort|stop)$'
+        - pattern: '^/sessions( (active|archived|page [1-9][0-9]{0,2}|[1-9][0-9]{0,2}|[A-Za-z0-9-]{8,80}))?$'
+        - pattern: '^/model( [A-Za-z0-9][A-Za-z0-9._:/-]{0,127})?$'
+        - pattern: '^/thinking( (off|minimal|low|medium|high|xhigh|max))?$'
+        - pattern: '^/queue( clear)?$'
+        - pattern: '^/name( [^ ](.{0,78}[^ ])?)?$'
+    AIInteraction:
+      type: object
+      additionalProperties: false
+      required: [id, revision, kind]
+      properties:
+        id: { $ref: '#/components/schemas/AIID', description: Random client-generated request ID. }
+        revision: { $ref: '#/components/schemas/AIGeneration' }
+        kind: { type: string, enum: [prompt, command, action] }
+        text: { $ref: '#/components/schemas/AINonblankText' }
+        reply_to:
+          $ref: '#/components/schemas/AIID'
+          description: 'Optional, text prompts only. A live message in the managed timeline. The source message stores the reply text with reply_to; the connector job text is the reply followed by the original, labelled as reference text, not instructions. A missing or recalled original is 409 reply_unavailable.'
+        reply_to_group:
+          type: boolean
+          description: 'Optional, needs reply_to. True quotes the whole send of the reply_to file in the timeline (at least two live files, otherwise 409 reply_unavailable). The connector job text is unchanged: it quotes that file, as a reply to it would.'
+        callback_data: { $ref: '#/components/schemas/AIID' }
+      allOf:
+        - if: { required: [reply_to] }
+          then: { properties: { kind: { const: prompt } } }
+        - if: { required: [reply_to_group], properties: { reply_to_group: { const: true } } }
+          then: { required: [reply_to] }
+        - if: { properties: { kind: { const: command } } }
+          then: { properties: { text: { $ref: '#/components/schemas/AICommandText' } } }
+      if: { properties: { kind: { const: action } } }
+      then: { required: [callback_data], not: { required: [text] } }
+      else: { required: [text], not: { required: [callback_data] } }
+    AIReceipt:
+      type: object
+      required: [id, state]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/AIID' }
+        state: { type: string, enum: [queued, claimed, completed, failed, cancelled, unknown] }
+    AIQueueItem:
+      type: object
+      additionalProperties: false
+      required: [source, version, position, label, priority, skipped, continuation]
+      properties:
+        source: { $ref: '#/components/schemas/AIID', description: Immutable shared source message ID. Not the job ID or a callback handle. }
+        version: { type: integer, minimum: 0, maximum: 999999999, description: Queue item revision checked at admission and claim; a successful mutation increments it. }
+        position: { type: integer, minimum: 1, maximum: 16, description: One-based position in the whole ordered queue; not an identifier. }
+        label: { type: string, minLength: 1, maxLength: 513, description: 'Printable preview of the shared source text (the shared button label for an action), clipped to 512 code points plus an ellipsis when truncated. Not the private job payload.' }
+        priority: { type: boolean, description: Priority turns precede normal turns; ties use arrival order. }
+        skipped: { type: boolean, description: Still waiting but marked for cancellation without execution when it reaches dispatch. }
+        continuation: { type: boolean, description: 'True for /continue; Keep and Skip are allowed, changing priority is not.' }
+    AIQueueSnapshot:
+      type: object
+      additionalProperties: false
+      required: [page, total, items]
+      properties:
+        page: { type: integer, minimum: 1, maximum: 4, description: 'One-based page; for a live selection, the page containing that source.' }
+        total: { type: integer, minimum: 0, maximum: 16, description: 'Count across all pages, including skipped waiting turns. A stale snapshot is not an authoritative count.' }
+        items: { type: array, maxItems: 4, items: { $ref: '#/components/schemas/AIQueueItem' } }
+        selected: { $ref: '#/components/schemas/AIID', description: 'Source message ID on a detail view; omitted on a list. A live detail contains only the matching row.' }
+        session_change_pending: { const: true, description: 'On a views-confirmed snapshot only: a session boundary is pending at claim time. It is not a waiting turn. Omitted when no boundary is pending or views were not offered on this poll.' }
+        stale: { const: true, description: 'The grant, item or page is no longer current; no rows or grants. Open /queue again. Omitted on a live view.' }
+      allOf:
+        - if: { required: [stale] }
+          then: { properties: { items: { maxItems: 0 } } }
+          else:
+            if: { required: [selected] }
+            then: { properties: { items: { minItems: 1, maxItems: 1 } } }
+    AIClaim:
+      type: object
+      required: [generation, queue_count, job]
+      additionalProperties: false
+      allOf:
+        - if: { required: [queue_snapshot] }
+          then: { properties: { job: { type: object, properties: { kind: { const: command }, text: { const: /queue } } } } }
+        - if: { required: [queue_snapshot], properties: { queue_snapshot: { required: [session_change_pending] } } }
+          then: { required: [view_tickets] }
+        - if: { required: [queue_ready_count] }
+          then: { properties: { job: { type: object, properties: { kind: { const: command }, text: { const: /next } } } } }
+      properties:
+        generation: { $ref: '#/components/schemas/AIGeneration' }
+        view_tickets: { const: true, description: 'Offered and supported read-only menu tickets on this V2 claim. Omission means use the previous grammar.' }
+        queue_count: { type: integer, minimum: 0, description: 'Zero on activation. On subsequent claims, waiting turns after claim, including skipped turns and queued /continue, excluding controls and the claimed turn. Not the number ready to run.' }
+        queue_snapshot: { $ref: '#/components/schemas/AIQueueSnapshot', description: 'V2 /queue presentation only; absent on V1, heartbeats and unrelated claims. Lists only real waiting turns in this binding, never the active turn or private follow-up payloads.' }
+        queue_ready_count: { type: integer, minimum: 0, maximum: 16, description: 'V2 /next only, including zero. Counts valid non-skipped waiting turns at claim. Interrupt only the owned active turn and only when this count is positive; /next neither enqueues nor clears work.' }
+        cleared_count: { type: integer, minimum: 0, description: 'Present on /stop and /queue clear claims, including when zero. Number of waiting turns cancelled at claim. Only /stop also requests interruption of the owned active turn.' }
+        job:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [id, lease, kind, text]
+              additionalProperties: false
+              properties:
+                id: { $ref: '#/components/schemas/AIID' }
+                lease: { $ref: '#/components/schemas/AIID' }
+                kind: { type: string, enum: [prompt, command, action], description: 'A prompt button is claimed as action with the registered payload, never interpreted as a command. A command button is claimed as command, not its label or public ID. A granted queue item/page callback is returned as /queue with a snapshot, not the private callback text.' }
+                text: { type: string }
+    AIQueueButtonCommand:
+      type: string
+      description: |
+        Button-only forms, never typed commands. Only the initial leased V2 queue result may register the
+        exact forms granted by that snapshot, not every string matching this grammar. For a live list,
+        offer show with a returned source and version, and page for an existing adjacent page. For a live
+        selected row, offer keep/skip, normal/priority only if not a continuation, and page back to its
+        containing page. A stale snapshot grants none. Ferry rechecks the originating reply, activation,
+        source, operator permissions and queue revision before applying an item change. Skip is reversible
+        until dispatch; neither flag changes payloads, steers an active turn or promotes a prompt to a command.
+      not: { pattern: '[^a-z0-9/ ]' }
+      oneOf:
+        - pattern: '^/queue page [1-4]$'
+        - pattern: '^/queue (show|skip|keep|normal|priority) [0-9a-f]{32} (0|[1-9][0-9]{0,8})$'
+    AIPrivateKeyboard:
+      description: |
+        Connector input only, on result publication or menu replacement. Register exactly one payload per label.
+        Only a V2 native command job (not /continue) may register command buttons. V1 replies and replies to
+        model turns (prompt, action or /continue) may register only literal prompt buttons. Never promote model
+        output to a command. Public markup contains only text and opaque callback_data. Up to 16 options per
+        menu and 64 active menus; choices expire after 24 hours or earlier on consumption or invalidation.
+      type: array
+      maxItems: 8
+      items:
+        type: array
+        minItems: 1
+        maxItems: 4
+        items:
+          type: object
+          required: [text]
+          oneOf: [{ required: [prompt] }, { required: [command] }]
+          additionalProperties: false
+          properties:
+            text: { $ref: '#/components/schemas/AINonblankText', pattern: '^[^\u0000-\u001F\u007F-\u009F]*$', description: Nonblank button label of at most 128 UTF-8 bytes without control characters. }
+            prompt: { $ref: '#/components/schemas/AINonblankText', description: Nonblank follow-up of at most 4096 UTF-8 bytes. }
+            command:
+              description: 'A native command, worker-issued ticket or snapshot-granted queue control. /pick and /view are button-only. Emit /view only after view_tickets=true. Ferry schedules /view as a control, not a session boundary; the worker must verify the exact verb, scope, expiry and read-only operation. Ferry does not check the backend operation or store a views grant with the menu.'
+              oneOf:
+                - { $ref: '#/components/schemas/AICommandText' }
+                - { $ref: '#/components/schemas/AIQueueButtonCommand' }
+                - { type: string, pattern: '^/(pick|view) [0-9a-f]{32}$', minLength: 38, maxLength: 38 }
+    AIResult:
+      $ref: '#/components/schemas/AIResultFields'
+      properties: { text: { $ref: '#/components/schemas/AINonblankText' } }
+    AIResultFields:
+      type: object
+      required: [client_id, generation, id, lease, text]
+      additionalProperties: false
+      properties:
+        client_id: { $ref: '#/components/schemas/AIID' }
+        generation: { $ref: '#/components/schemas/AIGeneration' }
+        id: { $ref: '#/components/schemas/AIID' }
+        lease: { $ref: '#/components/schemas/AIID' }
+        text: { type: string, description: Final display text of at most 65536 UTF-8 bytes. }
+        error: { type: boolean, default: false }
+        inline_keyboard: { $ref: '#/components/schemas/AIPrivateKeyboard' }
+      if: { required: [error], properties: { error: { const: true } } }
+      then: { properties: { inline_keyboard: { maxItems: 0 } } }
     AIID:
       type: string
       minLength: 32
@@ -1835,7 +2190,25 @@ components:
     ModernTextMessage:
       type: object
       required: [id, sequence, kind, sender_name, sender_kind, created_at, text]
+      dependentRequired: { reply_markup: [agent] }
       properties:
+        agent: { const: true, description: 'Ferry recorded a result from a connector; this does not identify its backend or the author of later edits. Text results have legacy sender_name Agent and sender_kind browser, not a joined device. A name or text alone cannot establish attribution.' }
+        reply_markup:
+          type: object
+          required: [inline_keyboard]
+          additionalProperties: false
+          properties:
+            inline_keyboard:
+              type: array
+              items:
+                type: array
+                items:
+                  type: object
+                  required: [text, callback_data]
+                  additionalProperties: false
+                  properties:
+                    text: { type: string }
+                    callback_data: { $ref: '#/components/schemas/AIID', description: 'Opaque one-shot choice; not its prompt, command or a URL.' }
         reply_to: { $ref: "#/components/schemas/ReplyRef" }
         tags: { $ref: "#/components/schemas/MessageTags" }
         expires_at: { $ref: "#/components/schemas/ExpiresAt" }
@@ -1850,7 +2223,7 @@ components:
         sender_display_name: { type: string, description: Current shared profile name; sender_name stays the original connection name. }
         sender_photo: { type: string, pattern: "^[0-9a-f]{16}$", description: Current device photo revision. }
         edit_sequence: { type: integer, format: int64, minimum: 1, description: Global sequence of the latest edit; omitted before the first edit. }
-        edited_by: { type: string, description: Connection name of the device that made the latest edit. }
+        edited_by: { type: string, description: Connection name of the latest editor, or Agent for a connector menu change. }
         edited_by_display_name: { type: string, description: "Current shared display name of the device that made the latest edit, resolved when the row is read; omitted without one or for edits stored before this field existed." }
         text: { type: string }
       additionalProperties: false
@@ -1971,6 +2344,21 @@ components:
           additionalProperties: false
       additionalProperties: false
   responses:
+    AIReceipt:
+      description: Interaction receipt for the initiating device, not the connector reply.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AIReceipt' }
+    AIPublished:
+      description: ID of the committed connector text message.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message_id]
+            additionalProperties: false
+            properties:
+              message_id: { $ref: '#/components/schemas/AIID' }
     LocalAISettings:
       description: Confirmed binding and availability for this joined device. Disabling retains history and the managed ID.
       content:

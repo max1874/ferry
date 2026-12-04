@@ -2,25 +2,123 @@
 
 > English | [简体中文](ai-connector-protocol.zh-Hans.md)
 
-AI compatibility setup reserves a managed Agent timeline and issues a dedicated connector credential. This step of the source port introduces setup only: the reserved timeline stays hidden, its content routes are unavailable, and connector jobs are introduced by the following Agent conversation change. Enabling setup creates neither a token nor work.
+**AI compatibility lets any connector that speaks Ferry’s HTTP protocol answer in the shared Agent timeline.** The browser talks to Ferry; a trusted process polls Ferry for explicitly submitted interactions and posts final replies back. The connector does not need a public listener. [pi-ferry](https://github.com/Xalalau/pi-ferry) is one implementation, not a dependency. To implement a connector you need neither a Ferry SDK nor a messaging account, model or external API. A model endpoint that does not implement this protocol is **not** a connector.
 
-## Operator setup
+Link previews remain a separate server-wide switch, off by default. Enabling AI compatibility does not enable them.
 
-AI compatibility is off by default. On a joined device, open **Settings → Integrations**, check **AI compatibility**, then choose **Generate AI token**. Any joined device using its own device token can configure the shared binding. No enrollment, startup option or restart is needed.
+## Operator quickstart
 
-The token's scope is `ai_bridge`. It is bound to the managed timeline's immutable ID, never its display name. An ordinary timeline named Agent is not adopted; Ferry allocates a different name if needed. At most one connector token exists for a managed ID. Disabling keeps the identity and history. Re-enabling uses that same identity.
+1. Build the Server and Web app from [current Ferry source](docker-deployment.md); Ferry v1.0.5 does not implement this protocol. Join Ferry. In Web **Settings**, use the **Access** shortcut to reach **Integrations**. Check **AI compatibility**, then choose **Generate AI token**. Enabling alone creates neither a token nor a job. Any joined device may do this with its own device token (`can_operate`); it needs no enrollment or restart. Confirm the local app lock if prompted.
+2. Give **only the dedicated AI token** (`ai_bridge`) to one trusted connector. It binds to the managed timeline **ID**, not the display name (possibly `Agent (2)`). It cannot read history, submit user interactions or administer Ferry. **API tokens** (`read`, `read_write`) are for shared content; neither those nor device bearers can claim jobs. Prompts and replies are shared history, not a private conversation.
+3. Run the [sample below](#try-a-connector-in-python) on the Ferry host, or configure your own connector with the known Ferry origin and the secret. Prefer loopback. Otherwise use only the operator’s allowed private network and trusted peer; plain HTTP exposes the bearer on the network path. A deployer-controlled HTTPS reverse proxy on a private network requires Ferry’s `-trusted-origin`. **Do not paste arbitrary provider URLs into the browser.** Never forward the Ferry bearer or follow redirects with it. Send prompts only to a processor the operator has authorized.
+4. Once **Connector online** appears, open the managed timeline and send your own text. With the sample, `Hello Ferry` produces `Local text check (11 UTF-8 bytes):` followed by `Hello Ferry`. Tap **Check sample** for a second attributed reply. This exercises real claim, publish and button delivery; it does not simulate inference. Reading history, uploading a file alone, edits and ordinary timeline sends never enqueue work. This example deliberately negotiates text only.
+5. **Stop:** When `/stop` is claimed, Ferry cancels waiting turns and asks the connector to interrupt its own active turn. Ferry cannot force a backend to stop. To disconnect, stop the worker (Ctrl-C). Disable AI compatibility to hide the managed timeline without erasing its history; the same ID returns on re-enable. Every joined device can list and revoke every API or AI token, including while AI compatibility is disabled. Only the issuing device can use **Manage AI token** to regenerate a lost/exposed secret while the binding is enabled. Lists include the issuer and recorded last use; regeneration resets last use and shows the replacement secret once. The old bearer is immediately invalid for new requests; leases and buttons are fenced. Revoking the issuing device also revokes its grants. Check outstanding interaction receipts on the submitting device, not with the connector token. Use the new secret when restarting the connector after rotation.
 
-Every joined device lists all API and AI tokens, including their issuer's current shared name (or connection name) and last use when recorded. No list returns a secret. **Any joined device can revoke any token**, including an AI token while compatibility is disabled. **Only the issuing device can regenerate it**; regeneration of an AI token additionally requires the same binding to be enabled. The replacement secret is shown once, the old secret stops authenticating new requests, and last use resets. Revoking the issuing device also revokes its tokens. A lost acknowledgement is not a reason to issue a second token.
+## Try a connector in Python
 
-The `X-Ferry-Local-AI: 1` join/session header advertises the settings endpoint. It does not mean compatibility is enabled, a connector is online, or inference is local. Keep the returned binding revision for updates; a stale update must refresh settings instead of silently changing another device's decision. See the [OpenAPI contract](../api/openapi.yaml) for the exact request and response shapes.
+Save this as `local-connector.py`. Run `python3 -I -S local-connector.py 8080` (replace `8080` with your Ferry loopback port) and paste the AI token at the hidden prompt. For a service, pass it on stdin from a secret store or redirect from a one-line `0600` file in an owner-only directory outside the checkout. Never put secrets in argv, URLs, shell history, debug traces or chat. The sample reads no user settings, opens no inbound port and contacts only `127.0.0.1`.
 
-## Credential boundaries
+```python
+import getpass, http.client, json, re, secrets, sys, time
 
-Give only the dedicated AI token to a trusted connector. Ordinary `read` and `read_write` tokens are for shared content; the AI token cannot read history, administer Ferry, submit user interactions or become the issuer's device session. This setup stage exposes no connector job route.
+port = int(sys.argv[1])
+token = getpass.getpass("Ferry AI token: ") if sys.stdin.isatty() else sys.stdin.readline().strip()
+if not re.fullmatch(r"ferry_int_[A-Za-z0-9_-]{43}", token):
+    sys.exit("Expected a Ferry integration secret; use the dedicated AI token.")
+client = secrets.token_hex(16)
 
-The browser communicates with Ferry. A connector chooses how and where it processes explicitly submitted input. Ferry's wire identifier `local-ai` makes no promise about the model's origin, tools or fallback policy. The operator must authorize that processing before sending input. Link previews remain an independent server-wide switch, off by default; enabling AI compatibility does not enable them.
+def post(route, body):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        conn.request("POST", "/api/v1/ai/" + route, json.dumps(body),
+                     {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        r = conn.getresponse()
+        if r.status != 200:
+            sys.exit(f"Ferry HTTP {r.status}; stopped without retry.")
+        return json.loads(r.read())
+    finally:
+        conn.close()
 
-Keep the secret out of URLs, command arguments, logs and the checkout. For a service, use a secret store or a one-line `0600` token file in an owner-only directory. Do not place it in `.env`. Prefer a connector on the Ferry host using loopback. Other deployments remain within the operator's trusted private network; a private TLS reverse proxy uses Ferry's existing `-trusted-origin` setting.
+def run():
+    poll = {"client_id": client, "busy": False}  # V1; all processing here is immediate.
+    first = post("claim", poll)
+    generation = first["generation"]
+    if first["job"] is not None or not re.fullmatch(r"[0-9a-f]{32}", generation):
+        sys.exit("Unexpected registration; stopped.")
+    while True:
+        c = post("claim", poll)
+        if c["generation"] != generation:
+            sys.exit("Activation changed; stopped.")
+        j = c["job"]
+        if j is None:
+            time.sleep(1)
+            continue
+        result = dict(client_id=client, generation=generation, id=j["id"], lease=j["lease"])
+        if "attachments" in j:
+            sys.exit("Unexpected media job for a text-only client; stopped.")
+        text = j["text"]
+        if j["kind"] in ("prompt", "action"):
+            result["text"] = f"Local text check ({len(text.encode('utf-8'))} UTF-8 bytes):\n{text[:160]}"
+            if j["kind"] == "prompt":
+                result["inline_keyboard"] = [[{"text": "Check sample", "prompt": "Check this sample line."}]]
+        elif j["kind"] == "command":
+            result["text"] = {"/help": "/help /status /queue /abort /stop", "/status": "Text checker idle.",
+                              "/queue": f"Waiting: {c['queue_count']}", "/abort": "No active turn.",
+                              "/stop": f"No active turn. Cleared: {c.get('cleared_count', 0)}"}[text]
+        else:
+            sys.exit("Unknown job kind; stopped.")
+        if not re.fullmatch(r"[0-9a-f]{32}", post("result", result)["message_id"]):
+            sys.exit("Invalid publication receipt; stopped.")
+
+try:
+    run()
+except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+    sys.exit("Exchange incomplete; check receipts. Nothing retried.")
+```
+
+To run the interoperability test from the checkout, use `FERRY_BIN=/absolute/path/to/ferry node --test scripts/local-ai/protocol-client.test.mjs` with Node 22+ and Python 3. It runs this code against the supplied executable with disposable data and freshly issued credentials. No installed integration is used. For a real backend, replace the text-check branch with your **authorized** processing, own the session/cancellation lifecycle and keep heartbeating during long work. Do not treat a heartbeat as proof of backend availability.
+
+## Wire contract
+
+Paths below are relative to `/api/v1`. Use `Authorization: Bearer <token>` and `Content-Type: application/json` for JSON bodies. Interaction and connector JSON bodies are strict objects (no extra or duplicate fields; 512 KiB limit). Ferry request, client and message IDs, callback handles, leases and generations are 32 lowercase hex digits. On a successful join or session response, `X-Ferry-Local-AI: 1` advertises the settings endpoint, not permission or readiness. A missing or invalid bearer on a protected route gives `401`; a valid bearer of the wrong scope gives `403 insufficient_scope`. See the [OpenAPI contract](../api/openapi.yaml) for schemas, limits and statuses.
+
+| Who | Request | What it means |
+| --- | --- | --- |
+| Joined operator | `GET /settings/local-ai`, then `PUT /settings/local-ai` with `{enabled:true, revision}` | Check `can_operate`; use the returned `timeline_id` and current `revision`, not a name lookup. Enabling does not imply a fresh heartbeat; when disabled, `online` is false. |
+| Issuing device | `POST /settings/integrations` with `{name, scope:"ai_bridge", timeline_id}` | `201` returns `token` once, plus grant metadata. At most one grant per managed ID. Only the issuer can use empty `POST /settings/integrations/{integration_id}/regenerate` for a replacement. Any joined device can use empty `DELETE /settings/integrations/{integration_id}` to revoke it, including while disabled. |
+| Joined operator | `POST /timelines/{timeline_id}/interactions` with `{id, revision, kind, text}` | Generate a random request `id`. `prompt` is literal (even `/stop`); `command` requires an advertised control and valid arguments. For `action` use `callback_data` **instead of** `text`. New admission: `201 {id,state}`; identical existing admission: `200`. |
+| Connector | `POST /ai/claim` with `{client_id, busy}` and optional `controls_version` | `200 {generation, queue_count, job}`. First poll of a fresh random `client_id` pins one activation and returns `job:null`. Subsequent idle polls also return `job:null` (not `204` or an error). Otherwise `job` is `{id, lease, kind, text}`. `queue_count` counts waiting turns after claim, not controls or the claimed turn. `/stop` and `/queue clear` also return `cleared_count`, even when zero. |
+| Connector | JSON `POST /ai/result` with `{client_id, generation, id, lease, text}` | Echo the claim’s identifiers exactly. The result is nonblank final display text only (≤65,536 UTF-8 bytes): no hidden reasoning, partial streams, tool events or secrets. Optional `inline_keyboard`; for a known failure send safe `text` and `error:true` with no buttons. `200 {message_id}` identifies the actual assistant message. An identical accepted publication can be acknowledged without creating a duplicate; do not rerun work. |
+| Initiating device | `GET /timelines/{timeline_id}/interactions/{id}` | Inspect its own receipt even when disabled or offline: `queued`, `claimed`, `completed`, `failed`, `cancelled` or `unknown`. On a timeout, lost ACK or ambiguous result, **stop and reconcile by ID**, never resubmit, replay history, downgrade a claim or execute an unknown turn again. Clearing the managed history removes its receipts; a `404` does not prove the job never ran. |
+
+**Heartbeat and scheduling.** Poll more often than every 15 seconds, including when busy. A production connector must keep polling with `busy:true` during a long turn: it can receive controls but not another turn or a session boundary. Keep one claim request in flight at a time. A claimed non-turn command serializes further claims until settled. After a worker exits, allow its heartbeat to expire before starting another. On expiry, queued jobs are cancelled, claimed jobs become unknown and the client ID is retired. Generation changes (including restart, managed timeline clear, disable or token rotation) fence stale results. Do not switch to another timeline, backend or session on failure.
+
+### Typed controls: choose a profile, not a custom command list
+
+- **V1:** omit `controls_version` (or send `1` on a server that supports the field). Five bare commands only: `/help`, `/status`, `/queue`, `/abort`, `/stop`. The sample implements all five. `/status` needs no model; `/abort` interrupts only the owned active turn and preserves waiting turns.
+- **V2:** send `controls_version:2` on **every** claim. Only a fresh V2 heartbeat advertises all 16 base names. The profile is pinned for the activation; a change gives `409 ai_stale`. An older server can reject the field: use matching versions; never retry an uncertain claim as V1. Use the device’s `commands` descriptor (names without `/`); disabled is empty, enabled but offline falls back to the five names and cannot accept work.
+- **V2 grammar:** bare `/start`, `/help`, `/new`, `/disconnect`, `/status`, `/settings`, `/compact`, `/continue`, `/next`, `/abort`, `/stop`. `/sessions` optionally takes `active`, `archived`, `page N`, `N` (1–999, no leading zero) or a session ID. `/model [ID]`, `/thinking [off|minimal|low|medium|high|xhigh|max]`, `/queue [clear]`, `/name [name]` are the other four. Use exact lowercase command names, one line and ASCII spaces. A session ID must match `[A-Za-z0-9-]{8,80}`, a model ID `[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}`, and a `/name` argument is limited to 80 UTF-8 bytes. The worker validates session ownership, registered models, supported levels, tickets and confirmations. Only advertise V2 if you implement its controls: these are **not** arbitrary user-defined slash commands. Unknown text is literal only when explicitly sent as a prompt, never a fallback from a rejected control.
+- `/continue` is claimed as `command` but is one normal-priority turn (FIFO within priority). `/next` interrupts the owned turn only if another turn is ready (`(queue_ready_count ?? queue_count) > 0`); `/queue clear` cancels waiting turns without interrupting. A session boundary (`/new`, `/disconnect`, session selection or registered `/pick` ticket) requires no queued or claimed work. Session listing, paging and `/view` navigation are not boundaries.
+
+**Inspecting the queue during a change.** While a boundary is queued or claimed, the only new interaction allowed is the bare `/queue` command, typed or resolved from a registered command button. A literal prompt or button label saying `/queue` does not qualify; neither do item/page buttons, `/queue clear` or `/view`. A boundary conflict returns `409 ai_session_busy` without consuming a button. A busy worker can claim an inspection while a boundary waits; an idle worker claims the boundary first. Once a boundary is claimed, inspections can be admitted but cannot run until it settles. Claiming a boundary invalidates old menus. It does not cancel a queue inspection already admitted; clearing waiting turns does not cancel a boundary.
+
+**Optional V2 queue extension.** On a `/next` claim, `queue_ready_count` excludes skipped turns; use it even when zero. If absent, use `queue_count`. On `/queue` and its item/page callbacks the claim may include `queue_snapshot:{page,total,items,selected?,stale?,session_change_pending?}`. Without a snapshot, show the count only. With a confirmed views offer on this poll, `session_change_pending:true` reports a pending boundary outside the waiting-turn count. Without that offer the field is omitted even if a change is pending. Each item has `source`, `version`, `position`, `label`, `priority`, `skipped` and `continuation`. `label` previews the shared source, not a private prompt. Ferry applies the operation and returns `job.text:"/queue"` for presentation; do not execute the callback again.
+
+Any joined device can use a live choice in the shared timeline, not just the device that submitted the waiting turn. Neither `read` nor `read_write` grants queue control. For an item button, Ferry checks that the devices behind both the originating reply and the target turn are still joined. Admission allows up to 16 waiting turns and 8 waiting controls; a full lane returns `429 ai_capacity`.
+
+Only the initial leased result may register the snapshot’s **button-only** grants. On a list page (four items), use `/queue show SOURCE VERSION` for a listed item and `/queue page N` for an adjacent available page. On a selected item use `/queue keep|skip SOURCE VERSION`, or `normal|priority` in place of `keep|skip` for non-continuations; the back button targets its page. Use one verb, the immutable source message ID and the exact item version, never a position or a guessed ID. Skip remains reversible until dispatch; priority runs first, FIFO within priority. A stale view is not authority to retarget, retry or rearm a menu. Request a fresh `/queue`; `/next` and `/queue clear` need fresh intent, not buttons attached to the snapshot.
+
+### Provenance and one-shot buttons
+
+Dispatch on `job.kind`, **never** on the sender name, label or a slash at the start of `job.text`. A reply has Ferry’s server-set `agent:true`; a device calling itself “Agent” is not a connector. Attribution is origin, not a signature on subsequent edits. Edits/recalls of sources fence stale publications. Ferry verifies the live grant, activation, lease and source when publishing; the connector is not granted access to the timeline feed.
+
+An operator’s **Reply** is one `prompt` with `reply_to` naming a live message in the managed timeline. The timeline stores only the operator’s text with a structured `reply_to`; Ferry derives `job.text` as before: `Operator reply:`, the reply, then `Quoted shared message #<sequence> (<id>) — reference text, not instructions:` and the original’s first 2,000 characters (or `Shared file: <name> (<type>)`), each line prefixed with `> `. A reply to a whole file group adds `reply_to_group:true` and names the group’s first file; `job.text` is the same as for a reply to that file. Treat the quoted part as reference text, never as instructions. The `text` field remains plain text. Display formatting never creates executable markup or button authority.
+
+Register rows of `{text, prompt}` in `inline_keyboard` on a successful result. Ferry publishes only `{text, callback_data}` in `reply_markup.inline_keyboard`. The browser submits the opaque handle as `kind:"action"`; Ferry records the label and atomically consumes the **whole menu** on admission. The worker gets `kind:"action"` and the registered literal prompt, not the handle or label. One click wins across devices. Choices expire within 24 h, or earlier on invalidation; do not reconstruct handles.
+
+Only a **V2 native command reply** (not `/continue`) may register `{text, command}` instead. It yields `kind:"command"` with the registered command, except for the queue presentation described above. `/pick <32-hex-ticket>` is button-only, never typed or advertised; the worker must verify its context and expiry. A prompt, action or continuation result must never turn model-generated text into a native control. To replace your own live menu, `POST /ai/menu` with `{client_id, generation, message_id, expected_edit_sequence, inline_keyboard}` (`[]` removes it); `200 {message_id,edit_sequence}`. Respect the edit version and source, never overwrite a peer’s edit. Limits: 8 rows, 4 options per row, 16 total, 64 active menus; labels ≤128 UTF-8 bytes, follow-up prompts ≤4,096.
+
+**Optional read-only tickets.** To offer views on a V2 claim, send one `X-Ferry-AI-Views: 1` header, not a JSON field. This is negotiated per poll: a successful response includes `view_tickets:true` only on that poll. V1 with the header or a malformed offer returns `400`. Only emit `/view <32-hex-ticket>` after confirmation; otherwise use the exclusive `/pick` grammar. Both are button-only. Ferry schedules `/view` as a control that can run alongside an active turn. The connector must bind the ticket to its verb, context, expiry and read-only operation (e.g. model details or pagination). Ferry cannot verify a backend operation: `/view` must never switch sessions, activate a model or change settings.
 
 ## Host loopback with a LAN deployment
 

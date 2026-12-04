@@ -253,3 +253,11 @@ AI compatibility starts off. In **Settings → Integrations**, enable **AI compa
 All devices can list the AI token with its issuing device and last use and can revoke it; only the issuer can regenerate it. A secret is revealed once, with a deliberate copy action. If a local lock is configured, entering its current password is required again for credential actions. An unknown write outcome requires a refreshed list before another decision.
 
 The connector token has a separate restricted scope: it is not a device credential or a general history token. Revoking it stops future authenticated connector access. Connector conversation controls appear only with the server's managed-chat capability; setup never turns ordinary chat into an AI request.
+
+## Chat in the Agent timeline
+
+After AI compatibility is enabled, open the managed **Agent** timeline from the selector or Integrations. Ferry binds it by an immutable ID; an existing user-created timeline named Agent remains ordinary. Turning AI off hides the managed timeline without deleting its history. Re-enabling restores the same binding. Its protected name and identity cannot be reassigned as an ordinary timeline.
+
+Web, Android and iOS submit deliberate text turns, advertised commands and reply choices to the connector. The connector returns attributed replies shared with the server's connected devices. **Shared on Ferry** also means the connector receives submitted turns and may forward them to its chosen service. Ferry does not select the provider or run inference. Trust the connector's processing before sending sensitive content.
+
+An offline connector or stale permission blocks a new turn instead of rerouting it. Uncertain sends use receipt lookup. Disabling compatibility, clearing the managed history or revoking credentials invalidates stale work and buttons. Final replies remain ordinary stored history for search, favorites and export. Link previews use the existing server-wide switch, default off, with the same disclosure as every other timeline.

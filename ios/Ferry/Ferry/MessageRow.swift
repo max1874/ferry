@@ -113,6 +113,7 @@ struct MessageRow: View {
                 }
             }
             .modifier(MessageBody(mine: mine, grouped: inBatch))
+            if !history, model.timeline.protected, let menu = model.replyMenu(for: message) { ReplyKeyboard(menu: menu) }
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
             }

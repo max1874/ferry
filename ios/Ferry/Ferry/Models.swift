@@ -21,6 +21,11 @@ nonisolated struct FileInfo: Codable, Equatable, Sendable {
     }
 }
 
+nonisolated struct ReplyChoice: Equatable, Hashable, Sendable {
+    let text: String
+    let callbackData: String
+}
+
 nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case text, file }
 
@@ -43,8 +48,29 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let tags: [String]
     let replyTo: ReplyRef?
     let agent: Bool
-    private enum AgentKeys: String, CodingKey { case agent }
+    let replyMarkup: [[ReplyChoice]]?
+    private enum AgentKeys: String, CodingKey { case agent, replyMarkup = "reply_markup" }
     private enum ReplyKeys: String, CodingKey { case replyTo = "reply_to" }
+    private nonisolated struct WireMarkup: Decodable {
+        nonisolated struct Choice: Decodable { let text: String; let callback_data: String }
+        let inline_keyboard: [[Choice]]
+    }
+
+    /// At most 8 rows of 1–4 choices, 16 in total, each nonblank with a unique opaque ID.
+    private static func validMarkup(_ wire: WireMarkup) -> [[ReplyChoice]]? {
+        let rows = wire.inline_keyboard
+        guard (1...8).contains(rows.count) else { return nil }
+        var seen = Set<String>()
+        for row in rows {
+            guard (1...4).contains(row.count), seen.count + row.count <= 16 else { return nil }
+            for choice in row {
+                guard !choice.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, TimelineJSON.hex(choice.callback_data),
+                      seen.insert(choice.callback_data).inserted else { return nil }
+            }
+        }
+        return rows.map { $0.map { ReplyChoice(text: $0.text, callbackData: $0.callback_data) } }
+    }
+
     private enum TagKeys: String, CodingKey { case tags }
     let text: String?
     let file: FileInfo?
@@ -83,7 +109,16 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         tags = try labels.decodeIfPresent([String].self, forKey: .tags) ?? []
         guard TagJSON.validList(tags) else { throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list") }
         let marks = try decoder.container(keyedBy: AgentKeys.self)
-        agent = (try? marks.decode(Bool.self, forKey: .agent)) ?? false
+        if marks.contains(.agent) {
+            guard try marks.decode(Bool.self, forKey: .agent) else {
+                throw DecodingError.dataCorruptedError(forKey: .agent, in: marks, debugDescription: "Invalid agent marker")
+            }
+            agent = true
+        } else { agent = false }
+        guard agent || !marks.contains(.replyMarkup) else {
+            throw DecodingError.dataCorruptedError(forKey: .replyMarkup, in: marks, debugDescription: "Reply menu without an agent result")
+        }
+        replyMarkup = agent ? (try? marks.decode(WireMarkup.self, forKey: .replyMarkup)).flatMap(Self.validMarkup) : nil
         if agent { senderID = nil; senderPhoto = nil; senderDisplayName = nil }
         let reply = try decoder.container(keyedBy: ReplyKeys.self)
         replyTo = reply.contains(.replyTo) && (try? reply.decodeNil(forKey: .replyTo)) != true

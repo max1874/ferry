@@ -240,4 +240,20 @@ extension FerryClient {
     }
 
 
+    /// Submits one deliberate turn to the managed timeline: 201 admits it, 200 returns the existing receipt of an
+    /// identical submission. The caller reconciles an uncertain outcome by receipt and never resends.
+    func submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: Data, id: String) async throws -> AIReceipt {
+        guard TimelineJSON.hex(timeline), TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(timeline)/interactions"), method: "POST", token: token, body: body)
+        return try IntegrationJSON.receipt(try await SmallJSON.exchange(request, session: session, expecting: 201, orAlso: 200), expected: id)
+    }
+
+    /// Reads this device's own interaction by ID. It never dispatches the turn again.
+    func interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String) async throws -> AIReceipt {
+        guard TimelineJSON.hex(timeline), TimelineJSON.hex(id) else { throw ClientError.invalidResponse }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(timeline)/interactions/\(id)"), method: "GET", token: token)
+        return try IntegrationJSON.receipt(try await SmallJSON.exchange(request, session: session, expecting: 200), expected: id)
+    }
+
+
 }

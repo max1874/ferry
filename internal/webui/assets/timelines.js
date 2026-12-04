@@ -1,6 +1,6 @@
 // A document owns exactly one timeline. Switching opens a fresh document; no
 // mutable "last selected room" for another tab, a queued file or a late callback.
-function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, draftState, onListChange}) {
+function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, draftState, ordinary, disabledRoom, onListChange}) {
   const $ = id => document.getElementById(id);
   const ids = new URLSearchParams(location.search).getAll('timeline');
   const id = !ids.length ? 'default' : ids.length === 1 ? ids[0] : '';
@@ -107,12 +107,15 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     });
   }
   async function catalog(signal) {
+    const disabledAtStart = disabledRoom();
     const {timelines} = await json(base, {signal});
     if (!Array.isArray(timelines) || timelines[0]?.id !== 'default' || !timelines.every(validRoom) ||
         new Set(timelines.map(room => room.id)).size !== timelines.length) throw new Error('Invalid timeline list.');
-    return timelines;
+    // Older catalogs include the disabled room, without a marker. A fresh
+    // marked entry is evidence of a peer re-enable; a pre-disable read isn't.
+    const disabled = disabledRoom();
+    return timelines.filter(room => room.id !== disabled || room.protected === true && disabled === disabledAtStart);
   }
-
   async function connect(capability) {
     disconnect(); supported = capability;
     showChooser(supported);
@@ -175,7 +178,7 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
     if (!ready || id === 'default') return false;
     const entry = rooms.find(room => room.id === id);
     // Without a descriptor, a positive marker still identifies the managed ID.
-    return !!entry && !entry.protected;
+    return !!entry && !entry.protected && (ordinary() ?? rooms.some(room => room.protected));
   }
   function syncControls() {
     select.disabled = addButton.disabled = manage.disabled = switcher.disabled = !rooms.length || leaving;
@@ -201,7 +204,8 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   function updateRooms(list) {
     const selected = list.find(room => room.id === id);
     if (ready && !selected) { rooms = list; missing(); return; }
-    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name && room.protected === rooms[i].protected && room.retention_seconds === rooms[i].retention_seconds)) return;
+    if (list.length === rooms.length && list.every((room, i) => room.id === rooms[i].id && room.name === rooms[i].name && room.protected === rooms[i].protected &&
+      room.retention_seconds === rooms[i].retention_seconds)) return;
     rooms = list;
     if (ready) label(selected.name);
     renderRooms();
@@ -379,9 +383,27 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   window.addEventListener('pagehide', () => { ++leaveReview; });
   return {connect, disconnect, route, refresh, listed, id,
     get rooms() { return rooms.slice(); }, // The last catalog read, for notification preferences and checks.
+    bindingChanged({enabled, timeline_id: target}) {
+      if (!rooms.length || leaving) return; // connect() will read the catalog after initial classification.
+      if (!enabled && listed(target)) { stopRefresh(); updateRooms(rooms.filter(room => room.id !== target)); }
+      else {
+        syncControls(); updateConfirm();
+        if (enabled && !listed(target)) { stopRefresh(); void refresh(true); }
+      }
+    },
+    // Synchronous boolean: only an already-open room may switch views in place.
+    openManaged(target, status, settingsCurrent) {
+      const eligible = () => supported && !visit && hex.test(target) && listed(target) && settingsCurrent();
+      if (!session() || leaving || document.hidden || !eligible()) return false;
+      if (ready && target === id) return true;
+      void reviewLeave(status, eligible, () => navigate(target));
+      return false;
+    },
     // A poll may observe our own DELETE before its cleanup ACK arrives. The
     // modal is inert to other writes; let that explicit operation report its result.
     contentMissing() { if (!removing) missing(); },
+    // Auto-cleanup of the open timeline in seconds, 0 when off. A value the server just
+    // returned replaces the catalog's; a catalog read begun before it must not win.
     get name() { return name; },
     get retention() {
       const seconds = rooms.find(room => room.id === id)?.retention_seconds;

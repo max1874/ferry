@@ -15,6 +15,9 @@ func (s *server) registerTimelineRoutes(api *protectedAPI) {
 	api.HandleFunc("GET /api/v1/timelines/{timeline_id}/retention", s.timelineRetention)
 	api.HandleFunc("PUT /api/v1/timelines/{timeline_id}/retention", s.updateTimelineRetention)
 
+	api.HandleFunc("POST /api/v1/timelines/{timeline_id}/interactions", s.inTimeline(s.aiInvoke))
+	api.HandleFunc("GET /api/v1/timelines/{timeline_id}/interactions/{id}", s.inTimeline(s.aiReceipt))
+
 	for _, route := range []struct {
 		method, path string
 		grant        integrationGrant
