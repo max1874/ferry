@@ -35,10 +35,7 @@ struct TimelineBlockView<Member: View>: View {
                         Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
                         Spacer()
                         if let first = block.members.first {
-                            Text([first.senderDisplayName, first.senderName].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            let date = try? Date(first.createdAt.replacing(/\.\d+/, with: ""), strategy: .iso8601)
-                            if let date { Text(date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary) }
+                            MessageMetadata(message: first)
                         }
                     }
                 }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")
@@ -52,7 +49,7 @@ struct TimelineBlockView<Member: View>: View {
         .padding(grouped ? 10 : 0)
         .background {
             if grouped {
-                RoundedRectangle(cornerRadius: 20).fill(block.members.first?.isCurrentDevice == true ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground))
+                MessageBubble.shape(mine: block.members.first?.isCurrentDevice == true).fill(MessageBubble.fill(mine: block.members.first?.isCurrentDevice == true))
                     .modifier(GroupMenuModifier(members: block.members, context: model.recallSelection == nil ? GroupMenuContext(model: model, surface: surface, shown: shown) : nil))
             }
         }

@@ -62,9 +62,7 @@ struct MessageRow: View {
             // The checkbox takes room only while selecting, after the time; the line keeps
             // its height, so bubbles do not move when selection starts.
             if !inBatch { HStack(spacing: 6) {
-                if mine && !prefs.photo.isEmpty { LocalProfileAvatar(photo: prefs.photo, size: 20) }
-                else if let senderPhoto { Image(uiImage: senderPhoto).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(Circle()) }
-                Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                MessageMetadata(message: message)
                 if let selected {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                         .font(.callout).foregroundStyle(Color.accentColor)
@@ -74,15 +72,8 @@ struct MessageRow: View {
             .frame(minHeight: checkSide) }
             Group {
                 if let text = message.text {
-                    if mine {
-                        linkedText(text).font(prefs.textSize.font)
-                            .padding(.horizontal, 14).padding(.vertical, 9)
-                            .background(Color(.systemGray6), in: .rect(cornerRadius: 20))
-                            .accessibilityIdentifier("message-text")
-                    } else {
-                        linkedText(text).font(prefs.textSize.font).frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("message-text")
-                    }
+                    linkedText(text).font(prefs.textSize.font)
+                        .accessibilityIdentifier("message-text")
                 } else if isImage, let file = message.file {
                     // No entry yet means the fetch is still running; an entry
                     // holding nil means it failed, and the file card stays.
@@ -116,7 +107,7 @@ struct MessageRow: View {
                     } else { FileCard(file: file, load: loadFile) }
                 }
             }
-            .padding(mine ? .leading : .trailing, inBatch ? 0 : mine ? 56 : 0)
+            .modifier(MessageBody(mine: mine, grouped: inBatch))
             if let recallFailure {
                 Text(recallFailure).font(.caption).foregroundStyle(.red)
             }
