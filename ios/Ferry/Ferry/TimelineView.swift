@@ -199,17 +199,17 @@ struct TimelineView: View {
                         }.buttonStyle(.glass)
                     }
                 }
-                .onChange(of: model.playback.reveal) { _, request in
-                    guard let request else { return }
-                    model.playback.finishReveal(request)
-                    revealPlaying(request.message, proxy: proxy)
-                }
                 } else {
                     FilteredTimeline(model: model, query: query, close: closeFilter) { original in
                         closeFilter()
                         reveal(original, proxy: proxy)
                     }
                 }
+                }
+                .onChange(of: model.playback.reveal) { _, request in
+                    guard let request else { return }
+                    model.playback.finishReveal(request)
+                    revealPlaying(request.message, proxy: proxy)
                 }
                 .safeAreaInset(edge: .bottom) { if query.isEmpty { composer } }
                 .sheet(isPresented: $showingSearch, onDismiss: {
@@ -314,7 +314,7 @@ struct TimelineView: View {
             .sheet(isPresented: Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } })) {
                 DevicesView(model: model).playbackBar(model.playback)
             }
-            .sheet(isPresented: Binding(get: { model.tags.panel != nil && !showingSearch && !showingFavorites && query.isEmpty }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
+            .sheet(isPresented: Binding(get: { model.tags.panel != nil && !showingSearch && !showingFavorites }, set: { if !$0 { model.tags.closePanel() } })) { TagsView(model: model) }
             .sheet(isPresented: $showingExport) { ArchiveExportView(model: model).playbackBar(model.playback) }
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }.playbackBar(model.playback)
