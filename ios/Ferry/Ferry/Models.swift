@@ -170,7 +170,7 @@ struct MessagesPage: Decodable, Sendable {
     }
 }
 
-struct APIErrorEnvelope: Decodable, Sendable {
+nonisolated struct APIErrorEnvelope: Decodable, Sendable {
     struct Detail: Decodable, Sendable { let code: String; let message: String }
     let error: Detail
 }
