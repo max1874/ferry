@@ -74,7 +74,6 @@ let editCursor = 0;
 let supportsEdit = false;
 let editor = null;
 const retracted = new Set();
-let loading = null;
 let supportsHistory = false;
 let historyError = "", initialNeedsBottom = false, touchY = null;
 const historyPaging = document.querySelector("#history-paging"), historyMore = document.querySelector("#history-more"), historyStatus = document.querySelector("#history-status");
@@ -2216,9 +2215,8 @@ async function sendOrdinary(total, text, place) {
       renderStatus();
     }
   }
-  // A poll already in flight may have read before the POST was confirmed.
-  // Wait for it, then read the sent rows while the sampled place still applies.
-  if (loading) await loading;
+  // A poll already in flight may have read before the POST was confirmed;
+  // the pager reads once more after it.
   if (generation === authGeneration) await loadMessages();
 }
 
@@ -2395,7 +2393,6 @@ const localGate = createLocalGate({
     if (interrupted) sendError = "A send was interrupted. Check the timeline before sending the remaining draft or files again.";
     document.querySelectorAll(".viewer").forEach(viewer => viewer.dispatchEvent(new Event("click")));
     resetTimeline();
-    loading = null;
     releasePreview(); previewChip = null;
     deviceList.replaceChildren();
     currentDeviceElement.textContent = "";
