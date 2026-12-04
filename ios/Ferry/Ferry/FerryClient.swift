@@ -24,6 +24,9 @@ protocol FerryServicing {
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
+    func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
+    func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int?
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
     func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
     func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
@@ -205,8 +208,11 @@ struct FerryClient: FerryServicing {
     }
 
     func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
+        try await sendText(endpoint: endpoint, token: token, text: text, expiresIn: nil)
+    }
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
         try await json(endpoint: endpoint, path: "/api/v1/messages/text", method: "POST", token: token,
-                       body: try JSONSerialization.data(withJSONObject: ["text": text]))
+                       body: try MessageExpiry.textBody(text, expiresIn: expiresIn))
     }
 
     func multipartBody(_ file: SelectedFile, boundary: String) async throws -> TransferFile {
@@ -228,6 +234,7 @@ struct FerryClient: FerryServicing {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         if let batch = file.batchID { request.setValue(batch, forHTTPHeaderField: "X-Ferry-Batch-ID") }
+        if let expiresIn = file.expiresIn { request.setValue(try MessageExpiry.header(expiresIn), forHTTPHeaderField: "X-Ferry-Expires-In") }
         let (data, response) = try await session.upload(for: request, fromFile: body.url, delegate: UploadProgressDelegate(report: progress))
         let message: MessagePayload = try decode(data, response, authenticated: true)
         guard message.file?.size == file.size else { throw ClientError.invalidResponse }
@@ -460,5 +467,13 @@ extension FerryClient {
         guard ProfileIdentity.validID(id) else { throw ClientError.invalidResponse }
         let request = SmallJSON.request(endpoint.url(path: "/api/v1/devices/\(id)"), method: "DELETE", token: token)
         _ = try await SmallJSON.exchange(request, session: session, expecting: 204)
+    }
+}
+
+extension FerryServicing {
+    func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview { throw FerryClient.ClientError.invalidResponse }
+    func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int? { throw FerryClient.ClientError.invalidResponse }
+    func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload {
+        try await sendText(endpoint: endpoint, token: token, text: text)
     }
 }

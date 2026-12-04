@@ -202,6 +202,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	columns := []struct {
 		table, name, statement string
 	}{
+		{"messages", "expires_at", "ALTER TABLE messages ADD COLUMN expires_at TEXT CHECK(expires_at IS NULL OR length(expires_at) = 20)"},
 		{"messages", "timeline_id", "ALTER TABLE messages ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
 		{"retractions", "timeline_id", "ALTER TABLE retractions ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
 		{"messages", "batch_id", "ALTER TABLE messages ADD COLUMN batch_id TEXT CHECK(batch_id IS NULL OR (kind = 'file' AND length(batch_id) = 32 AND batch_id NOT GLOB '*[^0-9a-f]*'))"},
@@ -223,6 +224,9 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 		}
 	}
 	if err := migrateTimelines(ctx, transaction); err != nil {
+		return err
+	}
+	if err := migrateMessageCleanup(ctx, transaction); err != nil {
 		return err
 	}
 	if err := transaction.Commit(); err != nil {
@@ -502,17 +506,21 @@ func scanDevice(row rowScanner) (Device, error) {
 }
 
 func (s *Store) CreateText(ctx context.Context, senderName, text string) (Message, error) {
-	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text)
+	return s.createText(ctx, "", senderName, inferDeviceKind(senderName), text, 0)
 }
 
 func (s *Store) CreateTextForDevice(ctx context.Context, device Device, text string) (Message, error) {
+	return s.createTextForDevice(ctx, device, text, 0)
+}
+
+func (s *Store) createTextForDevice(ctx context.Context, device Device, text string, expiresIn int64) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createText(ctx, device.ID, device.Name, device.Kind, text)
+	return s.createText(ctx, device.ID, device.Name, device.Kind, text, expiresIn)
 }
 
-func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string) (Message, error) {
+func (s *Store) createText(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, text string, expiresIn int64) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -523,15 +531,20 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 	if !validDeviceKind(senderKind) {
 		return Message{}, fmt.Errorf("%w: invalid sender kind", ErrInvalid)
 	}
+	if expiresIn != 0 && !validCleanupSeconds(expiresIn) {
+		return Message{}, ErrInvalid
+	}
 	id, err := newID()
 	if err != nil {
 		return Message{}, err
 	}
-	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UTC()
+	createdAt := now.Format(time.RFC3339Nano)
+	expiresAt := expiresAtFor(now, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,text_body,created_at)
-  SELECT t.id,?,'text',?,?,NULLIF(?,''),?,?`,
-		[]any{id, senderName, senderKind, requesterID, text, createdAt}, requesterID, senderName, senderKind)
+  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,text_body,created_at,expires_at)
+  SELECT t.id,?,'text',?,?,NULLIF(?,''),?,?,NULLIF(?,'')`,
+		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt}, requesterID, senderName, senderKind)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert text message: %w", err)
 	}
@@ -543,6 +556,7 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,
 		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 		Text:           &text,
 	}, nil
 }
@@ -552,7 +566,7 @@ func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType 
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", limit, source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, limit, source)
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
@@ -568,10 +582,14 @@ func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", 0, limit, source)
 }
 
 func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, limit int64, source io.Reader) (Message, error) {
+	return s.createExpiringBatchFile(ctx, device, fileName, mediaType, clientBatch, 0, limit, source)
+}
+
+func (s *Store) createExpiringBatchFile(ctx context.Context, device Device, fileName, mediaType, clientBatch string, expiresIn, limit int64, source io.Reader) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
@@ -579,10 +597,10 @@ func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fil
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, limit, source)
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, limit int64, source io.Reader) (Message, error) {
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, expiresIn, limit int64, source io.Reader) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -598,6 +616,9 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 
 	if !validFileLimit(limit) {
 		return Message{}, fmt.Errorf("maximum file size %d is outside 1 to %d bytes", limit, MaxFileBytes)
+	}
+	if expiresIn != 0 && !validCleanupSeconds(expiresIn) {
+		return Message{}, ErrInvalid
 	}
 	id, err := newID()
 	if err != nil {
@@ -633,11 +654,13 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		return Message{}, fmt.Errorf("close blob: %w", err)
 	}
 
-	createdAt := time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UTC()
+	createdAt := now.Format(time.RFC3339Nano)
+	expiresAt := expiresAtFor(now, expiresIn)
 	sequence, err := s.insertMessage(ctx, `
-  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,file_name,media_type,file_size,blob_name,created_at,batch_id)
-  SELECT t.id,?,'file',?,?,NULLIF(?,''),?,?,?,?,?,NULLIF(?,'')`,
-		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID}, requesterID, senderName, senderKind)
+  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,file_name,media_type,file_size,blob_name,created_at,batch_id,expires_at)
+  SELECT t.id,?,'file',?,?,NULLIF(?,''),?,?,?,?,?,NULLIF(?,''),NULLIF(?,'')`,
+		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, expiresAt}, requesterID, senderName, senderKind)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert file message: %w", err)
 	}
@@ -651,6 +674,7 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		SenderKind:     senderKind,
 		SenderDeviceID: requesterID,
 		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
 		File: &FileInfo{
 			Name:        fileName,
 			MediaType:   mediaType,

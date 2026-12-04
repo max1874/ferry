@@ -35,7 +35,7 @@ struct TimelineBlockView<Member: View>: View {
                         Label("\(block.members.count) files", systemImage: open ? "chevron.down" : "chevron.right")
                         Spacer()
                         if let first = block.members.first {
-                            MessageMetadata(message: first)
+                            MessageMetadata(message: first, members: block.members)
                         }
                     }
                 }.buttonStyle(.plain).accessibilityValue(open ? "Expanded" : "Collapsed")

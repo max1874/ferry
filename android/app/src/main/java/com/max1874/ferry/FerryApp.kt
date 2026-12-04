@@ -139,7 +139,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
             }
         }
     }
-    PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup) {
+    PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup, LocalNow provides rememberExpiryClock()) {
     MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -165,6 +165,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 if (!state.locked) state.export?.let { ExportDialog(it, model, { pickers.launch(PickKind.Folder) }, pickers::launchExport) }
                 if (!state.locked) state.search?.takeUnless { it.filter }?.let { SearchDialog(it, state, model) { id, file -> pickers.launch(PickKind.Save, DownloadSelection(id, file)) } }
                 if (!state.locked) state.group?.takeIf { it.confirming }?.let { GroupConfirmDialog(it, model) }
+                if (!state.locked) state.autoCleanup?.let { AutoCleanupDialog(it, model) }
                 if (!state.locked) state.selectTextTarget?.let { SelectTextDialog(it, state.display, model::closeSelectText) }
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
@@ -382,6 +383,7 @@ private fun TimelineScreen(
                         DropdownMenu(more, { more = false }) {
                             DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
                                 enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                            if (state.display.autoCleanup && !state.legacyFeed) AutoCleanupMenuItem(state) { more = false; model.loadTimelines(); model.openAutoCleanup() }
                             if (!state.legacyFeed) DropdownMenuItem({ Text("Clear history") }, { more = false; model.openClearHistory() },
                                 enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null)
                         }
@@ -527,6 +529,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             // The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts;
             // the checkbox itself takes room only while selecting, after the time.
             if (!grouped || selection != null) Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
+                ExpiryBadge(message.expiresAt)
                 OriginIcon(message)
                 (message as? FerryMessage.Text)?.editLabel?.let { editor ->
                     Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor },
@@ -819,6 +822,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                if (state.showsExpiry) ExpiryButton(state, model)
                 MessageInput(state, model, Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 val canCapture = state.captureEligible && !state.capturing

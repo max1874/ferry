@@ -44,8 +44,11 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     .clickable { expanded = !expanded }.padding(horizontal = 6.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("$sender · ${formatTime(first.createdAt)}", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ExpiryBadge(earliestExpiry(row.members))
+                            OriginIcon(first)
+                            Text(formatTime(first.createdAt), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(if (row.members.size == 1) "1 file" else "${row.members.size} files", style = MaterialTheme.typography.titleSmall)
                     }
                     Text(if (expanded) "Collapse" else "Expand", style = MaterialTheme.typography.labelMedium)

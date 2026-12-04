@@ -140,7 +140,7 @@ Use the microphone to record a voice message and grant access when the system as
 
 Web offers a local preview of the queued recording. Live browser recording requires microphone access, MediaRecorder support and a secure context such as loopback or HTTPS. On an unsupported or plain HTTP LAN origin, the audio picker is used instead; the device may offer a recording option or existing files. Web **Photos** accepts images and videos through the operating system picker, which may offer capture. Ferry does not add a custom Web camera or video recorder.
 
-On Android and iOS, use the camera control, choose photo or video, and confirm the capture in the system camera. Back in Ferry, it is still an unsent queued file. Cancel or denied permission keeps the text draft and other attachments. iOS video capture is capped at ten minutes. The server's ordinary per-file size limit applies to every capture; record a shorter clip if it is too large.
+On Android, use the camera control; on iOS, open **+** and choose Take Photo or Record Video. Choose photo or video, and confirm the capture in the system camera. Back in Ferry, it is still an unsent queued file. Cancel or denied permission keeps the text draft and other attachments. iOS video capture is capped at ten minutes. The server's ordinary per-file size limit applies to every capture; record a shorter clip if it is too large.
 
 Capture is foreground-only. Leaving its flow, locking, changing session or moving the app to the background retires the pending capture instead of publishing a late result. Ferry does not add captured files to your photo library; camera output may contain metadata. Existing files chosen for upload retain their original bytes, and the server does not transcribe or convert recordings. See [Privacy](../PRIVACY.md).
 
@@ -179,3 +179,9 @@ Open Settings from the profile avatar or the navigation button. **Profile & appe
 ## Chat bar navigation
 
 The chat bar keeps content filters on the left and **Favorites**, **Search** and **More options** on the right. More options contains selection and timeline actions; keyboard arrows move through its available entries and Escape closes it. Filtering hides unrelated chat actions and the composer without deleting the draft. Search, Favorites and Export offer **Back to timeline**, returning focus to their initiating control. The compact and expanded layouts retain the same controls and order.
+
+## Expiring messages and auto-cleanup
+
+The composer timer applies a lifetime to the next Send. Choose a preset, a custom whole duration from 1 minute to 365 days, or a browser default. A confirmed send resets the timer to that default; a failed send keeps the choice. A queued file tail keeps the expiry selected for its original Send, including a retry. Older servers that acknowledge a send without applying its expiry produce an explicit warning and stop the remaining file queue.
+
+Message metadata shows the remaining lifetime and the exact local expiry on hover. **Auto-cleanup** in More options applies an age limit to the open shared timeline, including favorites. Enabling or shortening the limit first previews the affected count and requires a destructive confirmation. Changes are bound to the value read, so a change on another device must be reviewed again. The server removes due messages in bounded, recoverable batches and releases their files; changing message text does not extend its lifetime. Local visibility switches hide the timer or cleanup control without disabling server cleanup already set.

@@ -29,13 +29,16 @@ data class DisplayOptions(
     val automaticYouTubeThumbnails: Boolean = false,
     val inlineMedia: Boolean = true,
     val playBar: Boolean = true,
+    val defaultExpiry: Long = 0,
+    val expiringMessages: Boolean = true,
+    val autoCleanup: Boolean = true,
 ) {
     val profileConfigured: Boolean get() = aliasConfigured || photoConfigured
     fun encode(): String = JSONObject().put("alias", alias).put("photo", photo).put("theme", theme.name)
         .put("size", size.name).put("spacing", spacing.name).put("autoImages", automaticImages)
         .put("aliasConfigured", aliasConfigured).put("photoConfigured", photoConfigured)
         .put("offerTextFile", offerTextFile).put("paste", paste.name)
-        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).toString()
+        .put("showStorageIndicator", showStorageIndicator).put("storageStyle", storageStyle.name).put("favorites", favorites).put("groupFiles", groupFiles).put("autoYouTube", automaticYouTubeThumbnails).put("inlineMedia", inlineMedia).put("playBar", playBar).put("defaultExpiry", defaultExpiry).put("expiringMessages", expiringMessages).put("autoCleanup", autoCleanup).toString()
 
     companion object {
         private inline fun <reified T : Enum<T>> JSONObject.option(key: String, fallback: T): T =
@@ -44,13 +47,16 @@ data class DisplayOptions(
         fun decode(encoded: String): DisplayOptions = JSONObject(encoded).run {
             val alias = (opt("alias") as? String)?.takeIf(::validProfileName).orEmpty()
             val photo = (opt("photo") as? String)?.takeIf { it.length in 1..MAX_PHOTO_ENCODING }
+            val expiry = when (val raw = opt("defaultExpiry")) { is Int -> raw.toLong(); is Long -> raw; else -> 0L }
             DisplayOptions(alias, photo, option("theme", ThemeChoice.System), option("size", MessageSize.Standard),
                 option("spacing", Spacing.Comfortable), optBoolean("autoImages", true),
                 optBoolean("aliasConfigured", alias.isNotEmpty()), optBoolean("photoConfigured", photo != null),
                 optBoolean("offerTextFile", true), option("paste", PasteChoice.Ask),
-                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true))
+                optBoolean("showStorageIndicator", true), option("storageStyle", StorageStyle.Ring), optBoolean("favorites", true), optBoolean("groupFiles", true), false, optBoolean("autoYouTube", false), optBoolean("inlineMedia", true), optBoolean("playBar", true), expiry.takeIf(Durations::valid) ?: 0L, optBoolean("expiringMessages", true), optBoolean("autoCleanup", true))
         }
     }
 }
 
 internal fun validProfileName(value: String): Boolean = value.toByteArray(Charsets.UTF_8).size <= 64 && value.none(Char::isISOControl)
+
+internal val FerryUiState.showsExpiry: Boolean get() = display.expiringMessages && !legacyFeed

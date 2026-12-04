@@ -30,7 +30,7 @@ internal object TimelineJson {
         val protected = if (value.has("protected")) value.get("protected") == true else false
         if (!id.matches(key) || name.isBlank() || (key == ServerEndpoint.DEFAULT_TIMELINE && value.has("protected")) ||
             (value.has("protected") && value.get("protected") != true)) throw FerryProtocolException("Invalid timeline")
-        return TimelineInfo(key, name, protected, value.optLong("retention_seconds", 0).takeIf { it > 0 })
+        return TimelineInfo(key, name, protected, RetentionJson.optional(value))
     }
 
     fun catalog(bytes: ByteArray): List<TimelineInfo> = decode(bytes) { root ->

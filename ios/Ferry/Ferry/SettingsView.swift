@@ -78,6 +78,10 @@ struct SettingsView: View {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device · All timelines", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads.") }
             Section("Timeline features") {
+                Toggle("Expiring messages", isOn: prefs.$expiringMessages)
+                Text("Off hides the timer and sends new messages without expiry. Badges stay on expiring messages: the server still deletes them.").font(.footnote)
+                Toggle("Auto-cleanup", isOn: prefs.$autoCleanup)
+                Text("Off hides Auto-cleanup here. Auto-cleanup already set on the server keeps running.").font(.footnote)
                 Text("Off hides a feature on this device only. Nothing changes on the server.").font(.footnote).foregroundStyle(.secondary)
                 Toggle("Favorites", isOn: prefs.$favorites)
                 Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
