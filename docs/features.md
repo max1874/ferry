@@ -269,3 +269,7 @@ An online connector that advertises media support can receive one ordered file s
 Uploads are confirmed individually before the turn is submitted. Already uploaded files are shared Ferry messages and remain if turn admission fails. If an upload's outcome is unknown, inspect the timeline and discard or review the draft; Ferry does not resend the uncertain bytes or run only the caption. A rejected turn is not proof that earlier uploads disappeared.
 
 The connector can read only the exact admitted originals for its live lease, not arbitrary history. Returned files and optional final text publish together for that lease, with Agent attribution, and keep their original bytes. Saving a result on another device uses the normal file save flow. Cancelling or deleting cannot undo bytes a connector already received or external work it already performed.
+
+## Formatted Agent replies
+
+Web displays attributed Agent answers with conservative headings, paragraphs, lists, quotes, code, links and tables. It treats embedded HTML as text and uses Ferry's existing link controls. Ordinary messages and prompts stay plain. Search, copying and export preserve the original answer text; formatting does not rewrite the stored message or bypass preview settings. Native apps retain their normal text presentation.

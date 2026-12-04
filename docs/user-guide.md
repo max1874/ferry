@@ -118,6 +118,10 @@ When the connected worker supports media, select up to 16 files, add an optional
 
 If an upload stops or its acknowledgement is lost, some files may already be shared in the timeline. Check the shown state and receipt before retrying; do not assume the connector received a partial set or resend confirmed files. Returned files stay downloadable as originals. The connector receives only the admitted files for its turn, not a general file-browsing credential.
 
+### Read formatted Agent replies (Web)
+
+Agent replies can display headings, lists, tables, links and fenced code. Formatting is presentation; it does not execute HTML or confer authority on a button. **Copy** keeps the original reply text, including its Markdown. Follow an original link or download a returned file only when you choose to do so.
+
 ## Other ways to run
 
 Run the Server/Web app from a checkout with the Go version pinned by `go.mod`:
