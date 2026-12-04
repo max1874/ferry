@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 protocol FerryServicing {
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim
+    func notificationArrivals(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage
     func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload
     func revokeDevice(endpoint: ServerEndpoint, token: String, id: String) async throws
@@ -168,6 +169,13 @@ struct FerryClient: FerryServicing {
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy {
         try await json(endpoint: endpoint, path: "/api/v1/settings/access", method: password == nil ? "GET" : "PUT", token: token,
                        body: try password.map { try JSONSerialization.data(withJSONObject: ["password": $0]) })
+    }
+
+    func notificationArrivals(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+        guard after >= 0, afterRetraction >= 0 else { throw ClientError.invalidResponse }
+        return try await json(endpoint: endpoint, path: "/api/v1/messages", token: token,
+            query: [.init(name: "live_only", value: "1"), .init(name: "after", value: String(after)),
+                    .init(name: "after_retraction", value: String(afterRetraction)), .init(name: "limit", value: String(NotifyRules.pageSize))])
     }
 
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64 = 0, afterEdit: Int64 = 0) async throws -> MessagesPage {
@@ -438,6 +446,9 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func notificationArrivals(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64) async throws -> MessagesPage {
+        throw TransferIssue("Notifications are unavailable.")
+    }
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload {
         throw TransferIssue("Replies are not supported by this client adapter.")
     }

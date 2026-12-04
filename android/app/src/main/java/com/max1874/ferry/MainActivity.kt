@@ -1,5 +1,8 @@
 package com.max1874.ferry
 
+import android.Manifest
+import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
@@ -37,7 +40,7 @@ class MainActivity : ComponentActivity() {
                     contentStore = content,
                     defaultDeviceName = deviceName,
                     downloads = AndroidDownloadHost(applicationContext, settings),
-                ) as T
+                ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }
     }
@@ -47,9 +50,18 @@ class MainActivity : ComponentActivity() {
     private lateinit var camera: SystemCamera
     private var dropTargetVisible by mutableStateOf(false)
 
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        model.notificationPermissionResult()
+    }
+    private val notificationPrompt: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        model.notificationPrompt = notificationPrompt
+        if (savedInstanceState == null) openNotification(intent)
         secureWindow(protectsScreen(null))
         val pickers = FerryPickers(this, model)
         camera = SystemCamera(this, model, savedInstanceState?.getString("camera-ticket"))
@@ -69,14 +81,39 @@ class MainActivity : ComponentActivity() {
         if (secure) window.addFlags(FLAG_SECURE) else window.clearFlags(FLAG_SECURE)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openNotification(intent)
+    }
+
+    /** A tapped notification names a timeline; the model switches through the normal rules. Handled once. */
+    private fun openNotification(intent: Intent?) {
+        val (origin, timeline) = FerryNotices.target(intent) ?: return
+        intent?.action = Intent.ACTION_MAIN
+        model.openFromNotification(origin, timeline)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.enteredForeground()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        model.setWindowFocused(isTopResumedActivity) // Android 10+: false while another window (split screen, prompt) has focus.
+    }
+
     override fun onResume() {
         super.onResume()
+        if (Build.VERSION.SDK_INT < 29) model.setWindowFocused(true)
         model.setActive(true)
         model.start()
         if (host.childCount == 0) host.addView(screen)
     }
 
     override fun onPause() {
+        model.setWindowFocused(false)
         model.state.value.voice?.takeIf { it.recording }?.let { model.interruptVoice(it.ticket) }
         if (model.state.value.cameraTicket != null) model.setActive(false)
         if (protectsScreen(model.state.value)) {
@@ -97,13 +134,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         camera.close()
+        if (model.notificationPrompt === notificationPrompt) model.notificationPrompt = null
         super.onDestroy()
     }
 
     override fun onStop() {
         model.discardVoice()
         model.cancelPendingDrop()
-        if (!isChangingConfigurations) model.setActive(false)
+        if (!isChangingConfigurations) { model.enteredBackground(); model.setActive(false) }
         super.onStop()
     }
 }

@@ -133,6 +133,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Chat sender runs show shared profiles, preserve original device attribution, and regroup after paging and deletion.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Notifications are local and opt-in at the system permission boundary; background scheduling is opportunistic, and a configured local lock hides previews.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

@@ -35,6 +35,7 @@ struct SettingsView: View {
             } footer: {
                 Text("Your display name and photo are shared beside this device’s messages when the server supports them. The original device name stays visible. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
+            NotificationSettingsSection(model: model)
             Section("Appearance") {
                 Picker("Theme", selection: prefs.$theme) {
                     Text("System").tag(LocalPreferences.Theme.system)

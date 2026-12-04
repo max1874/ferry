@@ -14,6 +14,10 @@ final class LocalLock {
     private(set) var locked: Bool
     private var epoch = UUID()
     private var active = true
+    /// Called on the main actor as soon as the persisted privacy policy changes.
+    @ObservationIgnored var privacyChanged: (() -> Void)?
+
+    var hidesNotificationPreviews: Bool { enabled || defaults.object(forKey: Self.key) != nil }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -68,6 +72,7 @@ final class LocalLock {
             enabled = false
         }
         epoch = UUID()
+        privacyChanged?()
     }
 
     private func verify(_ password: String) async throws {

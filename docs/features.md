@@ -225,3 +225,11 @@ Changing timelines asks before discarding an unsent reply. Locking or ending the
 In the chat timeline, consecutive messages from one sender form a run. Its first row shows the current shared profile name above the bubble and the photo beside it, on the left for other devices and on the right for this device. Without a shared name or photo, Ferry uses the device name and the sender’s initial. Attributed connector replies use a robot icon.
 
 Web, Android and iOS recompute runs as history arrives or messages are deleted. Search, Favorites and filtered results keep their own result layout and source metadata. The recorded device name remains available in message details even when a shared name is displayed. Updating a profile changes its presentation; it does not change the stored sender or make the profile an identity-verification mechanism.
+
+## Local notifications
+
+In **Settings → Writing and sending → Notifications**, **Agent replies** starts on, **New messages** starts off, and **Show message preview** starts off. New-message notifications can cover all or selected timelines and either messages and files or files only. These choices belong to this installation. Ferry asks for system/browser permission only after an explicit choice or the first Agent turn, and does not repeatedly ask after refusal.
+
+Ferry does not notify about your own messages, old history, edits, deletions, stars or tag changes, or a timeline you are viewing. Opening a notification follows the normal switch review and preserves unsent work until you choose to discard it. A configured local lock suppresses message previews even if preview display is enabled.
+
+Notifications read new messages from your Ferry server with the stored device credential; they send no messages and download no attachments. There is no cloud push relay. Web requires an open tab, a secure context and browser support. Android schedules a roughly 15-minute background job and can follow this device's pending Agent turn with a foreground service for at most 30 minutes. iOS uses the background refresh time the system grants. Mobile background checks can run without the foreground app, but their timing depends on the operating system; force-stop, unavailable network and restricted background execution can prevent delivery. Cursors and preferences are stored, not message bodies.
