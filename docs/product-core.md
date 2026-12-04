@@ -114,7 +114,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 
 - **Decided (Max, 2026-11-30)**: API tokens are named, **Read only** or **Read and write**, shown once at creation, and can never manage devices, settings or timelines; revoking a token or its device ends access at once ([API tokens](features.md#scoped-api-tokens)).
 
-- **Decided (Max, 2026-11-30)**: a server holds up to 64 named timelines beside Default, which cannot be renamed or removed. Every read and write stays in its timeline; released apps use Default. Clearing or removing a timeline needs its typed phrase and never touches another timeline ([Shared timelines](features.md#shared-timelines)).
+- **Decided (Max, 2026-11-30)**: a server holds up to 64 timelines including Default, which cannot be renamed or removed. Every read and write stays in its timeline; released apps use Default. Clearing or removing a timeline needs its typed phrase and never touches another timeline ([Shared timelines](features.md#shared-timelines)).
 
 - **Decided (Max, 2026-11-30)**: the server forgets devices that have not contacted it for 183 days, except devices with API tokens, and skips the check when no device at all contacted it for 30 days. A device without recorded contact from an older release counts from the upgrade. Its messages stay ([Devices](features.md#devices-and-forgotten-connections)).
 

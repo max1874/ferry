@@ -4,6 +4,19 @@
 
 The README is the deployment guide. This document records the container boundary behind it: listen addresses, reverse proxies, the gates that protect them and the decisions that shaped them. The original 2026-08-30 test-server delivery and its pairing-era evidence follow as history.
 
+## Build the checked-out revision
+
+The default Compose model and release bundle continue to select the published image. For a source checkout, use both files:
+
+```sh
+docker compose -f compose.yaml -f compose.build.yaml config
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
+
+The build override selects this directory, names the image `ferry:local`, and uses `pull_policy: never`; a stale `FERRY_IMAGE` cannot substitute a published application image. Use the same file selection for backups and append custom overrides last. `scripts/check-compose.sh` renders both models without a daemon and checks their service, port and volume contract.
+
+The Docker build context includes only the server, its Go dependencies and embedded Web assets. Environment files, user data, native signing files and unrelated tooling stay outside it. No workflow or release packaging change is required.
+
 ## Listen address options
 
 | `FERRY_LISTEN_HOST` | Listener inside the container | Who can reach Ferry | Use when |
