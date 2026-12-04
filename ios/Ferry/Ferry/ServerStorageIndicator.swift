@@ -23,6 +23,8 @@ struct ServerStorageIndicator: View {
         let alias = prefs.alias.trimmingCharacters(in: .whitespacesAndNewlines)
         return alias.isEmpty ? (model.currentDevice?.name ?? "FerryDrop") : alias
     }
+    private var autoCleanup: Int? { prefs.autoCleanup ? model.retentionSeconds : nil }
+    private var subtitle: String { AutoCleanupReview.subtitle(model.timeline.name, autoCleanup) }
     private var detail: String {
         guard let sample else { return "Storage information unavailable." }
         let format = ByteCountFormatter()
@@ -37,12 +39,16 @@ struct ServerStorageIndicator: View {
                 Button(action: openProfile) {
                     HStack(spacing: 10) {
                         ringedPhoto
-                        Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            timelineLine.font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer(minLength: 0)
                     }.frame(minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open profile settings").accessibilityValue(Text(verbatim: name))
+                .accessibilityHint(Text(verbatim: subtitle))
                 .accessibilityIdentifier("current-device")
                 if style == .segments { segments.accessibilityHidden(true) }
             }
@@ -63,6 +69,23 @@ struct ServerStorageIndicator: View {
                     try await Task.sleep(until: next, clock: .continuous)
                 }
             } catch { /* Header hidden, local gate closed or session ended. */ }
+        }
+    }
+
+    /// "<timeline> · Auto-cleanup 1d" when it fits; otherwise the name gives way to a timer and the duration.
+    @ViewBuilder private var timelineLine: some View {
+        if let autoCleanup {
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: subtitle).lineLimit(1)
+                HStack(spacing: 2) {
+                    Text(verbatim: model.timeline.name).lineLimit(1)
+                    Text(verbatim: "·").fixedSize()
+                    Image(systemName: "timer")
+                    Text(verbatim: MessageExpiry.compact(autoCleanup)).fixedSize()
+                }
+            }
+        } else {
+            Text(verbatim: model.timeline.name).lineLimit(1)
         }
     }
 

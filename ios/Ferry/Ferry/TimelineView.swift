@@ -403,7 +403,6 @@ struct TimelineView: View {
         case .changeServer: model.beginServerChange()
         case .timeline(let next): model.requestTimeline(next, preparing: model.preparingFiles)
         case .manage(let mode): model.openTimelineEditor(mode, preparing: model.preparingFiles)
-        case .clearHistory: model.openClearHistory()
         }
     }
 

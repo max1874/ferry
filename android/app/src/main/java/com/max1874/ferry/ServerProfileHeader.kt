@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 /** The profile and storage details at the top of the navigation menu. */
 @Composable
 internal fun ServerProfileHeader(state: FerryUiState, model: FerryViewModel, visible: Boolean, openProfile: () -> Unit) {
-    val style = state.display.storageStyle.takeIf { state.display.showStorageIndicator }
+    val style = state.display.storageStyle.takeIf { state.display.showStorageIndicator && !state.legacyFeed }
     val sample = state.serverStorage.takeIf { state.phase == ConnectionPhase.CONNECTED }
     if (visible && state.canReadStorage && LocalWindowInfo.current.isWindowFocused) {
         LifecycleResumeEffect(model) {
@@ -50,8 +50,10 @@ internal fun ServerProfileHeader(state: FerryUiState, model: FerryViewModel, vis
                     state.senderPhotos, if (style == StorageStyle.Ring) 34.dp else 40.dp, model::requestSenderPhoto)
                 if (style == StorageStyle.Ring) StorageMeter(style, sample, Modifier.size(46.dp))
             }
-            Text(name, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TimelineSubtitle(state.timeline, cleanup = state.display.autoCleanup)
+            }
         }
         if (style != null) Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
             .semantics(mergeDescendants = true) {}) {

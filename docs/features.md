@@ -199,3 +199,7 @@ The chat bar accepts several types and several tags at once. Types match **any**
 ## Native cross-screen behavior
 
 Native Tags, search results and the playback bar share the same current timeline and message state. A delayed search result must not restore a tag removed by a newer live update, and disconnecting invalidates a pending assignment. On iOS, Tags can open while a filter is applied, playback can locate its message from the filtered view, and a file-group tag action exposes its pending or failed result. The Settings descriptions distinguish device preferences from changes shared by the server.
+
+## Native navigation menu
+
+The native navigation menu keeps the profile and storage summary at the top, followed by the current shared timeline and its management controls. Its destinations follow the same order: Tags, Export chat, Devices, Settings and Change server. The chat bar owns Clear history and selection actions. Its More menu stays hidden while filtering, so a filtered result does not expose actions meant for the complete timeline.
