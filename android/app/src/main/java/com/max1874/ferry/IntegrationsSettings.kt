@@ -1,5 +1,8 @@
 package com.max1874.ferry
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -27,6 +30,8 @@ internal fun IntegrationsSettings(state: FerryUiState, model: FerryViewModel) {
             Checkbox(ai?.enabled == true, onCheckedChange = null, enabled = ai?.canOperate == true && !panel.aiBusy); Text("AI compatibility")
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!panel.aiBusy && ai?.enabled == true) Box(Modifier.size(8.dp).background(
+                if (ai.online) Color(0xFF6FCF97) else Color(0xFFF28B82), CircleShape))
             Text(when {
                 panel.aiBusy -> "Updating…"
                 ai == null -> panel.aiError ?: if (connected) "Checking AI compatibility…" else "Connect to a server to manage AI compatibility."

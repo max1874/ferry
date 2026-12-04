@@ -273,3 +273,7 @@ The connector can read only the exact admitted originals for its live lease, not
 ## Formatted Agent replies
 
 Web displays attributed Agent answers with conservative headings, paragraphs, lists, quotes, code, links and tables. It treats embedded HTML as text and uses Ferry's existing link controls. Ordinary messages and prompts stay plain. Search, copying and export preserve the original answer text; formatting does not rewrite the stored message or bypass preview settings. Native apps retain their normal text presentation.
+
+## Connector status
+
+Integrations shows a green or red dot beside the connector's online/offline text on Web, Android and iOS. It reflects Ferry's current connector observation, not device presence or a promise that a model will complete the next task. Refresh after a connection change; an unavailable or stale descriptor cannot authorize a new turn.

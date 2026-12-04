@@ -947,3 +947,7 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
   #interaction-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #interaction-state, #interaction-feedback { max-height: 18vh; max-height: 18dvh; overflow-y: auto; }
 }
+
+/* The Agent connector's state in Settings: a soft dot beside the text, which still says online or offline. */
+#ai-status[data-connector]::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; vertical-align: 1px; background: #6fcf97; }
+#ai-status[data-connector="offline"]::before { background: #f28b82; }
