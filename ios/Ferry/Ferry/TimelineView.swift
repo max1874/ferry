@@ -96,7 +96,8 @@ struct TimelineView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { proxy in
+            // Two statements: as one expression the chain is too long for Xcode 26 to type-check.
+            let screen = ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
                         if (model.timelineBefore ?? 0) > 0 {
@@ -307,6 +308,7 @@ struct TimelineView: View {
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
                 if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text).playbackBar(model.playback) }
             }
+            screen
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0).playbackBar(model.playback) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
