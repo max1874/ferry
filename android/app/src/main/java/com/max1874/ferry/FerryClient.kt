@@ -18,6 +18,10 @@ interface FerryService {
     suspend fun join(endpoint: ServerEndpoint, deviceName: String, password: String): AccessClaim
     suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice
     suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo = SessionInfo(session(endpoint, token))
+    suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage =
+        throw FerryProtocolException("Notifications are unavailable.")
+    suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long =
+        throw FerryProtocolException("Notifications are unavailable.")
     suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage
     suspend fun revokeDevice(endpoint: ServerEndpoint, token: String, id: String): Unit = throw FerryProtocolException("Device revocation is unavailable.")
     suspend fun devices(endpoint: ServerEndpoint, token: String): List<FerryDevice>
@@ -147,6 +151,18 @@ class FerryClient(
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body))
     }
+
+    override suspend fun arrivals(endpoint: ServerEndpoint, token: String, after: Long, limit: Int): MessagesPage = withContext(dispatcher) {
+        require(after >= 0 && limit in 1..NOTIFY_PAGE)
+        forwardPage(endpoint, token, "after=$after&limit=$limit")
+    }
+
+    override suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long = withContext(dispatcher) {
+        FerryJson.history(jsonRequest(endpoint.content("/api/v1/messages", "history=timeline&limit=1"), "GET", token), History.TIMELINE, 0).nextCursor
+    }
+
+    private suspend fun forwardPage(endpoint: ServerEndpoint, token: String, query: String) =
+        FerryJson.messages(jsonRequest(endpoint.content("/api/v1/messages", "live_only=1&$query"), "GET", token))
 
     override suspend fun serverStorage(endpoint: ServerEndpoint, token: String): ServerStorage =
         FerryJson.serverStorage(jsonRequest(endpoint.route("/api/v1/server/storage"), "GET", token, responseLimit = 4096))

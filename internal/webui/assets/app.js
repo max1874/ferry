@@ -272,7 +272,7 @@ const timelines = createTimelines({
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
-  onListChange: () => { syncAutoCleanup(); messageTags.timelinesChanged(); },
+  onListChange: () => { syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -298,7 +298,7 @@ function syncAutoCleanup() {
 }
 
 const pager = createTimelinePager({
-  session: () => localGate.open && currentDevice && timelines.ready && !document.hidden && authController.signal,
+  session: () => localGate.open && currentDevice && timelines.ready && (!document.hidden || notifications.followsOpen) && authController.signal,
   read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query() + messageTags.query(),
   applyHistory, applyFeed, captureAnchor: captureTimelineAnchor, changed: updateHistoryControls,
   failed(reason, older) {
@@ -315,6 +315,20 @@ const historyMotion = createHistoryPrefetch({
   load: loadHistoryPage,
 });
 
+
+const notifications = createNotifications({
+  session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
+  room: () => timelines.id, rooms: () => timelines.rooms, managed: () => '',
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  open(target) {
+    if (document.querySelector('dialog[open]')) return; // Never act under a modal.
+    // Like the sidebar's Timeline item, except that a running export keeps its page.
+    if (target === timelines.id) { if (activeView !== 'timeline' && !exportManager.busy) selectView('timeline'); return; }
+    // The same native control and review (unsent work, busy transfers) as choosing the name.
+    const select = document.querySelector('#timeline-select');
+    select.value = target; select.dispatchEvent(new Event('change'));
+  },
+});
 
 searchButton.addEventListener('click', () => { selectView('search'); document.querySelector('#search-query').focus(); });
 document.querySelector('#search-back').addEventListener('click',()=>{selectView('timeline');searchButton.focus({preventScroll:true});});
@@ -640,7 +654,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
-  replyQuote.reset(); senderRuns.reset(); supportsReplies = supportsReplyGroups = false;
+  replyQuote.reset(); senderRuns.reset(); notifications.reset(); supportsReplies = supportsReplyGroups = false;
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   tagsPage.hidden = true;
@@ -1992,6 +2006,7 @@ function applyFeed(page, limit, more) {
   currentEdits.advanced(page.next_cursor);
   if (page.messages.length || page.edited_messages?.length || page.retracted_ids?.length) messageSearch.markChanged();
   timelineFilter.feedChanged(page);
+  if (pager.liveOnly) notifications.openFeed(page.messages);
   const moreStars = favorites.readPage(page, limit, more);
   confirmFeed(page);
   senderRuns.refresh();
@@ -2166,12 +2181,14 @@ async function joinAccess(password) {
 }
 
 function pollServer() {
-  if (!localGate.open || document.hidden) return;
+  if (!localGate.open) return;
+  notifications.tick();
   if (currentDevice) {
-    loadMessages();
+    if (!document.hidden || notifications.followsOpen) loadMessages();
+    if (document.hidden) return;
     void sidebarLayout.footer.poll();
     void timelines.refresh();
-  } else if (deviceToken) {
+  } else if (deviceToken && !document.hidden) {
     loadSession();
   }
 }

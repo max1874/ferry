@@ -15,7 +15,7 @@ internal data class PickRequest(val kind: PickKind, val ticket: String? = null, 
 
 /** Registrations survive removal of the private composition. Request contents live only in the ViewModel. */
 internal class FerryPickers(private val activity: ComponentActivity, private val model: FerryViewModel) {
-    private val notificationPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    private val notificationPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { model.notificationPermissionResult() }
     private val photos = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_QUEUED_FILES)) {
         model.pickerResult(PickKind.Photos, it.map { uri -> uri.takeIf { it.scheme == "content" }?.toString() })
     }
