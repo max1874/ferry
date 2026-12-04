@@ -177,6 +177,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		editsSchema,
 		favoritesSchema,
 		exportStateSchema,
+		integrationTokensSchema,
 	}
 	for _, statement := range statements {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {

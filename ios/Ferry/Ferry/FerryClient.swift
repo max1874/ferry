@@ -23,6 +23,10 @@ protocol FerryServicing {
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
+    func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken]
+    func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken
+    func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken
+    func revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws
     func accessPolicy(endpoint: ServerEndpoint, token: String, password: String?) async throws -> AccessPolicy
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64) async throws -> MessagesPage
@@ -383,6 +387,11 @@ struct FerryClient: FerryServicing {
 
 // Existing service doubles and older integrations retain their feed implementation.
 extension FerryServicing {
+    func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken] { throw TransferIssue("Tokens are unavailable on this server.") }
+    func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken { throw TransferIssue("Tokens are unavailable on this server.") }
+    func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken { throw TransferIssue("Tokens are unavailable on this server.") }
+    func revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws { throw TransferIssue("Tokens are unavailable on this server.") }
+
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload {
         try await sendFile(endpoint: endpoint, token: token, file: file)
     }

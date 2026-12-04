@@ -30,6 +30,10 @@ interface FerryService {
     suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long): Long
     /** Reads the server-wide link preview switch, or sets it to [enabled]; the answer is the stored value. */
     suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean? = null): Boolean = false
+    suspend fun integrations(endpoint: ServerEndpoint, token: String): List<IntegrationToken> = throw FerryProtocolException("Tokens are unavailable.")
+    suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken = throw FerryProtocolException("Tokens are unavailable.")
+    suspend fun regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String): IssuedToken = throw FerryProtocolException("Tokens are unavailable.")
+    suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) { throw FerryProtocolException("Tokens are unavailable.") }
     suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String? = null): Boolean
     suspend fun messages(endpoint: ServerEndpoint, token: String, after: Long, afterRetraction: Long = 0, afterEdit: Long = 0): MessagesPage
     suspend fun history(endpoint: ServerEndpoint, token: String, kind: History, before: Long = 0): HistoryPage = throw PagingUnavailable(plainFeed = true)
@@ -193,6 +197,32 @@ class FerryClient(
             else jsonRequest(url, "PUT", token, FerryJson.linkPreviewsBody(enabled)))
         if (enabled != null && stored != enabled) throw FerryProtocolException("The server did not confirm link previews.")
         return stored
+    }
+
+    override suspend fun integrations(endpoint: ServerEndpoint, token: String): List<IntegrationToken> =
+        IntegrationJson.list(jsonRequest(endpoint.url("/api/v1/settings/integrations"), "GET", token))
+
+    override suspend fun createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?): IssuedToken =
+        IntegrationJson.issued(jsonRequest(endpoint.url("/api/v1/settings/integrations"), "POST", token,
+            IntegrationJson.createBody(name, scope, timeline), responseLimit = 4096))
+
+    override suspend fun regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String): IssuedToken {
+        FerryJson.requireId(id)
+        return IntegrationJson.issued(jsonRequest(endpoint.url("/api/v1/settings/integrations/$id/regenerate"), "POST", token,
+            responseLimit = 4096))
+    }
+
+    override suspend fun revokeIntegration(endpoint: ServerEndpoint, token: String, id: String) = withContext(dispatcher) {
+        FerryJson.requireId(id)
+        val connection = configured(endpoint.url("/api/v1/settings/integrations/$id"), "DELETE", token)
+        val cancellation = disconnectOnCancellation(connection)
+        try {
+            val status = connection.responseCode
+            if (status != 204) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+        } finally {
+            cancellation?.dispose()
+            connection.disconnect()
+        }
     }
 
     override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {

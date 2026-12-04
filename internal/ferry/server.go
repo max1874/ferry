@@ -65,24 +65,24 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 }
 
 func (s *server) routes(boundary boundaryPolicy) http.Handler {
-	api := http.NewServeMux()
+	api := newProtectedAPI()
 	api.HandleFunc("GET /api/v1/session", s.session)
 	api.HandleFunc("GET /api/v1/server/storage", s.serverStorage)
-	api.HandleFunc("GET /api/v1/messages", s.listMessages)
-	api.HandleFunc("PUT /api/v1/messages/{message_id}/favorite", s.updateFavorite)
+	api.route("GET /api/v1/messages", readContent, s.listMessages)
+	api.route("PUT /api/v1/messages/{message_id}/favorite", writeContent, s.updateFavorite)
 	api.HandleFunc("POST /api/v1/messages/{message_id}/link-preview", s.linkPreview)
-	api.HandleFunc("GET /api/v1/favorites", s.listFavorites)
-	api.HandleFunc("GET /api/v1/search", s.searchMessages)
-	api.HandleFunc("GET /api/v1/export", s.exportTimeline)
+	api.route("GET /api/v1/favorites", readContent, s.listFavorites)
+	api.route("GET /api/v1/search", readContent, s.searchMessages)
+	api.route("GET /api/v1/export", readContent, s.exportTimeline)
 	api.HandleFunc("POST /api/v1/export/zip-link", s.createZIPLink)
 	api.HandleFunc("GET /api/v1/downloads/{ticket}/status", s.downloadStatus)
-	api.HandleFunc("DELETE /api/v1/messages/{message_id}", s.retractMessage)
-	api.HandleFunc("POST /api/v1/messages/text", s.createText)
-	api.HandleFunc("PUT /api/v1/messages/{message_id}/text", s.editText)
-	api.HandleFunc("POST /api/v1/messages/file", s.createFile)
+	api.route("DELETE /api/v1/messages/{message_id}", writeContent, s.retractMessage)
+	api.route("POST /api/v1/messages/text", writeContent, s.createText)
+	api.route("PUT /api/v1/messages/{message_id}/text", writeContent, s.editText)
+	api.route("POST /api/v1/messages/file", writeContent, s.createFile)
 	api.HandleFunc("POST /api/v1/export/group-zip-link", s.createGroupZIPLink)
-	api.HandleFunc("GET /api/v1/files/{message_id}", s.downloadFile)
-	api.HandleFunc("GET /api/v1/files/{message_id}/preview", s.previewFile)
+	api.route("GET /api/v1/files/{message_id}", readContent, s.downloadFile)
+	api.route("GET /api/v1/files/{message_id}/preview", readContent, s.previewFile)
 	api.HandleFunc("POST /api/v1/files/{message_id}/link", s.createDownloadLink)
 	api.HandleFunc("GET /api/v1/devices", s.listDevices)
 	api.HandleFunc("DELETE /api/v1/devices/{device_id}", s.deleteDevice)
@@ -98,13 +98,18 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("GET /api/v1/settings/link-previews", s.linkPreviewSettings)
 	api.HandleFunc("PUT /api/v1/settings/link-previews", s.updateLinkPreviewSettings)
 
+	api.HandleFunc("GET /api/v1/settings/integrations", s.listIntegrations)
+	api.HandleFunc("POST /api/v1/settings/integrations", s.createIntegration)
+	api.HandleFunc("POST /api/v1/settings/integrations/{integration_id}/regenerate", s.regenerateIntegration)
+	api.HandleFunc("DELETE /api/v1/settings/integrations/{integration_id}", s.revokeIntegration)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/access", s.accessStatus)
 	mux.HandleFunc("POST /api/v1/access/join", s.join)
 	mux.HandleFunc("GET /api/v1/downloads/{ticket}", s.downloadByLink)
 	mux.Handle("GET /api/v1/export/downloads/{ticket}", noStore(http.HandlerFunc(s.downloadZIP)))
-	mux.Handle("/api/v1/", noStore(s.requireDevice(api)))
+	mux.Handle("/api/v1/", noStore(s.requireBearer(api)))
 	mux.Handle("/", webui.Handler())
 	return requestBoundary(securityHeaders(mux), boundary)
 }
@@ -246,19 +251,36 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 
 type deviceContextKey struct{}
 
-func (s *server) requireDevice(next http.Handler) http.Handler {
+func (s *server) requireBearer(api *protectedAPI) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := requestDeviceToken(r)
 		if !ok {
 			s.unauthorized(w)
 			return
 		}
-		hash, ok := hashDeviceToken(token)
-		if !ok {
+		ctx := r.Context()
+		var device Device
+		var err error
+		if hash, valid := hashDeviceToken(token); valid {
+			device, err = s.store.AuthenticateDevice(ctx, hash)
+			if err == nil {
+				// Only the device's own token is its contact; an integration acting for it is not.
+				if seenErr := s.store.markSeen(ctx, device.ID, s.now()); seenErr != nil {
+					s.logger.Printf("%v", seenErr)
+				}
+			}
+		} else if strings.HasPrefix(token, integrationTokenPrefix) {
+			var credential integrationCredential
+			device, credential, err = s.store.integrationLogin(ctx, token)
+			ctx = context.WithValue(ctx, integrationContextKey{}, credential)
+			if err == nil && !api.allowsIntegration(r, credential.scope) {
+				writeError(w, http.StatusForbidden, "insufficient_scope", "this integration token cannot perform that action")
+				return
+			}
+		} else {
 			s.unauthorized(w)
 			return
 		}
-		device, err := s.store.AuthenticateDevice(r.Context(), hash)
 		if errors.Is(err, ErrNotFound) {
 			s.unauthorized(w)
 			return
@@ -267,11 +289,8 @@ func (s *server) requireDevice(next http.Handler) http.Handler {
 			s.internalError(w, err)
 			return
 		}
-		if err := s.store.markSeen(r.Context(), device.ID, s.now()); err != nil {
-			s.logger.Printf("record device contact: %v", err)
-		}
-		ctx := context.WithValue(r.Context(), deviceContextKey{}, device)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		ctx = context.WithValue(ctx, deviceContextKey{}, device)
+		api.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -552,7 +571,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	var messages any
 	var nextCursor int64
-	if modern || includeFavorites || liveOnly {
+	if modern || includeFavorites || liveOnly || r.Context().Value(integrationContextKey{}) != nil {
 		var rows []Message
 		rows, nextCursor, err = s.store.listMessagesAfter(r.Context(), after, limit, liveOnly)
 		for i := range rows {
