@@ -88,7 +88,7 @@ except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
 | 签发设备 | `POST /settings/integrations`，请求体 `{name, scope:"ai_bridge", timeline_id}` | `201` 返回仅显示一次的 `token` 和令牌元数据。每条托管时间线最多绑定一个 AI 令牌。只有签发设备能通过无请求体的 `POST /settings/integrations/{integration_id}/regenerate` 获取替代密钥。任何已加入设备都能通过无请求体的 `DELETE /settings/integrations/{integration_id}` 撤销令牌，关闭功能后仍可操作。 |
 | 已加入的操作者 | `POST /timelines/{timeline_id}/interactions`，请求体 `{id, revision, kind, text}` 或 `{id, revision, kind:"action", callback_data}` | 每次明确提交时生成随机 `id`。`prompt` 始终是字面文本；`command` 必须匹配已公布的命令及参数。新提交返回 `201`，确认之前完全相同的提交返回 `200`。 |
 | 连接器 | `POST /ai/claim`，请求体 `{client_id, busy}`，可加 `controls_version` | `200 {generation, queue_count, job}`。支持媒体的 V2 客户端还按下文协商媒体 v1。首次用新的随机 `client_id` 轮询会绑定本次连接并返回 `job:null`。之后当前无任务可领时也返回 `job:null`（不是 `204`，也不是错误）。否则 `job` 为 `{id, lease, kind, text}`。`queue_count` 只统计本次领取后仍等待的轮次，不含控制命令或已领取轮次。领取 `/stop` 或 `/queue clear` 时还会返回 `cleared_count`，即使其为零。 |
-| 连接器 | 以 JSON 调用 `POST /ai/result`，请求体 `{client_id, generation, id, lease, text}` | 原样带回领取时的标识符。结果只能是非空白的最终显示文本（≤65,536 UTF-8 字节）；不要发内部推理、流片段、工具事件或密钥。可附 `inline_keyboard`；已知失败用安全的 `text` 和 `error:true`，不带按钮。`200 {message_id}` 标识实际的助手消息。已接受的相同发布可再次确认而不重复生成消息；不要重新执行任务。 |
+| 连接器 | 以 JSON 调用 `POST /ai/result`，请求体 `{client_id, generation, id, lease, text}` | 原样带回领取时的标识符。结果只能是非空白的最终显示文本（≤65,536 UTF-8 字节）；不要发内部推理、流片段、工具事件或密钥。进行中的工作走可选的[实时进度](#可选的实时进度)通道，它永远不能代替这次发布。可附 `inline_keyboard`；已知失败用安全的 `text` 和 `error:true`，不带按钮。`200 {message_id}` 标识实际的助手消息。已接受的相同发布可再次确认而不重复生成消息；不要重新执行任务。 |
 | 发起交互的设备 | `GET /timelines/{timeline_id}/interactions/{id}` | 即使已禁用或离线也可查询自己的回执：`queued`、`claimed`、`completed`、`failed`、`cancelled` 或 `unknown`。超时、确认丢失或结果不确定时，**停止并按 ID 核对**；不要重发、回放历史、降级领取或再次执行结果未知的轮次。清空托管时间线也会删除回执；`404` 不能证明任务从未执行。 |
 
 **心跳与调度。** 轮询间隔必须短于 15 秒，忙碌时也一样。实际连接器在长轮次中须用 `busy:true` 继续轮询：可以领控制命令，不会领到另一轮次或会话切换任务。同一时刻只发一个领取请求。领取非轮次命令后，不结算就不能领取其他任务。连接器进程退出后，先等待其心跳过期，再启动新进程。心跳过期会取消排队任务，将已领取任务标为未知，并停用该 `client_id`。代号变化（包括重启、清空托管时间线、关闭 AI 或轮换令牌）会使旧结果失效。失败时不要转投其他时间线、后端或会话。
@@ -103,6 +103,17 @@ except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
 4. **连接器 → Ferry：** 纯文本结果或已知失败仍使用原 JSON 协议。只有已协商媒体 v1 且持有 `kind:"prompt"` 租约时才能返回文件；原提问不必含附件。`action` 和所有 `command`（含 `/continue`）都用 JSON 返回结果，对这些任务提交 multipart 会被拒绝（`409 ai_stale`）。对符合条件的提问，只发**一个** `multipart/form-data` 请求到 `POST /ai/result`：第一项必须是名为 `result`、无文件名的表单字段，其内容为 JSON `{client_id,generation,id,lease,text[,inline_keyboard]}`；之后按顺序为每个文件发送一个**同名 `file`** 的文件项，附安全的基本文件名（≤255 UTF-8 字节，不使用保留设备名，不含路径分隔符、控制字符、首尾空白或末尾句点）和具体的内容类型。发送原始字节，不使用传输编码；multipart 元数据中不要包含 `error` 字段。有文件时 `text` 可为 `""`；没有文件时文本不能全为空白。服务端在接收文件前和提交时校验权限。文件和随附文字一起可见，均由服务端标记 `agent:true`。若有文字，`200 {message_id}` 标识文本消息，否则标识第一个文件。只有该代表项可以附带可选菜单。模型写出的路径、网址或标记不等于文件结果。
 
 **失败和存留期限。** 未收齐输入就不要启动模型。若处理明确失败且租约仍有效，用 JSON 返回 `error:true` 和安全的错误文本，不附文件或按钮。结果上传失败时，不得显示半批文件。若 POST 的结果不明，先停下；发起设备可查回执和共享输出。不要重复执行、再传一份或自动改发到别处。完成、失败、取消时都要清理私有临时文件；后续轮次不可依赖这些路径。处理前的核验只说明 Ferry 核验那一刻的状态，不是跨 Ferry 与远端模型或语音服务的原子操作；授权可能在后续处理中被撤销，原件也可能被撤回。发布结果时会再次核验权限，但核验和撤回都无法抹去工具、用户、服务方或备份已经得到的副本。
+
+
+### 可选的实时进度
+
+**轮次进行时展示工作过程；最终回答照常发布。** 已领取的轮次通道任务（`prompt`、`action` 或 `/continue`，不含其他命令）在执行期间，连接器可调用 `POST /ai/progress`，请求体恰好为 `{client_id, generation, id, lease, sequence, blocks}`。每次请求都是一份**完整快照**，替换该任务之前的快照。只有当 `sequence`（1 到 2⁵³−1 的整数）大于已存值时 Ferry 才保存，并返回 `200 {sequence}`，其值为最新存储的序号；较旧或重复的快照不改变任何内容。`blocks` 按显示顺序包含 0–64 项，每项恰好为 `{type:"thinking", text}`、`{type:"text", text}` 或 `{type:"tool", name, input, status}`（可另带 `output`），其中 `status` 为 `running`、`done` 或 `error`。`text`、`input`、`output` 各不超过 32,768 UTF-8 字节，可以为空；`name` 为 1–128 字节且不含控制字符；所有字符串合计不超过 262,144 字节。未知类型或状态、多余、缺少或重复的字段、任一字符串含 Ferry 集成凭据，或违反其他限制，均返回 `400`。
+
+每份快照都按发布结果的标准重新核验权限：有效的 AI 令牌、当前 `generation`、心跳新鲜的 `client_id`、领取时的确切 `lease`，以及仍然有效的来源。否则返回 `409 ai_stale`；任务一旦已发布、已取消或变为未知，之后的快照都已过期，应停止发送。进度不会续期心跳或租约，也不改变任务：照常轮询，并用 `/ai/result` 发布最终回答。不支持此接口的服务端会拒绝该路径（`403 insufficient_scope` 或 `404`）；本次激活应视为不支持，继续照常发布结果。
+
+**谁能看到。** 轮次进行期间，每台已加入的设备都能在托管时间线中实时看到这些快照，包括思考过程、工具输入和工具输出。只发送你愿意让这些人看到的内容：隐去密钥、令牌、凭据和个人数据，过长的输出请改为摘要。进度是临时数据：服务端只把快照保存在内存中，从不写入数据库、历史、搜索、导出或备份，重启即丢失。
+
+设备通过 `GET /timelines/{timeline_id}/ai/progress` 读取（仅限设备令牌、须为已启用的托管时间线）。带上前一次响应中的 `epoch` 和 `after` 时，最多等待 25 秒直到有变化；否则立即返回。列出的每个轮次都标明其来源消息：任务仍处于已领取状态时为 `working`，发布后为 `completed` 并带回复的 `message_id`。已完成快照的服务端可读期限最多为发布后的 120 秒，也可能为满足内存上限而更早淘汰；过期清理在后续读写时执行。客户端可以在此期限之后继续在当前视图中保留折叠的 Activity 摘要，最多保留 32 个已完成轮次，直到视图重置或缓存淘汰。这份本地缓存不会随消息保存。响应中从不包含任务 ID、租约、客户端 ID 或所属设备。
 
 
 ### 有类型的控制：选择协议版本，而非自定义命令列表

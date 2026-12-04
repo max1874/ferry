@@ -306,11 +306,3 @@ func (s *server) aiMenu(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"message_id": id, "edit_sequence": version}, 200, err
 	})
 }
-
-// A publication is acknowledged only after the fenced transaction commits.
-func (s *server) aiPublishCommitted(ctx context.Context, p aiPublication, files ...aiStagedArtifact) (any, int, error) {
-	return s.aiTransaction(ctx, true, func(ctx context.Context, tx *sql.Tx, timeline, generation string) (any, int, error) {
-		id, err := s.store.aiPublish(ctx, tx, timeline, generation, p, files...)
-		return map[string]string{"message_id": id}, 200, err
-	})
-}

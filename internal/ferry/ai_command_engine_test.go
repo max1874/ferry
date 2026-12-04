@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 )
 
 type commandFixture struct {
@@ -43,7 +44,7 @@ func newCommandFixture(t *testing.T) *commandFixture {
 	}
 	bridge := context.WithValue(t.Context(), deviceContextKey{}, device)
 	bridge = context.WithValue(bridge, integrationContextKey{}, credential)
-	f := &commandFixture{t: t, store: store, server: &server{store: store}, owner: owner, peer: peer,
+	f := &commandFixture{t: t, store: store, server: &server{store: store, aiProgress: newAIProgressHub(time.Now)}, owner: owner, peer: peer,
 		operator: withTimeline(ctx, status.TimelineID), connector: bridge,
 		timeline: status.TimelineID, generation: status.Revision, client: replyTestID(t), grant: issued.ID}
 	c, err := f.next(false)

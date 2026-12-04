@@ -281,3 +281,9 @@ Integrations shows a green or red dot beside the connector's online/offline text
 ## The empty Agent timeline
 
 An empty managed Agent timeline on Web explains that you can write to the connector or type **/** for its commands, then press **Send**. It does not offer the ordinary device-connection guide. Ordinary empty timelines keep **Connect another device**. The guide follows actual empty history and sends nothing by itself.
+
+## Live Agent activity
+
+A compatible connector can publish transient progress for a claimed turn: thinking text, tool calls with their inputs and outputs, and the answer so far. Web, Android and iOS display it while an authorized operator views the managed timeline. Expand a tool to inspect its details. The connector chooses what to publish, and every operator with access to that timeline can see it.
+
+When the final reply arrives, the client keeps the observed work in a collapsed **Activity** disclosure under that reply. This is presentation for the current view, not permanent chat history. The client can keep up to 32 observed summaries until the view resets or an entry is evicted. Server progress lives only in memory: completed snapshots are available for up to 120 seconds, may be evicted sooner, and expire on the next read or write. A server restart clears that server state. Progress is not searched, exported or backed up. Leaving or locking the view stops active progress reads. Progress never renews a lease, changes job authority or replaces final result publication; a missing progress snapshot is not a failed or completed turn.

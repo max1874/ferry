@@ -342,12 +342,17 @@ private fun TimelineScreen(
         if (index >= 0) { atBottom = false; listState.scrollToItem(index + if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0) }
     }
     val historyHead = if (filtered == null && !state.legacyFeed && state.timelinePage.before != 0L) 1 else 0
+    val working = if (filtered == null && state.timelineProtected) state.agent.progress.working else emptyList()
     val count = rows.size + historyHead
     val follow = batch == null &&
         JumpToLatest.follows(previousCount, count, atBottom)
     SideEffect {
         previousCount = count
-        if (follow) listState.requestScrollToItem(count - 1)
+        if (follow) listState.requestScrollToItem(count + working.size - 1)
+    }
+    LaunchedEffect(working) {
+        if (working.isNotEmpty() && batch == null && atBottom && !listState.isScrollInProgress && state.reveal == null)
+            listState.scrollToItem(count + working.size - 1)
     }
     // The selection footer keeps the composer's height, so the list does not move when selection starts.
     var composerHeight by remember { mutableStateOf(0) }
@@ -415,7 +420,7 @@ private fun TimelineScreen(
                 Modifier.padding(horizontal = 18.dp), style = MaterialTheme.typography.bodySmall)
             if (filtered.error != null || filtered.changed) TextButton({ model.search() }) { Text("Refresh filter") }
         }
-        if (displayed.isEmpty()) {
+        if (displayed.isEmpty() && working.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (filtered == null && !state.legacyFeed && state.timelinePage.before == null) "Loading history…" else if (filtered == null) "Ready to ferry" else "No matching messages", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -443,13 +448,16 @@ private fun TimelineScreen(
                         SenderRunRow(runStarts[row.key], first.isCurrentDevice, state, model) { TimelineEntryRow(row, rowState, model, onDownload) }
                     } else TimelineEntryRow(row, rowState, model, onDownload)
                 }
+                items(working, key = { "agent:working:" + it.source }, contentType = { "agent:working" }) { turn ->
+                    WorkingBubble(turn) { AgentLiveText(it, state.display) }
+                }
                 if (filtered != null && filtered.nextBefore != 0L) item(key = "filter:more") {
                     OutlinedButton({ model.search(more = true) }, enabled = !filtered.busy) { Text("Load more matches") }
                 }
             }
             // Return to the newest message without sending the draft.
             if (filtered == null && awayFromNewest) SmallFloatingActionButton(
-                onClick = { atBottom = true; listState.requestScrollToItem(rows.lastIndex + historyHead) },
+                onClick = { atBottom = true; listState.requestScrollToItem(count + working.size - 1) },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp).size(40.dp)
                     .semantics { contentDescription = "Jump to latest message" },
                 shape = CircleShape,
@@ -581,7 +589,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
-            if (!browseOnly && state.timelineProtected) ReplyKeyboard(message, state, model)
+            if (!browseOnly && state.timelineProtected) {
+                ReplyKeyboard(message, state, model)
+                if (message.agent) state.agent.progress.activity[message.id]?.let { ActivityDisclosure(it) }
+            }
             failure?.let { ErrorText(it) }
             if (message.id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
             state.favorites.errors[message.id]?.let { ErrorText(it) }

@@ -34,6 +34,9 @@ type server struct {
 	zipLinks    zipLinks
 	readPreview func(context.Context, *url.URL, previewKind) ([]byte, string)
 	previews    previewSlots
+	// Transient connector progress for the managed timeline; memory only.
+	aiProgress   *aiProgressHub
+	progressWait time.Duration
 }
 
 type HandlerOptions struct {
@@ -42,6 +45,8 @@ type HandlerOptions struct {
 	// such as "https://ferry.example.com". Empty disables proxy access.
 	TrustedOrigin string
 	Logger        *log.Logger
+	// Tests shorten the live progress long-poll; zero uses the default.
+	progressWait time.Duration
 }
 
 func NewHandler(store *Store, options HandlerOptions) http.Handler {
@@ -60,7 +65,16 @@ func newHandler(store *Store, options HandlerOptions, now func() time.Time) http
 		}
 		boundary.trusted = &origin
 	}
-	s := &server{store: store, logger: options.Logger, now: now, links: downloadLinks{entries: map[[32]byte]downloadLink{}}, readPreview: publicPreviewWeb().read}
+	s := &server{
+		store: store, logger: options.Logger, now: now,
+		links:        downloadLinks{entries: map[[32]byte]downloadLink{}},
+		readPreview:  publicPreviewWeb().read,
+		aiProgress:   newAIProgressHub(now),
+		progressWait: aiProgressDefaultWait,
+	}
+	if options.progressWait > 0 {
+		s.progressWait = options.progressWait
+	}
 	return s.routes(boundary)
 }
 
@@ -89,6 +103,7 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.route("POST /api/v1/ai/attachment", connectorOnly, s.aiAttachment)
 	api.route("POST /api/v1/ai/attachment/check", connectorOnly, s.aiAttachmentCheck)
 	api.route("POST /api/v1/ai/result", connectorOnly, s.aiResult)
+	api.route("POST /api/v1/ai/progress", connectorOnly, s.aiProgressPost)
 	api.route("POST /api/v1/ai/menu", connectorOnly, s.aiMenu)
 	api.HandleFunc("GET /api/v1/settings/local-ai", s.localAISettings)
 	api.HandleFunc("PUT /api/v1/settings/local-ai", s.updateLocalAISettings)

@@ -60,6 +60,20 @@ private fun linkedBody(text: String, links: List<MessageLink>, interactive: Bool
     }
 }
 
+/** The Agent's live answer in the Working… bubble, drawn as its reply will be in the timeline: the same text size
+ * and tappable links. No link cards here: a preview is read for a posted message, which this text is not yet. The
+ * reply gets them once it is posted, under this server's link preview setting like any other message. */
+@Composable
+internal fun AgentLiveText(text: String, display: DisplayOptions) {
+    val links = remember(text) { messageLinks(text) }
+    var openFailed by remember(text) { mutableStateOf(false) }
+    val body = linkedBody(text, links, interactive = true) { openFailed = it }
+    Column {
+        Text(body, fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+        if (openFailed) ErrorText("No app could open this link.")
+    }
+}
+
 @Composable
 internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, viewport: LayoutBoundsHolder?, modifier: Modifier,
                          interactive: Boolean, surface: PreviewSurface, model: FerryViewModel) {

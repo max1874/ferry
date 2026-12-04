@@ -1749,17 +1749,94 @@ class FerryViewModel(
                 val error = if (status.timelineId != timeline) "This timeline is no longer connected to an AI connector." else null
                 updateAgent { it.copy(status = status, statusError = error) }
                 noteMenus(state.value.messages)
+                syncProgress()
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current != generation || state.value.timelineId != timeline) return@launch
                 if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
                 updateAgent { it.copy(status = null, statusError = if (error is FerryApiException && error.status == 404)
                     "AI compatibility is not available on this server." else "Status not confirmed. Refresh to check.") }
+                syncProgress()
             }
         }
     }
 
     fun refreshAgent() = refreshAgentIfDue(force = true)
+
+    // ---- Live connector progress (the Web's agent-progress.js) -------------------------------------
+
+    private fun stopProgress() {
+        progressJob?.cancel(); progressJob = null; progressTimeline = null
+        if (state.value.agent.progress.working.isNotEmpty()) updateAgent { it.copy(progress = it.progress.unknown()) }
+    }
+
+    private fun stopActivityExpiry() { activityExpiry?.cancel(); activityExpiry = null }
+
+    /** Settle kept Activities at the earliest deadline of one whose reply the chat has not shown. */
+    private fun scheduleActivityExpiry() {
+        stopActivityExpiry()
+        val deadline = state.value.agent.progress.waiting.values.minOrNull() ?: return
+        val current = generation
+        val timeline = state.value.timelineId
+        activityExpiry = scope.launch {
+            delay(maxOf(0L, deadline - elapsedMillis()) + 1)
+            if (current != generation || state.value.timelineId != timeline) return@launch
+            activityExpiry = null
+            val shown = state.value.messages.mapTo(HashSet()) { it.id }
+            updateAgent { it.copy(progress = it.progress.settle(elapsedMillis()) { id -> id in shown }) }
+            scheduleActivityExpiry()
+        }
+    }
+
+    /** Watch while an operator has the managed timeline open; leaving it, locking or disconnecting stops. */
+    private fun syncProgress() {
+        val s = state.value
+        val status = s.agentStatus
+        val wanted = active && !s.locked && s.currentDevice != null && status != null && status.enabled && status.canOperate &&
+            endpoint != null && token != null
+        if (progressJob != null && (!wanted || progressTimeline != s.timelineId)) stopProgress()
+        if (!wanted || progressJob != null || progressHalted == s.timelineId) return
+        val server = checkNotNull(endpoint)
+        val credential = checkNotNull(token)
+        val timeline = s.timelineId
+        val current = generation
+        progressTimeline = timeline
+        progressJob = scope.launch {
+            fun live() = current == generation && state.value.timelineId == timeline
+            var cursor: ProgressView? = null
+            var backoff = 0L
+            while (live()) {
+                val started = elapsedMillis()
+                try {
+                    val view = service.aiProgress(server, credential, timeline, cursor?.epoch, cursor?.revision)
+                    if (!live()) return@launch
+                    cursor = view; backoff = 0L
+                    val shown = state.value.messages.mapTo(HashSet()) { it.id }
+                    val update = state.value.agent.progress.apply(view, elapsedMillis()) { it in shown }
+                    updateAgent { it.copy(progress = update.progress) }
+                    scheduleActivityExpiry()
+                    // Fetch the reply now rather than on the next poll tick (the Web's replyArrived).
+                    if (update.arrived) pollWake.trySend(Unit)
+                    // At most about four reads per second, even when every answer is immediate.
+                    delay(maxOf(0L, 250L - (elapsedMillis() - started)))
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) {
+                    if (!live()) return@launch
+                    if (isUnauthorized(error)) { progressJob = null; progressTimeline = null; handle(error, current, authenticated = true); return@launch }
+                    if (error is FerryApiException && (error.status == 403 || error.status == 404)) {
+                        progressHalted = timeline; progressJob = null; progressTimeline = null
+                        updateAgent { it.copy(progress = it.progress.unknown()) }
+                        return@launch
+                    }
+                    // Never leave a stale "Working…" on screen while the state is unknown.
+                    updateAgent { it.copy(progress = it.progress.unknown()) }
+                    cursor = null
+                    backoff = progressBackoff(backoff)
+                    delay(backoff)
+                }
+            }
+        }
+    }
 
     /** Remember the binding revision each reply menu was first shown under; a new version resets it. */
     private fun noteMenus(rows: Collection<FerryMessage>) {
@@ -1998,9 +2075,15 @@ class FerryViewModel(
         watchReceipt(manual = true)
     }
 
+    private var progressJob: Job? = null
+    private var activityExpiry: Job? = null
+    private val pollWake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private var progressTimeline: String? = null
+    private var progressHalted: String? = null
     private var agentUploadTicket = 0L
 
     private fun interruptAgent() {
+        stopProgress(); stopActivityExpiry()
         agentUploadTicket++
         agentJob?.cancel(); agentJob = null
         agentStatusJob?.cancel(); agentStatusJob = null
@@ -2015,7 +2098,7 @@ class FerryViewModel(
             receipts = a.receipts.map { it.copy(checking = false) }) }
     }
 
-    private fun resetAgent() { interruptAgent(); updateAgent { AgentPanel() } }
+    private fun resetAgent() { interruptAgent(); progressHalted = null; pollWake.tryReceive(); updateAgent { AgentPanel() } }
 
     private fun updateIntegrations(change: (IntegrationsPanel) -> IntegrationsPanel) =
         mutableState.update { it.copy(integrations = change(it.integrations)) }
@@ -3218,7 +3301,8 @@ class FerryViewModel(
             while (current == generation) {
                 refreshAgentIfDue()
                 readStorageIfDue()
-                if (refresh(current)) yield() else delay(2_000)
+                pollWake.tryReceive()
+                if (refresh(current)) yield() else kotlinx.coroutines.withTimeoutOrNull(2_000) { pollWake.receive() }
             }
         }
     }
@@ -3366,6 +3450,11 @@ class FerryViewModel(
             }
         }
         state.value.messages.find { it.id == message.id }?.let { noteMenus(listOf(it)) }
+        if (message.id in state.value.agent.progress.waiting) {
+            val shown = state.value.messages.mapTo(HashSet()) { it.id }
+            updateAgent { it.copy(progress = it.progress.settle(elapsedMillis()) { id -> id in shown }) }
+            scheduleActivityExpiry()
+        }
     }
 
     private fun applyEdit(message: FerryMessage) {

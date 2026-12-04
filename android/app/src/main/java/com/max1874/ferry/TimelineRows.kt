@@ -17,10 +17,12 @@ internal fun timelineContentType(entry: TimelineEntry): Int = when (entry) {
  * every member of a visible group. Every other field is the current state's.
  */
 internal fun FerryUiState.forRow(messages: List<FerryMessage>): FerryUiState {
-    if (images.isEmpty()) return this
     val own = HashMap<String, Bitmap?>()
     for (message in messages) if (images.containsKey(message.id)) own[message.id] = images[message.id]
-    return if (own.size == images.size) this else copy(images = own)
+    val ids = messages.mapTo(HashSet()) { it.id }
+    val ownProgress = AgentProgress(activity = agent.progress.activity.filterKeys { it in ids })
+    return if (own.size == images.size && ownProgress == agent.progress) this
+        else copy(images = own, agent = agent.copy(progress = ownProgress))
 }
 
 /** [forRow], returning the previous instance while it is equal, so the row can skip recomposition. */

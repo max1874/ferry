@@ -48,6 +48,7 @@ data class AgentPanel(
     val selected: String? = null,
     val used: Set<String> = emptySet(),
     val menus: Map<String, ShownMenu> = emptyMap(),
+    val progress: AgentProgress = AgentProgress(),
 )
 
 /** Whether a reply menu may be offered now: same binding revision as when first shown, and the same version. */

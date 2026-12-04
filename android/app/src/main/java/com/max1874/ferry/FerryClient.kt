@@ -22,6 +22,8 @@ interface FerryService {
         throw FerryProtocolException("Notifications are unavailable.")
     suspend fun headCursor(endpoint: ServerEndpoint, token: String): Long =
         throw FerryProtocolException("Notifications are unavailable.")
+    suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView =
+        throw FerryProtocolException("Agent progress is unavailable.")
     suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt =
         throw FerryProtocolException("Agent interactions are unavailable.")
     suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt =
@@ -173,6 +175,14 @@ class FerryClient(
     override suspend fun submitInteraction(endpoint: ServerEndpoint, token: String, timeline: String, body: ByteArray, id: String): AiReceipt {
         FerryJson.requireId(timeline)
         return IntegrationJson.receipt(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/interactions"), "POST", token, body, responseLimit = 4096), id)
+    }
+
+    override suspend fun aiProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Long?): ProgressView {
+        FerryJson.requireId(timeline)
+        require((epoch == null) == (after == null) && (after ?: 0L) >= 0)
+        val query = if (epoch == null) "" else "epoch=${epoch.also(FerryJson::requireId)}&after=$after"
+        return AgentProgressJson.view(jsonRequest(endpoint.url("/api/v1/timelines/$timeline/ai/progress", query), "GET", token,
+            expectedStatus = 200, readTimeout = 40_000, responseLimit = 8 shl 20))
     }
 
     override suspend fun interactionReceipt(endpoint: ServerEndpoint, token: String, timeline: String, id: String): AiReceipt {
@@ -654,8 +664,10 @@ class FerryClient(
         responseHeaders: ((HttpURLConnection) -> Unit)? = null,
         responseLimit: Int = FerryJson.MAX_JSON_BYTES,
         expectedStatus: Int? = null,
+        readTimeout: Int = TIMEOUT_MS,
     ): ByteArray = withContext(dispatcher) {
         val connection = configured(url, method, token)
+        connection.readTimeout = readTimeout
         val cancellation = disconnectOnCancellation(connection)
         headers.forEach(connection::setRequestProperty)
         try {

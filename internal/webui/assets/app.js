@@ -120,6 +120,24 @@ let recallingSelection = false;
 // Kept after a partial attempt so its remaining selection offers Retry.
 let recallAttempt = null;
 const rendered = new Map();
+// Live connector work in the managed timeline. Never a message: it only
+// mirrors the connector's latest snapshot and decorates the reply it became.
+const agentProgress = createAgentProgress({
+  context: () => ({room: timelines.id, signal: authController.signal,
+    active: !!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() && !document.hidden &&
+      !!deviceToken && (!!storageError || readStoredToken() === deviceToken) && localAI.capability?.can_operate === true}),
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  list: document.querySelector('#agent-progress'), row: id => rendered.get(id),
+  paintText(host, text) {
+    // Live progress is not a stored message yet, so there is nothing to ask a card for: addresses only, never HTML.
+    renderMessageLinks(host, {text}, {cards: false, videos: false});
+    host.querySelector('.message-text').formatAnswer?.(text);
+  },
+  atBottom: () => nearChatBottom(), changed: () => updateJumpToBottom(),
+  toBottom: () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'}),
+  replyArrived: () => void loadMessages(),
+});
+
 const messageData = new Map();
 // Keep profile values, not history bodies. Removed result articles remain collectible.
 const senderProfiles = new Map(), messageFrames = new WeakMap();
@@ -521,7 +539,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
-  replyQuote.reset(); senderRuns.reset(); interactions.reset();
+  replyQuote.reset(); senderRuns.reset(); interactions.reset(); agentProgress.reset();
   FerryMedia.stop();
   FerryLinkPreview.reset();
   exportManager.reset();
@@ -761,6 +779,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   connectionElement.textContent = passwordRequired ? "Password required" : "Connect";
   accessError.textContent = message;
   connectionError = "";
+  agentProgress.sync();
 }
 
 function selectView(view) {
@@ -979,7 +998,7 @@ function updateComposer() {
   syncFilterDisabled();
   attachButton.disabled = !!(sendProgress || sendingText || interactions.attachmentsLocked);
   for (const button of attachmentQueue.querySelectorAll('.remove-file')) button.disabled = interactions.attachmentsLocked;
-  interactions.sync();
+  interactions.sync(); agentProgress.sync();
   conversationElement.classList.toggle('interactive-chat', !localAI.ordinary);
   conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
 }
@@ -1161,7 +1180,7 @@ function renderMessage(message) {
   star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
   actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row), retractControl(message)); article.append(actions);
   rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
-  if (message.agent === true) interactions.markup(row);
+  if (message.agent === true) { interactions.markup(row); agentProgress.decorate(row); }
   if (rendered.size === 1) renderRecallToolbar();
 }
 
@@ -2281,6 +2300,7 @@ function pollServer() {
     void sidebarLayout.footer.poll();
     void timelines.refresh();
     if (!localAI.ordinary || activeView === 'settings') void localAI.refresh();
+    agentProgress.sync();
   } else if (deviceToken && !document.hidden) {
     loadSession();
   }

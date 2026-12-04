@@ -80,6 +80,9 @@ struct AgentPanel {
     /// Reply messages whose menu one choice already fenced.
     var used: Set<String> = []
     var menus: [String: ShownMenu] = [:]
+    var progress: [AgentProgressTurn] = []
+    var activity: [String: AgentActivitySummary] = [:]
+    var activityOrder: [String] = []
 
 }
 

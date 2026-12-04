@@ -256,4 +256,14 @@ extension FerryClient {
     }
 
 
+    func agentProgress(endpoint: ServerEndpoint, token: String, timeline: String, epoch: String?, after: Int64?) async throws -> AgentProgressView {
+        guard TimelineJSON.hex(timeline), (epoch == nil) == (after == nil), epoch.map(TimelineJSON.hex) ?? true, (after ?? 0) >= 0
+        else { throw ClientError.invalidResponse }
+        var query: [URLQueryItem] = []
+        if let epoch, let after { query = [.init(name: "epoch", value: epoch), .init(name: "after", value: String(after))] }
+        let request = SmallJSON.request(endpoint.url(path: "/api/v1/timelines/\(timeline)/ai/progress", queryItems: query), method: "GET", token: token)
+        // 64 turns of 64 blocks: allow far more than one small JSON reply.
+        return try AgentProgressView.decode(try await SmallJSON.exchange(request, session: session, expecting: 200, limit: 8 << 20))
+    }
+
 }
