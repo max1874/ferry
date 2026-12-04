@@ -95,6 +95,8 @@ let attachmentError = "";
 // The ordered list owns its entries. Equal filenames (even the same File
 // picked twice) are independent, and removing a chip releases that entry.
 const queuedFiles = new WeakMap();
+const voiceFiles = new WeakSet();
+const voicePreview = document.querySelector('#voice-preview');
 const queuedBatchIDs = new WeakMap();
 let previewChip = null;
 let previewURL = "";
@@ -177,6 +179,24 @@ const exportManager=FerryExport.manager({
 });
 exportButton.addEventListener('click',()=>selectView('export'));
 document.querySelector('#export-back').addEventListener('click',()=>{selectView('timeline');exportButton.focus({preventScroll:true});});
+
+function voiceSession() {
+  return currentDevice && localGate.open && activeView === 'timeline' && !document.hidden &&
+    chatVisible() && !selectingMessages && !editor && !sendProgress &&
+    !document.querySelector('dialog[open]') && authController.signal;
+}
+const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
+  beforeStart() {
+    setAttachmentMenuOpen(false);
+    FerryMedia.stop(); voicePreview.pause();
+  },
+  stage(file) { voiceFiles.add(file); stageAttachments([file]); sendButton.focus({preventScroll:true}); },
+});
+
+// Include the local-only preview in the same one-player handoff as sent attachments.
+voicePreview.addEventListener('play', () => FerryMedia.stop());
+document.addEventListener('play', event => { if (event.target.closest?.('ferry-media')) voicePreview.pause(); }, true);
+
 
 const pager = createTimelinePager({
   session: () => localGate.open && currentDevice && !document.hidden && authController.signal,
@@ -345,7 +365,7 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!localGate.open || document.hidden || !currentDevice || sendProgress || !files.length) return;
+  if (!localGate.open || document.hidden || !currentDevice || sendProgress || voice.busy || !chatVisible() || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -360,6 +380,7 @@ function stageAttachments(files, { fromDrop = false } = {}) {
     }
     const chip = attachmentTemplate.content.firstElementChild.cloneNode(true);
     const name = chip.querySelector(".file-name");
+    if(voiceFiles.has(file))chip.querySelector(".file-kind-icon").replaceChildren(document.querySelector("#voice-record svg").cloneNode(true));
     name.textContent = name.title = file.name;
     chip.querySelector(".remove-file").setAttribute("aria-label", `Remove ${file.name}`);
     queuedFiles.set(chip, file);
@@ -575,6 +596,7 @@ function selectView(view) {
     localGate.clearPasswords();
   }
   favorites.viewChanged();
+  updateComposer();
   syncLinkPreviews();
   syncFilterControls();
   historyMotion.sync();
@@ -639,6 +661,9 @@ function renderStatus() {
 
 function releasePreview() {
   if (!previewURL) return;
+  if (!voicePreview.hidden) {
+    voicePreview.pause(); voicePreview.removeAttribute('src'); voicePreview.load(); voicePreview.hidden = true;
+  }
   const image = previewChip.querySelector(".file-preview");
   image.onerror = null;
   image.removeAttribute("src");
@@ -647,13 +672,16 @@ function releasePreview() {
   previewURL = "";
 }
 
-// Only a queue of one image shows its preview, so several queued files stay compact.
 function updatePreview(chip) {
   if (previewChip === chip) return;
   releasePreview();
   previewChip = chip;
   const file = queuedFiles.get(chip);
-  if (!file?.type.startsWith("image/") || file.size <= 0 || file.size > MAX_IMAGE_PREVIEW_BYTES) return;
+  if (file && voiceFiles.has(file)) {
+    previewURL = URL.createObjectURL(file); voicePreview.src = previewURL; voicePreview.hidden = false;
+    return;
+  }
+  if (!file || !canPreviewImage(file.type, file.size)) return;
   const image = chip.querySelector(".file-preview");
   previewURL = URL.createObjectURL(file);
   image.onerror = () => {
@@ -664,16 +692,19 @@ function updatePreview(chip) {
 }
 
 function updateComposer() {
+  voice.check();
+  composer.classList.toggle('is-recording',voice.busy);
+  document.getElementById('voice-record').disabled=!voiceSession();
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
   composerControls.disabled = Boolean(sendProgress);
   const typing = document.activeElement === textInput;
-  textInput.disabled = count > 0;
-  sendButton.disabled = Boolean(sendProgress) || sendingText || (!count && !textInput.value.trim());
+  textInput.disabled = count > 0 || voice.busy;
+  sendButton.disabled = Boolean(sendProgress) || sendingText || voice.busy || (!count && !textInput.value.trim());
   // A paste that queues a file disables the field it came from; Send is the next step.
   if (typing && textInput.disabled && !sendButton.disabled) sendButton.focus();
-  updatePreview(count === 1 && !sendProgress ? attachmentQueue.firstElementChild : null);
+  updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
   syncFilterDisabled();
 }
 
@@ -1080,6 +1111,7 @@ function checkedMessages() {
 }
 
 function renderRecallToolbar() {
+  updateComposer();
   recallToolbar.classList.toggle("is-selecting",selectingMessages);
   batches.syncSelection();
   messagesElement.classList.toggle("is-selecting", selectingMessages);
@@ -2104,7 +2136,7 @@ composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
-  if (!localGate.open || document.hidden || !currentDevice || sendProgress || sendingText || (!total && !text.trim())) return;
+  if (!localGate.open || document.hidden || !currentDevice || sendProgress || sendingText || voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
   // Sample before status, queue or draft changes resize the page. If an earlier
   // Send is still waiting to appear, keep its place and confirmed rows too.
   const place = {
@@ -2532,7 +2564,7 @@ conversationElement.addEventListener('focusin', () => queueMicrotask(historyMoti
 
 function canChangeFilter() {
   return currentDevice && supportsHistory && !pager.opening && activeView === 'timeline' && !conversationElement.hidden &&
-    !editor && !selectingMessages && !recallingSelection && !sendProgress;
+    !editor && !selectingMessages && !recallingSelection && !sendProgress && !voice.busy;
 }
 function resetTimelineFilter() {
   if (timelineFilter.active) timelineFilter.reset();
@@ -2602,3 +2634,6 @@ async function openPlayingMessage(message, signal) {
   if (!pager.liveOnly && rendered.has(message.id)) return focusTimelineMessage(message.id);
   return openTimelineOriginal(message.id, message.sequence, signal, () => true);
 }
+
+
+document.addEventListener('visibilitychange',()=>updateComposer());

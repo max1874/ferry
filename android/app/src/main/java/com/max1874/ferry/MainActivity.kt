@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var host: TimelineDropHost
     private lateinit var screen: ComposeView
+    private lateinit var camera: SystemCamera
     private var dropTargetVisible by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         secureWindow(protectsScreen(null))
         val pickers = FerryPickers(this, model)
+        camera = SystemCamera(this, model, savedInstanceState?.getString("camera-ticket"))
         host = TimelineDropHost(this, model) { dropTargetVisible = it }
         setContentView(host)
         screen = ComposeView(this).apply {
@@ -56,7 +58,7 @@ class MainActivity : ComponentActivity() {
                 val state by model.state.collectAsStateWithLifecycle()
                 SideEffect { secureWindow(protectsScreen(state)) }
                 // Private drafts, profile inputs and dialog state never enter the Activity's saved-state bundle.
-                CompositionLocalProvider(LocalSaveableStateRegistry provides null) { FerryApp(model, dropTargetVisible, pickers, state) }
+                CompositionLocalProvider(LocalSaveableStateRegistry provides null) { FerryApp(model, dropTargetVisible, pickers, state, camera::launch) }
             }
         }
     }
@@ -73,6 +75,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        model.state.value.voice?.takeIf { it.recording }?.let { model.interruptVoice(it.ticket) }
+        if (model.state.value.cameraTicket != null) model.setActive(false)
         if (protectsScreen(model.state.value)) {
             secureWindow(true)
             // Dispose synchronously, including dialog windows, before the system can keep an old private frame.
@@ -84,7 +88,18 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        camera.ticket?.let { outState.putString("camera-ticket", it) }
+    }
+
+    override fun onDestroy() {
+        camera.close()
+        super.onDestroy()
+    }
+
     override fun onStop() {
+        model.discardVoice()
         model.cancelPendingDrop()
         if (!isChangingConfigurations) model.setActive(false)
         super.onStop()

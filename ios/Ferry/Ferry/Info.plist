@@ -27,6 +27,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or record a video to queue in Ferry. Only Send shares it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record voice messages or sound for a camera video. Only Send shares the queued recording.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ferry connects to the self-hosted Ferry Server on your local network.</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

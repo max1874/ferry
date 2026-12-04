@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Ferry
 
@@ -1891,4 +1892,65 @@ private final class MemoryCredentials: CredentialStoring {
 private enum TestError: LocalizedError {
     case keychain
     var errorDescription: String? { "Test Keychain failure" }
+}
+
+extension FerryTests {
+    func testCapturePermissionCallbacksCannotCrossBackgroundOrAReplacementAttempt() async throws {
+        let microphone = PendingMicrophone(), cameraAccess = PendingCameraAccess()
+        let model = AppModel(client: BaseService(), credentials: MemoryCredentials(),
+                             defaults: UserDefaults(suiteName: UUID().uuidString)!,
+                             voice: VoiceRecording(input: microphone), camera: CameraCapture(access: cameraAccess))
+        await model.connect()
+        defer { model.setActive(false) }
+        model.draft = "keep draft"; model.queueTextFile("keep attachment")
+        let queued = model.files
+
+        model.voice.begin(in: model) { true }
+        let staleVoice = try XCTUnwrap(microphone.reply)
+        model.didBackground(); model.setActive(true)
+        model.voice.begin(in: model) { true }
+        staleVoice(true)
+        XCTAssertEqual(model.voice.phase, .requesting)
+        XCTAssertEqual(microphone.starts, 0)
+        model.setActive(false); microphone.reply?(true)
+        XCTAssertEqual(model.voice.phase, .authorized)
+        model.setActive(true)
+        XCTAssertEqual(model.voice.phase, .recording)
+        XCTAssertFalse(model.canSend)
+        await model.send() // Must not reach the service's sending methods.
+        model.didBackground(); model.setActive(true)
+        XCTAssertFalse(model.voice.busy)
+
+        model.camera.begin(.photo, in: model) { true }
+        let staleCamera = try XCTUnwrap(cameraAccess.reply)
+        model.didBackground(); model.setActive(true)
+        model.camera.begin(.photo, in: model) { true }
+        staleCamera(true)
+        XCTAssertNil(model.camera.picker)
+        cameraAccess.reply?(true)
+        XCTAssertNotNil(model.camera.picker)
+        XCTAssertFalse(model.canSend)
+        XCTAssertTrue(cameraAccess.media.allSatisfy { $0 == .video }, "Still photography never asks for audio")
+        model.camera.cancel()
+        XCTAssertEqual(model.files, queued)
+        XCTAssertEqual(model.draft, "keep draft")
+    }
+}
+
+@MainActor private final class PendingMicrophone: VoiceInput {
+    var reply: (@MainActor @Sendable (Bool) -> Void)?
+    var starts = 0
+    func permission(_ reply: @escaping @MainActor @Sendable (Bool) -> Void) { self.reply = reply }
+    func start(at url: URL, limit: TimeInterval, finished: @escaping @MainActor @Sendable (Result<Void, TransferIssue>) -> Void) throws { starts += 1 }
+    func stop() {}
+    func close() {}
+}
+
+@MainActor private final class PendingCameraAccess: CameraAccess {
+    var reply: (@MainActor @Sendable (Bool) -> Void)?
+    var media: [AVMediaType] = []
+    func available(_ kind: CameraKind) -> Bool { true }
+    func request(_ media: AVMediaType, reply: @escaping @MainActor @Sendable (Bool) -> Void) {
+        self.media.append(media); self.reply = reply
+    }
 }

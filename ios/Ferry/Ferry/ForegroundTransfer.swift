@@ -110,6 +110,11 @@ nonisolated enum TransferIO {
                 let input = try regularFile(owner.url); defer { try? input.close() }
                 try read(input, into: output, limit: fileLimit, expected: file.size, hashing: false)
             }
+        case .snapshot(let owner, _):
+            try withExtendedLifetime(owner) {
+                let input = try regularFile(owner.url); defer { try? input.close() }
+                try read(input, into: output, limit: fileLimit, expected: file.size, hashing: false)
+            }
         case .pasted(let data):
             guard data.count <= pasteLimit else { throw TransferIssue("Pasted files must be 64 MiB or smaller.") }
             try output.write(contentsOf: data)

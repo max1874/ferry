@@ -9,7 +9,7 @@ const path = require('node:path');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 
-async function startFixture(t, onExternal, onPreview, {independentPeer = false, contextOptions = {}, launchArgs = [], seedStore} = {}) {
+async function startFixture(t, onExternal, onPreview, {independentPeer = false, contextOptions = {}, launchArgs = [], channel, seedStore} = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ferry-web-test-'));
   let browser, secondBrowser, server, stopped;
   t.after(async () => {
@@ -38,7 +38,7 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
   }
   await boot();
   if (seedStore) await seedStore(dir); // The fixture owns this isolated store; no browser has joined yet.
-  const launch = () => chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM,
+  const launch = () => chromium.launch({headless: true, executablePath: process.env.FERRY_CHROMIUM, channel: process.env.FERRY_CHROMIUM ? undefined : channel,
     args: ['--disable-background-networking', '--disable-component-update', '--dns-prefetch-disable', '--disable-quic',
       '--proxy-server=http://127.0.0.1:1', '--proxy-bypass-list=127.0.0.1', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', ...launchArgs]});
   browser = await launch();

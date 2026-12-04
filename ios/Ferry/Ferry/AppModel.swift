@@ -92,6 +92,8 @@ final class AppModel {
     private(set) var previewMemory = LinkPreviewMemory()
     private let previewReads = PreviewReadLane()
     let playback = AttachmentPlayback()
+    let voice: VoiceRecording
+    let camera: CameraCapture
     let groups = GroupActions()
     var isDownloading: Bool { !downloadTasks.isEmpty }
     let localLock: LocalLock
@@ -144,7 +146,9 @@ final class AppModel {
     static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil) {
+        self.voice = voice ?? VoiceRecording()
+        self.camera = camera ?? CameraCapture()
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
@@ -161,13 +165,13 @@ final class AppModel {
     }
 
     var canSend: Bool {
-        sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        sessionConfirmed && isActive && !localLock.locked && !isSending && !preparingFiles && !voice.busy && !camera.busy && (!files.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// How many more files the queue takes; the Photos picker stops a selection there.
     var queueRoom: Int { Self.queueLimit - files.count }
 
-    var canAddFiles: Bool { !preparingFiles && queueRoom > 0 }
+    var canAddFiles: Bool { !isSending && !preparingFiles && !voice.busy && !camera.busy && queueRoom > 0 }
 
     func start() async {
         guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
@@ -218,6 +222,7 @@ final class AppModel {
             return
         }
         let current = generation
+        if let preview = playback.owner, files.contains(where: { $0.id.uuidString == preview.messageID }) { playback.stop() }
         let newCount = files.filter { !$0.assignedToSend }.count
         let batch = newCount > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
         for index in files.indices where !files[index].assignedToSend {
@@ -394,6 +399,13 @@ final class AppModel {
         return true
     }
 
+    /// Captures use private, immutable files retained by the same queue through Send and retry.
+    func queueSnapshot(_ file: SelectedFile) throws {
+        guard !isSending, canQueue(1) else { throw TransferIssue("The capture could not join the queue.") }
+        guard file.size > 0, file.size <= maxFileBytes else { throw TransferIO.overLimit(file.name, limit: maxFileBytes) }
+        files.append(file); sendError = nil
+    }
+
     /// Picked files join the queue in the picker's order; nothing is sent until Send.
     func selectFiles(_ urls: [URL]) {
         guard !urls.isEmpty, canQueue(urls.count) else { return }
@@ -486,12 +498,16 @@ final class AppModel {
     /// Stops after the item being copied. What already joined the queue stays.
     func stopPreparing() { prepareTask?.cancel() }
 
-    func removeFile(_ id: SelectedFile.ID) { files.removeAll { $0.id == id } }
+    func removeFile(_ id: SelectedFile.ID) {
+        if playback.owner?.messageID == id.uuidString { playback.stop() }
+        files.removeAll { $0.id == id }
+    }
 
     func clearSelectedFile() { if let first = files.first { removeFile(first.id) } }
 
     func clearFiles() {
         guard !isSending else { return }
+        if playback.owner?.local == true { playback.stop() }
         files = []
     }
 
@@ -598,10 +614,15 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
+        if !active {
+            if voice.phase == .recording || voice.phase == .finishing { voice.cancel("Recording interrupted. The unfinished voice message was discarded.") }
+            if camera.phase == .picking || camera.phase == .preparing { camera.cancel(); fileImportFailed(TransferIssue("Camera interrupted. Take the photo or video again.")) }
+        }
         if !active { playback.stop(); earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel() }
         if !active { foregroundJobs.values.forEach { $0() }; groups.leaveConfirmation() }
         localLock.setActive(active)
         if active && !localLock.locked {
+            voice.startIfAuthorized(in: self); camera.advance(in: self)
             if token != nil && phase != .setup { startPolling() }
             else { Task { await start() } }
         } else {
@@ -624,7 +645,7 @@ final class AppModel {
     /// A transient inactive scene (such as a system picker) only shields the switcher.
     /// An actual background transition closes the local gate. Without one, a server change keeps
     /// what was typed (the new address is often copied from another app) and drops only its join.
-    func didBackground() { if localLock.enabled { lockNow() } else { retireServerChange() } }
+    func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
         guard localLock.enabled else { return }
@@ -632,7 +653,7 @@ final class AppModel {
         localLock.close()
         foregroundJobs.values.forEach { $0() }
         earlierTask?.cancel(); exportTask?.cancel(); exportZIPTask?.cancel()
-        playback.stop()
+        voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
         groups.reset()
         lastStorage = nil // Keep this session's probe deadline when the local gate closes.
@@ -850,7 +871,7 @@ final class AppModel {
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
-        playback.stop()
+        voice.cancel(); camera.cancel(); playback.stop()
         previewMemory = LinkPreviewMemory()
         groups.reset()
         cancelServerChange()

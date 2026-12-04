@@ -133,3 +133,13 @@ Turning Play bar off stops the persistent player. Subsequent inline playback sto
 Choose **Go to message** in the play bar to return from the current in-app view to the exact attachment being played. It loads earlier chat pages when necessary and reveals the original without restarting the player. The target is the stored message, not a filename match, so two files with the same name remain distinct.
 
 Navigation keeps the active playback position and does not send or replace your draft. If the original is no longer available, Ferry reports that outcome instead of jumping to another item. Changes of session or a stopped player cancel an outstanding jump.
+
+## Record or capture before sending
+
+Use the microphone to record a voice message and grant access when the system asks. **Stop** finishes the take and places it in the outgoing queue; **Discard** removes it. The built-in recorder stops after ten minutes. Review the queued recording, remove it if unwanted, and press **Send** only when ready. Recording, stopping, permission approval and camera confirmation never send your text or other queued files.
+
+Web offers a local preview of the queued recording. Live browser recording requires microphone access, MediaRecorder support and a secure context such as loopback or HTTPS. On an unsupported or plain HTTP LAN origin, the audio picker is used instead; the device may offer a recording option or existing files. Web **Photos** accepts images and videos through the operating system picker, which may offer capture. Ferry does not add a custom Web camera or video recorder.
+
+On Android and iOS, use the camera control, choose photo or video, and confirm the capture in the system camera. Back in Ferry, it is still an unsent queued file. Cancel or denied permission keeps the text draft and other attachments. iOS video capture is capped at ten minutes. The server's ordinary per-file size limit applies to every capture; record a shorter clip if it is too large.
+
+Capture is foreground-only. Leaving its flow, locking, changing session or moving the app to the background retires the pending capture instead of publishing a late result. Ferry does not add captured files to your photo library; camera output may contain metadata. Existing files chosen for upload retain their original bytes, and the server does not transcribe or convert recordings. See [Privacy](../PRIVACY.md).
