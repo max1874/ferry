@@ -61,7 +61,7 @@ struct MessageInput: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.accessibilityIdentifier = "message-input"
         view.accessibilityLabel = "Message"
-        view.placeholder.text = "Message"
+        view.placeholder.text = "Send to other devices"
         return view
     }
 
@@ -137,6 +137,8 @@ final class PastingTextView: UITextView {
         NSLayoutConstraint.activate([
             placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: 4),
             placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor, constant: 10),
+            // Truncates inside the field instead of running under the buttons beside it.
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor, constant: -4),
         ])
     }
 
