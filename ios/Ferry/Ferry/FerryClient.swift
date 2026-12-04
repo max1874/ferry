@@ -16,6 +16,7 @@ protocol FerryServicing {
     func exportZip(endpoint: ServerEndpoint, token: String, name: String, progress: @escaping @Sendable (Int64) -> Void) async throws -> TransferFile
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload
+    func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
@@ -366,6 +367,9 @@ extension FerryServicing {
     }
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload? {
         try await message(endpoint: endpoint, token: token, sequence: sequence)
+    }
+    func playbackURL(endpoint: ServerEndpoint, token: String, id: String, file: FileInfo) async throws -> URL {
+        throw TransferIssue("Playback is unavailable on this server.")
     }
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
         throw FerryClient.ClientError.invalidResponse

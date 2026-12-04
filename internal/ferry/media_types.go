@@ -20,7 +20,7 @@ func canonicalPlaybackType(mediaType string) string {
 	case "video/x-m4v":
 		return "video/mp4"
 	case "video/matroska":
-		// Keep the existing player-facing MIME for both spellings; downloads keep the upload type.
+		// Both spellings share a browsing category; Matroska playback is disabled.
 		return "video/x-matroska"
 	}
 	return ""

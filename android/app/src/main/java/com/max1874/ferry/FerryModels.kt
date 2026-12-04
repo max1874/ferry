@@ -126,6 +126,16 @@ object FerryJson {
         if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
     }
 
+    internal fun playbackUrl(bytes: ByteArray, endpoint: ServerEndpoint, deviceToken: String): String = decode(bytes) { root ->
+        val prefix = "/api/v1/downloads/"
+        val path = root.opt("url") as? String ?: throw FerryProtocolException("Missing playback link")
+        if (!path.startsWith(prefix)) throw FerryProtocolException("Invalid playback link")
+        val ticket = path.substring(prefix.length)
+        if (ticket == deviceToken) throw FerryProtocolException("Invalid playback link")
+        requireToken(ticket) // Exactly one canonical 256-bit ticket, never a URL, query or relative path.
+        endpoint.url(path, "play=1")
+    }
+
     fun serverStorage(bytes: ByteArray): ServerStorage = decode(bytes) {
         fun integer(key: String): Long = when (val raw = it.get(key)) {
             is Long -> raw

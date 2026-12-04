@@ -97,7 +97,7 @@ struct TimelineView: View {
                         GroupFeedback(model: model, surface: .timeline)
                         ForEach(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles)) { block in
                             TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
-                            MessageRow(model: model, message: message, inBatch: grouped, image: model.images[message.id],
+                            MessageRow(model: model, message: message, inBatch: grouped, playerActive: path.isEmpty && !showingSearch && !showingFavorites && !showingFilter && !showingMenu && !showingExport && galleryID == nil && editingMessage == nil && selectingText == nil, image: model.images[message.id],
                                        senderPhoto: model.senderPhoto(for: message), loadSenderPhoto: { await model.loadSenderPhoto(for: message) },
                                        loadImage: { await model.loadImage(for: message) },
                                        loadFile: { await model.fileDownload(for: message) },
@@ -180,19 +180,19 @@ struct TimelineView: View {
                     pendingJump = nil; followingNewest = false
                     if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
                     readingID = target.id
-                }) { FilteredTimeline(model: model) { pendingJump = $0 } }
+                }) { FilteredTimeline(model: model) { pendingJump = $0 }.playbackBar(model.playback) }
                 .sheet(isPresented: $showingSearch, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil; followingNewest = false
                     if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
                     readingID = target.id
-                }) { HistoryBrowser(model: model) { pendingJump = $0 } }
+                }) { HistoryBrowser(model: model) { pendingJump = $0 }.playbackBar(model.playback) }
                 .sheet(isPresented: $showingFavorites, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil; followingNewest = false
                     if let batch = target.batchID { collapsedGroups.remove("batch:" + batch) }
                     readingID = target.id
-                }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0 } }
+                }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0 }.playbackBar(model.playback) }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
@@ -249,20 +249,20 @@ struct TimelineView: View {
                 case .settings: SettingsView(model: model)
                 }
             }
-            .sheet(isPresented: $showingExport) { ArchiveExportView(model: model) }
+            .sheet(isPresented: $showingExport) { ArchiveExportView(model: model).playbackBar(model.playback) }
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
-                NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }
+                NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }.playbackBar(model.playback)
             }
             .environment(\.openGallery, GalleryAction { galleryID = $0 })
             .fullScreenCover(isPresented: Binding(get: { galleryID != nil }, set: { if !$0 { galleryID = nil } })) {
-                ImageGallery(model: model, entries: GalleryIndex.eligible(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).filter { !collapsedGroups.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID)
+                ImageGallery(model: model, entries: GalleryIndex.eligible(TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).filter { !collapsedGroups.contains($0.id) }.flatMap(\.members), images: model.images), current: $galleryID).playbackBar(model.playback)
             }
             .environment(\.selectText, SelectTextAction { composerFocused = false; selectingText = $0 })
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
-                if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text) }
+                if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text).playbackBar(model.playback) }
             }
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
-            .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0) }
+            .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0).playbackBar(model.playback) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
                 Button("Queue .txt") {
                     if pasteDecisionIsCurrent { model.queueTextFile(paste.text) }

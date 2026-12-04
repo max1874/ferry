@@ -23,6 +23,7 @@ struct RootView: View {
             else { TimelineView(model: model).id(model.sessionID) }
         }
         .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
+        .playbackBar(model.playback)
         .preferredColorScheme(prefs.theme.scheme)
         .onChange(of: model.localLock.locked) { _, locked in
             if !locked { Task { await model.resumeAfterUnlock() } }

@@ -41,6 +41,7 @@
   <script src="/export.js" defer></script>
   <script src="/link-preview.js" defer></script>
   <script src="/site-preview.js" defer></script>
+  <script src="/media-preview.js" defer></script>
   <script src="/chat-menu.js" defer></script>
   <script src="/app.js" defer></script>
   </head>
@@ -432,6 +433,10 @@
             <div class="settings-fields">
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
               <p id="images-hint">Images over 8 MiB are download-only.</p>
+              <div class="settings-checks"><label><input type="checkbox" id="show-media-players" aria-describedby="show-media-players-hint" checked>Inline audio and video</label></div>
+              <p id="show-media-players-hint">Off shows audio and video as file cards to download, without a player. Playback starts only when you choose Play.</p>
+              <div class="settings-checks"><label><input type="checkbox" id="play-bar" aria-describedby="play-bar-hint" checked>Play bar</label></div>
+              <p id="play-bar-hint">Playback continues above every view while you scroll or move around. Off: leaving the view stops it.</p>
               <label class="settings-choice">Supported links<select id="links" aria-describedby="preview-note"><option value="address">Address only (default)</option><option value="card">Automatic previews</option></select></label>
               <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="preview-note">Show YouTube video previews</label></div>
               <div class="panel-copy">

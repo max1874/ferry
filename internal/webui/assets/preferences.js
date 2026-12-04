@@ -2,7 +2,7 @@
 // profile controls separately; none of these preferences are sent to the Server.
 const browserSettings = (() => {
   const prefix = 'ferry.web.v1.';
-  const defaults = {links:'address', 'auto-youtube-thumbnails':false, 'group-files': true, 'show-favorites': true, theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask', 'storage-enabled': true, 'storage-style': 'ring'};
+  const defaults = {'play-bar':true, 'show-media-players':true, links:'address', 'auto-youtube-thumbnails':false, 'group-files': true, 'show-favorites': true, theme: 'system', 'text-size': 'standard', density: 'comfortable', images: 'auto', 'enter-mode': 'enter', 'offer-long-paste': true, 'long-paste': 'ask', 'storage-enabled': true, 'storage-style': 'ring'};
   const values = {...defaults};
   const dark = matchMedia('(prefers-color-scheme: dark)');
   let changed = () => {};

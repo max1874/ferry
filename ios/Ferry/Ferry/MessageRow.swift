@@ -7,6 +7,7 @@ struct MessageRow: View {
     let message: MessagePayload
     var inBatch = false
     var history = false
+    var playerActive = true
     @Environment(\.scenePhase) private var scenePhase
     var prefs = LocalPreferences()
     let image: UIImage??
@@ -110,7 +111,9 @@ struct MessageRow: View {
                     }
                     }
                 } else if let file = message.file {
-                    FileCard(file: file, load: loadFile)
+                    if let kind = file.playbackKind, prefs.inlineMedia, !model.plainFeed {
+                        media(file, kind: kind)
+                    } else { FileCard(file: file, load: loadFile) }
                 }
             }
             .padding(mine ? .leading : .trailing, inBatch ? 0 : mine ? 56 : 0)
@@ -166,6 +169,23 @@ struct MessageRow: View {
 
     }
 
+    @ViewBuilder private func media(_ file: FileInfo, kind: PlaybackKind) -> some View {
+        let active = playerActive && model.isActive && !model.localLock.locked && selection == nil && !recalling
+        let ticket: @MainActor () async throws -> URL = { [session = model.sessionID] in try await model.playbackURL(for: message, session: session) }
+        if prefs.compactMedia {
+            AttachmentPlayer(playback: model.playback, messageID: message.id, name: file.name, kind: kind,
+                             active: active, ticket: ticket, message: message, bar: { control in
+                AnyView(FileCard(file: file, load: loadFile, reserving: true).overlay(alignment: .trailing) { control.padding(.trailing, 12) })
+            })
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                FileCard(file: file, load: loadFile)
+                AttachmentPlayer(playback: model.playback, messageID: message.id, name: file.name, kind: kind,
+                                 active: active, ticket: ticket, message: message)
+            }
+        }
+    }
+
     private func linkedText(_ text: String) -> some View {
         let session = model.sessionID
         let linked = model.previewMemory.linked(text, previews: prefs.linkCards && !model.plainFeed, videos: prefs.autoYouTubeThumbnails)
@@ -215,6 +235,7 @@ private struct FileCard: View {
     let file: FileInfo
     let load: () async -> TransferFile?
     var preview: (() -> Void)? = nil
+    var reserving = false
     @State private var save = FileSave()
 
     var body: some View {
@@ -236,6 +257,7 @@ private struct FileCard: View {
             }
             Spacer(minLength: 12)
             if save.busy { ProgressView() }
+            if reserving { Color.clear.frame(width: 40, height: 40).accessibilityHidden(true) }
         }
         .padding(14).glassEffect(.regular, in: .rect(cornerRadius: 18))
     }

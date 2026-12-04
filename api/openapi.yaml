@@ -70,6 +70,12 @@ paths:
         "200":
           description: Current authenticated device.
           headers:
+            X-Ferry-Favorites: { schema: { const: "1" }, description: Shared favorite state and independent change cursor are supported. }
+            X-Ferry-File-Groups: { schema: { const: "1" }, description: Device-qualified upload batches and exact member ZIP exports are supported. }
+            X-Ferry-Search: { schema: { const: "1" }, description: Full-history search and content categories are supported. }
+            X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
+            X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
+            X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported; clients default off. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
@@ -492,18 +498,39 @@ paths:
   /api/v1/downloads/{ticket}:
     get:
       security: []
-      description: Original file bytes for a link issued by `POST /api/v1/files/{message_id}/link`. A malformed, unknown or expired ticket, or one whose issuing device was revoked, gets the same 404.
+      description: |
+        Original file bytes for a short-lived link issued by POST /api/v1/files/{message_id}/link.
+        With play=1, eligible audio/video bytes are streamed using standard Range and HEAD semantics.
+        Playback uses a canonical safe media type, never changes stored bytes, and never marks a
+        download as sent. Matroska/MKV remains download-only. Ordinary downloads retain the original
+        MIME and attachment filename. Every request rechecks admission expiry, message and issuer.
+        Each admitted play=1 request keeps the link for 30 more minutes, up to 12 hours after
+        it was issued, so a player can keep reading ranges; ordinary downloads never extend it.
+        Malformed, unknown, expired, revoked and recalled capabilities return 404.
       parameters:
         - name: ticket
           in: path
           required: true
           schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
+        - name: play
+          in: query
+          schema: { type: string, const: "1" }
+        - name: Range
+          in: header
+          description: Standard byte range; honored only for playback.
+          schema: { type: string }
       responses:
         "200":
-          description: Original file bytes, sent as an attachment
+          description: Original file bytes; playback never confirms a local save.
+          content:
+            "*/*": {}
+        "206":
+          description: Original byte range for playback.
           content:
             "*/*": {}
         "404": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error", description: File is not eligible for playback. }
+        "416": { description: Playback range is unsatisfiable; response remains no-store. }
   /api/v1/messages/{message_id}/link-preview:
     post:
       description: |
@@ -770,7 +797,7 @@ components:
       type: object
       required: [url, expires_at]
       properties:
-        url: { type: string, description: "Same-origin path of the form /api/v1/downloads/{ticket}." }
+        url: { type: string, description: "Same-origin path /api/v1/downloads/{ticket} for one file or /api/v1/export/downloads/{ticket} for a ZIP." }
         expires_at: { type: string, format: date-time }
       additionalProperties: false
     FileMessage:

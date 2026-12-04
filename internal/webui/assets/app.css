@@ -594,6 +594,38 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .link-preview[data-provider=youtube] > span { max-width: 360px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.4; }
 .link-preview.is-playing strong a::after { content: ' ↗' / ''; }
 
+/* Audio spans its row, in a single bubble and in a group's file list alike. The card's max-width
+   (not a min() width, which sizing a bubble ignores) keeps a long name from widening the bubble. */
+.media-player { display: block; width: 300px; max-width: 100%; margin-top: 6px; }
+.audio-player { width: auto; }
+.media-bar { position: relative; }
+.media-bar audio { display: block; width: 100%; height: 40px; }
+/* As a flex item the bar keeps 300px as its preferred width, so a lone bar still sizes its bubble,
+   then grows to the row or shrinks on a narrow screen. A percentage width would size the bubble as 0. */
+.audio-player .media-bar { display: flex; }
+.audio-player .media-bar audio { flex: 1 1 auto; width: 300px; min-width: 0; }
+.video-player { width: 380px; }
+.video-player video { display: block; width: 100%; aspect-ratio: auto 16 / 9; max-height: min(60vh, 380px); object-fit: contain; background: #191919; border-radius: 12px; }
+.video-player video:fullscreen { max-height: none; height: 100%; border-radius: 0; }
+.file-download-icon { flex: none; width: 18px; height: 18px; margin-inline-start: auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* The enabled Play button covers the native disabled one until a ticket exists. It is as wide as
+   the 40px audio bar is tall, so its 32px circle is inset 4px on the left, as above and below. */
+.media-toggle { position: absolute; inset: 0 auto 0 0; width: 40px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
+.media-toggle::before { content: '▶'; display: grid; place-items: center; width: 32px; height: 32px; margin-inline: auto; border-radius: 50%; background: var(--contrast); color: var(--on-contrast); font-size: 13px; }
+.video-toggle { inset: 0; width: 100%; border-radius: 12px; background: #191919; }
+.video-toggle::before { width: 48px; height: 48px; color: #191919; background: #fff; font-size: 21px; }
+.media-toggle:focus-visible { outline: 2px solid var(--contrast); outline-offset: 2px; }
+/* The same circle becomes Pause while audio plays: two bars drawn in place, no glyph metrics. */
+.audio-toggle.is-playing::before { content: ''; background:
+  linear-gradient(var(--on-contrast), var(--on-contrast)) 11px 10px / 3px 12px no-repeat,
+  linear-gradient(var(--on-contrast), var(--on-contrast)) 18px 10px / 3px 12px no-repeat, var(--contrast); }
+@media (max-width: 420px) {
+  /* Keep the native seek bar usable on a narrow phone with the sidebar open. */
+  .media-bar audio::-webkit-media-controls-time-remaining-display { display: none; }
+}
+.media-player small:not(:empty) { display: block; margin: 4px 2px; font-size: 12px; color: var(--muted); }
+.media-holder { display: contents; }
+
 /* Icon-only Favorites, Search and More options; each has a tooltip and an accessible name. */
 .chat-icon { width: 38px; height: 38px; flex: none; justify-content: center; padding: 0; border-radius: 50%; }
 #chat-more[aria-expanded="true"] { background: var(--soft); }
@@ -604,3 +636,24 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 #chat-more-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 #chat-more-menu .action-icon { flex: none; }
 @media (pointer: coarse) { #chat-more-menu button { min-height: 44px; } }
+
+
+
+/* The play bar: a strip at the top of the screen, above every view's own top bar, while an attachment
+   opens or plays. The same blue in light and dark themes; white on it keeps AA contrast. */
+:root { --play-bar-height: 52px; }
+.play-bar { position: fixed; inset: 0 0 auto var(--content-left); z-index: 7; height: var(--play-bar-height); padding: 0 12px; color: #fff; background: #0066cc; box-shadow: 0 2px 12px rgb(0 0 0 / .18); }
+.play-bar-inner { display: flex; align-items: center; gap: 10px; width: min(704px, 100%); height: 100%; margin: 0 auto; }
+.has-play-bar :is(.recall-toolbar, .page-bar) { top: var(--play-bar-height); }
+.play-bar-toggle { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; color: #0066cc; background: #fff; border: 0; border-radius: 50%; cursor: pointer; }
+.play-bar-toggle::before { content: '▶'; font-size: 13px; }
+.play-bar-toggle.is-playing::before { content: ''; width: 10px; height: 12px; background: linear-gradient(90deg, currentColor 0 3px, transparent 3px 7px, currentColor 7px 10px); }
+.play-bar-toggle:disabled { opacity: .6; cursor: default; }
+.play-bar-track { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.play-bar-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
+.play-bar-seek { width: 100%; margin: 0; accent-color: #fff; }
+.play-bar-seek:disabled { opacity: .6; }
+.play-bar-time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.play-bar-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; color: #fff; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
+.play-bar-close:hover { background: rgb(255 255 255 / .16); }
+.play-bar button:focus-visible, .play-bar input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

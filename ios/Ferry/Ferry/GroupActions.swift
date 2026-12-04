@@ -258,7 +258,7 @@ struct GroupActionPresentation: ViewModifier {
                      : "This removes \(action.scope) from favorites for all devices. The \(action.targets.count == 1 ? "file" : "files") will stay in the timeline.")
             }
             .sheet(item: document) { file in
-                DocumentSavePicker(file: file) { saved in groups.finishSave(saved: saved) }
+                DocumentSavePicker(file: file) { saved in groups.finishSave(saved: saved) }.playbackBar(model.playback)
             }
     }
 }

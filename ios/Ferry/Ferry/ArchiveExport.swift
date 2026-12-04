@@ -132,7 +132,7 @@ struct ArchiveExportView: View {
                 case .failure(let error): if (error as NSError).code != NSUserCancelledError { message = error.localizedDescription }
                 }
             }
-            .sheet(item: saving) { file in DocumentSavePicker(file: file) { saved in finishZip(saved: saved) } }
+            .sheet(item: saving) { file in DocumentSavePicker(file: file) { saved in finishZip(saved: saved) }.playbackBar(model.playback) }
             .onChange(of: method) { message = "" }
         }
         .onAppear {

@@ -709,7 +709,7 @@ func setFileDeadlines(w http.ResponseWriter, upload bool, size int64) error {
 }
 
 func (s *server) downloadFile(w http.ResponseWriter, r *http.Request) {
-	s.serveFile(w, r, r.PathValue("message_id"))
+	s.serveFile(w, r, r.PathValue("message_id"), false)
 }
 
 func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
@@ -723,7 +723,8 @@ func (s *server) previewFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
-func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string) bool {
+// serveFile reports a complete download body, never playback or a HEAD probe.
+func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID string, playback bool) bool {
 	message, file, err := s.store.OpenFile(r.Context(), messageID)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "file message was not found")
@@ -740,9 +741,20 @@ func (s *server) serveFile(w http.ResponseWriter, r *http.Request, messageID str
 	}
 
 	mediaType := message.File.MediaType
+	if playback {
+		mediaType = playbackMediaType(message.File)
+		if mediaType == "" {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "playback is not supported for this file")
+			return false
+		}
+	}
 	w.Header().Set("Content-Type", mediaType)
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": message.File.Name})
 	w.Header().Set("Content-Disposition", disposition)
+	if playback {
+		http.ServeContent(playbackWriter{w}, r, message.File.Name, time.Time{}, file)
+		return false
+	}
 	w.Header().Set("Content-Length", strconv.FormatInt(message.File.Size, 10))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
