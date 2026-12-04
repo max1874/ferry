@@ -239,3 +239,9 @@ Notifications read new messages from your Ferry server with the stored device cr
 The Web app revalidates its packaged resources with the server so an unchanged resource can reuse its cached bytes and a changed one receives a fresh copy. Reload after a server upgrade. This does not cache private message responses as public assets.
 
 File-group lookups use a dedicated database index. Native timeline rendering avoids redundant row work while keeping the same scroll and own-send behavior. Regression fixtures are bounded; duplicate source-shape checks are removed while interaction, recovery and protocol checks remain.
+
+## Chat commands and menus
+
+A connector-capable timeline can advertise a command menu and reply buttons. **Commands** fills the draft; only **Send** submits that draft. Activating an inline reply button submits its registered one-use choice immediately, without filling the composer. Recognized commands use the negotiated command form. Unknown slash text stays literal, and ordinary timelines always treat slash text as a normal message. Reading history, selecting a command, editing a message and viewing a menu never start a turn.
+
+The server owns command availability, queue state and one-use reply choices. Stale buttons cannot silently act on a replacement item. Queue controls can keep or skip waiting work and adjust its dispatch priority without rewriting the prompt. **/abort** requests interruption of active work; **/stop** also cancels waiting work when advertised. Session changes must settle outstanding work. An uncertain send is checked by its receipt ID, never automatically submitted a second time. Controls stay unavailable until a supported online connector and operator permission are present.

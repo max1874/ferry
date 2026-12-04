@@ -55,10 +55,11 @@ CREATE TABLE IF NOT EXISTS access_settings (
 `
 
 type Store struct {
-	presence  devicePresence
-	db        *sql.DB
-	blobsDir  string
-	rendering chan struct{}
+	presence   devicePresence
+	db         *sql.DB
+	blobsDir   string
+	rendering  chan struct{}
+	aiTokenKey []byte // keyed connector fingerprints, persisted across restarts
 }
 
 func OpenStore(ctx context.Context, dataDir string) (*Store, error) {
@@ -236,9 +237,14 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	if err := migrateReplies(ctx, transaction); err != nil {
 		return err
 	}
+	key, err := migrateAISchema(ctx, transaction)
+	if err != nil {
+		return fmt.Errorf("initialize command infrastructure: %w", err)
+	}
 	if err := transaction.Commit(); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}
+	s.aiTokenKey = key
 	return nil
 }
 

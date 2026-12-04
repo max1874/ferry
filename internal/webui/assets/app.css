@@ -917,3 +917,33 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
 .sender-avatar.has-photo img { opacity: 1; }
 .sender-label { position: absolute; top: 50%; transform: translateY(-50%); left: calc(var(--sender-gutter) + 9px); max-width: min(24rem, 60vw); overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 .is-current-device .sender-label { left: auto; right: calc(var(--sender-gutter) + 9px); }
+
+#interaction-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; width: min(752px, 100%); margin: 0 auto 4px; padding: 2px 6px; color: var(--muted); background: var(--base); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.interactive-chat .composer-shell { background: var(--base); }
+#interaction-state:empty, #interaction-feedback:empty { position: absolute; } /* Keep the live regions mounted, with no empty flex item. */
+#interaction-feedback { color: var(--contrast); font-weight: 550; }
+#interaction-bar button, .reply-keyboard button { max-width: 100%; min-height: 30px; padding: 4px 9px; overflow-wrap: anywhere; touch-action: manipulation; backdrop-filter: none; }
+#interaction-commands { font-weight: 600; color: var(--contrast); }
+#interaction-commands::after { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
+#interaction-commands[aria-expanded="true"] { background: var(--soft); }
+#interaction-commands[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
+/* In the measured composer, rather than floating over the last message. */
+#interaction-menu { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(10.5rem, 100%), 1fr)); gap: 2px; max-height: min(11rem, 24vh); max-height: min(11rem, 24dvh); overflow: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; background: var(--raised); border: 1px solid var(--border); border-radius: 12px; }
+#interaction-menu button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; width: 100%; height: 100%; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--soft); color: var(--contrast); text-align: start; font: 600 13px/1.3 ui-monospace, monospace; }
+#interaction-menu small { display: block; color: var(--muted); font: 400 12px/1.3 system-ui, sans-serif; }
+.reply-keyboard { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin: 6px 0 0; padding: 6px 0 0; border: 0; border-top: 1px solid var(--border); }
+.reply-keyboard > div { display: flex; flex-wrap: wrap; max-width: 100%; gap: 4px; }
+/* Pack single choices together; preserve each connector-supplied group of related actions. */
+.reply-keyboard > .reply-action-row { flex-basis: 100%; }
+.reply-keyboard button { border-radius: 8px; font-size: 13px; text-align: start; }
+#interaction-menu button:is(:hover, :focus-visible), .reply-keyboard button:enabled:is(:hover, :focus-visible) { background: var(--hover); }
+#interaction-menu button:focus-visible { outline-offset: -2px; }
+#interaction-bar button:disabled, .reply-keyboard:disabled button { opacity: .6; cursor: default; }
+@media (pointer: coarse) {
+  #interaction-bar button, .reply-keyboard button { min-height: 44px; }
+}
+@media (max-width: 640px) {
+  #interaction-bar { column-gap: 4px; }
+  #interaction-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #interaction-state, #interaction-feedback { max-height: 18vh; max-height: 18dvh; overflow-y: auto; }
+}

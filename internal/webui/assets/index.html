@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/settings.css">
     <link rel="stylesheet" href="/settings-layout.css">
     <link rel="stylesheet" href="/expiry.css">
+    <link rel="stylesheet" href="/turn-activity.css">
     <link rel="stylesheet" href="/timeline-example.css">
     <link rel="stylesheet" href="/server-storage.css">
     <script src="/qrcodegen-v1.8.0-es6.js" defer></script>
@@ -56,6 +57,8 @@
     <script src="/notifications.js" defer></script>
     <script src="/sender-runs.js" defer></script>
     <script src="/reply-quote.js" defer></script>
+    <script src="/turn-activity.js" defer></script>
+    <script src="/timeline-interactions.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -323,6 +326,28 @@
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
         </button>
         <p class="footnote" id="composer-timeline" hidden></p>
+        <div id="interaction-bar" hidden>
+          <button class="secondary" type="button" id="interaction-commands" aria-controls="interaction-menu" aria-expanded="false" hidden>Commands</button>
+          <span id="interaction-state" role="status"></span>
+          <span id="interaction-feedback" role="status"></span>
+          <div id="turn-activity" role="group" aria-label="Your admitted turns in this tab" hidden>
+            <button id="turn-toggle" type="button" aria-expanded="false" aria-controls="turn-panel" aria-describedby="turn-warning" title="Turn receipts in this tab">
+              <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 6v6l4 2"></path></svg>Activity
+            </button>
+            <section id="turn-panel" aria-labelledby="turn-heading" hidden>
+              <header><strong id="turn-heading">Turn receipts</strong><span>This tab</span></header>
+              <select id="turn-picker" aria-label="Receipt to follow" hidden></select>
+              <span id="turn-status" role="status"></span>
+              <button class="secondary" type="button" id="turn-check" hidden>Check last receipt</button>
+            </section>
+          </div>
+          <span id="turn-warning" role="status"></span>
+          <button type="button" id="turn-dismiss" aria-label="Dismiss turn warning" title="Dismiss" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+          <button class="secondary" type="button" id="interaction-check" hidden>Check receipt</button>
+          <button class="secondary" type="button" id="interaction-new" hidden>Start a new turn</button>
+          <span class="sr-only" id="interaction-menu-hint" hidden>Press Down to browse commands. Choosing one fills the draft without sending.</span>
+          <ul id="interaction-menu" aria-label="Commands — choose to fill the draft" hidden></ul>
+        </div>
         <div class="send-progress" id="send-progress" hidden>
           <p id="send-progress-label" role="status"></p>
           <progress id="send-progress-bar" max="1" value="0" aria-label="Upload progress"></progress>

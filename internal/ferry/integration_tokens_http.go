@@ -45,7 +45,7 @@ func (s *server) createIntegration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "expected name and optional read or read_write scope")
 		return
 	}
-	issued, err := s.store.issueIntegration(r.Context(), currentDevice(r).ID, string(name), string(scope))
+	issued, err := s.store.issueIntegration(r.Context(), currentDevice(r).ID, string(name), string(scope), "")
 	if err != nil {
 		s.integrationError(w, err)
 		return
