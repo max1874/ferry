@@ -335,6 +335,7 @@ private fun TimelineScreen(
     // measure that adds them, instead of animating after they were placed out of view.
     // A message arriving while the user is selecting must not scroll the rows away.
     val rows = remember(displayed, state.display.groupFiles, filtered != null) { timelineEntries(displayed, state.display.groupFiles && filtered == null) }
+    val runStarts = remember(rows) { senderRunStarts(rows, emptyMap<String, SenderSeen>().note(displayed)) }
     LaunchedEffect(state.reveal?.request) {
         val reveal = state.reveal ?: return@LaunchedEffect
         val index = rows.indexOfFirst { it.containsMessage(reveal.id) }
@@ -434,7 +435,12 @@ private fun TimelineScreen(
                         OutlinedButton(model::loadMoreHistory, enabled = !state.timelinePage.loading) { Text(if (state.timelinePage.error == null) "Load older messages" else "Retry history") }
                     }
                 }
-                items(rows, key = { it.key }) { row -> TimelineEntryRow(row, state, model, onDownload) }
+                items(rows, key = { it.key }) { row ->
+                    if (filtered == null) {
+                        val first = when (row) { is TimelineEntry.Item -> row.message; is TimelineEntry.Batch -> row.members.first() }
+                        SenderRunRow(runStarts[row.key], first.isCurrentDevice, state, model) { TimelineEntryRow(row, state, model, onDownload) }
+                    } else TimelineEntryRow(row, state, model, onDownload)
+                }
                 if (filtered != null && filtered.nextBefore != 0L) item(key = "filter:more") {
                     OutlinedButton({ model.search(more = true) }, enabled = !filtered.busy) { Text("Load more matches") }
                 }

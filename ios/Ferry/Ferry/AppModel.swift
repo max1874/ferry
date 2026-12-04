@@ -1480,6 +1480,12 @@ final class AppModel {
             let image = await ImageSample.decodeInBackground(data, maxPixel: 96)
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
             senderPhotos[key] = image.map { UIImage(cgImage: $0) }
+            let retained = Set((messages + Array(historyRecords.values)).compactMap { row -> String? in
+                guard let device = row.senderID, let revision = row.senderPhoto else { return nil }
+                return device + ":" + revision
+            })
+            senderPhotos = senderPhotos.filter { retained.contains($0.key) }
+
         } catch {
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { return }
             senderPhotos[key] = UIImage?.none

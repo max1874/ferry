@@ -1,6 +1,7 @@
 package ferry
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -85,3 +86,19 @@ type appendedRow struct {
 }
 
 func (r appendedRow) Scan(dest ...any) error { return r.row.Scan(append(dest, r.extra...)...) }
+
+// withSenderProfile completes a send response with the same current profile
+// metadata as the modern feed, without waiting for the next history poll.
+func (s *server) withSenderProfile(ctx context.Context, m *Message) error {
+	m.SenderID = m.SenderDeviceID
+	if m.SenderID == "" {
+		return nil
+	}
+	revision, err := s.store.devicePhotoRevision(ctx, m.SenderID)
+	if err != nil {
+		return err
+	}
+	m.SenderPhoto = revision
+	m.SenderDisplayName, err = s.store.deviceName(ctx, m.SenderID)
+	return err
+}

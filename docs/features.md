@@ -150,7 +150,7 @@ A file Send locks the selected queue and shows the filename, item count and tota
 
 ## Message bubbles and metadata
 
-Chat, Search and Favorites use the same message bubble, with clickable addresses and source-device and edit details. Hover the source icon or time for its full value; assistive technology can read the source name. An edited message keeps its original time and exposes the editor's name. Checkboxes appear only during explicit selection, without reserving an empty checkbox gutter in ordinary browsing. Sender-run photos and names are a separate port.
+Chat, Search and Favorites use the same message bubble, with clickable addresses and source-device and edit details. Hover the source icon or time for its full value; assistive technology can read the source name. An edited message keeps its original time and exposes the editor's name. Checkboxes appear only during explicit selection, without reserving an empty checkbox gutter in ordinary browsing.
 
 ## Scoped API tokens
 
@@ -219,3 +219,9 @@ Choose **Reply** in a message's menu, or in a file group's menu to quote the who
 A sent reply stores a reference in the same timeline. Activate its quote to open the exact original, loading older history if needed; a group quote highlights the represented send. An edited original updates its quote. A deleted original, or a group that can no longer be resolved, becomes unavailable instead of linking to a different message. A group reply gives the connector its first original when used in a compatible Agent timeline.
 
 Changing timelines asks before discarding an unsent reply. Locking or ending the session clears the reply draft. On iOS, a configured local lock applies whenever the app goes into the background and discards the reply draft. Older clients keep their compatible message feed; upgrade the client to see and create structured quotes.
+
+## Sender photos and names
+
+In the chat timeline, consecutive messages from one sender form a run. Its first row shows the current shared profile name above the bubble and the photo beside it, on the left for other devices and on the right for this device. Without a shared name or photo, Ferry uses the device name and the sender’s initial. Attributed connector replies use a robot icon.
+
+Web, Android and iOS recompute runs as history arrives or messages are deleted. Search, Favorites and filtered results keep their own result layout and source metadata. The recorded device name remains available in message details even when a shared name is displayed. Updating a profile changes its presentation; it does not change the stored sender or make the profile an identity-verification mechanism.

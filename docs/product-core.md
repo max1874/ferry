@@ -131,6 +131,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Web, Android and iOS quote a message or file group without sending until Send; navigation resolves the exact original and never substitutes a missing one.
 
+- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Chat sender runs show shared profiles, preserve original device attribution, and regroup after paging and deletion.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

@@ -25,13 +25,13 @@ async function setName(page, id, value) {
 }
 
 const rowSelector = (surface, id) => `${surface} article.message[data-message-id="${id}"]`;
-// Until the sender-run profile port (issue #5), a row names its source device only:
-// a shared name or photo must not appear in its metadata (decided by Max, 2026-12-04).
+// Shared profile presentation retains the original source device in accessible metadata.
 async function expectSource(page, surface, message) {
   const row = rowSelector(surface, message.id);
   await page.locator(row).waitFor();
-  assert.equal(await page.locator(row + ' .sender').innerText(), message.sender_name);
-  assert.equal(await page.locator(row + ' .message-source-icon').getAttribute('title'), message.sender_name);
+  const title = message.sender_display_name ? message.sender_display_name + ' · ' + message.sender_name : message.sender_name;
+  assert.equal(await page.locator(row + ' .sender').innerText(), title);
+  assert.equal(await page.locator(row + ' .message-source-icon').getAttribute('title'), title);
   assert.equal(await page.locator(row + ' .sender-photo').count(), 0);
 }
 async function search(page) {
@@ -40,7 +40,7 @@ async function search(page) {
   await page.locator('#search-submit').click();
 }
 
-test('Favorites and Search rows name the source device, not its shared profile', {timeout: 90000}, async t => {
+test('Favorites and Search retain source identity beside the shared profile name', {timeout: 90000}, async t => {
   const {page, peer, errors} = await startFixture(t);
   const ownDevice = (await api(page, '/api/v1/session')).device;
   const peerDevice = (await api(peer, '/api/v1/session')).device;

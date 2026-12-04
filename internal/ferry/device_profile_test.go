@@ -73,6 +73,23 @@ func TestDeviceProfileLifecycleAndLegacyProjection(t *testing.T) {
 	}
 	sent := authenticatedRequest(t, h, http.MethodPost, "/api/v1/messages/text", `{"text":"hello"}`, owner.Token)
 	assertStatus(t, sent, http.StatusCreated)
+	assertProfile := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		var m Message
+		decodeResponse(t, w, &m)
+		if m.SenderID != id || m.SenderDisplayName != "Ana" || m.SenderPhoto != saved.Photo || !m.IsCurrentDevice {
+			t.Fatalf("send response omitted current shared profile: %#v", m)
+		}
+	}
+	assertProfile(sent)
+	upload := httptest.NewRequest("POST", "http://127.0.0.1/api/v1/messages/file",
+		strings.NewReader("--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--test--\r\n"))
+	upload.Header.Set("Content-Type", "multipart/form-data; boundary=test")
+	upload.Header.Set("Authorization", "Bearer "+owner.Token)
+	uploaded := httptest.NewRecorder()
+	h.ServeHTTP(uploaded, upload)
+	assertStatus(t, uploaded, http.StatusCreated)
+	assertProfile(uploaded)
 	rows := func(path string) []Message {
 		t.Helper()
 		r := authenticatedRequest(t, h, http.MethodGet, path, "", peer.Token)
@@ -82,11 +99,11 @@ func TestDeviceProfileLifecycleAndLegacyProjection(t *testing.T) {
 		return page.Messages
 	}
 	modern := rows("/api/v1/messages?after_edit=0")
-	if len(modern) != 1 || modern[0].SenderID != id || modern[0].SenderName != "Mac" || modern[0].SenderDisplayName != "Ana" || modern[0].SenderPhoto != saved.Photo {
+	if len(modern) != 2 || modern[0].SenderID != id || modern[0].SenderName != "Mac" || modern[0].SenderDisplayName != "Ana" || modern[0].SenderPhoto != saved.Photo {
 		t.Fatalf("modern rows = %#v", modern)
 	}
 	legacy := rows("/api/v1/messages")
-	if len(legacy) != 1 || legacy[0].SenderID != "" || legacy[0].SenderDisplayName != "" || legacy[0].SenderPhoto != "" {
+	if len(legacy) != 2 || legacy[0].SenderID != "" || legacy[0].SenderDisplayName != "" || legacy[0].SenderPhoto != "" {
 		t.Fatalf("legacy rows = %#v", legacy)
 	}
 	list := authenticatedRequest(t, h, http.MethodGet, "/api/v1/devices", "", peer.Token)
