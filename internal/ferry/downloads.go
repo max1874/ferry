@@ -17,6 +17,14 @@ import (
 // URL and then hand it to the system browser, which requests it again.
 const downloadLinkLifetime = 5 * time.Minute
 
+// Players read media in ranges for as long as it plays, so each admitted
+// playback request keeps the link for another playbackLinkIdle, never past
+// playbackLinkLimit after issue. A longer pause needs a new link.
+const (
+	playbackLinkIdle  = 30 * time.Minute
+	playbackLinkLimit = 12 * time.Hour
+)
+
 // A GET admitted before expiry may use the whole file transfer budget. Allow
 // one last poll after a late finish, without renewing the byte URL.
 const downloadResultGrace = time.Minute
@@ -32,7 +40,8 @@ type downloadLinks struct {
 type downloadLink struct {
 	messageID   string
 	deviceID    string
-	expiresAt   time.Time // admission deadline, never extended
+	expiresAt   time.Time // admission deadline; only playback extends it
+	renewUntil  time.Time // playback never extends expiresAt past this
 	statusUntil time.Time
 	size        int64  // sets the transfer budget of a full GET
 	active      int    // full GETs only; HEAD and Range probes are not attempts
@@ -63,12 +72,19 @@ func (l *downloadLinks) retainedLocked(hash [32]byte, now time.Time) (downloadLi
 	return link, ok
 }
 
-func (l *downloadLinks) start(hash [32]byte, now time.Time, fullGET bool) (downloadLink, bool) {
+func (l *downloadLinks) start(hash [32]byte, now time.Time, fullGET, playback bool) (downloadLink, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	link, ok := l.retainedLocked(hash, now)
 	if !ok || !now.Before(link.expiresAt) {
 		return downloadLink{}, false
+	}
+	if playback && link.expiresAt.Before(link.renewUntil) {
+		link.expiresAt = minTime(now.Add(playbackLinkIdle), link.renewUntil)
+		if link.statusUntil.Before(link.expiresAt) {
+			link.statusUntil = link.expiresAt
+		}
+		l.entries[hash] = link
 	}
 	if fullGET {
 		link.active++
@@ -202,7 +218,7 @@ func (s *server) createDownloadLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	link.expiresAt = now.Add(downloadLinkLifetime)
+	link.expiresAt, link.renewUntil = now.Add(downloadLinkLifetime), now.Add(playbackLinkLimit)
 	s.links.add(hash, link, now)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, map[string]string{
@@ -224,7 +240,7 @@ func (s *server) downloadByLink(w http.ResponseWriter, r *http.Request) {
 	playback := r.URL.Query().Get("play") == "1"
 	// Even a player that requests the whole file is not a download attempt.
 	fullGET := !playback && r.Method == http.MethodGet && len(r.Header.Values("Range")) == 0
-	link, ok := s.links.start(hash, s.now(), fullGET)
+	link, ok := s.links.start(hash, s.now(), fullGET, playback)
 	if !ok {
 		s.downloadLinkNotFound(w)
 		return
@@ -289,4 +305,11 @@ func (w playbackWriter) WriteHeader(code int) {
 
 func (s *server) downloadLinkNotFound(w http.ResponseWriter) {
 	writeError(w, http.StatusNotFound, "not_found", "download link is invalid or has expired")
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
