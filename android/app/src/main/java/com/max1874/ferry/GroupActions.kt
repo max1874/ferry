@@ -33,10 +33,11 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     var menu by remember(row.key) { mutableStateOf<Offset?>(null) }
     val groupSave = LocalGroupSave.current
     val first = row.members.first()
+    val mine = first.isCurrentDevice
     val sender = if (first.isCurrentDevice && state.display.aliasConfigured) state.display.alias.ifBlank { first.senderName }
         else first.profile?.displayName?.let { "$it · ${first.senderName}" } ?: first.senderName
     Box(Modifier.fillMaxWidth(), contentAlignment = if (first.isCurrentDevice) Alignment.CenterEnd else Alignment.CenterStart) {
-    Surface(Modifier.fillMaxWidth(.94f), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(Modifier.fillMaxWidth(.94f), shape = bubbleShape(mine), color = bubbleColor(mine)) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Row(Modifier.fillMaxWidth().then(if (state.bulkRecall == null) Modifier.messageContext("Group actions") { menu = it } else Modifier)

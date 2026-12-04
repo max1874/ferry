@@ -764,14 +764,17 @@ function messageFrame(message) {
   const sourceIcon = document.createElement("span");
   sourceIcon.className = "message-source-icon";
   sourceIcon.append(createDeviceIcon(message.sender_kind));
-  sourceIcon.setAttribute("aria-hidden", "true");
+  sourceIcon.title = message.sender_name || 'Unknown device';
   const sender = document.createElement("span");
-  sender.className = "sender";
+  sender.className = "sender sr-only";
+  sender.textContent = sourceIcon.title;
+  sourceIcon.append(sender);
   const time = document.createElement("time");
   time.className = "time";
   time.dateTime = message.created_at;
   time.textContent = new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  head.append(sourceIcon, sender, time);
+  time.title = new Date(message.created_at).toLocaleString();
+  head.append(sourceIcon, time);
 
   if (message.kind === "text") {
     const text = document.createElement("p");
@@ -788,7 +791,6 @@ function messageFrame(message) {
   }
 
   article.append(head, body);
-  profiles.decorate(message, sourceIcon, sender);
   if (message.kind === 'text') paintEditedText(article, message);
   return {article, message, head, body};
 }
@@ -848,8 +850,9 @@ function updateSenderProfiles(latest) {
     applySenderProfile(message);
     const icon = article.querySelector('.message-source-icon'), label = article.querySelector('.sender');
     if (icon && label) {
-      icon.replaceChildren(createDeviceIcon(message.sender_kind));
-      profiles.decorate(message, icon, label);
+      // Metadata names the source device. Sender-run profile presentation is separate.
+      icon.title = message.sender_name || 'Unknown device';
+      label.textContent = icon.title;
     }
   }
 }

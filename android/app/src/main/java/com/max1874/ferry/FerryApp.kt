@@ -519,27 +519,21 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             // The line keeps the checkbox's height in both modes, so bubbles do not move when selection starts;
             // the checkbox itself takes room only while selecting, after the time.
             if (!grouped || selection != null) Row(Modifier.heightIn(min = SelectionSlotSize), verticalAlignment = Alignment.CenterVertically) {
-                if (message.profile != null || mine) {
-                    SenderAvatar(message.profile, display.takeIf { mine }, senderPhotos, 24.dp, onLoadSenderPhoto)
-                    Spacer(Modifier.width(6.dp))
+                OriginIcon(message)
+                (message as? FerryMessage.Text)?.editLabel?.let { editor ->
+                    Text("Edited", Modifier.padding(start = 4.dp).semantics { contentDescription = editor },
+                        style = MaterialTheme.typography.labelSmall)
                 }
-                val sender = if (mine && display.aliasConfigured) display.alias.ifBlank { currentDevice?.name ?: message.senderName }
-                    else message.profile?.displayName?.let { "$it · ${message.senderName}" } ?: message.senderName
-                Text("$sender · ${formatTime(message.createdAt)}", Modifier.weight(1f, fill = false),
-                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (selection != null) SelectionSlot(selected, enabled = selection.phase == BulkRecallPhase.SELECTING)
             }
-            Box(Modifier.fillMaxWidth(if (mine && !grouped) .85f else 1f), contentAlignment = if (mine) Alignment.TopEnd else Alignment.TopStart) {
+            MessageBubble(mine, padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                widthFraction = if (grouped) 1f else .9f, fill = message is FerryMessage.File) {
                 when (message) {
                     is FerryMessage.Text ->
-                        if (mine) {
-                            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                MessageText(message, display, LocalPreviewViewport.current, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), interactive, LocalPreviewSurface.current, model)
-                            }
-                        } else {
-                            MessageText(message, display, LocalPreviewViewport.current, Modifier.fillMaxWidth(), interactive, LocalPreviewSurface.current, model)
-                        }
+                        MessageText(message, display, LocalPreviewViewport.current, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            interactive, LocalPreviewSurface.current, model)
                     is FerryMessage.File -> {
                         var tapped by remember(message.id, display.automaticImages) { mutableStateOf(false) }
                         val kind = message.file.playbackKind.takeIf { display.inlineMedia }
@@ -558,9 +552,6 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                         }
                     }
                 }
-            }
-            (message as? FerryMessage.Text)?.editLabel?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             failure?.let { ErrorText(it) }
             if (message.id in state.favorites.pending) Text("Updating favorite…", style = MaterialTheme.typography.labelSmall)
@@ -629,7 +620,7 @@ private fun FileCard(message: FerryMessage.File, downloading: Boolean, downloadB
                      onDownload: (String, FerryFile) -> Unit, interactive: Boolean = true, onPreview: (() -> Unit)? = null, play: (@Composable () -> Unit)? = null) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = Color.Transparent,
         modifier = Modifier.fillMaxWidth().clickable(enabled = interactive && (onPreview != null || !downloadBusy),
             onClickLabel = if (onPreview != null) "Load image preview" else "Save file") {
             if (onPreview != null) onPreview() else onDownload(message.id, message.file)
