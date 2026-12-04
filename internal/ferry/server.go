@@ -571,6 +571,20 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Tags before rows: a row is then at least as new as the tag cursor its page carries,
+	// so a client storing the row at that cursor cannot overwrite a newer change.
+	var tagChanges []tagChange
+	var nextTag int64
+	var tagsRevision string
+	if includeTags {
+		if tagsRevision, err = s.store.currentTagsRevision(r.Context()); err == nil {
+			tagChanges, nextTag, err = s.store.tagChanges(r.Context(), afterTag, limit)
+		}
+		if err != nil {
+			s.internalError(w, err)
+			return
+		}
+	}
 	var messages any
 	var nextCursor int64
 	if modern || includeFavorites || includeTags || liveOnly || r.PathValue("timeline_id") != "" || r.Context().Value(integrationContextKey{}) != nil {
@@ -608,19 +622,7 @@ func (s *server) listMessages(w http.ResponseWriter, r *http.Request) {
 		page["favorite_changes"], page["next_favorite_cursor"] = changes, next
 	}
 	if includeTags {
-		revision, err := s.store.currentTagsRevision(r.Context())
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		changes, next, err := s.store.tagChanges(r.Context(), afterTag, limit)
-		if err != nil {
-			s.internalError(w, err)
-			return
-		}
-		page["tag_changes"] = changes
-		page["next_tag_cursor"] = next
-		page["tags_revision"] = revision
+		page["tag_changes"], page["next_tag_cursor"], page["tags_revision"] = tagChanges, nextTag, tagsRevision
 	}
 	if modern {
 		edits, nextEditCursor, err := s.store.ListEdits(r.Context(), afterEdit, limit)
