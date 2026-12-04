@@ -89,3 +89,38 @@ func TestStaleDevicesAreRemovedOnceAMonth(t *testing.T) {
 		t.Fatalf("devices left: %v", ids)
 	}
 }
+
+func TestUnrecordedContactCountsFromTheUpgrade(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	now := time.Now().UTC()
+	const day = 24 * time.Hour
+	// A device from a release that did not record contact: joined long ago, no last_seen_at.
+	old, err := store.CreateDevice(ctx, "Old", sha256.Sum256([]byte("old")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE devices SET created_at = ?, last_seen_at = NULL WHERE id = ?`,
+		now.Add(-300*day).Format(time.RFC3339Nano), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	active, err := store.CreateDevice(ctx, "Active", sha256.Sum256([]byte("active")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := func(at time.Time) {
+		t.Helper()
+		if _, err := store.db.ExecContext(ctx, `UPDATE devices SET last_seen_at = ? WHERE id = ?`, at.Format(time.RFC3339Nano), active.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen(now)
+	if removed, err := store.removeStaleDevices(ctx, now); err != nil || removed != 0 {
+		t.Fatalf("removed %d, %v right after the upgrade; want 0", removed, err)
+	}
+	later := now.Add(200 * day)
+	seen(later)
+	if removed, err := store.removeStaleDevices(ctx, later); err != nil || removed != 1 {
+		t.Fatalf("removed %d, %v six months after the upgrade; want the old device", removed, err)
+	}
+}

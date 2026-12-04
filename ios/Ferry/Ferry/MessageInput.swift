@@ -137,6 +137,8 @@ final class PastingTextView: UITextView {
         NSLayoutConstraint.activate([
             placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: 4),
             placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor, constant: 10),
+            // Truncates inside the field instead of running under the buttons beside it.
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor, constant: -4),
         ])
     }
 

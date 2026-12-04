@@ -5,6 +5,7 @@ import android.os.Build
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -52,7 +53,9 @@ internal class FerryPickers(private val activity: ComponentActivity, private val
                 is DownloadAsk.Group -> model.saveGroupToDownloads(ask.request)
                 is DownloadAsk.Export -> model.saveExportZipToDownloads(ask.request)
             }
-            if (started && Build.VERSION.SDK_INT >= 33 && activity.hasWindowFocus() && model.downloadNoticesRequestable) {
+            // Resumed, not focused: the confirmation dialog that called this still holds the window focus.
+            if (started && Build.VERSION.SDK_INT >= 33 && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                model.downloadNoticesRequestable) {
                 runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }
         } else when (ask) {

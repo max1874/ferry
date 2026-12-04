@@ -57,10 +57,12 @@ func TestSearchSeveralKindsAndTags(t *testing.T) {
 		t.Fatalf("next_before = %d, want %d", first.NextBefore, img.Sequence)
 	}
 	search(base+"kind=media&kind=link&tag="+x.ID+"&tag="+y.ID+"&limit=1&before="+fmt.Sprint(first.NextBefore), l1)
-	// A tag that exists but is not available here matches nothing; an unknown one is 404.
+	// A tag that exists but is not available here matches nothing; an unknown one (deleted since
+	// the client read the catalog) drops out, and only a filter with no known tag left is 404.
 	search(base + "tag=" + away.ID)
 	search(base+"tag="+x.ID+"&tag="+away.ID, img, t1)
-	a.callCode("GET", base+"tag="+x.ID+"&tag="+strings.Repeat("a", 32), "", 404, "not_found")
+	search(base+"tag="+x.ID+"&tag="+strings.Repeat("a", 32), img, t1)
+	a.callCode("GET", base+"tag="+strings.Repeat("a", 32), "", 404, "not_found")
 	// Limits and malformed repeats.
 	many := make([]string, maxTags+1)
 	for i := range many {

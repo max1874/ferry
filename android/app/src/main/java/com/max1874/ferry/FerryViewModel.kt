@@ -900,7 +900,8 @@ class FerryViewModel(
 
     fun saveToDownloads(message: FerryMessage.File): Boolean {
         val host = downloads?.takeIf { it.available } ?: return false
-        if (!active || state.value.locked || endpoint == null || token == null || downloadJob?.isActive == true) return false
+        if (!active || state.value.locked || endpoint == null || token == null) return false
+        if (downloadJob?.isActive == true) { mutableState.update { it.copy(sendError = "Wait for the current download to finish.") }; return false }
         val uri = try { host.create(message.file.name) } catch (error: Exception) {
             mutableState.update { it.copy(sendError = "Could not save ${message.file.name} to Downloads/Ferry: ${readable(error)}") }
             return false
@@ -3112,7 +3113,8 @@ class FerryViewModel(
     }
     fun saveGroupToDownloads(request: GroupSave): Boolean {
         val host = downloads?.takeIf { it.available } ?: return false
-        if (!active || state.value.locked || endpoint == null || token == null || downloadJob?.isActive == true) return false
+        if (!active || state.value.locked || endpoint == null || token == null) return false
+        if (downloadJob?.isActive == true) { mutableState.update { it.copy(sendError = "Wait for the current download to finish.") }; return false }
         val name = "Ferry-group-${request.batch.take(8)}.zip"
         val uri = try { host.create(name) } catch (error: Exception) {
             mutableState.update { it.copy(sendError = "Could not save group: ${readable(error)}") }; return false

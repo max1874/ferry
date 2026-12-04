@@ -184,7 +184,8 @@ test('picks and drops queue in order; a failed upload stays queued with the rest
   const started = page.waitForRequest('**/api/v1/messages/file');
   await page.locator('#send').click();
   await started;
-  await page.locator('#status').filter({hasText: 'Sending 1 of 5: dup.txt…'}).waitFor();
+  await page.locator('#send-progress-label').filter({hasText: 'Sending 1 of 5: dup.txt'}).waitFor();
+  assert.equal(await page.locator('#status').innerText(), '', 'Upload progress belongs to the progress bar');
   assert.equal(await page.locator('#attachment-queue .remove-file').first().isDisabled(), true);
   assert.equal(await page.locator('#send').isDisabled(), true);
   // Nothing joins a Send in progress, and a second submit does not start another.
