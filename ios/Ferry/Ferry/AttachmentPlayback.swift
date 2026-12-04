@@ -33,12 +33,13 @@ import SwiftUI
     @ObservationIgnored private var endReached: NSObjectProtocol?
     @ObservationIgnored private var clock: (player: AVPlayer, token: Any)?
 
-    /// Opening, playing or paused, for a sent attachment. Finished playback hides it until played again.
+    /// Opening, playing, paused or failed, for a sent attachment: a failure stays visible until Close or another Play.
+    /// Finished playback hides it until played again.
     var showsBar: Bool {
         guard let owner, !owner.local, owner.row == nil, !ended else { return false }
         switch phase {
-        case .opening, .playing: return true
-        case .idle, .failed: return false
+        case .opening, .playing, .failed: return true
+        case .idle: return false
         }
     }
 
@@ -100,7 +101,8 @@ import SwiftUI
 
     private func fail(_ attempt: UUID) {
         guard generation == attempt, let source = owner else { return }
-        stop(); owner = source; phase = .failed
+        let (shown, original) = (title, message)
+        stop(); owner = source; title = shown; message = original; phase = .failed
     }
 
     // On the main queue, periodically and whenever playback starts, stops or jumps, including through
@@ -322,6 +324,7 @@ struct PlaybackBar: View {
     static let blue = Color(.sRGB, red: 0, green: 0.4, blue: 0.8) // #0066CC
 
     private var ready: Bool { if case .playing = playback.phase { return true }; return false }
+    private var failed: Bool { if case .failed = playback.phase { return true }; return false }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -337,6 +340,8 @@ struct PlaybackBar: View {
                         if !editing, let target = scrubbing { playback.seek(to: target); scrubbing = nil }
                     })
                     .tint(.white).accessibilityLabel("Seek in \(playback.title)")
+                } else if failed {
+                    Text("Cannot play. Try again from the message or download the original.").font(.caption).lineLimit(2)
                 } else if !ready {
                     Text("Opening…").font(.caption)
                 }
