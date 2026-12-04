@@ -58,6 +58,13 @@ final class AppModel {
     var accessPassword = ""
     var draft = "" { didSet { draftRevision &+= 1 } }
     private(set) var phase: Phase = .setup
+    private(set) var timeline: TimelineInfo = .defaultTimeline
+    private(set) var timelines: [TimelineInfo] = []
+    private(set) var timelineError: String?
+    private(set) var timelineNotice: String?
+    private(set) var pendingTimeline: TimelineInfo?
+    private(set) var clear: ClearReview?
+    private var catalogTicket: UUID?
     private(set) var currentDevice: Device?
     private(set) var maxFileBytes: Int64 = SelectedFile.maximumBytes
     /// The server-wide link preview switch: off until the server says otherwise.
@@ -564,20 +571,267 @@ final class AppModel {
 
     func fileImportFailed(_ error: Error) { sendError = error.localizedDescription }
 
-    func settingsRequest<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
-        try Task.checkCancellation()
-        guard isActive, !localLock.locked, currentDevice != nil, let endpoint, let token else { throw CancellationError() }
-        let current = generation
-        do {
-            let result = try await work(client, endpoint, token)
-            guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
-            try Task.checkCancellation()
-            return result
-        } catch {
-            guard current == generation else { throw CancellationError() }
-            if error as? FerryClient.ClientError == .unauthorized { handle(error, generation: current) }
-            throw error
+    static let switchBusy = "Wait for the current transfer or change to finish, or cancel it first."
+
+    /// Work that must finish (or be stopped) before leaving the timeline.
+    var timelineBusy: Bool {
+        isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
+            || timelineEditor?.busy == true
+    }
+
+    /// Unsent work that a timeline switch would discard.
+    var hasUnsentWork: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
+    }
+
+    /// Read the shared catalog. A server without named timelines leaves the app on Default only.
+    func loadTimelines() {
+        // A plain feed server has no catalog route: the app stays on Default without asking.
+        guard isActive, !localLock.locked, currentDevice != nil, catalogTicket == nil, !plainFeed else { return }
+        let ticket = UUID(), current = generation
+        catalogTicket = ticket
+        Task {
+            defer { if catalogTicket == ticket { catalogTicket = nil } }
+            do {
+                let list = try await foreground { try await $0.timelines(endpoint: $1, token: $2) }
+                guard current == generation, catalogTicket == ticket else { return }
+                timelines = list
+                if let listed = list.first(where: { $0.id == timeline.id }) {
+                    timeline = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || timeline.protected)
+                    timelineError = nil
+                } else {
+                    timelineError = timeline.isDefault ? nil : "“\(timeline.name)” is no longer listed on this server."
+                }
+            } catch {
+                guard current == generation, catalogTicket == ticket, !Task.isCancelled, !Self.cancelled(error) else { return }
+                if (error as? FerryAPIError)?.status == 404 { timelines = []; timelineError = nil }
+                else { timelineError = "Could not load timelines: \(error.localizedDescription)" }
+            }
         }
+    }
+
+    /// Switching never carries the draft, queue or a capture along. Busy work must finish first;
+    /// unsent work needs an explicit discard. `preparing` covers view-owned queue preparation.
+    func requestTimeline(_ target: TimelineInfo, preparing: Bool = false) {
+        guard isActive, !localLock.locked, currentDevice != nil, target.id != timeline.id,
+              let listed = timelines.first(where: { $0.id == target.id }) else { return }
+        let next = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || target.protected)
+        if timelineBusy || preparing { timelineError = Self.switchBusy; return }
+        if hasUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
+    }
+
+    func cancelTimelineSwitch() { pendingTimeline = nil }
+
+    func confirmTimelineSwitch(preparing: Bool = false) {
+        guard let target = pendingTimeline else { return }
+        pendingTimeline = nil
+        guard isActive, !localLock.locked, currentDevice != nil else { return }
+        if timelineBusy || preparing { timelineError = Self.switchBusy; return }
+        openTimeline(target)
+    }
+
+    /// Cancels all old content reads and starts an independently scoped feed.
+    private func openTimeline(_ target: TimelineInfo) {
+        guard let endpoint, let token, let scoped = try? endpoint.scoped(target.id) else { return }
+        let catalog = timelines
+        let current = resetSession(endpoint: scoped, token: token)
+        timeline = target; timelines = catalog
+        phase = .connecting
+        Task { await authenticate(generation: current) }
+    }
+
+    func dismissTimelineNotice() { timelineNotice = nil; timelineError = nil }
+
+    // ---- Clear history ---------------------------------------------------------------------------
+
+    func openClearHistory() {
+        guard isActive, !localLock.locked, currentDevice != nil, clear == nil, timelineBefore != nil, !plainFeed, !hasUnsentWork, !timelineBusy else { return }
+        let review = ClearReview(), current = generation, id = timeline.id
+        clear = review
+        Task {
+            do {
+                let detail = try await foreground { try await $0.timelineDetail(endpoint: $1, token: $2, id: id) }
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.detail = detail
+            } catch {
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.error = "Could not review this timeline: \(Self.readable(error))"
+            }
+        }
+    }
+
+    func closeClearHistory() {
+        guard clear?.clearing != true else { return }
+        clear = nil
+    }
+
+    /// `phrase` must be the exact, untranslated confirmation. The reviewed revision binds it, and a
+    /// failure always requires a fresh review: nothing is retried against a newer revision.
+    func confirmClearHistory(_ phrase: String) {
+        guard let review = clear, let detail = review.detail, !review.clearing, phrase == TimelineJSON.clearPhrase,
+              detail.id == timeline.id, isActive, !localLock.locked, !timelineBusy, !hasUnsentWork else { return }
+        let current = generation
+        clear?.clearing = true; clear?.error = nil
+        Task {
+            do {
+                let cleared = try await foreground {
+                    try await $0.clearTimeline(endpoint: $1, token: $2, id: detail.id, revision: detail.revision)
+                }
+                guard current == generation, clear?.id == review.id else { return }
+                // Recalls arrive through the live feed from the existing cursors; nothing is reset here.
+                clear = nil
+                timelineNotice = "Cleared \(Self.messageCount(cleared)) from “\(detail.name)”."
+            } catch {
+                guard current == generation, clear?.id == review.id else { return }
+                clear?.clearing = false; clear?.detail = nil
+                clear?.error = (error as? FerryAPIError)?.status == 409 ? "The timeline changed. Close and review it again before clearing."
+                    : "Not confirmed: \(Self.readable(error)) Close and review the latest timeline before trying again."
+            }
+        }
+    }
+
+    static func messageCount(_ count: Int64) -> String { count == 1 ? "1 message" : "\(count) messages" }
+
+    // ---- Manage timelines ------------------------------------------------------------------------
+    // Add, Rename and Remove, as on Android and the Web. Catalog writes are server-wide; Rename and
+    // Remove act only on the open, listed, ordinary timeline. A sent write reports its own outcome and
+    // is never replayed; a failed removal needs a fresh review.
+
+    static let removeBusy = "Wait for the current change or transfer to finish, then try again."
+    static let removeUnsent = "Send or discard your draft, edits and queued files before permanently removing this timeline."
+    static let notEditable = "This timeline is no longer listed as one you can change. Close and check the timeline menu."
+
+    private(set) var timelineEditor: TimelineEditor?
+    /// A timeline just created. The chat opens it through the switch flow once the editor has closed.
+    private var addedTimeline: TimelineInfo?
+    private var editorJob: Task<Void, Never>?
+
+    /// Default and the managed timeline can never be renamed or removed.
+    var canEditTimeline: Bool {
+        !timeline.isDefault && !timeline.protected && timelines.contains { $0.id == timeline.id && !$0.protected }
+    }
+
+    /// `preparing` covers view-owned queue preparation, which a removal must wait for.
+    func openTimelineEditor(_ mode: TimelineEdit, preparing: Bool = false) {
+        guard isActive, !localLock.locked, currentDevice != nil, !timelines.isEmpty, timelineEditor == nil,
+              mode == .add || canEditTimeline else { return }
+        var editor = TimelineEditor(mode: mode, target: mode == .add ? nil : timeline)
+        if mode == .remove && (timelineBusy || preparing || hasUnsentWork) {
+            editor.error = timelineBusy || preparing ? Self.removeBusy : Self.removeUnsent
+            timelineEditor = editor
+            return
+        }
+        editor.reviewing = mode == .remove
+        timelineEditor = editor
+        guard mode == .remove else { return }
+        let current = generation, id = timeline.id, editorID = editor.id
+        editorJob = Task {
+            do {
+                let detail = try await foreground { try await $0.timelineDetail(endpoint: $1, token: $2, id: id) }
+                guard current == generation, timelineEditor?.id == editorID else { return }
+                timelineEditor?.reviewing = false
+                if detail.info.isDefault || detail.info.protected { timelineEditor?.error = "This timeline cannot be removed."; return }
+                timelineEditor?.detail = detail
+            } catch {
+                guard current == generation, timelineEditor?.id == editorID else { return }
+                timelineEditor?.reviewing = false
+                timelineEditor?.error = "Could not review this timeline: \(Self.readable(error))"
+            }
+        }
+    }
+
+    /// A review still loading may be abandoned; a write already sent must report its outcome.
+    func closeTimelineEditor() {
+        guard let editor = timelineEditor, !editor.busy else { return }
+        editorJob?.cancel(); editorJob = nil
+        timelineEditor = nil
+    }
+
+    /// Add keeps the catalog reply for the switch flow; Rename keeps the ID, history and draft and never navigates.
+    func saveTimelineName(_ input: String) {
+        guard let editor = timelineEditor, editor.mode != .remove, !editor.busy, isActive, !localLock.locked,
+              currentDevice != nil else { return }
+        if let problem = TimelineJSON.nameProblem(input) { timelineEditor?.error = problem; return }
+        let name = TimelineJSON.trimmedName(input), rename = editor.mode == .rename
+        // The last name this device observed for the open timeline; the server compares it exactly.
+        let id = timeline.id, expected = timeline.name
+        if rename {
+            guard canEditTimeline, editor.target?.id == id else { timelineEditor?.error = Self.notEditable; return }
+            guard name != expected else { return }
+        }
+        let current = generation
+        timelineEditor?.busy = true; timelineEditor?.error = nil
+        timelineEditor?.message = rename ? "Renaming timeline…" : "Adding timeline…"
+        editorJob = Task {
+            do {
+                let room: TimelineInfo = try await foreground { client, endpoint, token in
+                    if rename {
+                        return try await client.renameTimeline(endpoint: endpoint, token: token, id: id, name: name, expectedName: expected)
+                    }
+                    return try await client.createTimeline(endpoint: endpoint, token: token, name: name)
+                }
+                guard current == generation, timelineEditor?.id == editor.id else { return }
+                if rename {
+                    guard room.id == id else { throw TransferIssue("Invalid timeline response.") }
+                    // A rename never changes auto-cleanup; keep the catalog's value whatever the reply carries.
+                    timelines = timelines.map {
+                        $0.id == room.id ? TimelineInfo(id: room.id, name: room.name, protected: room.protected,
+                                                        retentionSeconds: $0.retentionSeconds) : $0
+                    }
+                    if timeline.id == room.id { timeline = TimelineInfo(id: room.id, name: room.name, protected: timeline.protected) }
+                    timelineEditor = nil
+                    timelineError = nil; timelineNotice = "Renamed timeline to “\(room.name)”."
+                } else {
+                    guard !timelines.contains(where: { $0.id == room.id }) else { throw TransferIssue("Invalid timeline response.") }
+                    timelines.append(room)
+                    addedTimeline = room
+                    timelineEditor = nil
+                }
+            } catch {
+                guard current == generation, timelineEditor?.id == editor.id else { return }
+                timelineEditor?.busy = false; timelineEditor?.message = nil
+                timelineEditor?.error = "Could not confirm the \(rename ? "rename" : "new timeline"): \(Self.readable(error))"
+                if (error as? FerryAPIError)?.status == 409 { loadTimelines() }
+            }
+        }
+    }
+
+    /// Hands the created timeline to the chat once, after the editor has closed.
+    func takeAddedTimeline() -> TimelineInfo? {
+        defer { addedTimeline = nil }
+        return addedTimeline
+    }
+
+    /// `phrase` must be the exact, untranslated `Delete timeline`, bound to the reviewed revision.
+    func confirmRemoveTimeline(_ phrase: String, preparing: Bool = false) {
+        guard let editor = timelineEditor, editor.mode == .remove, let detail = editor.detail, !editor.busy,
+              phrase == TimelineJSON.removePhrase, isActive, !localLock.locked else { return }
+        guard detail.id == timeline.id, canEditTimeline else { timelineEditor?.error = Self.notEditable; return }
+        if timelineBusy || preparing || hasUnsentWork {
+            timelineEditor?.error = timelineBusy || preparing ? Self.removeBusy : Self.removeUnsent
+            return
+        }
+        let current = generation
+        timelineEditor?.busy = true; timelineEditor?.error = nil; timelineEditor?.message = "Removing timeline…"
+        editorJob = Task {
+            do {
+                _ = try await foreground { try await $0.removeTimeline(endpoint: $1, token: $2, id: detail.id, revision: detail.revision) }
+                guard current == generation, timelineEditor?.id == editor.id else { return }
+                timelines.removeAll { $0.id == detail.id }
+                timelineEditor = nil
+                openTimeline(timelines.first(where: \.isDefault) ?? .defaultTimeline)
+                timelineNotice = "Removed “\(detail.name)”."
+            } catch {
+                guard current == generation, timelineEditor?.id == editor.id else { return }
+                timelineEditor?.busy = false; timelineEditor?.detail = nil; timelineEditor?.message = nil
+                timelineEditor?.error = "Not confirmed: \(Self.readable(error)) Close and review the latest timeline before trying again."
+            }
+        }
+    }
+
+
+    func settingsRequest<T: Sendable>(_ work: @escaping @MainActor (any FerryServicing, ServerEndpoint, String) async throws -> T) async throws -> T {
+        try await foreground(work)
     }
 
     /// Server access settings belong to the session that opened Settings.
@@ -681,7 +935,10 @@ final class AppModel {
 
     func setActive(_ active: Bool) {
         isActive = active
-        if !active { integrations.closeTokens() }
+        if !active {
+            integrations.closeTokens(); pendingTimeline = nil
+            closeClearHistory(); closeTimelineEditor()
+        }
         if !active {
             if voice.phase == .recording || voice.phase == .finishing { voice.cancel("Recording interrupted. The unfinished voice message was discarded.") }
             if camera.phase == .picking || camera.phase == .preparing { camera.cancel(); fileImportFailed(TransferIssue("Camera interrupted. Take the photo or video again.")) }
@@ -716,6 +973,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        integrations.closeTokens(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
         cancelServerChange()
         localLock.close()
@@ -947,6 +1205,9 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+        editorJob?.cancel(); editorJob = nil; timelineEditor = nil; addedTimeline = nil
+        timeline = .defaultTimeline; timelines = []; pendingTimeline = nil; timelineError = nil; timelineNotice = nil
+        clear = nil; catalogTicket = nil
         lastStorage = nil; storageNotBefore = nil
         foregroundJobs.values.forEach { $0() }
         exportTask?.cancel(); exportZIPTask?.cancel(); exportTask = nil; exportZIPTask = nil
@@ -1342,7 +1603,9 @@ final class AppModel {
     }
 
     func isRecalled(_ id: String) -> Bool { messageStates[id] == .retracted }
-    static func readable(_ error: Error) -> String { error.localizedDescription }
+    static func readable(_ error: Error) -> String {
+        cancelled(error) ? "The request was interrupted." : error.localizedDescription
+    }
 
     func recallOne(_ id: String) async throws {
         guard !isRecalled(id) else { return }

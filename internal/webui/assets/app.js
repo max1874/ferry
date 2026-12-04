@@ -189,7 +189,7 @@ exportButton.addEventListener('click',()=>selectView('export'));
 document.querySelector('#export-back').addEventListener('click',()=>{selectView('timeline');exportButton.focus({preventScroll:true});});
 
 function voiceSession() {
-  return currentDevice && localGate.open && activeView === 'timeline' && !document.hidden &&
+  return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
     chatVisible() && !selectingMessages && !editor && !sendProgress &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
@@ -206,8 +206,30 @@ voicePreview.addEventListener('play', () => FerryMedia.stop());
 document.addEventListener('play', event => { if (event.target.closest?.('ferry-media')) voicePreview.pause(); }, true);
 
 
+const activeWrites = new Set(), recoveryURLs = [];
+const timelineProblem = document.querySelector('#timeline-problem');
+const recovery = document.querySelector('#timeline-recovery'), drafts = document.querySelector('#timeline-drafts');
+const timelines = createTimelines({
+  session: () => currentDevice && localGate.open && authController.signal,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden),
+  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, !recovery.hidden,
+    ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
+  busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  onListChange: () => {},
+  onReadyChange() { selectView(activeView); },
+  onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
+  onClear(count) {
+    invalidateConfirmation(); resetTimelineFilter(); restoreChatPosition = null;
+    historyError = ''; pager.cleared();
+    batches.clearActions(); messageSearch.reset(); exportManager.reset();
+    setRecallResult(`Cleared ${count} ${count === 1 ? 'message' : 'messages'}.`);
+    selectView('timeline'); void loadMessages(); textInput.focus({preventScroll: true});
+  },
+});
+
 const pager = createTimelinePager({
-  session: () => localGate.open && currentDevice && !document.hidden && authController.signal,
+  session: () => localGate.open && currentDevice && timelines.ready && !document.hidden && authController.signal,
   read: (path, signal) => FerryTransfer.bounded(signal, s => readCurrentOriginals(path, s)), favoriteQuery: () => favorites.query(),
   applyHistory, applyFeed, captureAnchor: captureTimelineAnchor, changed: updateHistoryControls,
   failed(reason, older) {
@@ -285,6 +307,44 @@ function createIcon(paths, className) {
     icon.append(path);
   }
   return icon;
+}
+
+function discardRecovery() {
+  for (const url of recoveryURLs.splice(0)) URL.revokeObjectURL(url);
+  drafts.replaceChildren(); recovery.hidden = true;
+}
+
+function recoverText(name, value) {
+  if (!value) return;
+  const label = document.createElement('label'), area = document.createElement('textarea');
+  area.readOnly = true; area.value = value; label.append(name, area); drafts.append(label);
+  recovery.hidden = false;
+  return area;
+}
+
+// A peer can remove the room during a send. Keep every unacknowledged file and
+// the user's draft/edit available locally; never move them to the next composer.
+function preserveUnsent() {
+  // Take any previously recovered edit along to the unavailable-room view.
+  timelineProblem.querySelector('.timeline-buttons').before(recovery);
+  recoverText('Unsent message', textInput.value);
+  recoverText('Unsent edit', editor?.input.value);
+  for (const chip of attachmentQueue.children) {
+    const file = queuedFiles.get(chip), link = document.createElement('a');
+    link.href = URL.createObjectURL(file); recoveryURLs.push(link.href);
+    link.download = file.name; link.textContent = `Save queued file: ${file.name}`; drafts.append(link);
+  }
+  recovery.hidden = !drafts.childElementCount;
+}
+
+function resetRoomContent() {
+  invalidateConfirmation();
+  authGeneration++; authController.abort(); authController = new AbortController();
+  activeWrites.clear();
+  imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageSearch.reset(); exportManager.reset();
+  resetTimeline(); setAttachmentMenuOpen(false);
+  sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
+  updateComposer(); renderStatus();
 }
 
 function readStoredToken() {
@@ -375,7 +435,7 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!localGate.open || document.hidden || !currentDevice || sendProgress || voice.busy || !chatVisible() || !files.length) return;
+  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || voice.busy || !chatVisible() || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -449,6 +509,9 @@ function createSidebar() {
     toggle.setAttribute("aria-label", action);
     toggle.title = action;
     footer.layout(compact);
+    const chooser = document.getElementById('timeline-chooser'), overview = document.getElementById('timeline-overview');
+    if (compact) overview.prepend(chooser);
+    else document.getElementById('timeline-switcher').before(chooser);
   }
   function reset() {
     drawer = false;
@@ -503,6 +566,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  timelines.disconnect(); discardRecovery(); activeWrites.clear();
   favorites.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
   closeEditor();
   supportsEdit = false;
@@ -572,16 +636,18 @@ function selectView(view) {
   activeView = view;
   if (view !== "timeline" && !recallingSelection) resetMessageSelection();
   const connected = Boolean(currentDevice);
-  const timelineActive = connected && view === "timeline";
+  const roomActive = connected && timelines.ready;
+  const timelineActive = roomActive && view === "timeline";
+  timelineProblem.hidden = !connected || timelines.ready || view !== 'timeline';
   const devicesActive = connected && view === "devices";
   const settingsActive = connected && view === "settings";
-  const exportActive=connected && view==='export';
+  const exportActive=roomActive && view==='export';
   exportPage.hidden=!exportActive;if(!exportActive)exportManager.stop();
   exportButton.classList.toggle('is-active',exportActive);
   if(exportActive)exportButton.setAttribute('aria-current','page');else exportButton.removeAttribute('aria-current');
-  searchPage.hidden = !(connected && view === "search");
+  searchPage.hidden = !(roomActive && view === "search");
   if (view !== "search") messageSearch.leave();
-  favoritesPage.hidden = !(connected && view === "favorites" && preferences["show-favorites"]);
+  favoritesPage.hidden = !(roomActive && view === "favorites" && preferences["show-favorites"]);
   conversationElement.hidden = !timelineActive;
   composerShell.hidden = !timelineActive || timelineFilter.active;
   devicesPage.hidden = !devicesActive;
@@ -618,7 +684,7 @@ function selectView(view) {
   updateJumpToBottom();
 }
 
-function showApp(device, maxFileBytes, headers, linkPreviews) {
+async function showApp(device, maxFileBytes, headers, linkPreviews) {
   if (!localGate.open || document.hidden) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
@@ -650,6 +716,7 @@ function showApp(device, maxFileBytes, headers, linkPreviews) {
   currentDeviceElement.textContent = `Current device: ${device.name}`;
   connectionElement.textContent = "Local";
   accessError.textContent = "";
+  await timelines.connect(headers?.get('X-Ferry-Timelines') === '1');
   if (activeView === "devices") void openDevices();
   else selectView(activeView);
   updateComposer();
@@ -657,12 +724,28 @@ function showApp(device, maxFileBytes, headers, linkPreviews) {
   void sidebarLayout.footer.poll();
 }
 
-function authenticatedFetch(resource, options = {}) {
-  if (!localGate.open) throw new DOMException("Ferry is locked.", "AbortError");
+async function authenticatedFetch(resource, options = {}) {
+  if (!localGate.open) throw new DOMException('Ferry is locked.', 'AbortError');
+  const url = new URL(resource, location.origin);
+  if (url.origin !== location.origin || !url.pathname.startsWith("/api/v1/") || url.pathname + url.search !== resource || url.hash) {
+    throw new Error("Invalid Ferry API path.");
+  }
   const headers = new Headers(options.headers);
   headers.set("Authorization", `Bearer ${deviceToken}`);
-  const {transport = fetch, ...request} = options;
-  return transport(new URL(resource, location.origin).href, { redirect:"error", ...request, headers, signal: options.signal || authController.signal });
+  const scoped = timelines.route(url), identity = authController.signal;
+  // Background metadata is a cancellable read even though it carries a POST body.
+  const write = options.method && !['GET', 'HEAD'].includes(options.method) && !url.pathname.endsWith('/link-preview') ? Symbol() : null;
+  if (write) activeWrites.add(write);
+  try {
+    const {transport = fetch, ...request} = options;
+    request.signal ||= authController.signal;
+    const response = await transport(url.href, { ...request, headers, mode: "same-origin", redirect: "error" });
+    if (scoped && response.status === 404 && !identity.aborted && !options.signal?.aborted) {
+      const error = await responseError(response.clone());
+      if (error.code === 'timeline_not_found' && !identity.aborted && !options.signal?.aborted) timelines.contentMissing();
+    }
+    return response;
+  } finally { if (write) activeWrites.delete(write); }
 }
 
 function setStatus(message, error = false) {
@@ -733,7 +816,7 @@ function updateComposer() {
   const count = attachmentQueue.childElementCount;
   attachmentQueue.hidden = !count;
   composer.classList.toggle("has-attachment", count > 0);
-  composerControls.disabled = Boolean(sendProgress);
+  composerControls.disabled = Boolean(sendProgress) || !timelines.ready;
   const typing = document.activeElement === textInput;
   textInput.disabled = count > 0 || voice.busy;
   sendButton.disabled = Boolean(sendProgress) || sendingText || voice.busy || (!count && !textInput.value.trim());
@@ -1155,7 +1238,8 @@ function renderRecallToolbar() {
   messagesElement.classList.toggle("is-selecting", selectingMessages);
   favoritesButton.hidden = messagesElement.hidden || selectingMessages || !favorites.shown;
   searchButton.hidden = messagesElement.hidden || selectingMessages;
-  recallToolbar.hidden = !currentDevice;
+  recallToolbar.hidden = !currentDevice || !timelines.ready;
+  document.getElementById('clear-history').hidden = !timelines.managed || selectingMessages || messagesElement.hidden;
   selectMessagesButton.hidden = messagesElement.hidden || selectingMessages || !rendered.size;
   selectMessagesButton.disabled = Boolean(editor) || Boolean(messagesElement.querySelector(".message-action:disabled"));
   selectionCount.hidden = cancelSelectionButton.hidden = recallSelectedButton.hidden = !selectingMessages;
@@ -1763,7 +1847,7 @@ function progressTransport(onProgress) {
     xhr.upload.addEventListener('progress', event => { if (event.lengthComputable && event.total) onProgress(event.loaded / event.total); });
     xhr.addEventListener('load', () => {
       settle();
-      // As with redirect: "error", an answer from another address is not Ferry's.
+      // Reject an answer whose final URL differs from the requested Ferry URL.
       if (xhr.responseURL !== href || xhr.status < 200 || xhr.status > 599) { reject(new TypeError('Failed to fetch')); return; }
       const reply = new Headers();
       for (const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)) {
@@ -1812,7 +1896,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews);
+    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1882,7 +1966,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews);
+    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -1897,6 +1981,7 @@ function pollServer() {
   if (currentDevice) {
     loadMessages();
     void sidebarLayout.footer.poll();
+    void timelines.refresh();
   } else if (deviceToken) {
     loadSession();
   }

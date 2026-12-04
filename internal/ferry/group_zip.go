@@ -20,15 +20,15 @@ type groupZIPSelection struct {
 	ids     []string
 }
 
-const liveZIPFiles = `m.kind='file' AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id=m.id)`
+const liveZIPFiles = `m.timeline_id=? AND m.kind='file' AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id=m.id)`
 
 // Both the admission count and the streaming query use this exact predicate.
-func (g *groupZIPSelection) filter() (string, []any) {
+func (g *groupZIPSelection) filter(scope string) (string, []any) {
 	if g == nil { // The empty-body full ZIP endpoint only.
-		return liveZIPFiles, []any{}
+		return liveZIPFiles, []any{scope}
 	}
 	args := make([]any, 0, 2+len(g.ids))
-	args = append(args, g.batchID)
+	args = append(args, scope, g.batchID)
 	for _, id := range g.ids {
 		args = append(args, id)
 	}

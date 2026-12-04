@@ -25,7 +25,7 @@ func (r editRow) Scan(dest ...any) error {
 	return r.row.Scan(append(dest, r.sequence, r.by, r.byName)...)
 }
 
-const modernMessageFrom = ` FROM messages m LEFT JOIN message_edits e ON e.message_id = m.id `
+const modernMessageFrom = ` FROM messages m JOIN timelines t ON t.id=m.timeline_id LEFT JOIN message_edits e ON e.message_id = m.id `
 const selectModernMessage = `SELECT ` + modernMessageColumns + modernMessageFrom
 
 func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expected int64) (Message, error) {
@@ -51,11 +51,11 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	// REPLACE keeps only the latest metadata per message. AUTOINCREMENT keeps
 	// its high-water mark even if recall deletes the last edited message.
 	result, err := tx.ExecContext(ctx, `
-		INSERT OR REPLACE INTO message_edits (message_id, edited_by, editor_device_id)
-		SELECT m.id, d.name, d.id FROM messages m JOIN devices d ON d.id = ?
+		INSERT OR REPLACE INTO message_edits (message_id, edited_by, live_timeline_id, editor_device_id)
+		SELECT m.id, d.name, m.timeline_id, d.id FROM messages m JOIN devices d ON d.id = ?
 		LEFT JOIN message_edits e ON e.message_id = m.id
-		WHERE m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
-		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, id, expected)
+		WHERE m.timeline_id = ? AND m.id = ? AND m.kind = 'text' AND COALESCE(e.sequence, 0) = ?
+		  AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)`, requesterID, timelineID(ctx), id, expected)
 	if err != nil {
 		return Message{}, fmt.Errorf("claim edit version: %w", err)
 	}
@@ -66,10 +66,10 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	if updated == 0 {
 		return Message{}, editRejection(ctx, tx, requesterID, id)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE id = ?`, text, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE timeline_id = ? AND id = ?`, text, timelineID(ctx), id); err != nil {
 		return Message{}, fmt.Errorf("replace message text: %w", err)
 	}
-	message, _, err := scanModernMessage(tx.QueryRowContext(ctx, selectModernMessage+`WHERE m.id = ?`, id))
+	message, _, err := scanModernMessage(tx.QueryRowContext(ctx, selectModernMessage+`WHERE m.timeline_id = ? AND m.id = ?`, timelineID(ctx), id))
 	if err != nil {
 		return Message{}, err
 	}
@@ -82,16 +82,18 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 // Diagnose a failed conditional write under the same lock, including a
 // committed recall intent whose row has not yet been physically removed.
 func editRejection(ctx context.Context, tx *sql.Tx, requesterID, id string) error {
-	var live bool
+	var live, available bool
 	var kind sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?),
-		(SELECT kind FROM messages m WHERE m.id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id))`,
-		requesterID, id).Scan(&live, &kind)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?), EXISTS (SELECT 1 FROM timelines WHERE id = ?),
+		(SELECT kind FROM messages m WHERE m.timeline_id = ? AND m.id = ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id))`,
+		requesterID, timelineID(ctx), timelineID(ctx), id).Scan(&live, &available, &kind)
 	switch {
 	case err != nil:
 		return err
 	case !live:
 		return ErrUnauthorized
+	case !available:
+		return ErrTimelineNotFound
 	case !kind.Valid:
 		return ErrNotFound
 	case Kind(kind.String) != KindText:
@@ -103,9 +105,8 @@ func editRejection(ctx context.Context, tx *sql.Tx, requesterID, id string) erro
 
 func (s *Store) ListEdits(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
 	messages, err := s.queryModernMessages(ctx, `SELECT `+modernMessageColumns+` FROM message_edits e
-		JOIN messages m ON m.id = e.message_id
-		WHERE e.sequence > ? AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
-		ORDER BY e.sequence LIMIT ?`, after, limit)
+		JOIN messages m ON m.id=e.message_id WHERE e.live_timeline_id=? AND e.sequence>?
+		ORDER BY e.sequence LIMIT ?`, timelineID(ctx), after, limit)
 	if len(messages) > 0 {
 		after = messages[len(messages)-1].EditSequence
 	}

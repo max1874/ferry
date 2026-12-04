@@ -77,7 +77,7 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after, through 
 	page := exportPage{NextCursor: after, Items: []exportItem{}}
 	var authorized bool
 	err = tx.QueryRowContext(ctx, `SELECT archive_id, revision, EXISTS (SELECT 1 FROM devices WHERE id = ?)
-		FROM export_state WHERE singleton = 1`, deviceID).Scan(&page.ArchiveID, &page.Revision, &authorized)
+		FROM timelines WHERE id = ?`, deviceID, timelineID(ctx)).Scan(&page.ArchiveID, &page.Revision, &authorized)
 	if err != nil {
 		return exportPage{}, err
 	}
@@ -89,9 +89,9 @@ func (s *Store) exportPage(ctx context.Context, deviceID string, after, through 
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT `+modernMessageColumns+`, COALESCE(f.favorite,0)`+modernMessageFrom+`
-		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.sequence > ? AND m.sequence <= ?
+		LEFT JOIN message_favorites f ON f.message_id = m.id WHERE m.timeline_id=? AND m.sequence > ? AND m.sequence <= ?
 		AND NOT EXISTS (SELECT 1 FROM retractions WHERE message_id = m.id)
-		ORDER BY m.sequence LIMIT ?`, after, through, limit+1)
+		ORDER BY m.sequence LIMIT ?`, timelineID(ctx), after, through, limit+1)
 	if err != nil {
 		return exportPage{}, err
 	}

@@ -23,11 +23,9 @@ func (s *Store) snapshotMessagePage(ctx context.Context, before int64, limit int
 	defer tx.Rollback()
 	var p snapshotMessagePage
 	// AUTOINCREMENT marks survive cascade deletion of the last visible record.
-	err = tx.QueryRowContext(ctx, `SELECT
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='messages'),0),
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_edits'),0),
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_favorites'),0),
- COALESCE((SELECT MAX(sequence) FROM retractions),0)`).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor)
+	err = tx.QueryRowContext(ctx, `SELECT message_cursor, edit_cursor, favorite_cursor,
+ (SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id)
+ FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor)
 	if err != nil {
 		return snapshotMessagePage{}, err
 	}

@@ -285,7 +285,11 @@ test('the 320px rail has no horizontal overflow and short screens keep every sid
     assert.deepEqual(destinations.filter(id => ['timeline-button', 'device-button', 'settings-button'].includes(id)),
       ['timeline-button', 'device-button', 'settings-button'], 'Core destinations keep their visual order');
     await page.locator('#sidebar-toggle').focus();
-    for (const id of ['sidebar-toggle', ...destinations, 'server-info']) {
+    // The timeline controls sit between the toggle and the destinations when shown:
+    // the picker and Manage in the open rail, the switcher in the collapsed one.
+    const timeline = await page.locator('#timeline-chooser > select:enabled:visible, #timeline-chooser > button:enabled:visible, #timeline-switcher:visible')
+      .evaluateAll(controls => controls.map(control => control.id));
+    for (const id of ['sidebar-toggle', ...timeline, ...destinations, 'server-info']) {
       if (id !== 'sidebar-toggle') await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), id, `Tab should reach ${id}`);
       await page.waitForFunction(id => {

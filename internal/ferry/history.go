@@ -54,11 +54,9 @@ func (s *Store) history(ctx context.Context, q historyQuery) (historyPage, error
 	var p historyPage
 	// The first read pins the same snapshot as the page. AUTOINCREMENT marks
 	// survive a latest message/edit/favorite being cascade-deleted.
-	err = tx.QueryRowContext(ctx, `SELECT
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='messages'),0),
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_edits'),0),
- COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_favorites'),0),
- COALESCE((SELECT MAX(sequence) FROM retractions),0)`).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor)
+	err = tx.QueryRowContext(ctx, `SELECT message_cursor, edit_cursor, favorite_cursor,
+ (SELECT COALESCE(MAX(sequence),0) FROM retractions WHERE timeline_id=t.id)
+ FROM timelines t WHERE id=?`, timelineID(ctx)).Scan(&p.NextCursor, &p.NextEditCursor, &p.NextFavoriteCursor, &p.NextRetractionCursor)
 	if err != nil {
 		return historyPage{}, err
 	}

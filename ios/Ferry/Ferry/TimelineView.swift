@@ -96,7 +96,8 @@ struct TimelineView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { proxy in
+            // Two statements: as one expression the chain is too long for Xcode 26 to type-check.
+            let screen = ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: prefs.timelineSpacing) {
                         if (model.timelineBefore ?? 0) > 0 {
@@ -273,6 +274,18 @@ struct TimelineView: View {
                 case .settings: SettingsView(model: model)
                 }
             }
+            .sheet(item: Binding(get: { model.timelineEditor }, set: { if $0 == nil { model.closeTimelineEditor() } }), onDismiss: {
+                if let added = model.takeAddedTimeline() { model.requestTimeline(added, preparing: model.preparingFiles) }
+            }) { _ in TimelineEditorView(model: model, preparing: { model.preparingFiles }).playbackBar(model.playback) }
+            .sheet(item: Binding(get: { model.clear }, set: { if $0 == nil { model.closeClearHistory() } })) { _ in
+                ClearHistoryView(model: model).playbackBar(model.playback)
+            }
+            .alert("Leave this timeline?", isPresented: Binding(get: { model.pendingTimeline != nil }, set: { if !$0 { model.cancelTimelineSwitch() } })) {
+                Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: model.preparingFiles) }
+                Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
+            } message: {
+                Text("Discard unsent text, edits and queued attachments? Nothing is sent to another timeline.")
+            }
             .sheet(isPresented: $showingExport) { ArchiveExportView(model: model).playbackBar(model.playback) }
             .sheet(isPresented: $showingMenu, onDismiss: applyMenuChoice) {
                 NavigationMenu(model: model) { choice in menuChoice = choice; showingMenu = false }.playbackBar(model.playback)
@@ -285,6 +298,7 @@ struct TimelineView: View {
             .sheet(isPresented: Binding(get: { selectingText.flatMap { SelectText.current($0, in: model.messages) } != nil }, set: { if !$0 { selectingText = nil } })) {
                 if let id = selectingText, let text = SelectText.current(id, in: model.messages) { SelectTextView(text: text).playbackBar(model.playback) }
             }
+            screen
             .onChange(of: prefs.favorites) { _, enabled in if !enabled { showingFavorites = false } }
             .sheet(item: $editingMessage) { MessageEditView(model: model, original: $0).playbackBar(model.playback) }
             .alert("Queue pasted text as a .txt file?", isPresented: $decidingPaste, presenting: pendingPaste) { paste in
@@ -394,6 +408,9 @@ struct TimelineView: View {
         case .settings: path.append(.settings)
         case .export: showingExport = true
         case .changeServer: model.beginServerChange()
+        case .timeline(let next): model.requestTimeline(next, preparing: model.preparingFiles)
+        case .manage(let mode): model.openTimelineEditor(mode, preparing: model.preparingFiles)
+        case .clearHistory: model.openClearHistory()
         }
     }
 

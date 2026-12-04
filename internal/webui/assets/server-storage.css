@@ -31,8 +31,8 @@
 #storage-details:not([hidden]) + #server-notice { margin-top: 6px; padding-top: 6px; border-top: 1px solid #596574; }
 .compact-sidebar .sidebar-server { grid-template: "logo" auto / minmax(0, 1fr); }
 .compact-sidebar .sidebar-server:is([data-storage-style="line"], [data-storage-style="segments"]) { grid-template: "logo" auto "meter" auto / minmax(0, 1fr); }
-.compact-sidebar [data-storage-style="ring"] #storage-meter { pointer-events: none; width: min(42px, 100%); height: 42px; }
-.compact-sidebar #storage-meter { width: min(42px, 100%); }
+.compact-sidebar [data-storage-style="ring"] #storage-meter { pointer-events: none; width: min(44px, 100%); height: 44px; }
+.compact-sidebar #storage-meter { width: min(44px, 100%); }
 .compact-sidebar .storage-segments { gap: 1px; height: 7px; }
 .compact-sidebar .sidebar-server .server-popover { grid-area: logo; left: 0; right: auto; }
 .compact-sidebar .sidebar-server .server-popover::after { left: 16px; right: auto; }

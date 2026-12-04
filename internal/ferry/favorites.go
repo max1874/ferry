@@ -35,26 +35,29 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 	defer tx.Rollback()
 	// Start with a write. Idempotent replays (including unstar on a never-starred
 	// message) do not allocate a version or invalidate in-flight exports.
-	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_favorites (message_id,favorite)
- SELECT m.id,? FROM messages m JOIN devices d ON d.id=?
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO message_favorites (message_id,favorite,live_timeline_id)
+ SELECT m.id,?,m.timeline_id FROM messages m JOIN devices d ON d.id=?
  LEFT JOIN message_favorites f ON f.message_id=m.id
- WHERE m.id=? AND COALESCE(f.favorite,0) != ? AND NOT EXISTS
- (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, value, deviceID, id, value)
+ WHERE m.timeline_id=? AND m.id=? AND COALESCE(f.favorite,0) != ? AND NOT EXISTS
+ (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, value, deviceID, timelineID(ctx), id, value)
 	if err != nil {
 		return favoriteChange{}, err
 	}
-	var authorized bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?)`,
-		deviceID).Scan(&authorized); err != nil {
+	var authorized, available bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=?), EXISTS(SELECT 1 FROM timelines WHERE id=?)`,
+		deviceID, timelineID(ctx)).Scan(&authorized, &available); err != nil {
 		return favoriteChange{}, err
 	}
 	if !authorized {
 		return favoriteChange{}, ErrUnauthorized
 	}
+	if !available {
+		return favoriteChange{}, ErrTimelineNotFound
+	}
 	result := favoriteChange{ID: id}
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(f.sequence,0), COALESCE(f.favorite,0) FROM messages m
- LEFT JOIN message_favorites f ON f.message_id=m.id WHERE m.id=? AND NOT EXISTS
- (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, id).Scan(&result.Sequence, &result.Favorite)
+ LEFT JOIN message_favorites f ON f.message_id=m.id WHERE m.timeline_id=? AND m.id=? AND NOT EXISTS
+ (SELECT 1 FROM retractions r WHERE r.message_id=m.id)`, timelineID(ctx), id).Scan(&result.Sequence, &result.Favorite)
 	if errors.Is(err, sql.ErrNoRows) {
 		return favoriteChange{}, ErrNotFound
 	}
@@ -66,7 +69,7 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 
 func (s *Store) favoriteChanges(ctx context.Context, after int64, limit int) ([]favoriteChange, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT message_id,favorite,sequence FROM message_favorites
- WHERE sequence>? AND NOT EXISTS(SELECT 1 FROM retractions r WHERE r.message_id=message_favorites.message_id) ORDER BY sequence LIMIT ?`, after, limit)
+ WHERE live_timeline_id=? AND sequence>? ORDER BY sequence LIMIT ?`, timelineID(ctx), after, limit)
 	if err != nil {
 		return nil, after, err
 	}
@@ -102,6 +105,8 @@ func (s *server) updateFavorite(w http.ResponseWriter, r *http.Request) {
 	}
 	change, err := s.store.setFavorite(r.Context(), currentDevice(r).ID, r.PathValue("message_id"), *value)
 	switch {
+	case errors.Is(err, ErrTimelineNotFound):
+		writeTimelineNotFound(w)
 	case errors.Is(err, ErrNotFound):
 		writeError(w, 404, "not_found", "message was not found")
 	case errors.Is(err, ErrUnauthorized):

@@ -23,6 +23,12 @@ protocol FerryServicing {
     func search(endpoint: ServerEndpoint, token: String, term: String, kind: HistoryFilter, before: Int64) async throws -> HistoryResults
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile
+    func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
+    func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
+    func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
+    func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo
+    func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo
+    func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64
     func integrations(endpoint: ServerEndpoint, token: String) async throws -> [IntegrationToken]
     func createIntegration(endpoint: ServerEndpoint, token: String, name: String, scope: TokenScope, timeline: String?) async throws -> IssuedToken
     func regenerateIntegration(endpoint: ServerEndpoint, token: String, id: String) async throws -> IssuedToken
@@ -73,7 +79,7 @@ struct FerryClient: FerryServicing {
     }
 
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
-        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/session"), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/session"), token: token)
         let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
         var payload: SessionPayload = try decode(data, response, authenticated: true)
         guard payload.max_file_bytes.map(FileLimitFormat.valid) ?? true else { throw ClientError.invalidResponse }
@@ -105,13 +111,13 @@ struct FerryClient: FerryServicing {
 
     func devicePhoto(endpoint: ServerEndpoint, token: String, device: String) async throws -> Data {
         guard ProfileIdentity.validID(device) else { throw ClientError.invalidResponse }
-        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices/\(device)/photo"), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/devices/\(device)/photo"), token: token)
         let file = try await ForegroundHTTP.fetch(request, session: session, name: "photo", limit: 256 << 10)
         return try withExtendedLifetime(file) { try Data(contentsOf: file.url) }
     }
 
     private func profileWrite(endpoint: ServerEndpoint, token: String, path: String, body: Data?, type: String) async throws -> Data {
-        var request = ForegroundHTTP.request(endpoint.url(path: path), token: token)
+        var request = ForegroundHTTP.request(endpoint.route(path: path), token: token)
         request.httpMethod = body == nil ? "DELETE" : "PUT"
         request.httpBody = body
         if body != nil { request.setValue(type, forHTTPHeaderField: "Content-Type") }
@@ -126,7 +132,7 @@ struct FerryClient: FerryServicing {
     }
 
     func devices(endpoint: ServerEndpoint, token: String) async throws -> [ConnectedDevice] {
-        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/devices"), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/devices"), token: token)
         let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
         guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
         if http.statusCode == 401 { throw ClientError.unauthorized }
@@ -135,7 +141,7 @@ struct FerryClient: FerryServicing {
     }
 
     func serverStorage(endpoint: ServerEndpoint, token: String) async throws -> ServerStorage {
-        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/server/storage"), token: token)
+        var request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/server/storage"), token: token)
         request.timeoutInterval = 10
         let file = try await ForegroundHTTP.fetch(request, session: session, name: "storage", limit: 4096, timeout: 10)
         return try withExtendedLifetime(file) { try JSONDecoder().decode(ServerStorage.self, from: Data(contentsOf: file.url)) }
@@ -216,7 +222,7 @@ struct FerryClient: FerryServicing {
         let body = try await multipartBody(file, boundary: boundary)
         defer { withExtendedLifetime(body) {} }
         try Task.checkCancellation()
-        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/file"), token: token)
+        var request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/messages/file"), token: token)
         request.timeoutInterval = 75
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -229,13 +235,13 @@ struct FerryClient: FerryServicing {
 
     /// Preview bytes are bounded even if the server omits or lies about Content-Length.
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
-        let request = ForegroundHTTP.request(endpoint.url(path: path), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: path), token: token)
         let file = try await ForegroundHTTP.fetch(request, session: session, name: "preview", limit: Int64(FileInfo.previewLimit))
         return try withExtendedLifetime(file) { try Data(contentsOf: file.url) }
     }
 
     func download(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> TransferFile {
-        let request = ForegroundHTTP.request(endpoint.url(path: file.downloadURL), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: file.downloadURL), token: token)
         return try await ForegroundHTTP.fetch(request, session: session, name: file.name,
                                               limit: TransferIO.fileLimit, expected: file.size)
     }
@@ -243,7 +249,7 @@ struct FerryClient: FerryServicing {
     func manifest(endpoint: ServerEndpoint, token: String, after: Int64, revision: String?) async throws -> ArchivePage {
         var query: [URLQueryItem] = [.init(name: "after", value: String(after)), .init(name: "limit", value: "16")]
         if let revision { query.append(.init(name: "revision", value: revision)) }
-        let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.url(path: "/api/v1/export", queryItems: query), token: token),
+        let file = try await ForegroundHTTP.fetch(ForegroundHTTP.request(endpoint.route(path: "/api/v1/export", queryItems: query), token: token),
                                                  session: session, name: "manifest", limit: 8 << 20)
         let data = try withExtendedLifetime(file) { try Data(contentsOf: file.url) }
         let page = try JSONDecoder().decode(ArchivePage.self, from: data)
@@ -253,7 +259,7 @@ struct FerryClient: FerryServicing {
 
     func linkPreview(endpoint: ServerEndpoint, token: String, id: String, url: String) async throws -> LinkPreviewPayload {
         guard ArchivePage.validID(id), url.utf8.count <= 4096 else { throw ClientError.invalidResponse }
-        var request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages/\(id)/link-preview"), token: token)
+        var request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/messages/\(id)/link-preview"), token: token)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["url": url])
@@ -268,7 +274,7 @@ struct FerryClient: FerryServicing {
         let query: [URLQueryItem] = [.init(name: "history", value: favorites ? "favorites" : "timeline")]
             + (before > 0 ? [.init(name: "before", value: String(before))] : [])
             + [.init(name: "limit", value: String(HistoryResults.limit))]
-        let request = ForegroundHTTP.request(endpoint.url(path: "/api/v1/messages", queryItems: query), token: token)
+        let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/messages", queryItems: query), token: token)
         let owner = try await ForegroundHTTP.fetch(request, session: session, name: "history", limit: 24 << 20)
         let data = try withExtendedLifetime(owner) { try Data(contentsOf: owner.url) }
         let snapshot: HistorySnapshot
@@ -294,7 +300,7 @@ struct FerryClient: FerryServicing {
 
     func groupZip(endpoint: ServerEndpoint, token: String, batch: String, ids: [String]) async throws -> TransferFile {
         guard ProfileIdentity.validID(batch), !ids.isEmpty, ids.count <= 200, ids.allSatisfy(ProfileIdentity.validID), Set(ids).count == ids.count else { throw ClientError.invalidResponse }
-        let request = SmallJSON.request(endpoint.url(path: "/api/v1/export/group-zip-link"), method: "POST", token: token,
+        let request = SmallJSON.request(endpoint.route(path: "/api/v1/export/group-zip-link"), method: "POST", token: token,
             body: try JSONSerialization.data(withJSONObject: ["batch_id": batch, "message_ids": ids]))
         let path = try ExportGrant.path(try await SmallJSON.exchange(request, session: session, expecting: 201))
         guard !path.hasSuffix("/" + token) else { throw ClientError.invalidResponse }
@@ -337,7 +343,7 @@ struct FerryClient: FerryServicing {
                                     query: [URLQueryItem] = [], body: Data? = nil,
                                     contentType: String = "application/json",
                                     deviceKind: String? = nil, structuredError: Bool = false) async throws -> T {
-        var parts = URLComponents(url: endpoint.url(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
+        var parts = URLComponents(url: endpoint.route(path: path, queryItems: query), resolvingAgainstBaseURL: false)!
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw ClientError.invalidResponse }
         var request = URLRequest(url: url)
@@ -433,4 +439,13 @@ extension FerryServicing {
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange {
         throw TransferIssue("This server does not support favorites yet.")
     }
+}
+
+extension FerryServicing {
+    func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] { throw FerryClient.ClientError.invalidResponse }
+    func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail { throw FerryClient.ClientError.invalidResponse }
+    func clearTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 { throw FerryClient.ClientError.invalidResponse }
+    func createTimeline(endpoint: ServerEndpoint, token: String, name: String) async throws -> TimelineInfo { throw FerryClient.ClientError.invalidResponse }
+    func renameTimeline(endpoint: ServerEndpoint, token: String, id: String, name: String, expectedName: String) async throws -> TimelineInfo { throw FerryClient.ClientError.invalidResponse }
+    func removeTimeline(endpoint: ServerEndpoint, token: String, id: String, revision: String) async throws -> Int64 { throw FerryClient.ClientError.invalidResponse }
 }
