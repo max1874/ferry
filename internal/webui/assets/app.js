@@ -2750,7 +2750,7 @@ window.addEventListener('keydown', e => {
 conversationElement.addEventListener('focusin', () => queueMicrotask(historyMotion.sync));
 
 function canChangeFilter() {
-  return currentDevice && supportsHistory && !pager.opening && activeView === 'timeline' && !conversationElement.hidden &&
+  return currentDevice && timelines.ready && supportsHistory && !pager.opening && activeView === 'timeline' && !conversationElement.hidden &&
     !editor && !selectingMessages && !recallingSelection && !sendProgress && !voice.busy;
 }
 function resetTimelineFilter() {

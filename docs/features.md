@@ -175,3 +175,7 @@ The server checks for stale connections on startup and at most once per month. I
 ## Settings by task and scope
 
 Open Settings from the profile avatar or the navigation button. **Profile & appearance** contains the shared profile and this device's appearance choices, with a live text sample. **Timeline & sending** groups content display, feature visibility and deliberate sending; its local photo/link sample changes immediately with the available controls and makes no network requests. **Access & integrations** contains the local lock, shared server settings and API tokens. The labels distinguish device preferences from changes for everyone on this server. The server's link-preview switch stays off by default; the sample cannot turn it on.
+
+## Chat bar navigation
+
+The chat bar keeps content filters on the left and **Favorites**, **Search** and **More options** on the right. More options contains selection and timeline actions; keyboard arrows move through its available entries and Escape closes it. Filtering hides unrelated chat actions and the composer without deleting the draft. Search, Favorites and Export offer **Back to timeline**, returning focus to their initiating control. The compact and expanded layouts retain the same controls and order.

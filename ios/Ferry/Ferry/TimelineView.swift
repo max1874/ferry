@@ -223,7 +223,7 @@ struct TimelineView: View {
             .navigationTitle("FerryDrop")
             .toolbar {
                 if model.recallSelection == nil && !model.plainFeed {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarLeading) {
                         Button("Filter by type", systemImage: "line.3.horizontal.decrease") { composerFocused = false; showingFilter = true }.labelStyle(.iconOnly)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
@@ -259,12 +259,19 @@ struct TimelineView: View {
                                 .disabled(count == 0).accessibilityIdentifier("recall-selected")
                         }
                     } else {
-                        Button("Select messages", systemImage: "checklist") {
-                            composerFocused = false
-                            model.startRecallSelection()
-                        }
-                        .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
-                        .accessibilityIdentifier("select-messages")
+                        Menu {
+                            Button("Select messages", systemImage: "checklist") {
+                                composerFocused = false
+                                model.startRecallSelection()
+                            }
+                            .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
+                            .accessibilityIdentifier("select-messages")
+                            if !model.plainFeed {
+                                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
+                                    .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
+                            }
+                        } label: { Label("More options", systemImage: "ellipsis") }
+                        .accessibilityIdentifier("more-options")
                     }
                 }
             }
