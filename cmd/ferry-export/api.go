@@ -63,7 +63,9 @@ func newAPI(raw string) (*apiClient, error) {
 	}}
 	return &apiClient{origin: u.Scheme + "://" + host, client: &http.Client{
 		Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second, DisableCompression: true}, // no environment proxy
-		Timeout:   30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		// No whole-request timeout: a large original may take hours. The
+		// server ends a stalled transfer within its own size-scaled budget.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
 
