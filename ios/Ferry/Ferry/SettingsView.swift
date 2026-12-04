@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var photoDraft: PhotoDraft?
     @Environment(\.scenePhase) private var scenePhase
     @State private var photoError: String?
+    @State private var previewLimits = false
 
     var body: some View {
         Form {
@@ -56,8 +57,8 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Preview").font(.caption).foregroundStyle(.secondary)
                     VStack(spacing: prefs.timelineSpacing) {
-                        SettingsPreviewMessage(text: "Meet at the ferry?", mine: false)
-                        SettingsPreviewMessage(text: "See you at the pier.", mine: true)
+                        ChatText(text: AttributedString("Meet at the ferry?")).messageBubble(mine: false)
+                        ChatText(text: AttributedString("See you at the pier.")).messageBubble(mine: true)
                     }.font(prefs.textSize.font)
                 }.padding(.vertical, 6)
             }
@@ -68,10 +69,16 @@ struct SettingsView: View {
                 Picker("Inline images", selection: prefs.$autoImages) {
                     Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
                 }
+                DisclosureGroup("Preview limits & privacy", isExpanded: $previewLimits) {
+                    Text("Images over 8 MiB remain downloads. When link previews are on for this server, it fetches previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s IP address and video ID.").font(.footnote)
+                }
+                TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
+                    linkCards: model.linkPreviews, videoPreviews: prefs.autoYouTubeThumbnails)
             } header: {
-                SettingsGroupHeader(group: "Timeline & sending", scope: "This device", section: "Timeline content")
+                SettingsGroupHeader(group: "Timeline & sending", scope: "This device · All timelines", section: "Timeline content")
             } footer: { Text("Images over 8 MiB remain downloads.") }
             Section("Timeline features") {
+                Text("Off hides a feature on this device only. Nothing changes on the server.").font(.footnote).foregroundStyle(.secondary)
                 Toggle("Favorites", isOn: prefs.$favorites)
                 Toggle("Inline audio and video", isOn: prefs.$inlineMedia).onChange(of: prefs.inlineMedia) { _, enabled in if !enabled { model.playback.stop() } }
                 Toggle("Play bar", isOn: prefs.$playBar).onChange(of: prefs.playBar) { model.playback.stop() }
@@ -92,8 +99,9 @@ struct SettingsView: View {
             Section {
                 AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
                     LocalLockControls(lock: model.localLock)
-                    Text("When token management and notifications are added, creating or revoking tokens will require this password again, and notification previews will be hidden whenever the lock is enabled.")
+                    Text("Creating, regenerating or revoking API tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.")
                         .font(.footnote)
+                    Text("On iOS, this lock activates whenever Ferry goes to the background.").font(.footnote)
                 }
                 AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
@@ -139,24 +147,6 @@ struct SettingsView: View {
         .onChange(of: model.sessionID) { photoDraft = nil; photoSession = nil; pickingPhoto = false }
         .onChange(of: model.localLock.locked) { _, locked in if locked { photoDraft = nil; photoSession = nil; pickingPhoto = false } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { photoDraft = nil; photoSession = nil; pickingPhoto = false } }
-    }
-}
-
-/// The source Settings preview uses the same two sender shapes and spacing as its message bubbles.
-private struct SettingsPreviewMessage: View {
-    let text: String
-    let mine: Bool
-
-    var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6,
-                                           bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20)
-        Text(text)
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(mine ? Color.accentColor.opacity(0.14) : Color(.secondarySystemBackground), in: shape)
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(Color(.separator).opacity(0.4), lineWidth: 0.5).allowsHitTesting(false) }
-            .padding(mine ? .leading : .trailing, 44)
-            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 

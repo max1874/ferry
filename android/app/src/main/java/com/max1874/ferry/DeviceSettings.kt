@@ -77,19 +77,17 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
         AppearancePreview(display)
     }
-    SettingsGroup("Timeline & sending", "This device") {
+    SettingsGroup("Timeline & sending", "This device · All timelines") {
         SettingsSectionTitle("Timeline content")
         CheckOption("Group files sent together", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
-        CheckOption("Show shared favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
         SettingsChoice("Inline images", display.automaticImages, listOf(true, false),
             labelFor = { if (it) "Preview automatically" else "Tap to preview" }) {
             model.updateDisplay(display.copy(automaticImages = it))
         }
-        Text("Images over 8 MiB remain downloads.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
-        Text("Keep playing while scrolling or changing screens inside Ferry. Turning this off keeps playback with its visible row.", style = MaterialTheme.typography.bodySmall)
-        CheckOption("Inline audio and video players", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
-        Text("Playback starts only when you tap Play and stops when Ferry leaves the foreground. MKV remains a download.", style = MaterialTheme.typography.bodySmall)
+        var previewLimits by remember { mutableStateOf(false) }
+        TextButton({ previewLimits = !previewLimits }) { Text("Preview limits & privacy") }
+        if (previewLimits) Text("Images over 8 MiB remain downloads. With link previews on for this server, it fetches website previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s network address and video ID.",
+            style = MaterialTheme.typography.bodySmall)
         // Link previews themselves are a server setting (LinkPreviewSettings); thumbnails are this device's own request.
         if (display.linkCards) {
             CheckOption("Load YouTube thumbnails on this device", display.automaticYouTubeThumbnails) {
@@ -97,6 +95,16 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             }
             Text("Thumbnails load from i.ytimg.com, which receives this device's network address and the video ID.", style = MaterialTheme.typography.bodySmall)
         }
+        TimelineContentPreview(display)
+        HorizontalDivider()
+        SettingsSectionTitle("Timeline features")
+        CheckOption("Favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
+        Text("Off hides stars and Favorites here. Other devices still see your stars.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Play bar", display.playBar) { model.updateDisplay(display.copy(playBar = it)) }
+        Text("Keep playing while scrolling or changing screens inside Ferry. Turning this off keeps playback with its visible row.", style = MaterialTheme.typography.bodySmall)
+        CheckOption("Inline audio and video players", display.inlineMedia) { model.updateDisplay(display.copy(inlineMedia = it)) }
+        Text("Playback starts only when you tap Play and stops when Ferry leaves the foreground. MKV remains a download.", style = MaterialTheme.typography.bodySmall)
+        Text("Off hides a feature on this device only. Nothing changes on the server.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         SettingsSectionTitle("Writing and sending")
         CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
