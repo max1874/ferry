@@ -1,24 +1,37 @@
 package com.max1874.ferry
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
 /** [latest] is null once the message was deleted: the draft stays readable for copying. */
 @Composable
 internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, supported: Boolean, status: String?, model: FerryViewModel) {
+    val state by model.state.collectAsState()
     AlertDialog(
         onDismissRequest = model::cancelEdit,
         // A stray tap outside must not discard the draft; Back and Cancel still close it.
@@ -28,6 +41,32 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving || latest == null,
                     label = { Text("Message text") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                if (latest != null && state.features.previewDismissal) {
+                    val links = remember(edit.draft, edit.dismissedPreviews, latest.dismissedPreviews) {
+                        messageLinks(edit.draft).filter { it.canRequestPreview && !previewIsDismissed(it, edit.dismissedPreviews + latest.dismissedPreviews) }.distinctBy { it.url }
+                    }
+                    for (link in links) {
+                        val preview = model.cachedEditPreview(latest, link.url)
+                        Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 2.dp) {
+                            Row(Modifier.padding(8.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(preview?.title ?: if (link.video != null) "YouTube preview" else "Link preview",
+                                        style = MaterialTheme.typography.titleSmall)
+                                    Text(link.url, style = MaterialTheme.typography.bodySmall)
+                                    preview?.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 3) }
+                                    preview?.image?.let { bitmap -> Image(remember(bitmap) { bitmap.asImageBitmap() }, "Link preview image",
+                                        Modifier.sizeIn(maxWidth = 200.dp, maxHeight = 120.dp)) }
+                                }
+                                IconButton({ model.dismissEditPreview(link.url) }, enabled = !edit.saving,
+                                    modifier = Modifier.semantics { contentDescription = "Remove preview for ${link.url}" }) {
+                                    Text("×", style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
+                        }
+                    }
+                    if (edit.dismissedPreviews.any { it !in latest.dismissedPreviews })
+                        Text("Removed previews stay hidden after Save. Cancel keeps the original message.", style = MaterialTheme.typography.bodySmall)
+                }
                 if (latest == null) Text("This message was deleted. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
                 else edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 edit.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

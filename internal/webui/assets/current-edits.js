@@ -27,7 +27,7 @@ function createTimelineEdits(version, loaded, recalled, aheadLimit = 50) {
         if (version(best) < floor(m.id)) return false;
       }
       // Preserve the identity, placement and sender of the creation row.
-      if (apply) messages.push(best === m ? m : {...m, ...(!fileMenu && {text:best.text}), edit_sequence: version(best), edited_by: best.edited_by, edited_by_display_name: best.edited_by_display_name, reply_markup:best.reply_markup});
+      if (apply) messages.push(best === m ? m : {...m, ...(!fileMenu && {text:best.text, dismissed_previews:best.dismissed_previews}), edit_sequence: version(best), edited_by: best.edited_by, edited_by_display_name: best.edited_by_display_name, reply_markup:best.reply_markup});
     }
     if (apply) page.messages = messages;
     return true;

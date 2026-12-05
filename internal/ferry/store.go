@@ -180,6 +180,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		deviceNamesSchema,
 		devicePhotosSchema,
 		editsSchema,
+		previewDismissalSchema,
 		favoritesSchema,
 		integrationTokensSchema,
 		maintenanceSchema,

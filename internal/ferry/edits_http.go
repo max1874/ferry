@@ -12,11 +12,13 @@ func (s *server) editText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var text strictString
+	var dismissed []string
 	var expected *int64 // JSON null must not silently compare as zero.
-	err := decodeStrictObject(http.MaxBytesReader(w, r.Body, maxJSONBody), map[string]func(*json.Decoder) error{
+	err := decodeStrictObjectOptional(http.MaxBytesReader(w, r.Body, maxJSONBody), map[string]func(*json.Decoder) error{
 		"text":                   func(d *json.Decoder) error { return d.Decode(&text) },
 		"expected_edit_sequence": func(d *json.Decoder) error { return d.Decode(&expected) },
-	})
+		"dismissed_previews":     func(d *json.Decoder) error { return decodeDismissedPreviews(d, &dismissed) },
+	}, map[string]bool{"dismissed_previews": true})
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body is too large")
@@ -27,7 +29,7 @@ func (s *server) editText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceID := currentDevice(r).ID
-	message, err := s.store.EditText(r.Context(), deviceID, r.PathValue("message_id"), string(text), *expected)
+	message, err := s.store.editTextWithPreviews(r.Context(), deviceID, r.PathValue("message_id"), string(text), *expected, dismissed)
 	switch {
 	case errors.Is(err, ErrUnauthorized):
 		s.unauthorized(w)

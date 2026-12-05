@@ -32,20 +32,23 @@ import UIKit
     // Rows rebuild on any unrelated model change (an image, a star, a poll, a keystroke). Linkifying is a
     // pure function of the text and the two display settings, so reuse it instead of re-running the URL
     // regexes and AttributedString building in every row body. Bounded, and dropped with the session.
-    private nonisolated struct LinkedKey: Hashable, Sendable { let text: String; let previews: Bool; let videos: Bool }
+    private nonisolated struct LinkedKey: Hashable, Sendable {
+        let text: String; let previews: Bool; let videos: Bool; let dismissed: [String]
+        var byteCount: Int { text.utf8.count + dismissed.reduce(0) { $0 + $1.utf8.count } }
+    }
     private var linkedTexts: [LinkedKey: LinkedMessageText] = [:]
     private var linkedOrder: [LinkedKey] = []
     private var linkedBytes = 0
     static let linkedLimit = (count: 128, bytes: 1 << 20)
 
-    func linked(_ text: String, previews: Bool, videos: Bool) -> LinkedMessageText {
-        let key = LinkedKey(text: text, previews: previews, videos: videos)
+    func linked(_ text: String, previews: Bool, videos: Bool, dismissed: [String] = []) -> LinkedMessageText {
+        let key = LinkedKey(text: text, previews: previews, videos: videos, dismissed: dismissed.sorted())
         if let hit = linkedTexts[key] { return hit }
-        let value = LinkedMessageText(text, previews: previews, videos: videos)
-        linkedTexts[key] = value; linkedOrder.append(key); linkedBytes += text.utf8.count
+        let value = LinkedMessageText(text, previews: previews, videos: videos, dismissed: Set(dismissed))
+        linkedTexts[key] = value; linkedOrder.append(key); linkedBytes += key.byteCount
         while linkedOrder.count > 1, linkedOrder.count > Self.linkedLimit.count || linkedBytes > Self.linkedLimit.bytes {
             let oldest = linkedOrder.removeFirst()
-            linkedTexts[oldest] = nil; linkedBytes -= oldest.text.utf8.count
+            linkedTexts[oldest] = nil; linkedBytes -= oldest.byteCount
         }
         return value
     }

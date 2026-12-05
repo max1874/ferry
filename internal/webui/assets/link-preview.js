@@ -79,15 +79,31 @@ function webAnchor(href, label = href) {
   return anchor;
 }
 
+// A provider card represents one repository/video even when its literal links
+// have different casing, query strings, timestamps or supported URL forms.
+// Ordinary pages keep exact tokens: never silence a whole host by accident.
+function previewIdentity(link) {
+  if (link.id && link.provider === 'youtube') return 'youtube:' + link.id;
+  if (link.repo && link.provider === 'github') return 'github:' + link.repo.toLowerCase();
+  return link.href;
+}
+function dismissedPreviewIdentities(message) {
+  return new Set((message.dismissed_previews || []).map(raw => {
+    const link = describeWebLink(raw);
+    return link ? previewIdentity(link) : raw;
+  }));
+}
+
 // cards: the server's link preview switch; videos: this browser's YouTube thumbnail choice.
 function renderMessageLinks(body, message, {cards: previews, videos}, requestPreview) {
   for (const old of body.querySelectorAll('ferry-link-preview')) old.remove();
   const raw = message.text, links = messageLinks(raw), cards = new Map();
   if (previews) {
-    const eligible = links.filter(l => l.previewable && (!l.id || videos));
+    const dismissed = dismissedPreviewIdentities(message);
+    const eligible = links.filter(l => l.previewable && (!l.id || videos) && !dismissed.has(previewIdentity(l)));
     // Keep specialized previews even if several ordinary URLs precede them.
     for (const link of [...eligible.filter(l => l.provider), ...eligible.filter(l => !l.provider)]) {
-      if (!cards.has(link.href)) cards.set(link.href, link);
+      if (!cards.has(previewIdentity(link))) cards.set(previewIdentity(link), link);
       if (cards.size === MAX_LINK_CARDS) break;
     }
   }
@@ -97,7 +113,7 @@ function renderMessageLinks(body, message, {cards: previews, videos}, requestPre
   for (const link of links) {
     const anchor = webAnchor(link.href);
     nodes.push(raw.slice(at, link.start), anchor);
-    if (cards.get(link.href) === link) panels.push(FerryLinkPreview.forLink(anchor, link, message, requestPreview));
+    if (cards.get(previewIdentity(link)) === link) panels.push(FerryLinkPreview.forLink(anchor, link, message, requestPreview));
     at = link.end;
   }
   body.querySelector('.message-text').replaceChildren(...nodes, raw.slice(at));

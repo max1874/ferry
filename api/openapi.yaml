@@ -78,6 +78,7 @@ paths:
             X-Ferry-Search: { schema: { const: "1" }, description: Full-history search and content categories are supported. }
             X-Ferry-Timelines: { schema: { const: "1" }, description: Named timelines and explicit scoped content routes are supported. }
             X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
+            X-Ferry-Preview-Dismissal: { schema: { const: "1" }, description: Text edits can permanently dismiss individual preview URL tokens. }
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
             X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
             X-Ferry-Local-AI: { $ref: '#/components/headers/LocalAICapability' }
@@ -529,6 +530,9 @@ paths:
               properties:
                 text: { type: string, minLength: 1, description: Must contain a non-whitespace character and be at most 65536 UTF-8 bytes. }
                 expected_edit_sequence: { type: integer, format: int64, minimum: 0, description: The currently displayed edit_sequence, or 0 before the first edit. }
+                dismissed_previews:
+                  allOf: [{ $ref: "#/components/schemas/DismissedPreviews" }]
+                  description: Add these exact URL tokens to the message's permanent dismissal set. Tokens must occur in the current or replacement text, or already be dismissed. Omission and an empty array preserve earlier dismissals. The text, version and dismissal changes commit together.
               additionalProperties: false
       responses:
         "200":
@@ -709,7 +713,7 @@ paths:
         No page execution, embed HTML or watch-page images. Other eligible public
         HTTP(S) pages, including bare homepages, use published HTML metadata and
         optionally one same-origin JPEG or PNG. No redirects, Ferry credentials or
-        preview cache. Address-only mode makes no requests. Disabling YouTube
+        preview cache. A URL dismissed on the message returns 404 before any fetch, even after later text edits. Address-only mode makes no requests. Disabling YouTube
         previews suppresses both video metadata and independent client thumbnail
         requests. The original link remains usable without preview data.
       parameters:
@@ -2481,6 +2485,11 @@ components:
         batch_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Canonical device-qualified explicit send group. Omitted for single legacy uploads. }
         file: { $ref: "#/components/schemas/ModernFileInfo" }
       additionalProperties: false
+    DismissedPreviews:
+      type: array
+      maxItems: 128
+      description: Exact original URL tokens whose generated cards are permanently suppressed for this message. The original text and links remain usable. Each URL is at most 4096 UTF-8 bytes; duplicate additions are harmless. The set survives later text edits.
+      items: { type: string, minLength: 1, maxLength: 4096, format: uri }
     ModernTextMessage:
       type: object
       required: [id, sequence, kind, sender_name, sender_kind, created_at, text]
@@ -2519,6 +2528,7 @@ components:
         edit_sequence: { type: integer, format: int64, minimum: 1, description: Global sequence of the latest edit; omitted before the first edit. }
         edited_by: { type: string, description: Connection name of the latest editor, or Agent for a connector menu change. }
         edited_by_display_name: { type: string, description: "Current shared display name of the device that made the latest edit, resolved when the row is read; omitted without one or for edits stored before this field existed." }
+        dismissed_previews: { $ref: "#/components/schemas/DismissedPreviews" }
         text: { type: string }
       additionalProperties: false
     ReplyRef:

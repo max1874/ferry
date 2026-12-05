@@ -5,8 +5,10 @@ struct MessageEditView: View {
     let session: UUID
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    var prefs = LocalPreferences()
     @State private var original: MessagePayload
     @State private var text: String
+    @State private var removedPreviews: [String] = []
     @State private var issue: String?
     @State private var conflict = false
     @State private var latest: MessagePayload?
@@ -18,18 +20,30 @@ struct MessageEditView: View {
         _original = State(initialValue: original)
         _text = State(initialValue: original.text ?? "")
     }
-    private var exists: Bool { model.messages.contains { $0.id == original.id } }
+
+    private var exists: Bool { !model.isRecalled(original.id) }
+    private var pendingDismissals: [String] { removedPreviews.filter { !original.dismissedPreviews.contains($0) } }
+    private var allDismissals: [String] { DismissedPreviews.adding(removedPreviews, to: original.dismissedPreviews) }
     private var canSave: Bool {
-        exists && model.supportsTextEdits && operation == nil && !conflict && text != original.text && text.utf8.count <= 65_536 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        exists && model.supportsTextEdits && operation == nil && !conflict &&
+            (text != original.text || !pendingDismissals.isEmpty) && text.utf8.count <= 65_536 &&
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     TextEditor(text: $text).frame(minHeight: 220).disabled(operation != nil)
-                        .accessibilityIdentifier("edit-message-text")
                     Text("\(text.utf8.count) / 65,536 UTF-8 bytes").font(.caption).foregroundStyle(.secondary)
                 } footer: { Text("Changes are shared with all devices. The original sender stays visible.") }
+                if model.supportsPreviewDismissal && model.linkPreviews {
+                    editablePreviews
+                }
+                if !pendingDismissals.isEmpty {
+                    Text("Removed previews stay hidden after Save. Cancel keeps the message unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !exists { Text("This message was deleted.").foregroundStyle(.red) }
                 if !model.supportsTextEdits { Text("This server does not support text editing yet.").foregroundStyle(.secondary) }
                 if let issue { Text(issue).foregroundStyle(.red) }
@@ -51,21 +65,49 @@ struct MessageEditView: View {
             }
         }
         .interactiveDismissDisabled()
-        .onDisappear { operation?.cancel(); operation = nil }
+        .onDisappear {
+            operation?.cancel(); operation = nil
+        }
         .onChange(of: model.sessionID) { dismiss() }
         .onChange(of: model.localLock.locked) { _, locked in if locked { dismiss() } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { dismiss() } }
     }
 
+    @ViewBuilder private var editablePreviews: some View {
+        let linked = model.previewMemory.linked(text, previews: true, videos: prefs.autoYouTubeThumbnails, dismissed: allDismissals)
+        if !linked.cards.isEmpty {
+            Section("Previews") {
+                LinkedChatText(linked: linked, mine: false, message: original, memory: model.previewMemory,
+                               active: model.isActive && !model.localLock.locked && exists,
+                               loadPreview: { token in
+                    // A newly typed link has no server-side source yet. Show its address until Save.
+                    guard LinkedMessageText(original.text ?? "", videos: prefs.autoYouTubeThumbnails).cards.contains(where: { $0.token == token }) else {
+                        throw TransferIssue("Save this link before loading its preview.")
+                    }
+                    return try await model.linkPreview(for: original, url: token, session: session)
+                }, showSource: false, removePreview: { token in
+                    guard operation == nil else { return }
+                    let next = DismissedPreviews.adding([token], to: allDismissals)
+                    guard DismissedPreviews.valid(next) else {
+                        issue = "This message has reached the limit of removed previews."
+                        return
+                    }
+                    removedPreviews = DismissedPreviews.adding([token], to: removedPreviews)
+                })
+                .disabled(operation != nil)
+            }
+        }
+    }
+
     private func save() {
         guard canSave, session == model.sessionID else { return }
-        let base = original, draft = text
+        let base = original, draft = text, removals = pendingDismissals
         issue = nil
         operation = Task {
             defer { operation = nil }
             do {
                 guard session == model.sessionID else { throw CancellationError() }
-                try await model.editText(base, text: draft)
+                try await model.editText(base, text: draft, dismissedPreviews: removals)
                 guard !Task.isCancelled else { return }
                 dismiss()
             } catch let error as FerryAPIError where error.status == 409 && error.code == "edit_conflict" {

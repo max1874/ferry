@@ -153,6 +153,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Live Agent activity is transient, visible to authorized timeline operators, and never a durable message or a source of job authority.
 
+- **Decided (Xalalau, 2026-12-05)**: Web, Android and iOS let a text editor permanently remove individual generated link previews on Save. Cancel publishes nothing; shared dismissals survive later text edits, preserve the source links and disappear when the message is deleted ([Text editing](text-editing.md#remove-a-preview)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

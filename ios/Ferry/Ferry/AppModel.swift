@@ -123,6 +123,7 @@ final class AppModel {
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
     private(set) var supportsTextEdits = false
+    private(set) var supportsPreviewDismissal = false
     private var editCursor: Int64 = 0
     private var favoriteCursor: Int64 = 0
     private var usesPagedHistory = false
@@ -1659,6 +1660,7 @@ final class AppModel {
         favoriteCursor = 0; favorites = [:]; supportsFavorites = false; starring = []
         historyRecords = [:]
         editCursor = 0; pendingEdits = [:]; supportsTextEdits = false
+        supportsPreviewDismissal = false
         editTasks.values.forEach { $0.cancel() }; editTasks = [:]
         messageStates = [:]
         retracting = []
@@ -1686,6 +1688,7 @@ final class AppModel {
             linkPreviews = info.link_previews ?? false
             supportsSenderNames = info.senderNames; supportsSenderPhotos = info.senderPhotos
             supportsReplies = info.replies; supportsReplyGroups = info.replyGroups
+            supportsPreviewDismissal = info.supportsPreviewDismissal
             shareProfile(photo: defaults.object(forKey: LocalPreferences.photoKey) != nil,
                          name: defaults.object(forKey: LocalPreferences.aliasKey) != nil)
             phase = .connected
@@ -2073,12 +2076,17 @@ final class AppModel {
         return try await foreground { try await $0.groupZip(endpoint: $1, token: $2, batch: batch, ids: members.map(\.id)) }
     }
 
-    func editText(_ original: MessagePayload, text: String) async throws {
+    func editText(_ original: MessagePayload, text: String, dismissedPreviews: [String] = []) async throws {
         try Task.checkCancellation()
         guard isActive, !localLock.locked, original.kind == .text, let endpoint, let token else { throw CancellationError() }
         guard supportsTextEdits else { throw TransferIssue("This server does not support text editing yet.") }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536 else {
             throw TransferIssue("Enter text up to 64 KiB.")
+        }
+        let removed = DismissedPreviews.adding(dismissedPreviews, to: original.dismissedPreviews)
+        guard DismissedPreviews.valid(removed) else { throw TransferIssue("Too many previews were removed from this message.") }
+        guard supportsPreviewDismissal || removed == original.dismissedPreviews else {
+            throw TransferIssue("This server does not support removing previews yet.")
         }
         guard messageStates[original.id] != .retracted else { throw TransferIssue("This message was deleted.") }
         if let latest = messages.first(where: { $0.id == original.id }), latest.editSequence != original.editSequence {
@@ -2087,14 +2095,17 @@ final class AppModel {
         guard editTasks[original.id] == nil else { throw TransferIssue("Wait for the current edit to finish.") }
         let current = generation
         // A submitted edit remains owned by the session when its sheet disappears; it is never replayed.
-        let task = Task { [client] in try await client.editText(endpoint: endpoint, token: token, original: original, text: text) }
+        let task = Task { [client] in
+            try await client.editText(endpoint: endpoint, token: token, original: original, text: text, dismissedPreviews: dismissedPreviews)
+        }
         editTasks[original.id] = task
         defer { if current == generation { editTasks[original.id] = nil } }
         do {
             let receipt = try await task.value
             guard current == generation, isActive, !localLock.locked else { throw CancellationError() }
             guard receipt.id == original.id, receipt.sequence == original.sequence, receipt.kind == .text,
-                  receipt.text == text, receipt.editSequence > original.editSequence else { throw FerryClient.ClientError.invalidResponse }
+                  receipt.text == text, receipt.editSequence > original.editSequence,
+                  removed.allSatisfy(receipt.dismissedPreviews.contains) else { throw FerryClient.ClientError.invalidResponse }
             guard messageStates[original.id] != .retracted else { throw TransferIssue("This message was deleted.") }
             append([receipt], allowInsert: false)
             try Task.checkCancellation()

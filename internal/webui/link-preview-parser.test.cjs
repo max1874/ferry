@@ -16,9 +16,9 @@ const lan = 'http://[::1]:8080/status?view=queue#top', extra = 'https://example.
 const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfAGqc/9k=', 'base64');
 const jpgResponse = {status:200, headers:{'content-type':'image/jpeg','access-control-allow-origin':'*'}, body:jpeg};
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1owAAAAASUVORK5CYII=', 'base64');
-const {messageLinks, thumbnailJPEG, sitePreviewImage, previewDetails} = vm.runInNewContext(
+const {messageLinks, thumbnailJPEG, sitePreviewImage, previewDetails, previewIdentity, dismissedPreviewIdentities} = vm.runInNewContext(
   ['preview-bytes.js', 'raster-header.js', 'link-preview.js', 'site-preview.js'].map(file => readFileSync(path.join(__dirname, 'assets', file), 'utf8')).join('\n') +
-  '\n;({messageLinks, thumbnailJPEG, sitePreviewImage, previewDetails})', {HTMLElement:class {}, customElements:{define() {}}, URL, Blob, Uint8Array, atob, btoa});
+  '\n;({messageLinks, thumbnailJPEG, sitePreviewImage, previewDetails, previewIdentity, dismissedPreviewIdentities})', {HTMLElement:class {}, customElements:{define() {}}, URL, Blob, Uint8Array, atob, btoa});
 
 test('only literal validated providers get special handling; navigation and authorization use the exact token', () => {
   for (const url of [watch, `HTTPS://YouTube.COM:443/watch?t=1&v=${id}#x`, `https://m.youtube.com/shorts/${id}`, video]) {
@@ -71,4 +71,17 @@ test('address-only fields are never information; one invalid field cannot erase 
     }
   }
   assert.equal(previewDetails({title:home,description:'The schedule',image:{data:'oops'}},messageLinks(home)[0]).description,'The schedule');
+});
+
+
+test('dismissed provider cards stay dismissed for equivalent links without silencing distinct pages', () => {
+  const sameVideo = [video, watch, 'https://m.youtube.com/shorts/' + id + '?feature=share'];
+  const identities = dismissedPreviewIdentities({dismissed_previews:[video]});
+  for (const raw of sameVideo) assert.ok(identities.has(previewIdentity(messageLinks(raw)[0])), raw);
+  assert.ok(!identities.has(previewIdentity(messageLinks('https://youtu.be/abcdefghijk')[0])));
+  const github = dismissedPreviewIdentities({dismissed_previews:[repo]});
+  assert.ok(github.has(previewIdentity(messageLinks('https://github.com/some-owner/.github')[0])));
+  assert.ok(!github.has(previewIdentity(messageLinks('https://github.com/some-owner/.github/issues/5')[0])));
+  const ordinary = dismissedPreviewIdentities({dismissed_previews:['https://example.org/one']});
+  assert.ok(!ordinary.has(previewIdentity(messageLinks('https://example.org/two')[0])));
 });

@@ -44,6 +44,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let editedBy: String?
     /// The editor's shared name, read like `senderDisplayName`.
     let editedByDisplayName: String?
+    let dismissedPreviews: [String]
     let expiresAt: Date?
     let tags: [String]
     let replyTo: ReplyRef?
@@ -79,6 +80,7 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, sequence, kind, text, file
         case batchID = "batch_id"
+        case dismissedPreviews = "dismissed_previews"
         case senderName = "sender_name", senderKind = "sender_kind"
         case createdAt = "created_at"
         case isCurrentDevice = "is_current_device"
@@ -102,6 +104,10 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         editSequence = try values.decodeIfPresent(Int64.self, forKey: .editSequence) ?? 0
         editedBy = try values.decodeIfPresent(String.self, forKey: .editedBy)
         editedByDisplayName = try? values.decode(String.self, forKey: .editedByDisplayName)
+        dismissedPreviews = try values.decodeIfPresent([String].self, forKey: .dismissedPreviews) ?? []
+        guard DismissedPreviews.valid(dismissedPreviews) else {
+            throw DecodingError.dataCorruptedError(forKey: .dismissedPreviews, in: values, debugDescription: "Invalid dismissed previews")
+        }
         guard editSequence >= 0 else { throw DecodingError.dataCorruptedError(forKey: .editSequence, in: values, debugDescription: "Negative edit sequence") }
         let expiry = try decoder.container(keyedBy: ExpiryKeys.self)
         expiresAt = MessageExpiry.instant(try? expiry.decodeIfPresent(String.self, forKey: .expiresAt))
@@ -146,6 +152,7 @@ struct SessionPayload: Decodable, Sendable {
     var max_file_bytes: Int64? = nil
     var link_previews: Bool? = nil
     var supportsHistory = false
+    var supportsPreviewDismissal = false
     var senderNames = false
     var senderPhotos = false
     var replies = false

@@ -74,6 +74,7 @@ let cursor = 0;
 let retractionCursor = 0;
 let editCursor = 0;
 let supportsEdit = false;
+let supportsPreviewDismissal = false;
 let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
@@ -872,6 +873,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   void profiles.connect();
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   serverLinkPreviews = linkPreviews === true;
+  supportsPreviewDismissal = headers?.get('X-Ferry-Preview-Dismissal') === '1';
   document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -1290,13 +1292,16 @@ function receiveEdit(version, creationCursor = cursor) {
   // Keep the row's object identity: its actions and profile decoration still
   // refer to it. Only the mutable text and edit metadata change.
   FerryLinkPreview.forget(message.id);
-  Object.assign(message, {...(!fileMenu && {text:version.text}), reply_markup:version.reply_markup, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
+  Object.assign(message, {...(!fileMenu && {text:version.text, dismissed_previews:version.dismissed_previews}), reply_markup:version.reply_markup, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article && !fileMenu) paintEditedText(article, message);
   const row = rendered.get(message.id); if (row) interactions.markup(row);
   refreshReplyQuotes(message); replyQuote.sourceChanged(message.id, false);
   favorites.updateRow(message.id, message);
-  if (editor?.message === message) refreshEditor();
+  if (editor?.message === message) {
+    for (const url of message.dismissed_previews || []) editor.dismissed.delete(url);
+    renderEditPreviews(editor); refreshEditor();
+  }
 }
 
 function editScrollPlace() {
@@ -1319,12 +1324,49 @@ function editControl(message, article) {
   return button;
 }
 
+function renderEditPreviews(e) {
+  const host = e.form.querySelector('.edit-previews');
+  host.replaceChildren();
+  if (!supportsPreviewDismissal || !serverLinkPreviews) return;
+  const dismissed = dismissedPreviewIdentities({dismissed_previews:[...(e.message.dismissed_previews || []), ...e.dismissed]});
+  const links = messageLinks(e.input.value).filter(link => link.previewable && (!link.id || preferences['auto-youtube-thumbnails']) && !dismissed.has(previewIdentity(link)));
+  const shown = new Set();
+  for (const link of [...links.filter(l => l.provider), ...links.filter(l => !l.provider)]) {
+    if (shown.has(previewIdentity(link))) continue;
+    shown.add(previewIdentity(link)); if (shown.size > MAX_LINK_CARDS) break;
+    const row = document.createElement('div'); row.className = 'edit-preview';
+    const anchor = webAnchor(link.href); row.append(anchor);
+    // Only a posted URL can be fetched before Save; a newly typed URL still
+    // has its removal control but never authorizes a premature server fetch.
+    if (messageLinks(e.message.text).some(posted => posted.href === link.href)) {
+      row.append(FerryLinkPreview.forLink(anchor, link, e.message, async (url, signal) => {
+        const response = await authenticatedFetch('/api/v1/messages/' + e.message.id + '/link-preview', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url}), signal, cache:'no-store',
+        });
+        signal.throwIfAborted();
+        if (response.status === 401) showAccess('This device is no longer connected.');
+        return response;
+      }));
+    }
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'edit-preview-remove';
+    remove.textContent = '×'; remove.title = 'Remove preview'; remove.setAttribute('aria-label', 'Remove preview for ' + link.href);
+    remove.disabled = !!e.request;
+    remove.addEventListener('click', () => {
+      if (editor !== e || e.request || e.deleted) return;
+      e.dismissed.add(link.href); e.note = 'Preview removed from this edit. Choose Save to apply.';
+      renderEditPreviews(e); refreshEditor();
+      e.input.focus({preventScroll:true});
+    });
+    row.append(remove); host.append(row);
+  }
+}
+
 function openEditor(message, article) {
   if (!localGate.open || document.hidden || activeView !== 'timeline' || editor || !currentDevice || !supportsEdit || selectingMessages || messageData.get(message.id) !== message) return;
   const form = document.querySelector('#message-editor-template').content.firstElementChild.cloneNode(true);
   const input = form.querySelector('textarea');
   const e = editor = {message, article, form, input, base: editVersion(message), generation: authGeneration,
-    request: null, conflict: false, deleted: false, note: '', save: form.querySelector('.edit-save'), cancel: form.querySelector('.edit-cancel'),
+    request: null, conflict: false, deleted: false, dismissed: new Set(), note: '', save: form.querySelector('.edit-save'), cancel: form.querySelector('.edit-cancel'),
     rebase: form.querySelector('.edit-rebase'), status: form.querySelector('.edit-status'), latest: form.querySelector('.edit-latest')};
   input.value = message.text;
   e.cancel.addEventListener('click', () => { if (editor === e && !e.request) closeEditor(true); });
@@ -1341,9 +1383,10 @@ function openEditor(message, article) {
     refreshEditor();
     input.focus({preventScroll: true});
   });
-  input.addEventListener('input', () => { e.note = ''; refreshEditor(); });
+  input.addEventListener('input', () => { e.note = ''; renderEditPreviews(e); refreshEditor(); });
   form.addEventListener('submit', event => { event.preventDefault(); void saveEdit(e); });
   article.append(form);
+  renderEditPreviews(e);
   messagesElement.classList.add('is-editing');
   renderRecallToolbar();
   refreshEditor();
@@ -1357,8 +1400,9 @@ function refreshEditor() {
   const busy = Boolean(e.request);
   const tooLarge = new TextEncoder().encode(e.input.value).byteLength > 65536;
   e.input.readOnly = busy;
+  for (const button of e.form.querySelectorAll('.edit-preview-remove')) button.disabled = busy;
   e.cancel.disabled = busy;
-  e.save.disabled = busy || !supportsEdit || newer || e.conflict || tooLarge || !e.input.value.trim() || e.input.value === e.message.text;
+  e.save.disabled = busy || !supportsEdit || newer || e.conflict || tooLarge || !e.input.value.trim() || e.input.value === e.message.text && !e.dismissed.size;
   e.rebase.hidden = !supportsEdit || !newer || busy;
   e.latest.hidden = !newer || busy;
   const posted = e.latest.querySelector('p');
@@ -1413,7 +1457,7 @@ async function saveEdit(e) {
   // Not tied to visibility: a response that lands while the tab is hidden must still finish the save.
   const current = () => e === editor && !e.deleted && localGate.open && e.generation === authGeneration && messageData.get(message.id) === message;
   if (!current() || e.request || !supportsEdit || e.conflict || editVersion(message) !== e.base ||
-      !e.input.value.trim() || e.input.value === message.text || new TextEncoder().encode(e.input.value).byteLength > 65536) return;
+      !e.input.value.trim() || e.input.value === message.text && !e.dismissed.size || new TextEncoder().encode(e.input.value).byteLength > 65536) return;
   e.request = new AbortController();
   const request = e.request;
   const timer = setTimeout(() => request.abort(), 30000);
@@ -1421,7 +1465,7 @@ async function saveEdit(e) {
   try {
     const response = await authenticatedFetch(`/api/v1/messages/${message.id}/text`, {
       method: 'PUT', headers: {'Content-Type': 'application/json'}, signal: request.signal,
-      body: JSON.stringify({text: e.input.value, expected_edit_sequence: e.base}),
+      body: JSON.stringify({text: e.input.value, expected_edit_sequence: e.base, ...(supportsPreviewDismissal && e.dismissed.size ? {dismissed_previews:[...e.dismissed]} : {})}),
     });
     if (!current()) return;
     if (response.status === 401) { showAccess('This device is no longer connected.'); return; }
@@ -1441,6 +1485,9 @@ async function saveEdit(e) {
     if (!current()) return;
     if (saved.id !== message.id || saved.kind !== 'text' || typeof saved.text !== 'string' || editVersion(saved) <= e.base) {
       throw new Error('The server did not confirm a new version');
+    }
+    if (e.dismissed.size && [...e.dismissed].some(url => !saved.dismissed_previews?.includes(url))) {
+      throw new Error('The server did not confirm preview removal. Update the server and try again.');
     }
     const place = editScrollPlace();
     receiveEdit(saved);

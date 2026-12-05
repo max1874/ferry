@@ -25,7 +25,7 @@ sealed interface LastSeen {
 }
 data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
 class DevicePhoto(val bytes: ByteArray, val revision: String?)
-data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false)
+data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false, val previewDismissal: Boolean = false)
 
 data class FerryFile(
     val name: String,
@@ -105,6 +105,7 @@ sealed interface FerryMessage {
         val replyTo: ReplyRef? = null,
         override val agent: Boolean = false,
         override val replyMarkup: List<List<ReplyChoice>>? = null,
+        val dismissedPreviews: Set<String> = emptySet(),
     ) : FerryMessage {
         val editLabel: String? get() = if (editSequence == 0L) null
             else editedBy?.let { by -> "Edited by ${editedByDisplayName?.let { "$it · $by" } ?: by}" } ?: "Edited"
@@ -337,8 +338,24 @@ object FerryJson {
         if (replyGroup) put("reply_to_group", true)
     }.toString().toByteArray(Charsets.UTF_8)
 
-    fun editBody(text: String, expected: Long): ByteArray = JSONObject().put("text", text)
-        .put("expected_edit_sequence", expected).toString().toByteArray(Charsets.UTF_8)
+    fun editBody(text: String, expected: Long, dismissedPreviews: Set<String>? = null): ByteArray = JSONObject().put("text", text)
+        .put("expected_edit_sequence", expected).apply {
+            if (dismissedPreviews != null) {
+                require(dismissedPreviews.size <= 128 && dismissedPreviews.all { it.isNotEmpty() && it.toByteArray().size <= 4096 })
+                put("dismissed_previews", JSONArray(dismissedPreviews.sorted()))
+            }
+        }.toString().toByteArray(Charsets.UTF_8)
+
+    private fun dismissedPreviews(value: JSONObject): Set<String> {
+        if (!value.has("dismissed_previews")) return emptySet()
+        val values = value.optJSONArray("dismissed_previews") ?: throw FerryProtocolException("Invalid dismissed previews")
+        if (values.length() > 128) throw FerryProtocolException("Too many dismissed previews")
+        return List(values.length()) {
+            val url = values.get(it) as? String ?: throw FerryProtocolException("Invalid dismissed preview")
+            if (url.isEmpty() || url.toByteArray().size > 4096) throw FerryProtocolException("Invalid dismissed preview")
+            url
+        }.toSet()
+    }
 
     private fun device(value: JSONObject): FerryDevice {
         val id = requiredString(value, "id")
@@ -403,7 +420,8 @@ object FerryJson {
                 if (version < 0) throw FerryProtocolException("Invalid edit version")
                 FerryMessage.Text(id, sequence, sender, senderKind, createdAt, requiredString(value, "text"), mine,
                     senderProfile(value), version, optionalName(value, "edited_by"), optionalName(value, "edited_by_display_name"), expiresAt, TagJson.messageTags(value),
-                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")), agent = agent, replyMarkup = markup)
+                    replyTo = if (!value.has("reply_to") || value.isNull("reply_to")) null else replyRef(value.get("reply_to")), agent = agent, replyMarkup = markup,
+                    dismissedPreviews = dismissedPreviews(value))
             }
             "file" -> {
                 if (hasText || !hasFile) throw FerryProtocolException("File message payload does not match kind")

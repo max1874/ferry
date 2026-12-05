@@ -59,6 +59,7 @@ protocol FerryServicing {
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64, afterFavorite: Int64, liveOnly: Bool) async throws -> MessagesPage
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
+    func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String, dismissedPreviews: [String]) async throws -> MessagePayload
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload?
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload?
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
@@ -105,6 +106,7 @@ struct FerryClient: FerryServicing {
         guard payload.max_file_bytes.map(FileLimitFormat.valid) ?? true else { throw ClientError.invalidResponse }
         let headers = response as? HTTPURLResponse
         payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"
+        payload.supportsPreviewDismissal = headers?.value(forHTTPHeaderField: "X-Ferry-Preview-Dismissal") == "1"
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
         payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
         payload.replies = headers?.value(forHTTPHeaderField: "X-Ferry-Replies") == "1"

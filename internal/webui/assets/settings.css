@@ -69,3 +69,10 @@
 .edit-buttons button:disabled { opacity: .55; cursor: default; }
 .edit-recovery { margin-block: 12px; }
 .is-editing .edit-action { visibility: hidden; }
+
+.edit-previews:empty { display: none; }
+.edit-preview { position: relative; min-width: 0; padding: 10px 40px 10px 10px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.edit-preview + .edit-preview { margin-top: 8px; }
+.edit-preview > a { color: inherit; font-size: 12px; }
+.edit-preview-remove { position: absolute; inset: 3px 3px auto auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; color: inherit; background: var(--hover); font-size: 24px; cursor: pointer; }
+.edit-preview-remove:disabled { opacity: .5; }

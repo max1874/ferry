@@ -8,6 +8,7 @@ data class MessageEdit(
     val saving: Boolean = false,
     val conflict: Boolean = false,
     val error: String? = null,
+    val dismissedPreviews: Set<String> = emptySet(),
 ) {
     val validation: String? = when {
         draft.all { it in '\t'..'\r' || it == '\u0085' || Character.isSpaceChar(it) } -> "Enter some non-whitespace text."
@@ -18,5 +19,6 @@ data class MessageEdit(
     }
 
     fun canSave(latest: FerryMessage.Text) = !saving && !conflict && validation == null &&
-        id == latest.id && base == latest.editSequence && draft != latest.text
+        id == latest.id && base == latest.editSequence &&
+        (draft != latest.text || !latest.dismissedPreviews.containsAll(dismissedPreviews))
 }

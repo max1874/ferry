@@ -1474,6 +1474,32 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun previewRemovalIsSavedWithoutChangingTextAndCancelKeepsTheMessage() = runTest {
+        val url = "https://github.com/max1874/ferry/issues/5"
+        val original = textMessage(1).copy(text = url)
+        val service = FakeService().apply {
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(previewDismissal = true)) }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+            messagesWithEditsResult = { after, retraction, edit ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retraction, nextEditCursor = edit)
+            }
+            editPreviewResult = { _, text, version, dismissed -> original.copy(text = text, editSequence = version + 1, dismissedPreviews = dismissed) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.beginEdit(original.id)
+        model.dismissEditPreview(url)
+        model.cancelEdit()
+        assertTrue(service.previewWrites.isEmpty())
+        model.beginEdit(original.id)
+        assertTrue(model.state.value.edit!!.dismissedPreviews.isEmpty())
+        model.dismissEditPreview(url)
+        model.saveEdit(); runCurrent()
+        assertEquals(listOf(setOf(url)), service.previewWrites)
+        assertEquals(url, (model.state.value.messages.single() as FerryMessage.Text).text)
+        assertEquals(setOf(url), (model.state.value.messages.single() as FerryMessage.Text).dismissedPreviews)
+        model.disconnect()
+    }
+
     @Test fun conflictingEditsKeepBothDraftsAndNeverRollBackANewerFeedVersion() = runTest {
         val original = textMessage(1).copy(isCurrentDevice = false)
         var latest = original
@@ -2115,6 +2141,12 @@ class FerryViewModelTest {
         override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text {
             editWrites += text to expectedEditSequence
             return editTextResult(id, text, expectedEditSequence)
+        }
+        val previewWrites = mutableListOf<Set<String>>()
+        var editPreviewResult: suspend (String, String, Long, Set<String>) -> FerryMessage.Text = { _, _, _, _ -> error("unexpected preview edit") }
+        override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long, dismissedPreviews: Set<String>): FerryMessage.Text {
+            previewWrites += dismissedPreviews
+            return editPreviewResult(id, text, expectedEditSequence, dismissedPreviews)
         }
         var messagesWithEditsResult: (suspend (Long, Long, Long) -> MessagesPage)? = null
         val messageCursors = mutableListOf<Long>()
