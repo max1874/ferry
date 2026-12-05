@@ -10,36 +10,54 @@
 
 [简体中文](README.zh-Hans.md) · [Quick start](#quick-start) · [Features](#features) · [Troubleshooting](#troubleshooting)
 
-Ferry is a chat for your own devices on a **trusted private network**. Send a link from your phone and copy it on your computer, or send a photo back at its original quality. One Go process serves the Web app and API and keeps the history and files on your server. A browser is enough: no cloud account, no automatic clipboard monitoring.
+Ferry is a shared chat for your own devices on a **trusted private network**. Send text, links and files through a browser; history and original files stay on your server. No cloud account or automatic clipboard monitoring.
 
-| Desktop | Narrow screen |
-| --- | --- |
-| [![Desktop, light theme](docs/images/features/showcase-desktop-light.png)](docs/images/features/showcase-desktop-light.png) | [![Narrow screen, light theme](docs/images/features/showcase-narrow-light.png)](docs/images/features/showcase-narrow-light.png) |
-| [![Desktop, dark theme](docs/images/features/showcase-desktop-dark.png)](docs/images/features/showcase-desktop-dark.png) | [![Narrow screen, dark theme](docs/images/features/showcase-narrow-dark.png)](docs/images/features/showcase-narrow-dark.png) |
+**Send from one screen. Pick it up on another.**
+
+[![Ferry Web demo from light to dark: photos, files, tags, search, editing, forwarding and timeline notifications](docs/demo.en.gif)](docs/demo.en.gif)
+
+Photos, files and shared timelines, shown in light and dark themes.
+
+Recorded from the [integrated fork at c971627](https://github.com/Xalalau/ferry/commit/c97162793159664086475c2bcf2a6167116a7b25). Some demonstrated features are proposed separately and are not part of this presentation update; see the [capture scope](docs/readme-showcase.md).
+
+**[Get started with the Web app](#quick-start)** · [Get the native apps](#native-apps)
+
+<details>
+<summary><strong>Explore the desktop, phone layouts and light theme</strong></summary>
+
+[![Ferry on desktop in the dark theme](docs/images/features/showcase-desktop-dark.png)](docs/images/features/showcase-desktop-dark.png)
+
+<p align="center">
+  <a href="docs/images/features/showcase-narrow-dark.png"><img src="docs/images/features/showcase-narrow-dark.png" width="280" alt="Ferry on a phone-sized screen in the dark theme"></a>
+  <a href="docs/images/features/showcase-narrow-light.png"><img src="docs/images/features/showcase-narrow-light.png" width="280" alt="The same shared timeline on a phone-sized screen in the light theme"></a>
+</p>
+
+[![Ferry on desktop in the light theme](docs/images/features/showcase-desktop-light.png)](docs/images/features/showcase-desktop-light.png)
+
+Web captures with sample data; the narrow layouts are also Web. Lake photo: [“Mountains by the lake” by Georgia Dixon](https://commons.wikimedia.org/wiki/File:Mountains_by_the_lake_(Unsplash).jpg), CC0.
+
+</details>
 
 [Watch the Web demo](docs/demo.en.gif) · [Try the interactive demo](https://max1874.com/ferry/) · [Browse the feature gallery](docs/whats-new.md)
 
 ## Features
 
-- **Connect your devices.** Open Ferry’s address in a browser or scan its QR code on the same Wi-Fi. Set an optional shared password for new joins, see which devices have joined, and revoke a device when you no longer use it. The [native apps](#native-apps) are optional.
-- **Pass text and links between screens.** Paste a note, URL or command into chat, press Send, then copy it on another device. The conversation stays on the server so you can pick it up later. Edit sent text, delete one or [several messages](docs/message-recall.md#recalling-several-messages-current-source), or queue a long paste as a `.txt` attachment. A message can carry an [expiry](docs/user-guide.md#send-a-message-that-expires), and a timeline can clean up messages past a chosen age; the server then deletes them for every device.
-- **Share original files.** Pick or drop photos, videos and documents into the send queue. Review them before sending and retry the remaining items if a transfer stops. Files sent together can appear as one group; each keeps its name and quality and can be downloaded separately. iOS Photos supplies the system picker’s current representation, which can be re-encoded; Ferry preserves the bytes it receives. The maximum file size is a server setting, 512 MiB by default and up to 56 GiB, that any joined device can change in Settings. Record a voice note, or use the camera in a native app built from current source. Stop recording or confirm a capture to queue it; nothing is posted until you send. The Web microphone needs HTTPS or localhost; on a plain HTTP LAN address, choose an audio file instead. On Web, play supported audio and video inline or save the original. MKV files are download-only.
-- **Browse photos and links.** Preview a photo inline or open the Web gallery to browse and save originals. HEIC and HEIF photos use a server-rendered JPEG preview; saving or downloading still gives the original file. Link cards can show a site’s title and thumbnail. A YouTube link opens the original page; selecting its thumbnail can play the video in chat. Previews start off for the whole server; enable them in **Settings → This server** only after reviewing the publisher notice. The switch applies to every connected device.
-- **Find and organize your history.** Use the funnel above the Web chat to browse **Media, Files, Links, Music, Voice or GIFs** across the whole timeline, several at once, and narrow them by tag with the button beside it. **Reset filters** clears both at once, and clearing the filters restores your place and draft. While you read older messages, new ones don’t move the page, your own sends included; the ↓ above the composer returns to the latest message. To find a particular phrase or filename, use **Search**; to keep an item handy across devices, give it a star, or label messages and file groups with shared [tags](docs/user-guide.md#tag-messages-and-file-groups). Keep separate [timelines](docs/user-guide.md#work-in-a-shared-timeline-web) for different projects. They share the same joined devices; they are not private rooms. Native apps built from current source switch timelines from their menu.
-- **Make the chat yours.** Set a name and a photo that the other devices see beside your messages (Web, Android and iOS, current source), choose a theme, and adjust text size and spacing. On Web, collapse the sidebar or choose whether Enter sends or starts a new line. The ring around the server icon shows how full the **server’s attachment disk** is; focus or tap it for the numbers. An optional local password locks the chat screen on that device; it doesn’t encrypt files or replace the server’s join password. Optional [notifications](docs/user-guide.md#get-notified) tell you about new messages. Each client checks your server itself, with no push service, so a browser notifies only while a Ferry tab is open.
-- **Keep a copy or restore your server.** [Export a conversation](docs/user-guide.md#export-the-full-conversation) as a readable transcript with its original files, update an export folder incrementally, or download a timeline or file group as a ZIP on Web, Android and iOS. The [CLI](cmd/ferry-export/) exports Default; the [HTTP API](api/openapi.yaml) supports other tools. To restore history, files and device access together, use a [server backup](#upgrade-and-back-up), not an export.
-- **Connect a tool.** In Web **Settings → Integrations → Manage API tokens**, issue an **API token** for read-only or read-and-write access to shared content. Every connected device can list and revoke them; only the issuing device can regenerate a token.
-- **Talk to your own connector.** Enable optional [AI compatibility](docs/user-guide.md#use-the-agent-timeline), issue a dedicated AI token and connect a trusted worker to the shared Agent timeline. Ferry supplies the conversation and delivery protocol; you choose and run the processor. Ordinary history is not automatically sent to it.
+- **Send and pick up.** Share text and links, edit messages, reply or delete in bulk.
+- **Move files.** Review photos and files before sending, browse images and play supported media. Downloads preserve the original bytes Ferry receives.
+- **Find things again.** Search, favorites, tags, filters and shared timelines keep your history organized.
+- **Make it yours.** Shared profiles, local themes, an optional app lock and notifications.
+- **Keep a copy.** Export a timeline or file group with its original attachments.
+- **Connect your tools.** Scoped API tokens and an optional Agent timeline for your own connector.
 
-The [user guide](docs/user-guide.md) covers controls and platform limits; the [history, files and media guide](docs/features.md) describes the integrated upstream workflows. This overview describes the current source; for features in a published build, see its [release notes](https://github.com/max1874/ferry/releases).
+These describe the current source. See the [user guide](docs/user-guide.md) for steps and platform limits, the [feature reference](docs/features.md) for details, and [release notes](https://github.com/max1874/ferry/releases) for each published version.
 
 ## Quick start
 
-Choose **one** of the Docker installations below. Both run the Server and Web app on a computer that stays on and has Docker with Compose v2. Start in an empty directory for a new install. **Already running Ferry?** [Back up before upgrading or switching to a source build](#upgrade-and-back-up).
+Choose one Docker option below. You need **Docker with Compose v2** on a computer that stays on. Start in a fresh directory for a new installation; [back up first](#upgrade-and-back-up) when updating an existing one.
 
 ### Install the published Docker image
 
-Download the Docker Compose bundle from Ferry’s [latest stable release](https://github.com/max1874/ferry/releases/latest), **not** GitHub’s source archive. No Git, Go or local build is needed. The following commands are for [v1.0.6](docs/releases/1.0.6.md); when a newer release appears, use its bundle and matching image together.
+Download a **Compose bundle** from the [release page](https://github.com/max1874/ferry/releases/latest). It includes the deployment and backup files. Example for [v1.0.6](docs/releases/1.0.6.md):
 
 ```sh
 curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.6/ferry-1.0.6-docker-compose.tar.gz
@@ -50,11 +68,11 @@ docker compose up -d
 docker compose logs --tail=50 ferry
 ```
 
-Keep the extracted layout: `compose.yaml`, `.env.example` and `scripts/ferry-data.sh`. Compose pulls `ghcr.io/max1874/ferry:1.0.6` for `linux/amd64` or `linux/arm64`. This release supports files up to 64 MiB each. For larger files (512 MiB by default, configurable up to 56 GiB), named timelines, search or conversation export, use a source revision that includes them.
+Keep the extracted directory layout. This release supports 64-bit `amd64` and `arm64` and has a **64 MiB** file limit. Newer source builds have additional features and higher limits.
 
 ### Build the image from source
 
-To run an unreleased feature, build the revision that contains it. Copy the clone URL from this repository’s **Code** menu and clone it with Git. For a pull request, check out its head revision first. From the root of a fresh checkout:
+Clone this repository using its **Code** menu, check out the revision you want, then run from its root:
 
 ```sh
 cp .env.example .env
@@ -62,58 +80,51 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 docker compose logs --tail=50 ferry
 ```
 
-The [build override](compose.build.yaml) builds this checkout as `ferry:local` and never pulls an application image, even if `FERRY_IMAGE` is set. The default `compose.yaml` remains the published-image deployment used by the release bundle. Include your own override last when passing `-f`; use the same file selection for startup and backups. To update a source installation, back up, update the checkout and rebuild. You can also [run Ferry directly with Go](docs/user-guide.md#other-ways-to-run).
+Use the same Compose files for later commands and backups. [Build and proxy options](docs/docker-deployment.md) · [Run without Docker](docs/user-guide.md#other-ways-to-run).
 
 ### Your first transfer between two devices
 
-1. Open **<http://127.0.0.1:42817>** on the server computer for local-only use. To connect a phone, set `FERRY_HOST_IP` in `.env` to the computer’s **private LAN IP** (e.g. `192.168.1.20`) and run the same Compose `up` command again. To find the IP: `hostname -I` on Linux, `ipconfig getifaddr en0` for Wi-Fi on most Macs, or `ipconfig` on Windows.
-2. Open the **LAN address** on the computer (e.g. `http://192.168.1.20:42817`), then **Devices → Connect another device**. Scan the QR code from a phone on the same Wi-Fi, or type the LAN URL in its browser. The phone joins directly unless a shared join password is set.
-3. Send a line of text from the phone and choose **Copy** on the computer. In the current Web app, right-click or long-press the message to open its menu; in v1.0.5, look beneath the message. Send a photo or file back and open or download it on the phone.
-
-To delete several messages at once, choose **Select messages** in the chat’s **More options (⋮)** menu, pick the messages and confirm once. Any that fail stay selected, ready to retry; the others are gone. Batch deletion shipped in Web v1.0.6 and Android 1.0.2 (4); the current source uses the menu described here. See [Message recall](docs/message-recall.md#recalling-several-messages-current-source).
-
-Scrolled up to read older messages? The ↓ above the composer takes you back to the newest one without sending your draft. Until you go back, nothing pulls you away: neither a message from another device nor your own send. The v1.0.6 [release record](docs/releases/1.0.6.md) describes the published Web and Android behavior and the separately distributed iOS app.
+1. Open **<http://127.0.0.1:42817>** on the server computer. For a phone, set `FERRY_HOST_IP` in `.env` to the computer's [private LAN IP](docs/setup-notes.md#find-your-lan-address), then rerun the same Compose `up` command.
+2. On the computer, open the LAN URL, such as `http://192.168.1.20:42817`. Choose **Devices → Connect another device** and scan with a phone on the same Wi-Fi. Enter the shared join password if one is set.
+3. Send text from the phone. On the computer, right-click or long-press the message and choose **Copy**. Then send a photo or file back and download it on the phone.
 
 ### Deploy with your agent
 
-If you prefer assisted installation, give this prompt to an agent that can run commands on the server computer:
-
-> Install Ferry from the latest stable release at https://github.com/max1874/ferry/releases/latest using its Compose bundle and matching published image. Check Docker, Compose v2, CPU architecture, port availability and existing data first. Ask before installing dependencies or choosing between private networks; back up an existing installation before upgrading. Keep Ferry on my trusted LAN, do not expose it to the Internet or disable the firewall. Verify the container, logs and HTTP response, tell me the version, directory, URL and backup command, then guide me through a real phone-to-computer transfer. Distinguish what you verified from anything I still need to do on my phone.
+Give the [deployment prompt](docs/setup-notes.md#deploy-with-your-agent) to an agent that can run commands on your server computer.
 
 ## Upgrade and back up
 
-Back up **before** changing the image or letting a newer server open the live data. From the existing deployment directory, with its current `.env`, overrides, Compose project name and volume, stop writes and choose a **new**, private backup filename. If you normally pass `-f` overrides, export the equivalent `COMPOSE_FILE` first so the backup helper uses the same configuration:
+Before changing versions, stop writes and make a new server backup using the same Compose configuration and data volume. Follow the [backup and rollback guide](docs/user-guide.md#update-and-back-up); a conversation export cannot restore the server. For published images, follow the target version's [release instructions](https://github.com/max1874/ferry/releases).
 
-```sh
-docker compose stop ferry
-scripts/ferry-data.sh backup ../ferry-before-upgrade.tar.gz
-```
-
-- **Updating a published image:** after the backup succeeds, set `FERRY_IMAGE` in the release bundle’s `.env` to the exact image in the new release notes. Run `docker compose pull`, `docker compose up -d` and `docker compose logs --tail=50 ferry`.
-- **Switching to or updating a source build:** keep the same data volume. The timeline migration preserves existing history in Default. Follow the [migration and restore guide](docs/user-guide.md#update-and-back-up); **never start an older binary against a migrated database**. Roll back with the matching pre-upgrade backup, not an export or ZIP. Never use `docker compose down -v` when preserving data.
+**Never run an older server on a migrated database or use `docker compose down -v` when keeping data.**
 
 ## Troubleshooting
 
-| Symptom | What to check |
+| Symptom | Check |
 | --- | --- |
-| The phone can’t connect, or Devices has no QR code | `127.0.0.1` is local to each device. Set `FERRY_HOST_IP` to the server’s private IP, recreate the service, and open the LAN URL on the computer. Check guest Wi-Fi isolation and the LAN firewall rule. |
-| Port already allocated | Set another `FERRY_PORT` in `.env`, recreate the service and open the new port. |
-| More than one container IP, or proxy returns `421 invalid_host` | Set `FERRY_LISTEN_HOST` for multiple container networks. For a private TLS proxy, set the exact `FERRY_TRUSTED_ORIGIN` and preserve `Host`. See [Docker network and proxy settings](docs/docker-deployment.md#listen-address-options). |
-| `docker compose pull` reports no matching manifest | The published image targets 64-bit `amd64` and `arm64`. Check the host architecture; for a source build use the checkout, not the release bundle. |
-| A large attachment is visible in the Web app but not on a v1.0.5 client | The legacy Default feed omits files over 64 MiB so older clients can still receive the next messages. Open the current Web app to download the original. |
+| Phone cannot connect, or no sharing QR code | Set `FERRY_HOST_IP` to the server's private IP, recreate the container and open its LAN URL. Check Wi-Fi isolation and firewall rules. |
+| Port already in use | Change `FERRY_PORT` in `.env`, recreate the container and use the new port. |
+| Multiple container IPs or `421 invalid_host` behind a proxy | Check `FERRY_LISTEN_HOST` and `FERRY_TRUSTED_ORIGIN` in the [network guide](docs/docker-deployment.md#listen-address-options). |
+| No matching image manifest | Published images support 64-bit `amd64` and `arm64`. A source build needs a repository checkout. |
+| Old client cannot see a large attachment | Use the current Web app; the v1.0.5 feed omits files over 64 MiB. |
 
 ## Native apps
 
-The Web app needs no installation on the phone. The [FerryDrop App Store release](https://apps.apple.com/us/app/ferrydrop/id6810960820) for iOS 26+ and the [signed Android 1.0.2 (4) APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk) for Android 8+ are published clients. Features added after those releases require a newer build. To try them, see the [native build instructions](docs/user-guide.md#other-ways-to-run) for the [Android App](android/) or [iOS app](ios/Ferry/Ferry.xcodeproj). Runtime and build evidence for unreleased features belongs to the corresponding pull requests; a source feature is not a claim about an installed release.
+The browser is enough, or install FerryDrop:
+
+- **iOS 26+:** [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820).
+- **Android 8+:** [Signed Android 1.0.2 (4) APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk).
+
+New source features may need a newer client. To build [Android](android/) or [iOS](ios/Ferry/Ferry.xcodeproj), see the [build instructions](docs/user-guide.md#other-ways-to-run).
 
 ## Development
 
-Read [Contributing](CONTRIBUTING.md) and the [product boundaries](docs/product-core.md) before proposing a change. The [CI workflow](.github/workflows/ci.yml) is started manually, not on every PR. The [release process](docs/release-process.md) explains how a verified candidate becomes a published image and bundle.
+[Contributing](CONTRIBUTING.md) · [Product boundaries](docs/product-core.md) · [Release process](docs/release-process.md). [CI](.github/workflows/ci.yml) is started manually.
 
 ## Security
 
-Ferry uses plain HTTP on a **trusted private network**. Don’t expose it to the public Internet. Joined devices are trusted peers: any of them can delete a message or set a timeline to clean up old ones, but deleting cannot erase copies already downloaded or backed up. Link previews are off by default for the whole server. Turning them on can contact publishers for links sent by any device, including one-time sign-in links. See [Security](SECURITY.md) and [Privacy](PRIVACY.md).
+Use Ferry on a **trusted private network**; it serves plain HTTP. Joined devices share access and can delete shared content. Link previews are **off server-wide by default**; enabling them lets the server contact link publishers, including for one-time links. See [Security](SECURITY.md) and [Privacy](PRIVACY.md).
 
 ## License
 
-Ferry is licensed under the [MIT License](LICENSE). The Web app also includes [Tabler Icons](internal/webui/assets/tabler-icons-LICENSE.txt) and the [QR Code generator](internal/webui/assets/qrcodegen-LICENSE.txt), both under the MIT License.
+Ferry is [MIT licensed](LICENSE). The Web app's [Tabler Icons](internal/webui/assets/tabler-icons-LICENSE.txt) and [QR generator](internal/webui/assets/qrcodegen-LICENSE.txt) are also MIT licensed.
