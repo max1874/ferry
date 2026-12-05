@@ -76,6 +76,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 } }
             }
             if (state.display.tags) state.tags.errors[row.key]?.let { ErrorText(it) }
+            RowDownloadFeedback(groupDownloadKey(row.batch), state, model, state.bulkRecall == null)
             if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth < 220.dp) 1 else 2
                 val lines = batchLines(row.members, columns, prepend = true) { it.file.canPreviewInline && state.display.automaticImages &&
