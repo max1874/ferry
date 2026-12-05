@@ -131,12 +131,17 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
     }
 }
 
+/** The switch stays unavailable until this opening has read a confirmed server value. */
+data class LinkPreviewPanel(val loaded: Boolean = false, val busy: Boolean = false, val error: String? = null)
+
 /** The server-wide switch, read again whenever Settings opens: another device may have changed it. */
 @Composable
 fun LinkPreviewSettings(state: FerryUiState, model: FerryViewModel) {
-    var confirming by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(state.currentDevice?.id) { model.linkPreviews() }
-    if (confirming) androidx.compose.material3.AlertDialog(onDismissRequest = { confirming = false },
+    val panel = state.linkPreviewPanel
+    val editable = panel.loaded && !panel.busy && !state.locked
+    var confirming by remember(state.serverAddress, state.currentDevice?.id) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(editable) { if (!editable) confirming = false }
+    if (confirming && editable) androidx.compose.material3.AlertDialog(onDismissRequest = { confirming = false },
         title = { Text("Turn on link previews for this server?") },
         text = { Text("Ferry Server will contact the sites that visible links point to, for links sent from any device on this server. Those sites can see the server’s network address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request. Your original messages stay unchanged.") },
         confirmButton = { TextButton({ confirming = false; model.linkPreviews(true) }) { Text("Turn on for every device") } },
@@ -145,15 +150,25 @@ fun LinkPreviewSettings(state: FerryUiState, model: FerryViewModel) {
         Text("Link previews", style = MaterialTheme.typography.titleSmall)
         Text("Applies to every device on this server. Off (the default) shows link addresses only.")
         if (state.currentDevice == null) Text("Connect to a server to manage link previews.")
-        else CheckOption("Show link previews", state.display.linkCards) { if (it) confirming = true else model.linkPreviews(false) }
+        else {
+            CheckOption("Show link previews", state.display.linkCards, enabled = editable) {
+                if (it) confirming = true else model.linkPreviews(false)
+            }
+            if (panel.busy) Text(if (panel.loaded) "Saving server setting…" else "Checking server…")
+            panel.error?.let {
+                Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+            }
+            if (!panel.loaded && !panel.busy || panel.error != null)
+                TextButton({ model.linkPreviews() }, enabled = !panel.busy) { Text("Retry link preview status") }
+        }
     }
 }
 
 @Composable
-private fun CheckOption(label: String, selected: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, role = Role.Checkbox, onValueChange = set),
+private fun CheckOption(label: String, selected: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = set),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Checkbox(selected, onCheckedChange = null)
+        Checkbox(selected, onCheckedChange = null, enabled = enabled)
         Text(label)
     }
 }
