@@ -40,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.abs
+import kotlinx.coroutines.awaitCancellation
 
 /** Opens the originating view's gallery at a message ID. Absent outside a view that lists images. */
 internal val LocalGallery = staticCompositionLocalOf<((String) -> Unit)?> { null }
@@ -60,9 +61,16 @@ internal fun ImageGallery(entries: List<FerryMessage.File>, currentId: String, s
     val step by rememberUpdatedState { delta: Int -> select(entries[galleryStep(entries.size, index, delta)].id) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val window = if (state.display.automaticImages) listOf(index - 1, index, index + 1) else listOf(index)
-    for (i in window.distinct()) {
-        val entry = entries.getOrNull(Math.floorMod(i, entries.size)) ?: continue
-        LaunchedEffect(entry.id, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.loadImage(entry, explicitlyRequested = true) } }
+    val requested = window.map { entries[Math.floorMod(it, entries.size)] }.distinctBy { it.id }
+    val retained = listOf(current.id) + requested.filter { it.id != current.id }.map { it.id }
+    LaunchedEffect(retained, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val release = model.retainGalleryImages(retained)
+            try {
+                requested.forEach { model.loadImage(it, explicitlyRequested = true) }
+                awaitCancellation()
+            } finally { release() }
+        }
     }
     val threshold = with(LocalDensity.current) { 72.dp.toPx() }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {

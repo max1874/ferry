@@ -264,6 +264,10 @@ class FerryViewModel(
     private var favoriteHeadDirty = false
     private var bulkRecallJob: Job? = null
     private val loadingImages = mutableSetOf<String>()
+    // An evicted bitmap is reloadable on demand; a failed decode stays resolved.
+    private val evictedImages = mutableSetOf<String>()
+    private var galleryImageLease: Any? = null
+    private var galleryImages = emptyList<String>()
     private var active = true
     private var started = false
 
@@ -838,6 +842,7 @@ class FerryViewModel(
     }
 
     private fun removeMessage(id: String) {
+        evictedImages.remove(id)
         metadata.forget(id); videoImages.forget(id)
         favoriteJobs.remove(id)?.cancel()
         retracted.add(id)
@@ -856,15 +861,41 @@ class FerryViewModel(
         }
     }
 
-    // Fetches one image attachment. A message that already resolved -- decoded
-    // or failed -- is never fetched again, and a response that outlives its
-    // session is dropped instead of entering the timeline that replaced it.
+    /** First is the displayed image, followed by at most two neighbors. A newer gallery retires the old lease. */
+    internal fun retainGalleryImages(ids: List<String>): () -> Unit {
+        require(ids.isNotEmpty() && ids.size <= 3)
+        if (!active || state.value.locked) return {}
+        val lease = Any()
+        galleryImageLease = lease
+        galleryImages = ids.distinct()
+        return {
+            if (galleryImageLease === lease) {
+                galleryImageLease = null
+                galleryImages = emptyList()
+            }
+        }
+    }
+
+    private fun clearImageTracking() {
+        evictedImages.clear()
+        galleryImageLease = null
+        galleryImages = emptyList()
+    }
+
+    // Fetches one image attachment. Actual failures stay resolved, but the gallery can reload an evicted
+    // bitmap on demand. Automatic rows keep placeholders instead of repeatedly evicting one another.
+    // A response that outlives its session never enters the timeline that replaced it.
     fun loadImage(message: FerryMessage.File, explicitlyRequested: Boolean = false) {
         if (!active || mutableState.value.locked || (!explicitlyRequested && !mutableState.value.display.automaticImages) || !message.file.canPreviewInline) return
         val parsed = endpoint ?: return
         val credential = token ?: return
-        if (mutableState.value.images.containsKey(message.id)) return
+        val reloadEvicted = explicitlyRequested && message.id in evictedImages
+        if (mutableState.value.images.containsKey(message.id) && !reloadEvicted) return
         if (!loadingImages.add(message.id)) return
+        if (reloadEvicted) {
+            evictedImages.remove(message.id)
+            mutableState.update { it.copy(images = it.images - message.id) }
+        }
         val current = generation
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -883,9 +914,14 @@ class FerryViewModel(
                     mutableState.update { state ->
                         val images = LinkedHashMap(state.images).apply { put(message.id, decoded) }
                         var bytes = images.values.sumOf { it?.allocationByteCount?.toLong() ?: 0L }
-                        for ((id, image) in images) {
+                        // Keep the displayed image; prefer its neighbors over unrelated or late background loads.
+                        // Neighbors are best-effort if a decoder returns unusually large pixel allocations.
+                        val candidates = images.keys.filter { it != galleryImages.firstOrNull() }
+                            .sortedBy { if (it in galleryImages) 1 else 0 }
+                        for (id in candidates) {
                             if (bytes <= (32L shl 20)) break
-                            if (image != null && id != message.id) { bytes -= image.allocationByteCount; images[id] = null }
+                            val image = images[id] ?: continue
+                            bytes -= image.allocationByteCount; images[id] = null; evictedImages.add(id)
                         }
                         state.copy(images = images)
                     }
@@ -1043,7 +1079,7 @@ class FerryViewModel(
             if (old.automaticYouTubeThumbnails != value.automaticYouTubeThumbnails) { metadata.clear(); videoImages.clear() }
             if (old.automaticImages && !value.automaticImages) {
                 loadingImages.toList().forEach { imageJobs.remove(it)?.cancel() }
-                loadingImages.clear()
+                loadingImages.clear(); clearImageTracking()
             }
             mutableState.update { it.copy(display = value, settingsMessage = null,
                 images = if (old.automaticImages && !value.automaticImages) emptyMap() else it.images) }
@@ -2511,7 +2547,7 @@ class FerryViewModel(
         bulkRecallJob?.cancel(); bulkRecallJob = null
         sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
-        imageLane = Mutex(); loadingImages.clear(); loadingSenderPhotos.clear()
+        imageLane = Mutex(); loadingImages.clear(); clearImageTracking(); loadingSenderPhotos.clear()
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
@@ -3246,7 +3282,7 @@ class FerryViewModel(
         cursor = 0
         retractionCursor = 0
         retracted.clear()
-        loadingImages.clear()
+        loadingImages.clear(); clearImageTracking()
         mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null) }
     }
 
