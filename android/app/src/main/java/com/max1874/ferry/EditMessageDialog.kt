@@ -40,11 +40,12 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving || latest == null,
-<<<<<<< HEAD
-                    label = { Text("Message text") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                    label = { Text("Message text") }, maxLines = 18, modifier = Modifier.fillMaxWidth())
                 if (latest != null && state.features.previewDismissal) {
-                    val links = remember(edit.draft, edit.dismissedPreviews, latest.dismissedPreviews) {
-                        messageLinks(edit.draft).filter { it.canRequestPreview && !previewIsDismissed(it, edit.dismissedPreviews + latest.dismissedPreviews) }.distinctBy { it.url }
+                    val draftMarkdown = remember(edit.draft) { parseMessageMarkdown(edit.draft) }
+                    val links = remember(edit.draft, draftMarkdown, edit.dismissedPreviews, latest.dismissedPreviews) {
+                        markdownPreviewLinks(edit.draft, draftMarkdown)
+                            .filter { it.canRequestPreview && !previewIsDismissed(it, edit.dismissedPreviews + latest.dismissedPreviews) }.distinctBy { it.url }
                     }
                     for (link in links) {
                         val preview = model.cachedEditPreview(latest, link.url)
@@ -68,9 +69,6 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
                     if (edit.dismissedPreviews.any { it !in latest.dismissedPreviews })
                         Text("Removed previews stay hidden after Save. Cancel keeps the original message.", style = MaterialTheme.typography.bodySmall)
                 }
-=======
-                    label = { Text("Message text") }, maxLines = 18, modifier = Modifier.fillMaxWidth())
->>>>>>> pr77
                 if (latest == null) Text("This message was deleted. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
                 else edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 edit.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

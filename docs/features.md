@@ -281,9 +281,11 @@ Uploads are confirmed individually before the turn is submitted. Already uploade
 
 The connector can read only the exact admitted originals for its live lease, not arbitrary history. Returned files and optional final text publish together for that lease, with Agent attribution, and keep their original bytes. Saving a result on another device uses the normal file save flow. Cancelling or deleting cannot undo bytes a connector already received or external work it already performed.
 
-## Formatted Agent replies
+## Markdown messages
 
-Web displays attributed Agent answers with conservative headings, paragraphs, lists, quotes, code, links and tables. It treats embedded HTML as text and uses Ferry's existing link controls. Ordinary messages and prompts stay plain. Search, copying and export preserve the original answer text; formatting does not rewrite the stored message or bypass preview settings. Native apps retain their normal text presentation.
+Web, Android and iOS render CommonMark and GitHub Flavored Markdown in posted text, including ordinary messages and Agent answers. Headings, emphasis, nested lists and quotes, ordered-list start numbers, code, tables, task lists and links share the same presentation in Chat, Search and Favorites. Soft line breaks stay visible; long code and tables scroll inside the message.
+
+Creating or editing a message shows its literal Markdown source. Copy, Select text, Forward, search and export retain that original text. Raw HTML stays literal; Markdown images offer an explicit safe link instead of downloading automatically. Link previews keep their existing opt-ins and dismissal rules. See [Markdown in displayed messages](message-markdown.md) for the dialect, resource boundaries and acceptance examples.
 
 ## Connector status
 

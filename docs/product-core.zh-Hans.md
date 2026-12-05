@@ -145,7 +145,7 @@
 
 - **当前源码 ([issue #5](https://github.com/max1874/ferry/issues/5))**: Agent 媒体使用获准的确切有序原件并原子发布结果；上传或回合结果不明确时绝不自动重放。
 
-- **当前源码 ([issue #5](https://github.com/max1874/ferry/issues/5))**: Web 富文本只是具有 Agent 归属回答的显示方式；原始文字、安全链接和预览控制保持有效。
+- **Decided（Xalalau，2026-12-05）**：Web、Android 和 iOS 在所有已发布文本消息中渲染 CommonMark/GFM，而创建和编辑继续使用原始源码。Copy、Forward、搜索及导出保留原文；安全链接和预览边界继续有效。这取代之前仅用于 Web Agent 的格式化器。解析依赖选择及验收边界记录在 [Markdown 消息](message-markdown.zh-Hans.md)。
 
 - **当前源码 ([issue #5](https://github.com/max1874/ferry/issues/5))**: 连接器状态说明当前观察到的桥接连接，不增加设备在线状态或已读回执。
 
