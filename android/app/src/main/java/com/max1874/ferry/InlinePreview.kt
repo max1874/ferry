@@ -17,5 +17,7 @@ internal fun decodeInlinePreview(bytes: ByteArray): Bitmap? {
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     options.inSampleSize = previewSampleSize(options.outWidth, options.outHeight) ?: return null
     options.inJustDecodeBounds = false
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.apply { prepareToDraw() }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    // Match the profile photo decoder: rotate/mirror display pixels, preserving the original attachment.
+    return oriented(bytes, decoded).apply { prepareToDraw() }
 }
