@@ -422,3 +422,35 @@ test('without a secure context or the Notification API the options stay visible,
     await f.close();
   }
 });
+
+test('forwarding to Agent submits literal text, preserves drafts, and checks an ambiguous receipt without resending', async t => {
+  const {clickMessageAction} = require('./test-actions.cjs');
+  const f = await fixture(t);
+  const literal = '/name This must stay literal';
+  f.add('default', {text:literal});
+  const page = await f.open();
+  const article = page.locator('#messages article.message').filter({hasText:literal});
+  await page.locator('#text').fill('Keep my unsent draft');
+  await clickMessageAction(article, 'Forward');
+  assert.deepEqual(await page.locator('#forward-timeline option').evaluateAll(options => options.map(o=>o.value)), [W,T,M]);
+  await page.locator('#forward-timeline').selectOption(M);
+  await page.locator('#forward-send:enabled').waitFor();
+  assert.match(await page.locator('#forward-detail').innerText(), /AI connector.*connected service/);
+  await page.locator('#forward-send').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.equal(f.interactions.length, 1);
+  assert.deepEqual({kind:f.interactions[0].kind, text:f.interactions[0].text}, {kind:'prompt', text:literal});
+  assert.equal(await page.locator('#text').inputValue(), 'Keep my unsent draft');
+  assert.equal(await article.count(), 1);
+  let posts = 0;
+  await page.route('**/timelines/' + M + '/interactions', async route => { posts++; await route.abort(); });
+  await clickMessageAction(article, 'Forward');
+  await page.locator('#forward-timeline').selectOption(M);
+  await page.locator('#forward-send:enabled').click();
+  await page.locator('#forward-status').filter({hasText:'Outcome unknown'}).waitFor();
+  assert.equal(await page.locator('#forward-send').isDisabled(), true);
+  await page.locator('#forward-check').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.equal(posts, 1, 'receipt check is GET only; the uncertain POST is never retried');
+  assert.equal(await page.locator('#text').inputValue(), 'Keep my unsent draft');
+});

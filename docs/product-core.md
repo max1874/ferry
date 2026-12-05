@@ -153,6 +153,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Live Agent activity is transient, visible to authorized timeline operators, and never a durable message or a source of job authority.
 
+- **Decided (Xalalau, 2026-12-05)**: when multiple timelines are active, Forward deliberately copies text to another active timeline, including Agent. It preserves the source and drafts; Agent submission follows the existing connector consent and permission boundary.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

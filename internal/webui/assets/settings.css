@@ -69,3 +69,8 @@
 .edit-buttons button:disabled { opacity: .55; cursor: default; }
 .edit-recovery { margin-block: 12px; }
 .is-editing .edit-action { visibility: hidden; }
+
+#forward-text { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 10px; background: var(--soft); font: inherit; }
+#forward-timeline { width: 100%; min-height: 44px; padding: 8px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; }
+#forward-detail, #forward-status { line-height: 1.5; }
+#forward-status:empty { display: none; }

@@ -18,6 +18,12 @@ On Web, right-click or long-press a message to open its menu; with the message f
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 
+## Forward text to another timeline
+
+When more than one timeline is active, a text message's menu offers **Forward**. Choose another active timeline and confirm **Forward** to publish a new text message there. The original, current timeline and unsent drafts stay in place. Default and the enabled managed Agent timeline are valid destinations; the source timeline is excluded. Files, quoted originals, tags and favorites are not copied.
+
+Forwarding to Agent explicitly submits the copied text to the configured connector as a prompt, under the same permission and availability checks as a normal Agent turn. A leading slash remains text; it is not silently interpreted as a command. The dialog identifies Agent as the destination and explains connector processing before sending. If the outcome is uncertain, review the destination or check the Agent receipt instead of automatically sending another copy.
+
 ## Files sent together
 
 **Group files sent together** is on by default in Settings. Files queued for the same Send can appear in one expandable group, with a photo mosaic where eligible. A group still consists of separate original messages. Turning grouping off changes this device's layout, without altering files or their shared state.

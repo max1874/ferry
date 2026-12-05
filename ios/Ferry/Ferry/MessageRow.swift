@@ -29,6 +29,7 @@ struct MessageRow: View {
     @Environment(\.openGallery) private var gallery
     @State private var saving = FileSave()
     @State private var previewRequested = false
+    @State private var showingForward = false
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
@@ -132,8 +133,18 @@ struct MessageRow: View {
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .layoutValue(key: BatchImageTile.self, value: inBatch && isImage && (prefs.autoImages || previewRequested))
         .contentShape(.rect)
-        .contextMenu { if selection == nil { if !history { contextActions } else if prefs.tags && tagActions, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) } } }
-        .accessibilityActions { if selection == nil && !history { contextActions } }
+        .contextMenu {
+            if selection == nil {
+                if !history { contextActions }
+                else {
+                    forwardAction
+                    if prefs.tags && tagActions, let context = TagMenuContext(model: model, members: [message], key: message.id) {
+                        TagsSubmenu(context: context)
+                    }
+                }
+            }
+        }
+        .accessibilityActions { if selection == nil { if !history { contextActions } else { forwardAction } } }
         .confirmationDialog("Remove from favorites?", isPresented: Binding(get: { favoriteRemoval != nil }, set: { if !$0 { favoriteRemoval = nil } }), titleVisibility: .visible, presenting: favoriteRemoval) { decision in
             Button("Remove favorite", role: .destructive) { Task { await model.setFavorite(message, value: false, confirmation: decision) } }
             Button("Cancel", role: .cancel) { }
@@ -163,6 +174,7 @@ struct MessageRow: View {
             if scenePhase == .active { await loadSenderPhoto() }
         }
         .modifier(FileSavePresentation(save: saving))
+        .sheet(isPresented: $showingForward) { MessageForwardView(model: model, message: message) }
         .onChange(of: prefs.autoImages) { previewRequested = false }
         .accessibilityElement(children: .contain)
 
@@ -194,9 +206,17 @@ struct MessageRow: View {
             .id(message.editSequence)
     }
 
+    @ViewBuilder private var forwardAction: some View {
+        if model.canForward(message) {
+            Button("Forward", systemImage: "arrowshape.turn.up.right") { showingForward = true }
+                .accessibilityIdentifier("forward-message")
+        }
+    }
+
     /// Selection is a toolbar mode; a message menu acts only on this message.
     @ViewBuilder private var contextActions: some View {
         if model.canReply(to: message) { Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startReply(to: message) } }
+        forwardAction
         if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
         if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
         if let text = message.text {

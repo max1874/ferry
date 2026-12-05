@@ -109,6 +109,7 @@ data class FerryUiState(
     val cameraTicket: String? = null,
     val editSupported: Boolean = false,
     val edit: MessageEdit? = null,
+    val forward: MessageForward? = null,
     /** Sent in this order by one Send; only a confirmed upload leaves the queue. */
     val files: List<QueuedFile> = emptyList(),
     val stoppingUploads: Boolean = false,
@@ -135,12 +136,12 @@ data class FerryUiState(
     val timelineProtected: Boolean get() = timeline.protected
     val agentStatus: LocalAiStatus? get() = agent.status?.takeIf { timelineProtected && it.timelineId == timelineId }
     val agentReady: Boolean get() = agentStatus?.let { it.enabled && it.canOperate && it.online } == true &&
-        bulkRecall == null && edit == null && !capturing && !locked && phase == ConnectionPhase.CONNECTED && timelinePage.before != null
+        bulkRecall == null && edit == null && forward == null && !capturing && !locked && phase == ConnectionPhase.CONNECTED && timelinePage.before != null
     val agentChoiceReady: Boolean get() = agentReady && agent.pending == null && agent.media == null && draft.isEmpty() && files.isEmpty()
     val agentFiles: Boolean get() = agentStatus?.mediaVersion == 1
     val agentFilesAllowed: Boolean get() = !timelineProtected || agentFiles && agent.pending == null && agent.media?.uploadUnknown != true
 
-    val timelineBusy: Boolean get() = agent.pending?.busy == true || isSending || downloadingMessageId != null || export?.busy == true ||
+    val timelineBusy: Boolean get() = forward?.busy == true || agent.pending?.busy == true || isSending || downloadingMessageId != null || export?.busy == true ||
         bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true || autoCleanup?.saving == true
     val hasUnsentWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
@@ -152,9 +153,9 @@ data class FerryUiState(
         currentDevice != null && access == null && devices == null && bulkRecall == null && serverChange == null && edit == null
     val canChangeServer: Boolean get() = !locked && phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE) &&
         !isSending && !preparingFile && bulkRecall == null && edit == null && recalling.isEmpty() && downloadingMessageId == null
-    val canAddFiles: Boolean get() = agentFilesAllowed && reply == null && !capturing && !locked && serverChange == null && edit == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
+    val canAddFiles: Boolean get() = agentFilesAllowed && reply == null && !capturing && !locked && serverChange == null && edit == null && forward == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
     val canSend: Boolean
-        get() = (!timelineProtected || agentReady && agent.pending == null && agent.media?.uploadUnknown != true && (files.isEmpty() && agent.media == null || agentFiles)) && (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
+        get() = (!timelineProtected || agentReady && agent.pending == null && agent.media?.uploadUnknown != true && (files.isEmpty() && agent.media == null || agentFiles)) && (reply == null || replyProblem == null && files.isEmpty()) && !capturing && sessionInfoLoaded && (legacyFeed || timelinePage.before != null) && !locked && serverChange == null && edit == null && forward == null && !isSending && !preparingFile && phase != ConnectionPhase.SETUP &&
             (files.isNotEmpty() || agent.media != null || draft.any { !it.isWhitespace() })
 }
 
@@ -194,6 +195,7 @@ class FerryViewModel(
     // An edit can arrive before its creation row during catch-up. Retain it only until that row is read.
     private val pendingEdits = mutableMapOf<String, FerryMessage>()
     private var editJob: Job? = null
+    private var forwardJob: Job? = null
     private val retracted = mutableSetOf<String>()
     private var generation = 0L
     private var sessionGeneration = 0L
@@ -296,7 +298,7 @@ class FerryViewModel(
     fun updateDeviceName(value: String) = mutableState.update { if (it.locked) it else it.copy(deviceName = value, statusMessage = null) }
     fun updatePassword(value: String) = mutableState.update { if (it.locked) it else it.copy(password = value, statusMessage = null) }
     fun updateDraft(value: String) {
-        if (mutableState.value.locked || mutableState.value.serverChange != null || mutableState.value.edit != null) return
+        if (mutableState.value.locked || mutableState.value.serverChange != null || mutableState.value.edit != null || mutableState.value.forward != null) return
         draftRevision++
         mutableState.update { it.copy(draft = value, sendError = null) }
     }
@@ -661,6 +663,138 @@ class FerryViewModel(
     suspend fun openQuoted(ref: ReplyRef): Boolean {
         if (!ref.live) return false
         return revealOriginal(ref.id, checkNotNull(ref.sequence), group = ref.group)
+    }
+
+    fun canForward(message: FerryMessage.Text): Boolean {
+        val s = state.value
+        return active && !s.locked && s.currentDevice != null && s.forward == null && s.edit == null &&
+            s.bulkRecall == null && !s.timelineBusy && !s.preparingFile && s.access == null && s.devices == null &&
+            message.id !in s.recalling && s.actionMessages.any { it == message } &&
+            forwardDestinations(s.timelines, s.timelineId).isNotEmpty()
+    }
+
+    fun beginForward(message: FerryMessage.Text) {
+        if (!canForward(message)) return
+        mutableState.update { it.copy(forward = MessageForward(message, it.timelineId)) }
+        loadTimelines()
+    }
+
+    fun chooseForwardTarget(id: String) = mutableState.update { s ->
+        val panel = s.forward
+        if (panel == null || panel.busy || panel.unknown || panel.complete ||
+            forwardDestinations(s.timelines, panel.sourceTimeline).none { it.id == id }) s
+        else s.copy(forward = panel.copy(targetId = id, message = null))
+    }
+
+    fun cancelForward() {
+        if (state.value.forward?.busy == true) return
+        forwardJob?.cancel(); forwardJob = null
+        mutableState.update { it.copy(forward = null) }
+    }
+
+    fun forwardMessage() {
+        val s = state.value
+        val panel = s.forward ?: return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        val target = forwardDestinations(s.timelines, panel.sourceTimeline).find { it.id == panel.targetId } ?: return
+        if (!active || s.locked || panel.busy || panel.unknown || panel.complete || s.timelineId != panel.sourceTimeline) return
+        val source = s.actionMessages.find { it.id == panel.source.id } as? FerryMessage.Text
+        if (source == null || source.text != panel.source.text || source.sequence != panel.source.sequence) {
+            mutableState.update { it.copy(forward = panel.copy(message = "The original changed or was deleted. Close and review the message before forwarding.")) }
+            return
+        }
+        val current = generation
+        val receiptId = if (target.protected) newRequestId() else null
+        val pending = panel.copy(busy = true, message = null, receipt = receiptId, receiptTarget = target)
+        mutableState.update { it.copy(forward = pending) }
+        forwardJob = scope.launch {
+            fun live() = current == generation && state.value.forward?.source == panel.source &&
+                state.value.forward?.targetId == target.id && state.value.timelineId == panel.sourceTimeline
+            var submitted = false
+            try {
+                // The catalog and connector admission are read afresh for this deliberate send.
+                val catalog = service.timelines(server, credential)
+                if (!live()) return@launch
+                if (catalog.none { it.id == target.id && it.protected == target.protected })
+                    throw FerryProtocolException("This destination is no longer active.")
+                mutableState.update { it.copy(timelines = catalog) }
+                val ai = if (target.protected) service.localAi(server, credential) else null
+                if (!live() || !active || state.value.locked) return@launch
+                if (target.protected && (ai == null || !ai.enabled || !ai.canOperate || !ai.online || ai.timelineId != target.id))
+                    throw FerryProtocolException("The Agent is unavailable or this device cannot submit turns.")
+                val latestSource = state.value.actionMessages.find { it.id == panel.source.id } as? FerryMessage.Text
+                if (latestSource == null || latestSource.text != panel.source.text || panel.source.id in state.value.recalling)
+                    throw FerryProtocolException("The original changed or was deleted. Review it before forwarding.")
+                submitted = true
+                mutableState.update { it.copy(forward = it.forward?.copy(submitted = true)) }
+                if (ai != null && receiptId != null) {
+                    val receipt = service.submitInteraction(server, credential, target.id,
+                        IntegrationJson.interactionBody(receiptId, ai.revision, "prompt", panel.source.text, null, emptyList()), receiptId)
+                    if (receipt.id != receiptId) throw FerryProtocolException("The Agent did not confirm this forward.")
+                    if (!live()) return@launch
+                    recentTurn = AgentWait(server.origin, target.id, target.name, receipt.id, -1L) to elapsedMillis()
+                    if (noticePanel.value.prefs.agentReplies && !notices.store.agentPrompted) {
+                        if (!notices.requestable() || promptForNotifications()) notices.store.agentPrompted = true
+                    }
+                    mutableState.update { it.copy(forward = it.forward?.copy(busy = false, complete = true,
+                        message = "Forwarded to ${target.name} · ${AgentReceiptView.stateLabel(receipt.state)}")) }
+                } else {
+                    val sent = service.sendText(server.scoped(target.id), credential, panel.source.text)
+                    if (sent !is FerryMessage.Text || sent.text != panel.source.text) throw FerryProtocolException("The destination did not confirm this forward.")
+                    if (!live()) return@launch
+                    mutableState.update { it.copy(forward = it.forward?.copy(busy = false, complete = true, message = "Forwarded to ${target.name}.")) }
+                }
+            } catch (_: CancellationException) { return@launch }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) { handle(error, current, authenticated = true); return@launch }
+                val rejected = error is FerryApiException && error.code != "http_error" && error.status in 400..499 && error.status != 408
+                val unknown = submitted && !rejected
+                mutableState.update { it.copy(forward = it.forward?.copy(busy = false, unknown = unknown, submitted = submitted,
+                    receipt = receiptId.takeIf { unknown }, message = if (unknown)
+                        "Forward outcome unknown. ${if (receiptId != null) "Check the receipt" else "Check the destination timeline"} before sending again."
+                        else "Could not forward: ${readable(error)}")) }
+            } finally {
+                if (forwardJob === currentCoroutineContext()[Job]) forwardJob = null
+            }
+        }
+    }
+
+    fun checkForwardOutcome() {
+        val s = state.value
+        val panel = s.forward ?: return
+        val id = panel.receipt ?: return
+        val target = panel.receiptTarget ?: return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (!active || s.locked || !panel.unknown || panel.busy) return
+        val current = generation
+        mutableState.update { it.copy(forward = panel.copy(busy = true, message = "Checking receipt…")) }
+        forwardJob = scope.launch {
+            try {
+                val receipt = service.interactionReceipt(server, credential, target.id, id)
+                if (current != generation || state.value.forward?.receipt != id) return@launch
+                mutableState.update { it.copy(forward = it.forward?.copy(busy = false, unknown = false, complete = true,
+                    message = "Forwarded to ${target.name} · ${AgentReceiptView.stateLabel(receipt.state)}")) }
+            } catch (_: CancellationException) { return@launch }
+            catch (error: Exception) {
+                if (current != generation || state.value.forward?.receipt != id) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else mutableState.update { it.copy(forward = it.forward?.copy(busy = false,
+                    message = "Receipt not confirmed: ${readable(error)}. Nothing was resent.")) }
+            } finally {
+                if (forwardJob === currentCoroutineContext()[Job]) forwardJob = null
+            }
+        }
+    }
+
+    private fun suspendForward(clear: Boolean = false) {
+        forwardJob?.cancel(); forwardJob = null
+        mutableState.update { s -> s.copy(forward = if (clear) null else s.forward?.let { panel ->
+            if (!panel.busy) panel else panel.copy(busy = false, unknown = panel.submitted,
+                message = if (panel.submitted) "Forward interrupted. Check the destination before sending again." else "Forward interrupted. Nothing was sent.")
+        }) }
     }
 
     fun beginEdit(id: String) {
@@ -2497,6 +2631,7 @@ class FerryViewModel(
         mutableState.update { it.copy(viewingFavorites = false, favorites = it.favorites.copy(pending = emptySet())) }
         generation++
         cancelServerChange()
+        suspendForward(clear = true)
         suspendEdit()
         mutableState.update { it.copy(edit = null, selectText = null) }
         stopStorageRead(clear = true)
@@ -3135,6 +3270,7 @@ class FerryViewModel(
             playbackJob?.cancel(); playbackJob = null
             // Leaving to copy a new address keeps the change screen; its join and password do not survive.
             if (mutableState.value.lockConfigured) cancelServerChange() else pauseServerChange()
+            suspendForward()
             suspendEdit()
             stopStorageRead(clear = true)
             devicesRevision++; devicesJob?.cancel(); devicesJob = null
@@ -3208,6 +3344,7 @@ class FerryViewModel(
         mutableState.update { it.copy(favorites = Favorites(), viewingFavorites = false) }
         generation++
         sessionGeneration++
+        suspendForward(clear = true)
         suspendEdit()
         pendingEdits.clear(); editCursor = 0
         mutableState.update { it.copy(edit = null, selectText = null, editSupported = false) }

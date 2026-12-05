@@ -74,6 +74,7 @@ let cursor = 0;
 let retractionCursor = 0;
 let editCursor = 0;
 let supportsEdit = false;
+let supportsLocalAI = false;
 let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
@@ -291,12 +292,12 @@ const recovery = document.querySelector('#timeline-recovery'), drafts = document
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved),
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved || forwarding.unresolved),
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, interactions.unresolved, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
-  busy: () => !!(voice.busy || interactions.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  busy: () => !!(voice.busy || interactions.busy || forwarding.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
-  onListChange: () => { localAI.syncOpen(); syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); },
+  onListChange: () => { localAI.syncOpen(); syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); forwarding.catalogChanged(); },
   onReadyChange() { selectView(activeView); },
   onLost() { preserveUnsent(); selectView('timeline'); resetRoomContent(); },
   onClear(count) {
@@ -392,6 +393,22 @@ const notifications = createNotifications({
     select.value = target; select.dispatchEvent(new Event('change'));
   },
 });
+
+const forwarding = createMessageForwarding({
+  session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
+  room: () => timelines.id, rooms: () => timelines.rooms, aiSupported: () => supportsLocalAI,
+  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  canOpen: () => activeView === 'timeline' && chatVisible() && !document.hidden && !selectingMessages && !editor,
+  source: id => messageData.get(id), report: text => setRecallResult(text),
+  permission: cap => notifications.agentTurn(cap),
+});
+
+function forwardControl(message, article) {
+  const button = actionButton('Forward', ['M9 10h-4v10M5 15c0-5 4-8 9-8V3l7 6-7 6v-4c-4 0-7 1-9 4']);
+  button.classList.add('forward-action'); button.hidden = !forwarding.available();
+  button.addEventListener('click', () => forwarding.open(message, article));
+  return button;
+}
 
 searchButton.addEventListener('click', () => { selectView('search'); document.querySelector('#search-query').focus(); });
 document.querySelector('#search-back').addEventListener('click',()=>{selectView('timeline');searchButton.focus({preventScroll:true});});
@@ -525,6 +542,7 @@ function storeToken(token) {
 }
 
 function invalidateConfirmation() {
+  forwarding.reset();
   chatMenu.close(false);
   contextActions.close();
   confirmationVisit += 1;
@@ -866,7 +884,8 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = device;
-  localAI.reset(headers?.get("X-Ferry-Local-AI") === "1");
+  supportsLocalAI = headers?.get("X-Ferry-Local-AI") === "1";
+  localAI.reset(supportsLocalAI);
   supportsHistory = headers?.get("X-Ferry-History") === "1";
   pager.reset(supportsHistory);
   void profiles.connect();
@@ -1166,7 +1185,7 @@ function renderMessage(message) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(row));
+  if (message.kind === 'text') actions.append(editControl(message, article), forwardControl(message, article), copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);

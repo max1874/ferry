@@ -154,6 +154,7 @@ final class AppModel {
     private var lastStorage: ServerStorage?
     private static let storageInterval: Duration = .seconds(60)
     private var sendTask: Task<MessagePayload, Error>?
+    private var forwardingText = false
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
     let integrations = IntegrationsPanel()
@@ -863,7 +864,7 @@ final class AppModel {
 
     /// Work that must finish (or be stopped) before leaving the timeline.
     var timelineBusy: Bool {
-        agent.pending?.busy == true || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
+        agent.pending?.busy == true || forwardingText || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
             || timelineEditor?.busy == true || autoCleanup?.working == .saving
     }
 
@@ -935,6 +936,91 @@ final class AppModel {
     }
 
     func dismissTimelineNotice() { timelineNotice = nil; timelineError = nil }
+
+    func canForward(_ message: MessagePayload) -> Bool {
+        message.kind == .text && !plainFeed && currentHistoryRow(message) != nil &&
+            timelines.contains { $0.id != timeline.id }
+    }
+
+    func refreshForwardingDestinations() async throws {
+        guard !plainFeed else { throw TransferIssue("Update the Ferry server to forward between timelines.") }
+        let list = try await foreground { try await $0.timelines(endpoint: $1, token: $2) }
+        timelines = list
+    }
+
+    func forwardingAgentStatus(to id: String) async throws -> LocalAIStatus {
+        let status = try await foreground { try await $0.localAI(endpoint: $1, token: $2, enabled: nil, revision: nil) }
+        guard status.timelineID == id else { throw TransferIssue("This timeline is no longer connected to an AI connector.") }
+        return status
+    }
+
+    /// Explicit forwarding has its own operation; it never borrows or clears either timeline's draft.
+    func forwardText(_ original: MessagePayload, to destination: TimelineInfo, requestID: String,
+                     expectedBinding: String?) async throws -> MessageForwardOutcome {
+        guard !forwardingText, canForward(original), let text = original.text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536,
+              destination.id != timeline.id else { throw TransferIssue("This message cannot be forwarded now.") }
+        let current = generation, source = timeline.id
+        forwardingText = true
+        defer { if current == generation { forwardingText = false } }
+        try await refreshForwardingDestinations()
+        guard timelines.contains(where: { $0.id == source }),
+              let target = timelines.first(where: { $0.id == destination.id }),
+              target.protected == destination.protected else {
+            throw TransferIssue("The destination changed or is no longer active. Refresh the timelines.")
+        }
+        let status: LocalAIStatus?
+        if target.protected { status = try await forwardingAgentStatus(to: target.id) } else { status = nil }
+        if let status {
+            guard status.enabled, status.canOperate, status.online else {
+                throw TransferIssue("The Agent must be enabled and online, and this device must be allowed to submit turns.")
+            }
+            guard status.revision == expectedBinding else {
+                throw TransferIssue("The AI connector binding changed. Refresh and review the destination again.")
+            }
+        }
+        guard let live = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: original.sequence, liveOnly: true) }),
+              live.id == original.id, live.kind == .text, live.text == text, live.editSequence == original.editSequence,
+              !isRecalled(original.id), current == generation else {
+            throw TransferIssue("The original changed or was deleted. Close and review it again.")
+        }
+        let body = try status.map {
+            // Forwarded text is always literal, including a leading slash. It cannot choose a connector command.
+            try IntegrationJSON.interactionBody(id: requestID, revision: $0.revision, kind: .prompt, text: text, callback: nil)
+        }
+        var dispatched = false
+        do {
+            let outcome: MessageForwardOutcome = try await foreground { client, endpoint, token in
+                let scoped = try endpoint.scoped(target.id)
+                dispatched = true
+                if let body {
+                    let receipt = try await client.submitInteraction(endpoint: scoped, token: token, timeline: target.id,
+                                                                     body: body, id: requestID)
+                    return .agent(receipt)
+                }
+                let receipt = try await client.forwardText(endpoint: scoped, token: token, text: text)
+                guard receipt.kind == .text, receipt.text == text, receipt.sequence > 0,
+                      receipt.id != original.id, TimelineJSON.hex(receipt.id) else {
+                    throw FerryClient.ClientError.invalidResponse
+                }
+                return .shared
+            }
+            if case .agent(let receipt) = outcome { agentTurnAdmitted(receipt.id, timeline: target.id, submitted: true) }
+            return outcome
+        } catch {
+            guard dispatched else { throw error }
+            if Self.definiteRefusal(error) != nil || error as? FerryClient.ClientError == .unauthorized { throw error }
+            return .uncertain(Self.readable(error), agentRequest: target.protected ? requestID : nil)
+        }
+    }
+
+    func forwardingReceipt(_ id: String, timeline: String) async throws -> AIReceipt {
+        let receipt = try await foreground {
+            try await $0.interactionReceipt(endpoint: $1, token: $2, timeline: timeline, id: id)
+        }
+        agentTurnAdmitted(receipt.id, timeline: timeline, submitted: false)
+        return receipt
+    }
 
     // ---- Clear history ---------------------------------------------------------------------------
 
@@ -1665,7 +1751,7 @@ final class AppModel {
         recallSelection = nil
         draft = ""
         integrations.reset()
-        isSending = false
+        isSending = false; forwardingText = false
         upload = nil; cancellingUpload = false; uploadTicket = UUID()
         files = []
         sendError = nil

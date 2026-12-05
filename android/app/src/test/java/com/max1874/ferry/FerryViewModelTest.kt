@@ -1474,6 +1474,66 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun forwardingKeepsTheSourceAndDraftAndNeverResendsAnUnknownAgentTurn() = runTest {
+        val original = textMessage(1)
+        val work = TimelineInfo("c".repeat(32), "Work")
+        val agent = TimelineInfo("b".repeat(32), "Agent", protected = true)
+        val service = FakeService().apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work, agent) }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+            sendTextResult = { text -> textMessage(2).copy(text = text) }
+            aiResult = { _, _ -> LocalAiStatus(true, agent.id, agent.name, "d".repeat(32), true, true) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("keep my draft")
+        model.beginForward(original)
+        model.chooseForwardTarget(work.id)
+        model.forwardMessage(); runCurrent()
+        assertEquals(listOf(work.id to original.text), service.sentTexts)
+        assertEquals("keep my draft", model.state.value.draft)
+        assertEquals(listOf(original), model.state.value.messages)
+        assertTrue(model.state.value.forward!!.complete)
+        model.cancelForward()
+        service.interactionResult = { throw java.io.IOException("lost reply") }
+        model.beginForward(original)
+        model.chooseForwardTarget(agent.id)
+        model.forwardMessage(); runCurrent()
+        assertTrue(model.state.value.forward!!.unknown)
+        assertEquals(1, service.interactions.size)
+        model.forwardMessage(); runCurrent()
+        assertEquals(1, service.interactions.size)
+        assertEquals("prompt", service.interactions.single().getString("kind"))
+        assertEquals(original.text, service.interactions.single().getString("text"))
+        model.checkForwardOutcome(); runCurrent()
+        assertTrue(model.state.value.forward!!.complete)
+        assertEquals(1, service.interactions.size)
+        assertEquals("keep my draft", model.state.value.draft)
+        model.disconnect()
+    }
+
+
+    @Test fun aDestinationRemovedDuringForwardSelectionDoesNotReceiveText() = runTest {
+        val original = textMessage(1)
+        val default = TimelineInfo("default", "Default")
+        val work = TimelineInfo("c".repeat(32), "Work")
+        var catalog = listOf(default, work)
+        val service = FakeService().apply {
+            timelinesResult = { catalog }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.beginForward(original); runCurrent()
+        model.chooseForwardTarget(work.id)
+        catalog = listOf(default)
+        model.forwardMessage(); runCurrent()
+        assertTrue(service.sentTexts.isEmpty())
+        assertFalse(model.state.value.forward!!.busy)
+        assertFalse(model.state.value.forward!!.unknown)
+        assertTrue(model.state.value.forward!!.message!!.contains("no longer active"))
+        model.disconnect()
+    }
+
+
     @Test fun conflictingEditsKeepBothDraftsAndNeverRollBackANewerFeedVersion() = runTest {
         val original = textMessage(1).copy(isCurrentDevice = false)
         var latest = original
@@ -2134,7 +2194,11 @@ class FerryViewModelTest {
             retractCalls += id
             retractResult(id)
         }
-        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
+        val sentTexts = mutableListOf<Pair<String, String>>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage {
+            sentTexts += endpoint.timeline to text
+            return sendTextResult(text)
+        }
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage { fileWrites += file; return sendFileResult(file) }
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
