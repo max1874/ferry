@@ -17,29 +17,49 @@ data class NotificationPrefs(
     val selected: Set<String> = emptySet(),
     val filesOnly: Boolean = false,
     val showPreview: Boolean = false,
+    /** Each key combines the normalized server origin and timeline ID. */
+    val muted: Set<String> = emptySet(),
 ) {
     val anyOn: Boolean get() = agentReplies || newMessages
     /** Ordinary messages from other devices in [timeline]. */
-    fun messagesFrom(timeline: String): Boolean = newMessages && (timelines == NotifyScope.All || timeline in selected)
+    fun isMuted(timeline: String, origin: String = ""): Boolean = "$origin|$timeline" in muted
+    fun messagesFrom(timeline: String, origin: String = ""): Boolean =
+        newMessages && !isMuted(timeline, origin) && (timelines == NotifyScope.All || timeline in selected)
     /** Whether any alert can come from [timeline]. Agent replies come only from the managed (protected) catalog entry. */
-    fun watches(timeline: TimelineInfo): Boolean = (timeline.protected && agentReplies) || messagesFrom(timeline.id)
+    fun watches(timeline: TimelineInfo, origin: String = ""): Boolean =
+        !isMuted(timeline.id, origin) && ((timeline.protected && agentReplies) || messagesFrom(timeline.id, origin))
+
+    /** Unmuting also opts this timeline into an existing Selected selection. */
+    fun toggleTimeline(timeline: TimelineInfo, origin: String = ""): NotificationPrefs {
+        val key = "$origin|${timeline.id}"
+        return if (watches(timeline, origin)) copy(muted = muted + key)
+            else copy(muted = muted - key, selected = if (timelines == NotifyScope.Selected) selected + timeline.id else selected)
+    }
 
     fun encode(): String = JSONObject().put("agentReplies", agentReplies).put("newMessages", newMessages)
         .put("timelines", timelines.wire).put("selected", JSONArray(selected.sorted())).put("filesOnly", filesOnly)
-        .put("showPreview", showPreview).toString()
+        .put("showPreview", showPreview).put("muted", JSONArray(muted.sorted())).toString()
 
     companion object {
         private val timelineId = Regex("^(default|[0-9a-f]{32})$")
         private const val MAX_SELECTED = 64
         fun decode(encoded: String): NotificationPrefs {
             val root = try { JSONObject(encoded) } catch (_: Exception) { return NotificationPrefs() }
-            val ids = root.optJSONArray("selected")
+            fun ids(key: String): Set<String> = root.optJSONArray(key)?.let { rows ->
+                (0 until rows.length()).mapNotNull { rows.opt(it) as? String }
+                    .filter(timelineId::matches).take(MAX_SELECTED).toSet()
+            }.orEmpty()
             return NotificationPrefs(
                 agentReplies = root.optBoolean("agentReplies", true),
                 newMessages = root.optBoolean("newMessages", false),
                 timelines = NotifyScope.entries.find { it.wire == root.optString("timelines") } ?: NotifyScope.All,
-                selected = if (ids == null) emptySet() else (0 until ids.length()).mapNotNull { ids.opt(it) as? String }
-                    .filter(timelineId::matches).take(MAX_SELECTED).toSet(),
+                selected = ids("selected"),
+                muted = root.optJSONArray("muted")?.let { rows -> (0 until rows.length())
+                    .mapNotNull { rows.opt(it) as? String }.filter { key ->
+                        val origin = key.substringBeforeLast('|', missingDelimiterValue = "")
+                        key.contains('|') && timelineId.matches(key.substringAfterLast('|')) &&
+                            (origin.isEmpty() || runCatching { ServerEndpoint.parse(origin).origin == origin }.getOrDefault(false))
+                    }.take(512).toSet() }.orEmpty(),
                 filesOnly = root.optBoolean("filesOnly", false),
                 showPreview = root.optBoolean("showPreview", false),
             )
@@ -178,12 +198,12 @@ internal fun previewText(value: String): String {
 /** The notify decision for one newly created row. Edits, recalls and tag changes never reach here: callers
  * read only the creation stream. [hidePreview] holds whenever a local opening lock is set. */
 internal fun alertFor(message: FerryMessage, timeline: TimelineInfo, prefs: NotificationPrefs, viewing: Boolean,
-                      hidePreview: Boolean): FerryAlert? {
-    if (message.isCurrentDevice || viewing) return null
+                      hidePreview: Boolean, origin: String = ""): FerryAlert? {
+    if (message.isCurrentDevice || viewing || prefs.isMuted(timeline.id, origin)) return null
     val agent = timeline.protected && message.agent
     val wanted = when {
         agent -> prefs.agentReplies
-        else -> prefs.messagesFrom(timeline.id) && (!prefs.filesOnly || message is FerryMessage.File)
+        else -> prefs.messagesFrom(timeline.id, origin) && (!prefs.filesOnly || message is FerryMessage.File)
     }
     if (!wanted) return null
     val plain = if (agent) "The Agent replied" else "New message in ${timeline.name}"
@@ -208,9 +228,9 @@ internal suspend fun notificationCatalog(service: FerryService, server: ServerEn
 }
 
 /** Current delivery policy. A prepared preview may only lose information when policy changes. */
-internal data class NotificationDelivery(val prefs: NotificationPrefs, val hidePreview: Boolean) {
+internal data class NotificationDelivery(val prefs: NotificationPrefs, val hidePreview: Boolean, val origin: String = "") {
     fun prepare(alert: FerryAlert): FerryAlert? {
-        val wanted = if (alert.agent) prefs.agentReplies else prefs.messagesFrom(alert.timeline) && (!prefs.filesOnly || alert.file)
+        val wanted = !prefs.isMuted(alert.timeline, origin) && (if (alert.agent) prefs.agentReplies else prefs.messagesFrom(alert.timeline, origin) && (!prefs.filesOnly || alert.file))
         if (!wanted) return null
         return if (hidePreview || !prefs.showPreview) alert.copy(title = alert.publicTitle, text = null) else alert
     }
@@ -227,7 +247,7 @@ internal class NotificationEnvironment(
 ) {
     fun delivery(origin: String, token: String): NotificationDelivery? = try {
         if (this.origin() != origin || credential(origin) != token || !allowed()) null
-        else NotificationDelivery(prefs(), hidePreview()).takeIf { it.prefs.anyOn }
+        else NotificationDelivery(prefs(), hidePreview(), origin).takeIf { it.prefs.anyOn }
     } catch (_: Exception) { null }
 }
 
@@ -239,14 +259,14 @@ internal suspend fun checkTimelines(service: FerryService, store: NotificationSt
     val posted = mutableListOf<FerryAlert>()
     for (timeline in timelines) {
         val policy = delivery() ?: break
-        if (!policy.prefs.watches(timeline)) continue
+        if (!policy.prefs.watches(timeline, server.origin)) continue
         val feed = server.scoped(timeline.id)
         try {
             val start = store.cursor(server.origin, timeline.id)
             if (start == null) {
                 val head = service.headCursor(feed, token)
                 val current = delivery() ?: break
-                if (current.prefs.watches(timeline)) store.seed(server.origin, timeline.id, head)
+                if (current.prefs.watches(timeline, server.origin)) store.seed(server.origin, timeline.id, head)
                 continue
             }
             var after: Long = start
@@ -255,14 +275,14 @@ internal suspend fun checkTimelines(service: FerryService, store: NotificationSt
             for (page in 0 until pages) {
                 val read = service.arrivals(feed, token, after, NOTIFY_PAGE)
                 val current = delivery() ?: return posted
-                for (row in read.messages) alertFor(row, timeline, current.prefs, viewing = false, hidePreview = current.hidePreview)
+                for (row in read.messages) alertFor(row, timeline, current.prefs, viewing = false, hidePreview = current.hidePreview, origin = server.origin)
                     ?.let { candidates += row.sequence to it }
                 end = maxOf(end, read.nextCursor)
-                if (!current.prefs.watches(timeline) || read.messages.size < NOTIFY_PAGE || read.nextCursor <= after) break
+                if (!current.prefs.watches(timeline, server.origin) || read.messages.size < NOTIFY_PAGE || read.nextCursor <= after) break
                 after = read.nextCursor
             }
             val current = delivery() ?: break
-            if (!current.prefs.watches(timeline)) continue
+            if (!current.prefs.watches(timeline, server.origin)) continue
             val previous = store.claim(server.origin, timeline.id, end) ?: continue
             val fresh = summarize(candidates.filter { it.first > previous }.mapNotNull { current.prepare(it.second) })
             if (fresh.isNotEmpty()) { post(fresh); posted += fresh }
@@ -290,7 +310,7 @@ internal suspend fun backgroundCheck(service: FerryService, store: NotificationS
     return try {
         val catalog = notificationCatalog(service, server, token)
         val current = env.delivery(server.origin, token) ?: return true
-        val watched = catalog.filter(current.prefs::watches)
+        val watched = catalog.filter { current.prefs.watches(it, server.origin) }
         store.retain(server.origin, watched.mapTo(mutableSetOf()) { it.id })
         checkTimelines(service, store, server, token, watched, pages = 50,
             delivery = { env.delivery(server.origin, token) }) { post(server.origin, token, it) }
@@ -358,8 +378,8 @@ internal suspend fun followAgentTurn(service: FerryService, store: NotificationS
     val token = try { env.session() } catch (_: Exception) { null } ?: return WaitEnd.Stopped
     fun delivery(): NotificationDelivery? = try {
         val prefs = env.prefs()
-        if (env.session() != token || !env.allowed() || waitOver(env.clock(), deadline, env.foreground(), prefs.agentReplies)) null
-        else NotificationDelivery(prefs, env.hidePreview())
+        if (env.session() != token || !env.allowed() || prefs.isMuted(wait.timeline, wait.origin) || waitOver(env.clock(), deadline, env.foreground(), prefs.agentReplies)) null
+        else NotificationDelivery(prefs, env.hidePreview(), wait.origin)
     } catch (_: Exception) { null }
     suspend fun replied(): Boolean {
         if (delivery() == null) return false

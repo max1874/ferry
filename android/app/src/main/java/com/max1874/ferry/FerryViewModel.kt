@@ -4443,6 +4443,23 @@ class FerryViewModel(
         reconcileNotifications()
     }
 
+    /** Header action, scoped to the currently displayed timeline and this installation. */
+    fun toggleTimelineNotifications() {
+        val s = state.value
+        val before = noticePanel.value.prefs
+        if (!active || s.locked || s.currentDevice == null || !before.newMessages) return
+        val origin = endpoint?.origin ?: return
+        val next = before.toggleTimeline(s.timeline, origin)
+        try { notices.store.prefs = next }
+        catch (error: Exception) { mutableState.update { it.copy(sendError = "Could not save notification settings: ${readable(error)}") }; return }
+        noticePanel.value = noticePanelFor(next)
+        notices.dismiss(s.timelineId)
+        notices.store.retain(origin, s.timelines.ifEmpty { listOf(s.timeline) }
+            .filter { next.watches(it, origin) }.mapTo(mutableSetOf()) { it.id })
+        if (!next.watches(s.timeline, origin) && s.timelineProtected) notices.stopAgentWait()
+        reconcileNotifications()
+    }
+
     /** Only over the focused app: a prompt launched from the background would never be seen. */
     private fun promptForNotifications(): Boolean {
         val prompt = notificationPrompt ?: return false
@@ -4498,12 +4515,12 @@ class FerryViewModel(
                         val prefs = noticePanel.value.prefs
                         // A server from before paged history has only Default, the open timeline: no catalog to ask for.
                         val watched = (if (state.value.legacyFeed) listOf(state.value.timeline) else notificationCatalog(service, server, credential))
-                            .filter(prefs::watches)
+                            .filter { prefs.watches(it, server.origin) }
                         if (!live()) break
                         notices.store.retain(server.origin, watched.mapTo(mutableSetOf()) { it.id })
                         val open = state.value.timelineId // Its own feed alerts for it.
                         checkTimelines(service, notices.store, server, credential, watched.filter { it.id != open }, pages = 8,
-                            delivery = { if (live()) NotificationDelivery(notices.store.prefs, hasOpeningLock()) else null }
+                            delivery = { if (live()) NotificationDelivery(notices.store.prefs, hasOpeningLock(), server.origin) else null }
                         ) { if (session()) notices.post(server.origin, credential, it) }
                     } catch (error: CancellationException) {
                         throw error
@@ -4535,12 +4552,12 @@ class FerryViewModel(
         val s = state.value
         val prefs = notices.store.prefs
         if (snapshot) notices.dismiss(s.timelineId)
-        if (!prefs.watches(s.timeline)) return
+        if (!prefs.watches(s.timeline, origin)) return
         val previous = notices.store.claim(origin, s.timelineId, head)
         if (previous == null) { notices.store.seed(origin, s.timelineId, head); return }
         if (snapshot || !notices.allowed()) return
         val viewing = windowFocused && active && !s.locked && s.access == null && s.devices == null && !s.viewingFavorites && s.search == null
-        val alerts = rows.filter { it.sequence > previous }.mapNotNull { alertFor(it, s.timeline, prefs, viewing, hidePreview = s.lockConfigured) }
+        val alerts = rows.filter { it.sequence > previous }.mapNotNull { alertFor(it, s.timeline, prefs, viewing, hidePreview = s.lockConfigured, origin = origin) }
         if (alerts.isNotEmpty()) notices.post(origin, credential, summarize(alerts))
     }
 
@@ -4564,6 +4581,7 @@ class FerryViewModel(
             AgentWait(server.origin, s.timelineId, s.timeline.name, receipt, if (s.timelinePage.before != null) cursor else -1L)
         } else recentTurn?.takeIf { (turn, at) -> turn.origin == server.origin && elapsedMillis() - at < AGENT_WAIT_LIMIT_MS }?.first
         wait ?: return
+        if (noticePanel.value.prefs.isMuted(wait.timeline, server.origin)) return
         notices.startAgentWait(wait.copy(after = notices.store.cursor(server.origin, wait.timeline) ?: wait.after))
     }
 

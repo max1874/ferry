@@ -155,6 +155,7 @@
 
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的文本编辑器可在 Save 时永久移除单个生成的链接预览；Cancel 不发布更改。共享移除状态在后续文本编辑后仍保留，原始链接不受影响，并随消息删除而清理（[文本编辑](text-editing.zh-Hans.md#移除预览)）。
 - **Decided（Xalalau，2026-12-05）**：存在多条活动时间线时，Forward 明确把文本复制到另一条活动时间线，包括 Agent。原消息和草稿保留；Agent 提交遵循现有连接器告知与权限边界。
+- **Decided（Xalalau，2026-12-05）**：启用 New messages 后，在 Auto-cleanup 前提供当前时间线的静音/取消静音快捷操作。图标和文案反映通知状态；静音会阻止本设备上的普通与 Agent 通知。
 
 ## 当前明确不做
 

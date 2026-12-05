@@ -2684,10 +2684,11 @@ final class AppModel {
     /// managed timeline, or the latest admitted one until its receipt settles.
     private var pendingAgentTurn: NotifyTurn? {
         guard let session = notificationSession() else { return nil }
-        if timeline.protected, let id = agent.pending?.id, !id.isEmpty {
+        if timeline.protected, !notifySettings.muted.contains(timeline.id), let id = agent.pending?.id, !id.isEmpty {
             return NotifyTurn(owner: session.owner, timeline: timeline.id, receipt: id)
         }
-        guard let awaitedTurn, awaitedTurn.owner == session.owner else { return nil }
+        guard let awaitedTurn, awaitedTurn.owner == session.owner,
+              !notifySettings.muted.contains(awaitedTurn.timeline) else { return nil }
         // The chat already saw this receipt settle.
         if awaitedTurn.timeline == timeline.id, let shown = agent.receipts.first(where: { $0.id == awaitedTurn.receipt }),
            !shown.running, !shown.unavailable { return nil }
@@ -2963,6 +2964,23 @@ final class AppModel {
         if notificationAccess != access { notificationAccess = access }
     }
 
+    /// The header control changes only this server and this installation.
+    func toggleTimelineMute() {
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint else { return }
+        let settings = notifySettings
+        guard settings.newMessages else { return }
+        let unmute = !settings.tracks(timeline)
+        var muted = settings.muted
+        if unmute { muted.remove(timeline.id) } else { muted.insert(timeline.id) }
+        let raw = defaults.string(forKey: NotifySettings.Key.muted) ?? ""
+        defaults.set(NotifyMuteStore.storing(muted, origin: endpoint.origin, in: raw), forKey: NotifySettings.Key.muted)
+        if unmute && !settings.allTimelines {
+            var selected = settings.selected; selected.insert(timeline.id)
+            defaults.set(selected.sorted().joined(separator: ","), forKey: NotifySettings.Key.selected)
+        }
+        notificationPreferencesChanged(turnedOn: unmute)
+    }
+
     /// Settings changed an option. Cursors of timelines no longer followed go, so following one again reseeds it.
     func notificationPreferencesChanged(turnedOn: Bool) {
         notifier.clear()
@@ -2983,7 +3001,8 @@ final class AppModel {
     /// is on may ask for permission; asking after the POST keeps the system prompt from interrupting the submission.
     private func agentTurnAdmitted(_ receipt: String, timeline id: String, submitted: Bool) {
         if let session = notificationSession() { awaitedTurn = NotifyTurn(owner: session.owner, timeline: id, receipt: receipt) }
-        guard submitted, notifySettings.agentReplies, notificationAccess != .allowed, notificationAccess != .denied else { return }
+        guard submitted, notifySettings.agentReplies, !notifySettings.muted.contains(id),
+              notificationAccess != .allowed, notificationAccess != .denied else { return }
         notificationPermissionWanted &+= 1
     }
 

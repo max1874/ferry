@@ -113,6 +113,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -299,6 +300,7 @@ private fun TimelineScreen(
     onCamera: (CameraKind) -> Unit,
     onDownload: (String, FerryFile) -> Unit,
 ) {
+    val notificationPanel by model.notificationPanel.collectAsStateWithLifecycle()
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
@@ -396,6 +398,13 @@ private fun TimelineScreen(
                         DropdownMenu(more, { more = false }) {
                             DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
                                 enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                            if (notificationPanel.prefs.newMessages) {
+                                val muted = !notificationPanel.prefs.watches(state.timeline, state.serverAddress)
+                                DropdownMenuItem({ Text(if (muted) "Unmute timeline" else "Mute timeline") },
+                                    { more = false; model.toggleTimelineNotifications() },
+                                    leadingIcon = { StrokeIcon(if (muted) timelineBellIconPaths else timelineBellOffIconPaths,
+                                        LocalContentColor.current) })
+                            }
                             if (state.display.autoCleanup && !state.legacyFeed) AutoCleanupMenuItem(state) { more = false; model.loadTimelines(); model.openAutoCleanup() }
                             if (!state.legacyFeed) DropdownMenuItem({ Text("Clear history") }, { more = false; model.openClearHistory() },
                                 enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null)

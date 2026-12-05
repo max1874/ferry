@@ -29,6 +29,7 @@ struct TimelineView: View {
     private struct LastRow: Equatable { let id: String; let edit: Int64 }
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
+    var notifyPrefs = NotifyPreferences()
     @State private var importingFile = false
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
@@ -179,6 +180,12 @@ struct TimelineView: View {
                             }
                             .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
                             .accessibilityIdentifier("select-messages")
+                            if notifyPrefs.newMessages {
+                                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
+                                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
+                                    model.toggleTimelineMute()
+                                }.accessibilityIdentifier("mute-timeline")
+                            }
                             if prefs.autoCleanup && !model.plainFeed {
                                 Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
                                     .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)

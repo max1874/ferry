@@ -205,8 +205,10 @@ private fun NotificationSettings(state: FerryUiState, model: FerryViewModel) {
         if (prefs.timelines == NotifyScope.Selected) {
             val catalog = state.timelines.ifEmpty { listOf(TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")) }
             for (timeline in catalog) {
-                CheckOption(if (timeline.protected) "${timeline.name} · Managed" else timeline.name, timeline.id in prefs.selected) { on ->
-                    set(prefs.copy(selected = if (on) prefs.selected + timeline.id else prefs.selected - timeline.id))
+                CheckOption(if (timeline.protected) "${timeline.name} · Managed" else timeline.name,
+                    timeline.id in prefs.selected && !prefs.isMuted(timeline.id, state.serverAddress)) { on ->
+                    set(prefs.copy(selected = if (on) prefs.selected + timeline.id else prefs.selected - timeline.id,
+                        muted = if (on) prefs.muted - "${state.serverAddress}|${timeline.id}" else prefs.muted))
                 }
             }
         }
