@@ -153,6 +153,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Live Agent activity is transient, visible to authorized timeline operators, and never a durable message or a source of job authority.
 
+- **Decided (Xalalau, 2026-12-05)**: retained text revisions are readable in Web, Android and iOS and can be placed into the current editing draft. Only Save publishes restored text with normal concurrency review. Deleted history is unavailable and versions discarded before this feature are not invented ([Text editing](text-editing.md#read-and-restore-edit-history)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

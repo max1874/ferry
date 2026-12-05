@@ -8,6 +8,7 @@ data class MessageEdit(
     val saving: Boolean = false,
     val conflict: Boolean = false,
     val error: String? = null,
+    val history: TextEditHistory = TextEditHistory(),
 ) {
     val validation: String? = when {
         draft.all { it in '\t'..'\r' || it == '\u0085' || Character.isSpaceChar(it) } -> "Enter some non-whitespace text."

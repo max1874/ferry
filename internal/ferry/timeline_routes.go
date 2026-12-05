@@ -32,6 +32,7 @@ func (s *server) registerTimelineRoutes(api *protectedAPI) {
 		{"POST", "/export/group-zip-link", deviceOnly, s.createGroupZIPLink},
 		{"DELETE", "/messages/{message_id}", writeContent, s.retractMessage},
 		{"PUT", "/messages/{message_id}/text", writeContent, s.editText},
+		{"GET", "/messages/{message_id}/text-history", readContent, s.textHistory},
 		{"POST", "/messages/{message_id}/link-preview", deviceOnly, s.linkPreview},
 		{"PUT", "/messages/{message_id}/favorite", writeContent, s.updateFavorite},
 		{"POST", "/messages/tags", writeContent, s.assignTags},

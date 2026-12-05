@@ -74,6 +74,7 @@ let cursor = 0;
 let retractionCursor = 0;
 let editCursor = 0;
 let supportsEdit = false;
+let supportsTextHistory = false;
 let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
@@ -872,6 +873,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   void profiles.connect();
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   serverLinkPreviews = linkPreviews === true;
+  supportsTextHistory = headers?.get('X-Ferry-Text-History') === '1';
   document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -1166,7 +1168,7 @@ function renderMessage(message) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(row));
+  if (message.kind === 'text') actions.append(editControl(message, article), historyControl(message, article), copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
@@ -1319,6 +1321,16 @@ function editControl(message, article) {
   return button;
 }
 
+function historyControl(message, article) {
+  const button = actionButton('Edit history', ['M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2']);
+  button.classList.add('history-action'); button.hidden = !supportsTextHistory;
+  button.addEventListener('click', () => {
+    if (!editor) openEditor(message, article);
+    if (editor?.message === message) editor.history?.open();
+  });
+  return button;
+}
+
 function openEditor(message, article) {
   if (!localGate.open || document.hidden || activeView !== 'timeline' || editor || !currentDevice || !supportsEdit || selectingMessages || messageData.get(message.id) !== message) return;
   const form = document.querySelector('#message-editor-template').content.firstElementChild.cloneNode(true);
@@ -1344,6 +1356,16 @@ function openEditor(message, article) {
   input.addEventListener('input', () => { e.note = ''; refreshEditor(); });
   form.addEventListener('submit', event => { event.preventDefault(); void saveEdit(e); });
   article.append(form);
+  if (supportsTextHistory) e.history = createMessageEditHistory({
+    host:form.querySelector('.edit-history-host'), message, request:authenticatedFetch,
+    current:() => editor === e && !e.deleted && localGate.open && e.generation === authGeneration,
+    lostSession:() => showAccess('This device is no longer connected.'),
+    restore(text) {
+      if (editor !== e || e.request || e.deleted) return;
+      input.value = text; e.note = 'Historical text restored to your draft. Choose Save to publish.';
+      refreshEditor(); input.focus({preventScroll:true});
+    },
+  });
   messagesElement.classList.add('is-editing');
   renderRecallToolbar();
   refreshEditor();
@@ -1357,6 +1379,7 @@ function refreshEditor() {
   const busy = Boolean(e.request);
   const tooLarge = new TextEncoder().encode(e.input.value).byteLength > 65536;
   e.input.readOnly = busy;
+  e.history?.sync(busy);
   e.cancel.disabled = busy;
   e.save.disabled = busy || !supportsEdit || newer || e.conflict || tooLarge || !e.input.value.trim() || e.input.value === e.message.text;
   e.rebase.hidden = !supportsEdit || !newer || busy;
@@ -1373,7 +1396,7 @@ function closeEditor(restoreFocus = false) {
   const e = editor;
   if (!e) return;
   editor = null;
-  e.request?.abort();
+  e.request?.abort(); e.history?.dispose();
   const hadFocus = e.form.contains(document.activeElement) || document.activeElement === document.body;
   e.form.remove();
   messagesElement.classList.remove('is-editing');
@@ -1388,7 +1411,7 @@ function recoverDeletedEdit(id) {
   const e = editor;
   if (!e || e.deleted || e.message.id !== id) return;
   const hadFocus = e.form.contains(document.activeElement);
-  e.deleted = true;
+  e.deleted = true; e.history?.sync(true); e.history?.dispose();
   e.request?.abort(); e.request = null;
   e.input.readOnly = true;
   e.save.hidden = e.rebase.hidden = e.latest.hidden = true;

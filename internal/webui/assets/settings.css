@@ -69,3 +69,10 @@
 .edit-buttons button:disabled { opacity: .55; cursor: default; }
 .edit-recovery { margin-block: 12px; }
 .is-editing .edit-action { visibility: hidden; }
+
+.edit-history-host:empty { display: none; }
+.edit-history summary { cursor: pointer; padding-block: 6px; }
+.edit-history-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; max-height: 60vh; overflow: auto; overscroll-behavior: contain; }
+.edit-history-list li { min-width: 0; padding: 10px; background: var(--soft); border-radius: 10px; }
+.edit-history-list strong { font-size: 12px; color: var(--muted); }
+.edit-history-list pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; max-height: 16rem; overflow: auto; }

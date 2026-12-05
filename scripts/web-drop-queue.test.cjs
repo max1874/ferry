@@ -322,7 +322,7 @@ test('editing another device text preserves drafts and requires explicit conflic
     await page.setViewportSize({width, height: 840});
     await page.emulateMedia({colorScheme: theme});
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
-    assert.equal(await here.locator('.edit-status').isVisible(), false);
+    assert.equal(await here.locator('.message-editor > .edit-status').isVisible(), false);
     await assertEditorLayout(page);
   }
   await page.setViewportSize({width: 1280, height: 840});
@@ -349,7 +349,7 @@ test('editing another device text preserves drafts and requires explicit conflic
   const conflict = page.waitForResponse(response => response.request().method() === 'PUT' && response.status() === 409);
   await here.getByRole('button', {name: 'Save', exact: true}).click();
   await conflict;
-  await here.locator('.edit-status').filter({hasText: 'Waiting for the latest version'}).waitFor();
+  await here.locator('.message-editor > .edit-status').filter({hasText: 'Waiting for the latest version'}).waitFor();
   assert.equal(writes, 1);
   assert.equal(await here.getByRole('textbox', {name: 'Edited text'}).inputValue(), 'My retained edit');
   assert.equal(await here.getByRole('button', {name: 'Save', exact: true}).isDisabled(), true);

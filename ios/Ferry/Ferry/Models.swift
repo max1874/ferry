@@ -146,6 +146,7 @@ struct SessionPayload: Decodable, Sendable {
     var max_file_bytes: Int64? = nil
     var link_previews: Bool? = nil
     var supportsHistory = false
+    var supportsTextHistory = false
     var senderNames = false
     var senderPhotos = false
     var replies = false

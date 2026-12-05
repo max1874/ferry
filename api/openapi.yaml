@@ -78,6 +78,7 @@ paths:
             X-Ferry-Search: { schema: { const: "1" }, description: Full-history search and content categories are supported. }
             X-Ferry-Timelines: { schema: { const: "1" }, description: Named timelines and explicit scoped content routes are supported. }
             X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
+            X-Ferry-Text-History: { schema: { const: "1" }, description: Per-message text revisions can be read and restored through an ordinary versioned edit. }
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
             X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
             X-Ferry-Local-AI: { $ref: '#/components/headers/LocalAICapability' }
@@ -542,6 +543,24 @@ paths:
         "409": { description: Another edit changed the expected version (edit_conflict). }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
+  /api/v1/messages/{message_id}/text-history:
+    get:
+      security: [{ deviceBearer: [] }, { integrationBearer: [] }]
+      description: Read the current and retained text versions, newest first, in one snapshot. Unedited text has version zero. Versions discarded before this server upgrade cannot be reconstructed; a known older baseline can omit edited_at. Reading never publishes a change. To restore text, save it through the ordinary text endpoint using the currently reviewed edit_sequence. Deleted or pending-deletion messages are unavailable; deletion removes retained revisions.
+      parameters:
+        - { name: message_id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+        - { name: before, in: query, schema: { type: integer, format: int64, minimum: 0 }, description: Exclusive edit_sequence cursor from next_before. Omit for the newest page; request another page only while has_more is true. }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Text revisions; Cache-Control is no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageTextHistory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /api/v1/messages/text:
     post:
       security: [{ deviceBearer: [] }, { integrationBearer: [read_write] }]
@@ -1073,6 +1092,9 @@ paths:
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
   /api/v1/timelines/{timeline_id}/messages/{message_id}/text:
     $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1text'
+    parameters: [{ $ref: '#/components/parameters/TimelineID' }]
+  /api/v1/timelines/{timeline_id}/messages/{message_id}/text-history:
+    $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1text-history'
     parameters: [{ $ref: '#/components/parameters/TimelineID' }]
   /api/v1/timelines/{timeline_id}/messages/{message_id}/favorite:
     $ref: '#/paths/~1api~1v1~1messages~1{message_id}~1favorite'
@@ -2481,6 +2503,26 @@ components:
         batch_id: { type: string, pattern: "^[0-9a-f]{32}$", description: Canonical device-qualified explicit send group. Omitted for single legacy uploads. }
         file: { $ref: "#/components/schemas/ModernFileInfo" }
       additionalProperties: false
+    MessageTextRevision:
+      type: object
+      additionalProperties: false
+      required: [edit_sequence, text, edited_by]
+      properties:
+        edit_sequence: { type: integer, format: int64, minimum: 0 }
+        text: { type: string }
+        edited_at: { type: string, format: date-time, description: The original creation time for version zero or the saved edit time; omitted for a pre-upgrade baseline whose edit time was never stored. }
+        edited_by: { type: string, description: Original sender for version zero or the connection name of the editor. }
+        edited_by_display_name: { type: string, description: Current shared profile name of that sender or editor when known. }
+    MessageTextHistory:
+      type: object
+      additionalProperties: false
+      required: [message_id, current_edit_sequence, revisions, has_more, next_before]
+      properties:
+        message_id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        current_edit_sequence: { type: integer, format: int64, minimum: 0 }
+        revisions: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/MessageTextRevision" } }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64, minimum: 0, description: Exclusive edit_sequence cursor when has_more is true; otherwise zero. }
     ModernTextMessage:
       type: object
       required: [id, sequence, kind, sender_name, sender_kind, created_at, text]

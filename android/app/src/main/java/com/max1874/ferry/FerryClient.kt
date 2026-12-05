@@ -85,6 +85,8 @@ interface FerryService {
     suspend fun setFavorite(endpoint: ServerEndpoint, token: String, id: String, favorite: Boolean): FavoriteChange =
         throw FerryProtocolException("Favorites are unavailable on this server.")
     suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text
+    suspend fun textHistory(endpoint: ServerEndpoint, token: String, id: String, before: Long = 0): TextHistoryPage =
+        throw FerryProtocolException("Edit history is unavailable.")
     suspend fun retract(endpoint: ServerEndpoint, token: String, id: String)
     suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage
     suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long = FerryJson.MAX_FILE_BYTES): FerryMessage
@@ -155,7 +157,8 @@ class FerryClient(
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.route("/api/v1/session"), "GET", token, responseHeaders = { connection ->
             features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1",
-                connection.getHeaderField("X-Ferry-Replies") == "1", connection.getHeaderField("X-Ferry-Reply-Groups") == "1")
+                connection.getHeaderField("X-Ferry-Replies") == "1", connection.getHeaderField("X-Ferry-Reply-Groups") == "1",
+                connection.getHeaderField("X-Ferry-Text-History") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body))
     }
@@ -445,6 +448,14 @@ class FerryClient(
             throw FerryProtocolException("The server did not confirm this edit. Compare the current version before retrying.")
         }
         return message
+    }
+
+    override suspend fun textHistory(endpoint: ServerEndpoint, token: String, id: String, before: Long): TextHistoryPage {
+        FerryJson.requireId(id)
+        require(before >= 0)
+        val query = "limit=50" + if (before > 0) "&before=$before" else ""
+        return TextHistoryJson.decode(jsonRequest(endpoint.route("/api/v1/messages/$id/text-history", query), "GET", token,
+            responseLimit = FerryJson.MAX_HISTORY_BYTES), id, before)
     }
 
     override suspend fun retract(endpoint: ServerEndpoint, token: String, id: String) {
