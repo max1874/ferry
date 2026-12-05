@@ -23,6 +23,9 @@ Use **Select messages** (or **Select**) to enter bulk selection. Opening a conte
 When more than one timeline is active, a text message's menu offers **Forward**. Choose another active timeline and confirm **Forward** to publish a new text message there. The original, current timeline and unsent drafts stay in place. Default and the enabled managed Agent timeline are valid destinations; the source timeline is excluded. Files, quoted originals, tags and favorites are not copied.
 
 Forwarding to Agent explicitly submits the copied text to the configured connector as a prompt, under the same permission and availability checks as a normal Agent turn. A leading slash remains text; it is not silently interpreted as a command. The dialog identifies Agent as the destination and explains connector processing before sending. If the outcome is uncertain, review the destination or check the Agent receipt instead of automatically sending another copy.
+## Unsent text drafts
+
+Unsent composer text is saved on this device for each server connection and timeline, including Default and Agent. Reopening Ferry or returning to that timeline restores it without sending. A confirmed send clears only its submitted version; failures, uncertain results and newer typing retain their text. Text-only timeline switches keep the draft without a discard prompt. Attachments and reply context keep their existing checks. See [Persistent text drafts](composer-drafts.md) for identity, local-lock and storage-failure boundaries.
 
 ## Files sent together
 

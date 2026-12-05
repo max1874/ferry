@@ -56,7 +56,17 @@ final class AppModel {
 
     var deviceName: String
     var accessPassword = ""
-    var draft = "" { didSet { draftRevision &+= 1 } }
+    var draft = "" {
+        didSet {
+            draftRevision &+= 1
+            if !restoringComposerDraft {
+                if draftScope == nil { unboundDraftChanged = true }
+                draftNeedsRestore = false
+                persistComposerDraft()
+            }
+        }
+    }
+    private(set) var draftStorageIssue: String?
     private(set) var replyDraft: ReplyDraft?
     private(set) var supportsReplies = false
     private(set) var supportsReplyGroups = false
@@ -117,6 +127,13 @@ final class AppModel {
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let defaults: UserDefaults
+    private let draftStore: ComposerDraftStore
+    private var draftScope: ComposerDraftScope?
+    private var restoringComposerDraft = false
+    private var draftNeedsRestore = false
+    private var unboundDraftChanged = false
+    private var draftOwnerWriteFailed = false
+    private var draftRetirements: Set<ComposerDraftScope> = []
     private var endpoint: ServerEndpoint?
     private var token: String?
     private var sessionConfirmed = false
@@ -165,12 +182,14 @@ final class AppModel {
     static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
-         defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil) {
+         defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil,
+         draftStore: ComposerDraftStore? = nil) {
         self.voice = voice ?? VoiceRecording()
         self.camera = camera ?? CameraCapture()
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
+        self.draftStore = draftStore ?? ComposerDraftStore(defaults: defaults)
         // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
         // A token found on a fresh install would reconnect without the lock that guarded it. An upgrade keeps
         // its server address, so only a reinstall loses the tokens, as clearing app data does on Android.
@@ -184,6 +203,120 @@ final class AppModel {
         deviceName = UIDevice.current.name
         localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
         if localLock.hidesNotificationPreviews { notifier.clear() }
+    }
+
+    /// Synchronous writes belong to the authenticated scope, never to a late network callback.
+    @discardableResult private func persistComposerDraft() -> Bool {
+        guard let scope = draftScope else {
+            if unboundDraftChanged { draftStorageIssue = "Connect to this server before this draft can be saved locally." }
+            return !unboundDraftChanged
+        }
+        guard !draftNeedsRestore, scope.origin == endpoint?.origin, scope.device == currentDevice?.id,
+              scope.timeline == timeline.id, sessionConfirmed, let token else { return false }
+        do {
+            if draftOwnerWriteFailed {
+                try draftStore.rememberOwner(scope, credential: token)
+                draftOwnerWriteFailed = false
+            }
+            try draftStore.save(draft, for: scope)
+            if draftRetirements.isEmpty { draftStorageIssue = nil }
+            return true
+        } catch {
+            draftStorageIssue = "Could not save this draft locally. \(Self.readable(error))"
+            return false
+        }
+    }
+
+    private func restoreComposerDraft() {
+        guard let endpoint, let device = currentDevice, ProfileIdentity.validID(device.id) else { return }
+        let scope = ComposerDraftScope(origin: endpoint.origin, device: device.id, timeline: timeline.id)
+        guard scope != draftScope else { return }
+        if let previous = draftScope {
+            closeComposerDraft(retiring: previous.origin != scope.origin || previous.device != scope.device)
+        }
+        draftScope = scope
+        do {
+            if let token { try draftStore.rememberOwner(scope, credential: token) }
+            draftOwnerWriteFailed = false
+        } catch {
+            draftOwnerWriteFailed = true
+            draftStorageIssue = "Could not save this draft's local identity. \(Self.readable(error))"
+        }
+        // Typing or explicitly clearing while authentication was offline is newer than disk.
+        if unboundDraftChanged {
+            unboundDraftChanged = false
+            persistComposerDraft()
+        } else { readComposerDraft() }
+    }
+
+    private func readComposerDraft() {
+        guard let scope = draftScope else { return }
+        do {
+            let saved = try draftStore.load(scope)
+            restoringComposerDraft = true
+            draft = saved
+            restoringComposerDraft = false
+            draftNeedsRestore = false
+            if draftRetirements.isEmpty && !draftOwnerWriteFailed { draftStorageIssue = nil }
+        } catch {
+            draftNeedsRestore = true
+            draftStorageIssue = "Could not restore this draft. \(Self.readable(error))"
+        }
+    }
+
+    func retryComposerDraft() {
+        guard isActive, !localLock.locked else { return }
+        retryDraftRetirements()
+        if draftNeedsRestore { readComposerDraft() }
+        if !draftNeedsRestore { persistComposerDraft() }
+    }
+
+    private func retryDraftRetirements() {
+        for scope in draftRetirements {
+            do { try draftStore.retire(scope); draftRetirements.remove(scope) }
+            catch { draftStorageIssue = "Could not remove the previous profile's local drafts. \(Self.readable(error))" }
+        }
+    }
+
+    /// Called by the existing Change server action, including drafts in timelines not currently open.
+    func requiresServerChangeConfirmation() -> Bool {
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty { return true }
+        do {
+            guard let scope = try knownComposerDraftScope() else { return false }
+            return try draftStore.hasSavedDrafts(scope)
+        } catch { return true }
+    }
+
+    private func knownComposerDraftScope() throws -> ComposerDraftScope? {
+        if let draftScope { return draftScope }
+        guard let endpoint else { return nil }
+        if let device = currentDevice, ProfileIdentity.validID(device.id) {
+            return ComposerDraftScope(origin: endpoint.origin, device: device.id, timeline: endpoint.timeline)
+        }
+        guard let token else { return nil }
+        return try draftStore.owner(origin: endpoint.origin, credential: token)
+    }
+
+    /// Resetting in-memory UI must never publish an empty draft to its previous timeline.
+    private func closeComposerDraft(retiring: Bool) {
+        var scope = draftScope
+        if retiring, scope == nil {
+            do { scope = try knownComposerDraftScope() }
+            catch { draftStorageIssue = "Could not identify the retired draft owner. \(Self.readable(error))" }
+        }
+        if let scope {
+            if retiring {
+                draftRetirements.insert(scope)
+                retryDraftRetirements()
+            } else { persistComposerDraft() }
+        }
+        draftScope = nil
+        draftNeedsRestore = false
+        draftOwnerWriteFailed = false
+        unboundDraftChanged = false
+        restoringComposerDraft = true
+        draft = ""
+        restoringComposerDraft = false
     }
 
     var canSend: Bool {
@@ -869,9 +1002,11 @@ final class AppModel {
             || timelineEditor?.busy == true || autoCleanup?.working == .saving
     }
 
-    /// Unsent work that a timeline switch would discard.
-    var hasUnsentWork: Bool {
-        agent.media != nil || agent.pending?.unknown == true || replyDraft != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
+    /// Text survives a timeline switch; other pending work still needs a discard decision.
+    var hasUnsentWork: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasTransientUnsentWork }
+
+    private var hasTransientUnsentWork: Bool {
+        agent.media != nil || agent.pending?.unknown == true || replyDraft != nil || !files.isEmpty || voice.busy || camera.busy || preparingFiles
     }
 
     /// Read the shared catalog. A server without named timelines leaves the app on Default only.
@@ -906,14 +1041,15 @@ final class AppModel {
         }
     }
 
-    /// Switching never carries the draft, queue or a capture along. Busy work must finish first;
-    /// unsent work needs an explicit discard. `preparing` covers view-owned queue preparation.
+    /// Text stays with its original timeline. Busy work must finish first; queued files,
+    /// replies and captures still need an explicit discard before leaving.
     func requestTimeline(_ target: TimelineInfo, preparing: Bool = false) {
         guard isActive, !localLock.locked, currentDevice != nil, target.id != timeline.id,
               let listed = timelines.first(where: { $0.id == target.id }) else { return }
         let next = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || target.protected)
         if timelineBusy || preparing { timelineError = Self.switchBusy; return }
-        if hasUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
+        guard persistComposerDraft() else { timelineError = draftStorageIssue; return }
+        if hasTransientUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
     }
 
     func cancelTimelineSwitch() { pendingTimeline = nil }
@@ -929,6 +1065,7 @@ final class AppModel {
     /// Cancels all old content reads and starts an independently scoped feed.
     private func openTimeline(_ target: TimelineInfo) {
         guard let endpoint, let token, let scoped = try? endpoint.scoped(target.id) else { return }
+        guard persistComposerDraft() else { timelineError = draftStorageIssue; return }
         let catalog = timelines
         let current = resetSession(endpoint: scoped, token: token)
         timeline = target; timelines = catalog
@@ -1383,7 +1520,7 @@ final class AppModel {
             let claim = try await task.value
             guard ticket == serverChangeTicket, current == generation, changingServer, isActive, !localLock.locked else { return }
             // Only the acknowledged replacement retires the original session and draft.
-            let next = resetSession(endpoint: target, token: claim.token)
+            let next = resetSession(endpoint: target, token: claim.token, retireDrafts: true)
             currentDevice = claim.device; deviceName = name; serverAddress = target.origin
             defaults.set(target.origin, forKey: Self.serverKey)
             do {
@@ -1407,12 +1544,13 @@ final class AppModel {
         } catch {
             removalError = error.localizedDescription
         }
-        _ = resetSession(endpoint: endpoint, token: nil)
+        _ = resetSession(endpoint: endpoint, token: nil, retireDrafts: true)
         phase = .setup
         statusMessage = removalError
     }
 
     func setActive(_ active: Bool) {
+        if !active { persistComposerDraft() }
         isActive = active
         if !active { interruptAgent() }
         if !active {
@@ -1455,6 +1593,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        persistComposerDraft()
         interruptAgent()
         replyDraft = nil
         tags.dropPanel()
@@ -1695,7 +1834,8 @@ final class AppModel {
         }
     }
 
-    private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+    private func resetSession(endpoint: ServerEndpoint, token: String?, retireDrafts: Bool = false) -> UUID {
+        closeComposerDraft(retiring: retireDrafts)
         resetAgent()
         rememberNotificationCursor()
         if self.endpoint?.origin != endpoint.origin || self.token != token {
@@ -1751,7 +1891,6 @@ final class AppModel {
         messageStates = [:]
         retracting = []
         recallSelection = nil
-        draft = ""
         integrations.reset()
         isSending = false; forwardingText = false
         upload = nil; cancellingUpload = false; uploadTicket = UUID()
@@ -1769,6 +1908,7 @@ final class AppModel {
             if !sessionConfirmed { usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory }
             sessionConfirmed = true
             currentDevice = info.device
+            restoreComposerDraft()
             loadTimelines()
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
             linkPreviews = info.link_previews ?? false
@@ -2217,7 +2357,7 @@ final class AppModel {
         if error as? FerryClient.ClientError == .unauthorized {
             guard let endpoint else { phase = .setup; return }
             try? credentials.removeToken(for: endpoint.origin)
-            _ = resetSession(endpoint: endpoint, token: nil)
+            _ = resetSession(endpoint: endpoint, token: nil, retireDrafts: true)
             phase = .setup
         } else {
             phase = token == nil ? .setup : .offline

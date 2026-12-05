@@ -158,6 +158,7 @@ Current-source user behavior and feature boundaries are recorded in the [history
 - **Decided (Xalalau, 2026-12-05)**: enabling New messages exposes a per-timeline mute/unmute shortcut before Auto-cleanup. Its icon and text reflect notification state, and muting suppresses both ordinary and Agent notifications on that device.
 
 - **Decided (Xalalau, 2026-12-05)**: Web, Android and iOS message action menus use Reply → Copy → Forward → Favorite → Tags → Edit → Delete in that relative order. Contexts omit unavailable actions; text selection stays beside Copy, file/group saving occupies the corresponding file-action position, and destructive actions remain last.
+- **Decided (Xalalau, 2026-12-05)**: unsent composer text is retained locally per server, authenticated device and timeline across app restarts and timeline navigation. Recovery never sends, successful sends clear only their submitted draft version, and failures/newer typing retain text. Explicit connection retirement and local storage failures follow the boundaries in [Persistent text drafts](composer-drafts.md).
 
 ## Explicitly not doing now
 

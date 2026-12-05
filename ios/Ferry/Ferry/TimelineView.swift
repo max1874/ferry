@@ -216,7 +216,7 @@ struct TimelineView: View {
                 Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: model.preparingFiles) }
                 Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
             } message: {
-                Text("Discard unsent text, edits and queued attachments? Nothing is sent to another timeline.")
+                Text("Discard the pending reply, edits and queued attachments? Your text stays saved in this timeline. Nothing is sent to another timeline.")
             }
             .sheet(isPresented: Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } })) {
                 DevicesView(model: model).playbackBar(model.playback)
@@ -616,6 +616,12 @@ struct TimelineView: View {
                     Button("Stop preparing") { model.stopPreparing() }.accessibilityIdentifier("stop-preparing")
                 }
                 .font(.footnote)
+            }
+            if let issue = model.draftStorageIssue {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(issue).foregroundStyle(.red)
+                    Button("Retry") { model.retryComposerDraft() }
+                }.font(.footnote).composerNotice()
             }
             if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }

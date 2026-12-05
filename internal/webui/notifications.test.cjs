@@ -310,26 +310,32 @@ test('preview is off by default; on it shows sender and 100 characters or the fi
   assert.deepEqual((await notes(page)).slice(3).map(({title, body}) => [title, body]), [['New message in Travel', ''], ['The Agent replied', '']]);
 });
 
-test('clicking a notification opens its timeline through the switch review, never discarding the draft silently', async t => {
+test('notification switches review unsaved attachments and retain the local text draft on return', async t => {
   const f = await fixture(t);
   const page = await f.open();
   await seeded(page, M);
   await page.locator('#text').fill('Unsent draft');
+  await page.locator('#file').setInputFiles({name:'unsent.txt', mimeType:'text/plain', buffer:Buffer.from('Not saved in the local draft')});
   await setView(page, true);
   f.add(M, {agent:true, text:'Reply one'});
   await read(page, feed(M)); await waitNotes(page, 1);
   let decision = decideConfirmation(page, false);
   await click(page, 0);
-  assert.match(await decision, /discard unsent text/);
+  assert.match(await decision, /text draft stays saved on this device/);
   assert.equal((await notes(page))[0].closed, true);
   assert.equal(page.url(), `${localhost}/`); assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
+  await page.locator('.remove-file').click();
   await setView(page, true);
   f.add(M, {agent:true, text:'Reply two'});
   await read(page, feed(M)); await waitNotes(page, 2);
-  decision = decideConfirmation(page, true);
-  await click(page, 1); await decision;
+  await click(page, 1);
   await page.waitForURL(`${localhost}/?timeline=${M}`);
   await page.locator('#messages .message-text').filter({hasText:'Reply two'}).waitFor();
+  assert.equal(await page.locator('#text').inputValue(), '');
+  await page.locator('#timeline-select').selectOption('default');
+  await page.waitForURL(`${localhost}/`); await page.locator('#composer').waitFor();
+  assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
+  assert.deepEqual(f.interactions, [], 'restoring a draft never invokes the Agent');
 });
 
 test('lock and session loss close notifications and stop every read', async t => {

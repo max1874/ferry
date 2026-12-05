@@ -158,6 +158,7 @@
 - **Decided（Xalalau，2026-12-05）**：启用 New messages 后，在 Auto-cleanup 前提供当前时间线的静音/取消静音快捷操作。图标和文案反映通知状态；静音会阻止本设备上的普通与 Agent 通知。
 
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的消息操作菜单按 Reply → Copy → Forward → Favorite → Tags → Edit → Delete 的相对顺序排列。各场景省略不可用的操作；文本选择紧邻 Copy，文件或文件组保存位于对应的文件操作位置，破坏性操作始终放在最后。
+- **Decided (Xalalau, 2026-12-05)**：未发送的编辑框文本按服务器、已认证设备和时间线保存在本地，跨应用重启及时间线切换保留。恢复不会发送内容；成功发送仅清理已提交的草稿版本，失败及后续输入保留文本。明确退役连接及本地存储错误的边界见[持久化文本草稿](composer-drafts.zh-Hans.md)。
 
 ## 当前明确不做
 

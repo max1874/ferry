@@ -49,7 +49,7 @@ internal fun TimelineNavigation(state: FerryUiState, model: FerryViewModel, open
     state.timelineError?.let { Text(it, Modifier.padding(horizontal = 28.dp), color = MaterialTheme.colorScheme.error) }
     state.pendingTimeline?.let { next ->
         AlertDialog(onDismissRequest = model::cancelTimelineSwitch, title = { Text("Leave this timeline?") },
-            text = { Text("Discard unsent text, edits and queued attachments and open “" + next.name + "”? Nothing is sent to another timeline.") },
+            text = { Text("Keep this timeline’s text draft on this device, discard unfinished replies, edits and queued attachments, and open “" + next.name + "”? Nothing is sent to another timeline.") },
             confirmButton = { TextButton(model::confirmTimelineSwitch) { Text("Discard and leave") } },
             dismissButton = { TextButton(model::cancelTimelineSwitch) { Text("Cancel") } })
     }

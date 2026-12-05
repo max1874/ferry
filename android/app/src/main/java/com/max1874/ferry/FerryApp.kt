@@ -193,7 +193,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
     var confirmChange by remember { mutableStateOf(false) }
     if (confirmChange && change != null) AlertDialog(
         onDismissRequest = { confirmChange = false }, title = { Text("Change server?") },
-        text = { Text("When the new server confirms the connection, the current draft and queued files will be cleared.") },
+        text = { Text("When the new server confirms the connection, the current text draft, saved drafts from all timelines in this connection, and queued files will be discarded.") },
         confirmButton = { TextButton({ confirmChange = false; model.confirmServerChange() }) { Text("Change") } },
         dismissButton = { TextButton({ confirmChange = false }) { Text("Cancel") } },
     )
@@ -250,7 +250,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
         Button(
             onClick = {
                 if (change == null) model.connect()
-                else if (state.draft.isNotBlank() || state.files.isNotEmpty()) confirmChange = true
+                else if (model.serverChangeNeedsConfirmation()) confirmChange = true
                 else model.confirmServerChange()
             },
             enabled = !connecting,
@@ -848,6 +848,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
     )
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
+        state.draftError?.let { ErrorText(it) }
         state.statusMessage?.let {
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }

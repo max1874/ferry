@@ -128,7 +128,7 @@ const agentProgress = createAgentProgress({
   context: () => ({room: timelines.id, signal: authController.signal,
     active: !!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() && !document.hidden &&
       !!deviceToken && (!!storageError || readStoredToken() === deviceToken) && localAI.capability?.can_operate === true}),
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   list: document.querySelector('#agent-progress'), row: id => rendered.get(id),
   paintText(host, text) {
     // Live progress is not a stored message yet, so there is nothing to ask a card for: addresses only, never HTML.
@@ -153,10 +153,10 @@ const integrations = createIntegrations({
   deviceId: () => currentDevice?.id,
   bridgeBinding: () => localAI.bridgeBinding, bridgeTimeline: () => localAI.bridgeTimeline,
   bridgeRevision: () => localAI.bridgeRevision,
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
 });
 const messageTags = createTags({session: () => localGate.open && currentDevice && timelines.ready && authController.signal,
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   room: () => ({id: timelines.id, name: timelines.name || 'Default', rooms: timelines.rooms.map(room => ({id: room.id, name: room.name}))}),
   refreshRooms: () => void timelines.refresh(true), recalled: retracted, messagesElement, openPage: openTagsPage, changed: tagQueriesChanged, filterChanged: tagFilterChanged,
 });
@@ -258,7 +258,7 @@ const exportManager=FerryExport.manager({
   request:async(path,signal,method='GET')=>{
     const response=await authenticatedFetch(path,{method,cache:'no-store',signal});
     signal.throwIfAborted();
-    if(response.status===401)showAccess('This device is no longer connected.');
+    if(response.status===401)connectionLost();
     if(response.status!==(method==='POST'?201:200)){
       if(response.status===409)throw new Error('The timeline changed. Retry for a fresh export.');
       throw new Error('Request failed ('+response.status+').');
@@ -290,10 +290,16 @@ document.addEventListener('play', event => { if (event.target.closest?.('ferry-m
 const activeWrites = new Set(), recoveryURLs = [];
 const timelineProblem = document.querySelector('#timeline-problem');
 const recovery = document.querySelector('#timeline-recovery'), drafts = document.querySelector('#timeline-drafts');
+const composerDraftStatus = document.querySelector('#composer-draft-status');
+const composerDraft = createComposerDraft({input:textInput, report(text) {
+  composerDraftStatus.textContent = text; composerDraftStatus.hidden = !text;
+}});
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved || forwarding.unresolved),
+  saveDraft: () => composerDraft.flush(),
+  leaveDirty: () => !!(composerDraft.unsaved || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved || forwarding.unresolved),
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, interactions.unresolved, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || interactions.busy || forwarding.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
@@ -314,7 +320,7 @@ const timelines = createTimelines({
 const expiryComposer = createExpiryComposer({canChoose: () => !!currentDevice && timelines.ready && localAI.ordinary && !selectingMessages && !sendProgress && !sendingText && chatVisible()});
 const autoCleanup = createAutoCleanup({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   timeline: () => timelines.managed ? {id: timelines.id, name: timelines.name, retention: timelines.retention} : null,
   noted: (id, seconds) => timelines.noteRetention(id, seconds),
   fallbackFocus: () => chatMenu.button.closest('[hidden]') ? textInput : chatMenu.button,
@@ -348,7 +354,7 @@ const serverNotice = document.getElementById('server-notice'), ordinaryNotice = 
 const localAI = createLocalAI({
   session: () => currentDevice && localGate.open && authController.signal, room: () => timelines.id,
   settingsOpen: () => currentDevice && activeView === 'settings' && !settingsPage.hidden && localGate.open,
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   listed: timelines.listed, bindingChanged: timelines.bindingChanged,
   refreshTokens: () => integrations.refreshSummary(true),
   openRoom(id, status) {
@@ -367,7 +373,7 @@ const localAI = createLocalAI({
 });
 const interactions = createTimelineInteractions({
   quote:replyQuote, context:replyContext, input:textInput, send:sendButton, changed:updateComposer,
-  currentRow:id => rendered.get(id), request:authenticatedFetch, lostSession:() => showAccess('This device is no longer connected.'),
+  currentRow:id => rendered.get(id), request:authenticatedFetch, lostSession:() => connectionLost(),
   recheck() { localAI.invalidate(); void localAI.refresh(); },
   upload:uploadMediaFile, fileError:fileSizeError, recalled:id => retracted.has(id),
   captureFiles() {
@@ -375,9 +381,10 @@ const interactions = createTimelineInteractions({
     return {files:chips.map(chip => queuedFiles.get(chip)), clear:() => chips.forEach(chip => chip.remove()),
       current:() => attachmentQueue.childElementCount === chips.length && chips.every((chip,i) => attachmentQueue.children[i] === chip)};
   },
-  prefill(text) { textInput.value = text; resizeComposer(); updateComposer(); },
-  accepted(draft) {
-    if (draft !== undefined && textInput.value === draft) { textInput.value = ''; resizeComposer(); }
+  prefill(text) { textInput.value = text; composerDraft.edited(); resizeComposer(); updateComposer(); },
+  captureDraft: draft => typeof draft === 'string' && draft === textInput.value ? composerDraft.capture() : null,
+  accepted(draft, snapshot) {
+    if (draft !== undefined && composerDraft.confirmed(snapshot)) resizeComposer();
     rememberSent(sendPlace, {}); void pager.refresh();
   },
 });
@@ -387,7 +394,7 @@ const notifications = createNotifications({
   room: () => timelines.id, rooms: () => timelines.rooms, managed: () => localAI.bridgeTimeline,
   menuVisible: () => activeView === 'timeline' && !messagesElement.hidden && !selectingMessages,
   menuChanged: () => chatMenu.sync(),
-  request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
+  request: authenticatedFetch, lostSession: () => connectionLost(),
   open(target) {
     if (document.querySelector('dialog[open]')) return; // Never act under a modal.
     // Like the sidebar's Timeline item, except that a running export keeps its page.
@@ -738,7 +745,14 @@ function createSidebar() {
   return { reset, footer };
 }
 
+function connectionLost() {
+  composerDraft.retire();
+  showAccess("This device is no longer connected.");
+}
+
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  if (clearCredential) composerDraft.detach(!!storageError || deviceToken === readStoredToken());
+  else composerDraft.pause();
   replyQuote.reset(); senderRuns.reset(); interactions.reset(); notifications.reset(); supportsReplies = supportsReplyGroups = false;
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
@@ -873,7 +887,7 @@ function selectView(view) {
 }
 
 async function showApp(device, maxFileBytes, headers, linkPreviews) {
-  if (!localGate.open || document.hidden) return;
+  if (!localGate.open || document.hidden || !storageError && deviceToken !== readStoredToken()) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
   photoCrop.discard();
@@ -890,6 +904,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   sendPlace = lastScroll = null;
   currentDevice = device;
   supportsLocalAI = headers?.get("X-Ferry-Local-AI") === "1";
+  composerDraft.open(device.id, timelines.id); resizeComposer();
   localAI.reset(supportsLocalAI);
   supportsHistory = headers?.get("X-Ferry-History") === "1";
   pager.reset(supportsHistory);
@@ -913,6 +928,8 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   if (!localAI.ordinary) await localAI.refresh();
   if (currentDevice !== device || !localGate.open) return;
   await timelines.connect(headers?.get('X-Ferry-Timelines') === '1');
+  if (currentDevice !== device || !localGate.open) return;
+  if (!timelines.ready && textInput.value) preserveUnsent();
   if (activeView === "devices") void openDevices();
   else selectView(activeView);
   updateComposer();
@@ -1494,7 +1511,7 @@ async function saveEdit(e) {
       body: JSON.stringify({text: e.input.value, expected_edit_sequence: e.base, ...(supportsPreviewDismissal && e.dismissed.size ? {dismissed_previews:[...e.dismissed]} : {})}),
     });
     if (!current()) return;
-    if (response.status === 401) { showAccess('This device is no longer connected.'); return; }
+    if (response.status === 401) { connectionLost(); return; }
     if (!response.ok) {
       const error = await responseError(response);
       if (!current()) return;
@@ -1533,7 +1550,7 @@ async function recallMessage(id, signal = authController.signal) {
   const generation = authGeneration;
   const response = await authenticatedFetch(`/api/v1/messages/${id}`, { method: "DELETE", signal });
   if (generation !== authGeneration) return;
-  if (response.status === 401) { showAccess("This device is no longer connected."); return; }
+  if (response.status === 401) { connectionLost(); return; }
   if (!response.ok) throw new Error(await readError(response));
   removeMessage(id);
 }
@@ -1903,7 +1920,7 @@ async function readImagePreview(message, signal) {
   const rendering = ['image/heic', 'image/heif'].includes(media_type.toLowerCase());
   const response = await authenticatedFetch(messageFilePath(message) + (rendering ? '/preview' : ''), {cache: 'no-store', signal});
   signal.throwIfAborted();
-  if (response.status === 401) showAccess('This device is no longer connected.');
+  if (response.status === 401) connectionLost();
   const responseType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
   if (response.status !== 200 || !responseType?.startsWith('image/') || rendering && responseType !== 'image/jpeg') {
     await response.body?.cancel();
@@ -2070,7 +2087,7 @@ async function downloadMessageFile(message, trigger) {
     const response = await authenticatedFetch(`${messageFilePath(message)}/link`, { method: "POST", cache: "no-store", signal: authController.signal });
     if (!current()) return;
     if (response.status === 401) {
-      showAccess("This device is no longer connected.");
+      connectionLost();
       return;
     }
     if (!response.ok) throw new Error(await readError(response));
@@ -2189,7 +2206,7 @@ async function sendText(text, expiresIn = 0, replyTo = '', replyGroup = false) {
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
-  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (response.status === 401) connectionLost();
   if (!response.ok) throw new Error(await readError(response));
   // A successful status confirms the send even if its receipt is unreadable.
   return await response.json().catch(() => ({})) || {};
@@ -2235,7 +2252,7 @@ async function uploadMediaFile(file, batch, identity) {
     const response = await authenticatedFetch('/api/v1/messages/file', {method:'POST', body:form,
       headers:batch ? {'X-Ferry-Batch-ID':batch} : {}, signal});
     signal.throwIfAborted();
-    if (response.status === 401) { showAccess('This device is no longer connected.'); identity.throwIfAborted(); }
+    if (response.status === 401) { connectionLost(); identity.throwIfAborted(); }
     if (response.status !== 201) {
       const error = await responseError(response); signal.throwIfAborted();
       // Only known pre-commit Ferry upload rejections release this file for
@@ -2260,7 +2277,7 @@ async function sendFile(file, batchID = '', signal = authController.signal, onPr
   form.append("file", file, file.name);
   const response = await authenticatedFetch("/api/v1/messages/file", { method: "POST", headers: {...(batchID ? {"X-Ferry-Batch-ID":batchID} : {}), ...(expiresIn ? {"X-Ferry-Expires-In":String(expiresIn)} : {})}, body: form, signal, ...(onProgress ? {transport: progressTransport(onProgress)} : {}) });
   if (generation !== authGeneration) return false;
-  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (response.status === 401) connectionLost();
   if (!response.ok) throw new Error(await readError(response));
   // A successful status confirms the send even if its receipt is unreadable.
   return await response.json().catch(() => ({})) || {};
@@ -2279,6 +2296,7 @@ async function loadSession() {
     const response = await authenticatedFetch("/api/v1/session", { cache: "no-store", signal: authController.signal });
     if (generation !== authGeneration || token !== deviceToken) return;
     if (response.status === 401) {
+      composerDraft.retire();
       await beginAccess();
       return;
     }
@@ -2343,6 +2361,7 @@ async function joinAccess(password) {
   const payload = await response.json();
   if (signal.aborted || !localGate.open) return;
   accessPasswordInput.value = "";
+  composerDraft.retire(); // A confirmed replacement Join retires only the prior connection.
   resetTimeline();
   deviceToken = payload.token;
   storageError = storeToken(payload.token) ? "" : "Browser storage is unavailable. Keep this tab open until you reconnect.";
@@ -2444,7 +2463,7 @@ function loadDevices(force = false) {
     try {
       const response = await authenticatedFetch("/api/v1/devices", {cache: "no-store", signal: read.controller.signal});
       if (!current()) return;
-      if (response.status === 401) { showAccess("This device is no longer connected."); return; }
+      if (response.status === 401) { connectionLost(); return; }
       if (!response.ok) throw new Error(await readError(response));
       const payload = await response.json();
       if (!current()) return;
@@ -2500,7 +2519,7 @@ function renderDevices(devices, serverTime) {
           try {
             const result = await authenticatedFetch(`/api/v1/devices/${device.id}`, {method: "DELETE", signal: authController.signal});
             if (generation !== authGeneration) return;
-            if (result.status === 401) { showAccess("This device is no longer connected."); return; }
+            if (result.status === 401) { connectionLost(); return; }
             if (!result.ok) throw new Error(await readError(result));
             await loadDevices(true);
           } catch (error) {
@@ -2535,20 +2554,20 @@ const accessSettings = createAccessSettings({
   form: document.querySelector("#shared-access-settings"), request: authenticatedFetch,
   session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
   active: () => localGate.open && activeView === "settings" && !settingsPage.hidden,
-  lostSession: () => showAccess("This device is no longer connected."), readError,
+  lostSession: () => connectionLost(), readError,
 });
 const fileLimitSettings = createFileLimitSettings({
   form: document.querySelector("#file-limit-settings"), request: authenticatedFetch,
   active: () => currentDevice && localGate.open && activeView === "settings" && !settingsPage.hidden,
   session: () => authGeneration, writeSignal: () => authController.signal,
-  lostSession: () => showAccess("This device is no longer connected."),
+  lostSession: () => connectionLost(),
   applied: bytes => { serverFileLimit = bytes; },
 });
 const linkPreviewSettings = createLinkPreviewSettings({
   toggle: document.querySelector("#link-previews"), status: document.querySelector("#link-previews-status"), request: authenticatedFetch,
   active: () => currentDevice && localGate.open && activeView === "settings" && !settingsPage.hidden,
   session: () => authGeneration, writeSignal: () => authController.signal,
-  lostSession: () => showAccess("This device is no longer connected."),
+  lostSession: () => connectionLost(),
   applied: enabled => { if (serverLinkPreviews !== enabled) { serverLinkPreviews = enabled; linkPreviewsChanged(); } },
 });
 const profiles = createProfileSettings({
@@ -2557,7 +2576,7 @@ const profiles = createProfileSettings({
   form: document.querySelector("#profile-settings"), request: authenticatedFetch,
   session: () => currentDevice && localGate.open && deviceToken && (storageError || deviceToken === readStoredToken()) ? `${authGeneration}:${deviceToken}` : null,
   device: () => currentDevice, active: () => localGate.open && activeView === "settings" && !settingsPage.hidden,
-  capable: () => supportsProfiles, lostSession: () => showAccess("This device is no longer connected."), readError,
+  capable: () => supportsProfiles, lostSession: () => connectionLost(), readError,
   changed: values => {
     Object.assign(currentDevice, values);
     const profile = {...senderProfiles.get(currentDevice.id)};
@@ -2736,6 +2755,7 @@ composer.addEventListener("submit", async (event) => {
 
 async function sendOrdinary(total, text, place) {
   const generation = authGeneration, expiry = expiryComposer.seconds;
+  const draftSnapshot = total ? null : composerDraft.capture();
   let expiryIgnored = false;
   const cancel = new AbortController(), identity = authController.signal, relay = () => cancel.abort();
   identity.addEventListener('abort', relay, {once: true});
@@ -2786,7 +2806,7 @@ async function sendOrdinary(total, text, place) {
       if (!message || generation !== authGeneration) return;
       rememberSent(place, message);
       if (quote) replyQuote.clear(quote.key);
-      if (textInput.value === text) textInput.value = "";
+      composerDraft.confirmed(draftSnapshot);
       resizeComposer();
       expiryIgnored = expiry > 0 && typeof message.expires_at !== 'string';
     }
@@ -2827,6 +2847,7 @@ async function sendOrdinary(total, text, place) {
 }
 
 textInput.addEventListener("input", () => {
+  composerDraft.edited();
   interactions.inputChanged();
   if (attachmentError || sendResult) setAttachmentError("");
   updateComposer();
@@ -2959,6 +2980,8 @@ window.addEventListener("storage", (event) => {
     }
   }
 });
+window.addEventListener('pagehide', () => composerDraft.flush());
+document.addEventListener('visibilitychange', () => { if (document.hidden) composerDraft.flush(); });
 window.addEventListener("resize", resizeComposer);
 window.addEventListener("scroll", () => { historyMotion.scrolled(); readerTravelled(); updateJumpToBottom(); }, { passive: true });
 window.addEventListener("resize", updateJumpToBottom);
@@ -3021,7 +3044,7 @@ async function putFavorite(id, favorite, signal) {
     method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({favorite}), signal,
   });
   signal.throwIfAborted();
-  if (response.status === 401) showAccess('This device is no longer connected.');
+  if (response.status === 401) connectionLost();
   if (!response.ok) throw new Error(await readError(response));
   return response.json();
 }
@@ -3029,7 +3052,7 @@ async function readCurrentOriginals(path, signal) {
   return currentEdits.read(async () => {
     const response = await authenticatedFetch(path, {cache:'no-store', signal});
     signal.throwIfAborted();
-  if (response.status === 401) showAccess('This device is no longer connected.');
+  if (response.status === 401) connectionLost();
     if (!response.ok) throw new Error(await readError(response));
     return response.json();
   }, signal);
@@ -3093,7 +3116,7 @@ async function readSearchJSON(path, signal) {
   const response = await authenticatedFetch(path, {cache: "no-store", signal});
   // A late 401 for an abandoned query must not disconnect a new session.
   signal.throwIfAborted();
-  if (response.status === 401) showAccess("This device is no longer connected.");
+  if (response.status === 401) connectionLost();
   if (!response.ok) throw await responseError(response);
   const page = await response.json();
   signal.throwIfAborted();
@@ -3257,7 +3280,7 @@ function renderPreviewText(body,message){
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url}),cache:'no-store',signal,
     });
     signal.throwIfAborted();
-    if(response.status===401)showAccess('This device is no longer connected.');
+    if(response.status===401)connectionLost();
     return response;
   });
   // Preserve Ferry's existing link controls and raw text; format only attributed Agent answers.
