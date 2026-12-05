@@ -10,11 +10,19 @@ Each save includes the exact version that was opened or explicitly reviewed. If 
 
 Clients poll edits independently from newly posted messages and deletions. They apply only newer versions, so a delayed successful response cannot replace a newer edit. Deleted messages do not reappear. Deletion while editing reports that the message was deleted and keeps the draft readable for copying, without replacing the unsent composer draft.
 
+<<<<<<< HEAD
 ## Remove a preview
 
 The editor lists the message's eligible website and YouTube cards below the text. Use a card's **×** to remove its preview, then **Save**. A preview-only change can be saved without changing the text. **Cancel** discards these removals. The original URL stays clickable.
 
 Dismissal belongs to the shared message and its exact original URL token. Once saved, that token's card stays hidden on updated clients after reload and later text edits. An older client editing the text without the new field cannot clear the dismissal. Other URLs keep their cards. The server also rejects metadata requests for a dismissed URL. This does not delete a file attachment or its original bytes.
+=======
+## Editor space
+
+**Decided (Xalalau, 2026-12-05)**: give posted-text editing three times its previous visible-height allowance. Web keeps its native vertical resize handle and raises the ceiling from 50vh to 150vh. Android grows through up to 18 lines instead of six, inside the existing scrollable dialog. iOS adds an accessible height slider from 220 to 660 points. Enlarging the field changes only the local editing view; publishing still requires Save, and Cancel keeps the posted message.
+
+Acceptance: enlarge a multiline draft beyond the previous allowance, reach Save and Cancel through the page/dialog scroll, and confirm resizing preserves both the draft and conflict review.
+>>>>>>> pr77
 
 ## Compatibility and acceptance
 

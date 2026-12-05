@@ -9,6 +9,7 @@ struct MessageEditView: View {
     @State private var original: MessagePayload
     @State private var text: String
     @State private var removedPreviews: [String] = []
+    @State private var editorHeight = 220.0
     @State private var issue: String?
     @State private var conflict = false
     @State private var latest: MessagePayload?
@@ -34,7 +35,15 @@ struct MessageEditView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $text).frame(minHeight: 220).disabled(operation != nil)
+                    TextEditor(text: $text).frame(height: editorHeight).disabled(operation != nil)
+                        .accessibilityIdentifier("edit-message-text")
+                    HStack {
+                        Image(systemName: "arrow.up.and.down").accessibilityHidden(true)
+                        Slider(value: $editorHeight, in: 220...660, step: 22)
+                            .accessibilityLabel("Editor height")
+                            .accessibilityValue("\(Int(editorHeight)) points")
+                            .accessibilityIdentifier("edit-message-height")
+                    }
                     Text("\(text.utf8.count) / 65,536 UTF-8 bytes").font(.caption).foregroundStyle(.secondary)
                 } footer: { Text("Changes are shared with all devices. The original sender stays visible.") }
                 if model.supportsPreviewDismissal && model.linkPreviews {
