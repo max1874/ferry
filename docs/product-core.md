@@ -153,6 +153,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Live Agent activity is transient, visible to authorized timeline operators, and never a durable message or a source of job authority.
 
+- **Decided (Xalalau, 2026-12-05)**: unsent composer text is retained locally per server, authenticated device and timeline across app restarts and timeline navigation. Recovery never sends, successful sends clear only their submitted draft version, and failures/newer typing retain text. Explicit connection retirement and local storage failures follow the boundaries in [Persistent text drafts](composer-drafts.md).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

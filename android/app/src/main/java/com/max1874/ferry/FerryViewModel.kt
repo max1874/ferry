@@ -57,6 +57,7 @@ data class FerryUiState(
     val deviceName: String,
     val password: String = "",
     val draft: String = "",
+    val draftError: String? = null,
     val reply: PendingReply? = null,
     val pasteOffer: PasteOffer? = null,
     val lockConfigured: Boolean = false,
@@ -142,7 +143,8 @@ data class FerryUiState(
 
     val timelineBusy: Boolean get() = agent.pending?.busy == true || isSending || downloadingMessageId != null || export?.busy == true ||
         bulkRecall?.busy == true || group?.busy == true || recalling.isNotEmpty() || timelineEditor?.busy == true || clearHistory?.busy == true || autoCleanup?.saving == true
-    val hasUnsentWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || draft.isNotEmpty() || files.isNotEmpty() || preparingFile || capturing || edit != null
+    val hasTransientWork: Boolean get() = agent.media != null || agent.pending?.unknown == true || reply != null || files.isNotEmpty() || preparingFile || capturing || edit != null
+    val hasUnsentWork: Boolean get() = draft.isNotEmpty() || hasTransientWork
     internal val capturing: Boolean get() = voice != null || cameraTicket != null
     internal val captureEligible: Boolean get() = agentFilesAllowed && activePreviewSurface == PreviewSurface.Timeline && bulkRecall == null &&
         (legacyFeed || timelinePage.before != null) && reply == null && !isSending && !preparingFile && files.size < MAX_QUEUED_FILES
@@ -169,6 +171,7 @@ class FerryViewModel(
     private val elapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val exportDestination: ExportDestination? = null,
     private val downloads: DownloadHost? = null,
+    private val draftStore: ComposerDraftStore = MemoryComposerDraftStore(),
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -204,6 +207,8 @@ class FerryViewModel(
     /** When Ferry left for its own picker with a lock set; the lock is deferred, not skipped. */
     private var pickerLeftAt: Long? = null
     private var draftRevision = 0L
+    private var draftScope: ComposerDraftScope? = null
+    private var draftDirty = false
     private var fileRevision = 0L
     private var nextFileId = 0L
     private var nextVoiceTicket = 0L
@@ -299,6 +304,67 @@ class FerryViewModel(
         if (mutableState.value.locked || mutableState.value.serverChange != null || mutableState.value.edit != null) return
         draftRevision++
         mutableState.update { it.copy(draft = value, sendError = null) }
+        draftDirty = true
+        persistComposerDraft()
+    }
+
+    private fun persistComposerDraft(): Boolean {
+        val key = draftScope
+        if (key == null) {
+            if (draftDirty) mutableState.update { it.copy(draftError = "This draft change is only in memory until Ferry reconnects and verifies this device. Keep the app open or copy your text before closing.") }
+            return !draftDirty
+        }
+        if (!draftDirty || state.value.locked) return !draftDirty
+        return try {
+            draftStore.write(key, state.value.draft)
+            token?.let { draftStore.activate(key.origin, key.device, composerCredentialFingerprint(it)) }
+            draftDirty = false
+            mutableState.update { it.copy(draftError = null) }
+            true
+        } catch (error: Exception) {
+            mutableState.update { it.copy(draftError = "Could not save this draft on this device: ${readable(error)} Keep this timeline open or copy the text before leaving.") }
+            false
+        }
+    }
+
+    /** Restore only after the server identifies this device and the local opening is unlocked. */
+    private fun restoreComposerDraft() {
+        val server = endpoint ?: return
+        val current = state.value
+        val device = current.currentDevice ?: return
+        if (current.locked) return
+        val key = ComposerDraftScope(server.origin, device.id, current.timelineId)
+        if (draftScope == key) return
+        val editedBeforeIdentity = draftScope == null && draftDirty
+        draftScope = key
+        draftRevision++
+        if (editedBeforeIdentity) {
+            // Offline typing (including an explicit clear) wins over an older saved value.
+            persistComposerDraft()
+            return
+        }
+        draftDirty = false
+        try {
+            val text = draftStore.read(key).orEmpty()
+            mutableState.update { it.copy(draft = text, draftError = null) }
+        } catch (error: Exception) {
+            // An unreadable saved value must not become a later automatic empty write.
+            mutableState.update { it.copy(draft = "", draftError = "Could not restore this device's saved draft: ${readable(error)}") }
+            return
+        }
+        try {
+            token?.let { draftStore.activate(key.origin, key.device, composerCredentialFingerprint(it)) }
+        } catch (error: Exception) {
+            draftDirty = true
+            mutableState.update { it.copy(draftError = "Could not save this draft on this device: ${readable(error)}") }
+        }
+    }
+
+    private fun retireComposerDrafts(origin: String?, device: String?, credentialFingerprint: String? = null): String? {
+        if (origin == null) return null
+        return runCatching { draftStore.retire(origin, device, credentialFingerprint) }.exceptionOrNull()?.let {
+            "This connection's saved drafts could not be removed: ${readable(it)}"
+        }
     }
 
     fun connect() {
@@ -316,6 +382,7 @@ class FerryViewModel(
             mutableState.update { it.copy(statusMessage = readable(error)) }
             return
         }
+        val oldDraftScope = draftScope
         val current = resetSession(parsed, null)
         mutableState.update {
             it.copy(
@@ -342,6 +409,12 @@ class FerryViewModel(
                         credentialWarning = warning,
                     )
                 }
+                if (oldDraftScope != null && (oldDraftScope.origin != parsed.origin || oldDraftScope.device != claim.device.id)) {
+                    retireComposerDrafts(oldDraftScope.origin, oldDraftScope.device)?.let { error ->
+                        mutableState.update { it.copy(credentialWarning = listOfNotNull(it.credentialWarning, error).joinToString(" ")) }
+                    }
+                }
+                restoreComposerDraft()
                 readSessionInfo(current)
                 refresh(current)
                 startPolling()
@@ -581,7 +654,7 @@ class FerryViewModel(
                         else service.sendReply(parsed, credential, snapshot.draft, expiry, reply.id, reply.group > 0)
                     if (current != generation || ticket != sendTicket) return@launch
                     append(ownReceipt(message))
-                    if (sentDraftRevision == draftRevision) updateDraft("")
+                    if (sentDraftRevision == draftRevision && state.value.draft == snapshot.draft) updateDraft("")
                     mutableState.update { if (it.reply == snapshot.reply) it.copy(reply = null) else it }
                     resetExpiryChoice()
                     if (expiry != null && message.expiresAt == null) { expiryIgnored(); return@launch }
@@ -1416,12 +1489,13 @@ class FerryViewModel(
         val s = state.value
         if (!active || s.locked || s.currentDevice == null || next.id == s.timelineId || s.timelines.none { it.id == next.id }) return
         if (s.timelineBusy) { mutableState.update { it.copy(timelineError = "Wait for the current change or transfer to finish.") }; return }
-        if (s.hasUnsentWork) mutableState.update { it.copy(pendingTimeline = next) } else openTimeline(next)
+        if (!persistComposerDraft()) return
+        if (s.hasTransientWork) mutableState.update { it.copy(pendingTimeline = next) } else openTimeline(next)
     }
     fun cancelTimelineSwitch() { mutableState.update { it.copy(pendingTimeline = null) } }
     fun confirmTimelineSwitch() {
         val next = state.value.pendingTimeline ?: return
-        if (state.value.timelineBusy || state.value.timelines.none { it.id == next.id }) return
+        if (state.value.timelineBusy || state.value.timelines.none { it.id == next.id } || !persistComposerDraft()) return
         openTimeline(next)
     }
     private fun openTimeline(next: TimelineInfo) {
@@ -1434,6 +1508,7 @@ class FerryViewModel(
         mutableState.update { it.copy(currentDevice = device, timeline = next, timelines = catalog, messages = emptyList(),
             draft = "", pendingTimeline = null, timelineEditor = null, clearHistory = null, timelineError = null,
             phase = ConnectionPhase.CONNECTED, statusMessage = null, sendError = null) }
+        restoreComposerDraft()
         readSessionInfo(generation)
         startPolling()
     }
@@ -1905,7 +1980,7 @@ class FerryViewModel(
                     else service.interactionReceipt(server, credential, timeline, p.id)
                 if (!live()) return@launch
                 // From here the receipt, not an admission banner, reports the outcome.
-                if (p.draft != null && p.draftRevision == draftRevision) updateDraft("")
+                if (p.draft != null && p.draftRevision == draftRevision && state.value.draft == p.draft) updateDraft("")
                 if (p.reply != null) mutableState.update { if (it.reply == p.reply) it.copy(reply = null) else it }
                 updateAgent { a ->
                     val number = (a.receipts.firstOrNull()?.number ?: 0) + 1
@@ -2476,6 +2551,7 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        persistComposerDraft()
         interruptAgent()
         mutableState.update { it.copy(reply = null) }
         stopTagWork(); closeTags()
@@ -3007,8 +3083,21 @@ class FerryViewModel(
         discardVoice(); discardCamera()
         val state = mutableState.value
         if (!active || !state.canChangeServer || state.serverChange != null || pendingPick != null) return
+        persistComposerDraft()
         closeSettings(); closeDevices(); stopStorageRead(clear = true)
         mutableState.update { it.copy(serverChange = ServerChangePanel(it.serverAddress, it.deviceName)) }
+    }
+
+    /** The existing discard confirmation covers drafts hidden in other timelines too. */
+    fun serverChangeNeedsConfirmation(): Boolean {
+        val current = state.value
+        if (current.draft.isNotEmpty() || current.files.isNotEmpty()) return true
+        val server = endpoint ?: return false
+        return try {
+            draftStore.hasDrafts(server.origin, draftScope?.device ?: current.currentDevice?.id, token?.let(::composerCredentialFingerprint))
+        } catch (_: Exception) {
+            true // Unknown local contents must never bypass the existing discard confirmation.
+        }
     }
 
     fun updateChangeServerAddress(value: String) = updateServerChange { it.copy(address = value, password = "", error = null) }
@@ -3037,6 +3126,7 @@ class FerryViewModel(
         val state = mutableState.value
         val panel = state.serverChange ?: return
         if (!active || state.locked || panel.connecting) return
+        persistComposerDraft()
         val parsed: ServerEndpoint
         val name: String
         try {
@@ -3056,6 +3146,8 @@ class FerryViewModel(
                 if (!active || current != generation || request != serverChangeRevision || mutableState.value.locked || mutableState.value.serverChange == null) return@launch
                 // Retire this task before resetting, so reset does not cancel the successful handoff itself.
                 serverChangeJob = null
+                val oldDraftScope = draftScope
+                val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
                 val next = resetSession(parsed, claim.token)
                 settings.origin = parsed.origin
                 settings.deviceName = name
@@ -3065,6 +3157,12 @@ class FerryViewModel(
                     left?.let { "The previous server’s saved credential could not be removed: ${readable(it)}" }).joinToString(" ").ifEmpty { null }
                 mutableState.update { it.copy(serverAddress = parsed.origin, deviceName = name, password = "",
                     phase = ConnectionPhase.CONNECTED, currentDevice = claim.device, credentialWarning = warning, statusMessage = null) }
+                if (oldDraftScope == null || oldDraftScope.origin != parsed.origin || oldDraftScope.device != claim.device.id) {
+                    retireComposerDrafts(previous, oldDraftScope?.device, oldCredentialFingerprint)?.let { error ->
+                        mutableState.update { it.copy(credentialWarning = listOfNotNull(it.credentialWarning, error).joinToString(" ")) }
+                    }
+                }
+                restoreComposerDraft()
                 // The join is already confirmed. Only the read of session capabilities can be retried.
                 readSessionInfo(next)
                 startPolling()
@@ -3084,24 +3182,29 @@ class FerryViewModel(
 
     fun disconnect() {
         notificationsDisconnected()
+        val oldOrigin = endpoint?.origin
+        val oldDevice = draftScope?.device
+        val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
         val removalError = endpoint?.let {
             runCatching { credentials.remove(it.origin) }.exceptionOrNull()
         }
         invalidateSession()
+        val draftRemovalError = retireComposerDrafts(oldOrigin, oldDevice, oldCredentialFingerprint)
         mutableState.update {
             FerryUiState(
                 serverAddress = it.serverAddress,
                 deviceName = it.deviceName,
                 display = it.display,
                 locked = it.locked, lockConfigured = it.lockConfigured,
-                statusMessage = removalError?.let {
+                statusMessage = listOfNotNull(removalError?.let {
                     "Disconnected for now, but the saved credential could not be removed: ${readable(it)}"
-                },
+                }, draftRemovalError).joinToString(" ").ifEmpty { null },
             )
         }
     }
 
     fun setActive(value: Boolean) {
+        if (!value) persistComposerDraft()
         if (!value) { stopTagWork(); closeTags(); updateTags { it.copy(pending = emptySet()) }; closeAutoCleanup(); cancelRevokeDevice(); closeTokens(); cancelTimelineSwitch(); closeTimelineEditor(); closeClearHistory() }
         active = value
         if (!value) { stopNotificationWatch(); interruptAgent() }
@@ -3170,7 +3273,7 @@ class FerryViewModel(
                 display = it.display.copy(linkCards = false),
                 messages = emptyList(),
                 files = emptyList(),
-                draft = "",
+                draft = "", draftError = null,
                 isSending = false,
                 downloadingMessageId = null, downloadProgress = null, savedDownload = null, downloadError = null, downloadAsk = null,
                 sendError = null,
@@ -3183,6 +3286,9 @@ class FerryViewModel(
     }
 
     private fun invalidateSession() {
+        persistComposerDraft()
+        draftScope = null
+        draftDirty = false
         resetAgent()
         stopNotificationWatch()
         mutableState.update { it.copy(reply = null) }
@@ -3320,6 +3426,7 @@ class FerryViewModel(
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
+                        restoreComposerDraft()
                         applyLinkPreviews(session.linkPreviews)
                         shareProfile()
                         refresh(current)
@@ -3474,21 +3581,25 @@ class FerryViewModel(
         if (authenticated && isUnauthorized(error)) {
             notificationsDisconnected()
             val oldEndpoint = endpoint
+            val oldDevice = draftScope?.device
+            val oldCredentialFingerprint = token?.let(::composerCredentialFingerprint)
             val queueWarning = if (mutableState.value.files.isNotEmpty() || mutableState.value.preparingFile)
                 " The unsent file queue was cleared." else ""
             invalidateSession()
             val removalError = oldEndpoint?.let {
                 runCatching { credentials.remove(it.origin) }.exceptionOrNull()
             }
+            val draftRemovalError = retireComposerDrafts(oldEndpoint?.origin, oldDevice, oldCredentialFingerprint)
             val destinationWarning = if ((error as FerryApiException).cleanupFailed)
                 " The incomplete destination file could not be removed." else ""
             mutableState.update {
                 it.copy(
                     phase = ConnectionPhase.SETUP,
                     currentDevice = null,
-                    messages = emptyList(),
+                    messages = emptyList(), draft = "", draftError = null,
                     statusMessage = "This device is no longer connected." + destinationWarning + queueWarning +
-                        (removalError?.let { " Its saved credential could not be removed: ${readable(it)}" } ?: ""),
+                        (removalError?.let { " Its saved credential could not be removed: ${readable(it)}" } ?: "") +
+                        (draftRemovalError?.let { " $it" } ?: ""),
                 )
             }
             return

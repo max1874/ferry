@@ -18,6 +18,10 @@ On Web, right-click or long-press a message to open its menu; with the message f
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 
+## Unsent text drafts
+
+Unsent composer text is saved on this device for each server connection and timeline, including Default and Agent. Reopening Ferry or returning to that timeline restores it without sending. A confirmed send clears only its submitted version; failures, uncertain results and newer typing retain their text. Text-only timeline switches keep the draft without a discard prompt. Attachments and reply context keep their existing checks. See [Persistent text drafts](composer-drafts.md) for identity, local-lock and storage-failure boundaries.
+
 ## Files sent together
 
 **Group files sent together** is on by default in Settings. Files queued for the same Send can appear in one expandable group, with a photo mosaic where eligible. A group still consists of separate original messages. Turning grouping off changes this device's layout, without altering files or their shared state.

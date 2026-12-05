@@ -2027,7 +2027,7 @@ class FerryViewModelTest {
         "0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
     )
 
-    private class FakeService : FerryService {
+    internal class FakeService : FerryService {
         var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
         override suspend fun timelines(endpoint: ServerEndpoint, token: String) = timelinesResult()
         var aiResult: suspend (Boolean?, String?) -> LocalAiStatus = { _, _ -> throw FerryApiException(404, "not_found", "old server") }
@@ -2134,7 +2134,11 @@ class FerryViewModelTest {
             retractCalls += id
             retractResult(id)
         }
-        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
+        val sentTexts = mutableListOf<Pair<String, String>>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage {
+            sentTexts += endpoint.timeline to text
+            return sendTextResult(text)
+        }
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage { fileWrites += file; return sendFileResult(file) }
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
@@ -2144,7 +2148,7 @@ class FerryViewModelTest {
         }
     }
 
-    private class MemoryCredentials : CredentialStore {
+    internal class MemoryCredentials : CredentialStore {
         val values = mutableMapOf<String, String>()
         var removeError: Exception? = null
         override fun token(origin: String) = values[origin]
@@ -2155,7 +2159,7 @@ class FerryViewModelTest {
         }
     }
 
-    private class MemorySettings(
+    internal class MemorySettings(
         override var origin: String? = null,
         override var deviceName: String? = null,
         override var display: DisplayOptions = DisplayOptions(),
@@ -2165,7 +2169,7 @@ class FerryViewModelTest {
         override fun replace(record: String?) { lockRecord = record }
     }
 
-    private class MemoryContentStore(val sizes: Map<String, Long> = emptyMap()) : ContentStore {
+    internal class MemoryContentStore(val sizes: Map<String, Long> = emptyMap()) : ContentStore {
         val deleted = mutableListOf<String>()
         override suspend fun describe(uri: String) = SelectedContent(uri, "file", "application/octet-stream", sizes[uri] ?: 0)
         override fun open(uri: String) = ByteArrayInputStream(ByteArray(0))

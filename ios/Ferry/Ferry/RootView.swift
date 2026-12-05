@@ -95,14 +95,14 @@ private struct AccessView: View {
         .alert("Change server?", isPresented: $confirmingChange) {
             Button("Change", role: .destructive, action: confirmChange)
             Button("Cancel", role: .cancel) { pendingChange = nil }
-        } message: { Text("This clears the unsent draft and queued files. An upload already sent might still arrive.") }
+        } message: { Text("This clears your current text draft, saved drafts from all timelines in this connection, and queued files. An upload already sent might still arrive.") }
     }
 
     private func connect() {
         focused = nil
         guard replacingServer else { Task { await model.connect() }; return }
         pendingChange = model.serverChangeID
-        if !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.files.isEmpty {
+        if model.requiresServerChangeConfirmation() {
             confirmingChange = true
         } else { confirmChange() }
     }

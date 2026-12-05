@@ -32,6 +32,7 @@
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/composer-draft.js" defer></script>
     <script src="/server-storage.js" defer></script>
     <script src="/device-presence.js" defer></script>
     <script src="/photo-crop.js" defer></script>
@@ -361,6 +362,7 @@
           <button class="secondary" id="send-cancel" type="button">Cancel</button>
         </div>
         <p class="footnote" id="status" role="status"></p>
+        <p class="footnote error" id="composer-draft-status" role="status" hidden></p>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="message-editor-template">
       <form class="message-editor" aria-label="Edit posted text">

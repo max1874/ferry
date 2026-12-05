@@ -90,7 +90,7 @@ async function fixture(t, {insecure = false, redeem} = {}) {
     }
     if (req.method() === 'GET' && p === '/api/v1/server/storage') return route.fulfill({status:404});
     if (p === '/api/v1/access') return route.fulfill({json: {password_required: false}});
-    if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {name: 'PC'}}});
+    if (p === '/api/v1/access/join' || p === '/api/v1/session') return route.fulfill({json: {token: 'test', device: {id:'export-fixture', name: 'PC'}}});
     if (p === '/api/v1/messages') return route.fulfill({json: {messages: [], next_cursor: 0}});
     if (p === '/api/v1/export' || p.startsWith('/api/v1/files/')) {
       assert.equal(req.headers().authorization, 'Bearer test');
