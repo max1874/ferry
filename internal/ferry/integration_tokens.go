@@ -119,6 +119,7 @@ func (s *Store) integrationLogin(ctx context.Context, raw string) (Device, integ
 	if !validIntegrationScope(credential.scope) {
 		return Device{}, integrationCredential{}, errors.New("stored integration scope is invalid")
 	}
+	credential.digest = legacy
 	if credential.scope == aiBridgeScope {
 		credential.digest = bridge
 	}
