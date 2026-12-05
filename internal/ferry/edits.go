@@ -41,7 +41,7 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	if err := validateText(text); err != nil {
 		return Message{}, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginContentWrite(ctx)
 	if err != nil {
 		return Message{}, err
 	}

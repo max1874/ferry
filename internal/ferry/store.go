@@ -761,7 +761,7 @@ func (s *Store) RetractMessage(ctx context.Context, requesterID, id string) erro
 	if !validID(id) {
 		return ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginContentWrite(ctx)
 	if err != nil {
 		return err
 	}
@@ -973,7 +973,7 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 	// Scan can fail (e.g. on cancellation) after SQLite has inserted the
 	// row. Do not commit until we have its sequence: a failed upload unlinks
 	// its blob as soon as this function returns.
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginContentWrite(ctx)
 	if err != nil {
 		return 0, err
 	}

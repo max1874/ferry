@@ -28,7 +28,7 @@ func (s *Store) setFavorite(ctx context.Context, deviceID, id string, value bool
 	if !validID(id) {
 		return favoriteChange{}, ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginContentWrite(ctx)
 	if err != nil {
 		return favoriteChange{}, err
 	}

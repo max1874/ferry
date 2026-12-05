@@ -593,7 +593,7 @@ func (s *Store) assignTags(ctx context.Context, deviceID string, messageIDs, add
 		return nil, fmt.Errorf("%w: expected 1 to %d distinct message_ids and distinct, disjoint add and remove tag IDs", ErrInvalid, maxTaggedMessages)
 	}
 	scope := timelineID(ctx)
-	tx, err := s.beginCatalogWrite(ctx)
+	tx, err := s.beginContentWrite(ctx)
 	if err != nil {
 		return nil, err
 	}
