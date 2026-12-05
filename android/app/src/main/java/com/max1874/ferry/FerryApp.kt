@@ -613,13 +613,11 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
                 if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) })
-                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
                 if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
                 if (message is FerryMessage.Text) {
-                    if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
-                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) })
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
+                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
                 }
@@ -629,6 +627,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     menu = null
                     if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
                 }, enabled = !recalling && state.favorites.canSet(message.id))
+                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
+                if (message is FerryMessage.Text && editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
                 if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
             }
         } }

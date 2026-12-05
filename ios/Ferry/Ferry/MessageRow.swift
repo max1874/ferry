@@ -216,25 +216,25 @@ struct MessageRow: View {
     /// Selection is a toolbar mode; a message menu acts only on this message.
     @ViewBuilder private var contextActions: some View {
         if model.canReply(to: message) { Button("Reply", systemImage: "arrowshape.turn.up.left") { model.startReply(to: message) } }
-        forwardAction
-        if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
-        if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
         if let text = message.text {
             Button("Copy", systemImage: "square.on.square") { copy(text) }.accessibilityIdentifier("copy-message")
             if SelectText.offered(message, selecting: selection != nil) != nil, let selectText {
                 Button("Select text", systemImage: "text.cursor") { selectText.open(message.id) }
             }
         }
+        if let file = message.file {
+            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") { saving.toggle(load: loadFile) }
+                .accessibilityLabel("Save original file \(file.name)")
+        }
+        forwardAction
         if prefs.favorites && model.supportsFavorites {
             Button(model.isFavorite(message.id) ? "Remove favorite" : "Favorite", systemImage: model.isFavorite(message.id) ? "star.fill" : "star") {
                 if model.isFavorite(message.id) { favoriteRemoval = model.favoriteRemoval(for: message) }
                 else { Task { await model.setFavorite(message, value: true) } }
             }.disabled(model.starring.contains(message.id))
         }
-        if let file = message.file {
-            Button(saving.busy ? "Cancel download" : "Save original file", systemImage: "square.and.arrow.down") { saving.toggle(load: loadFile) }
-                .accessibilityLabel("Save original file \(file.name)")
-        }
+        if prefs.tags, let context = TagMenuContext(model: model, members: [message], key: message.id) { TagsSubmenu(context: context) }
+        if message.kind == .text, let edit { Button("Edit", systemImage: "pencil", action: edit).accessibilityIdentifier("edit-message") }
         Button("Delete", systemImage: "trash", role: .destructive) { confirmingRecall = true }
             .disabled(recalling).accessibilityIdentifier("recall-message")
     }

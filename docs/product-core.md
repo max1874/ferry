@@ -157,6 +157,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 - **Decided (Xalalau, 2026-12-05)**: when multiple timelines are active, Forward deliberately copies text to another active timeline, including Agent. It preserves the source and drafts; Agent submission follows the existing connector consent and permission boundary.
 - **Decided (Xalalau, 2026-12-05)**: enabling New messages exposes a per-timeline mute/unmute shortcut before Auto-cleanup. Its icon and text reflect notification state, and muting suppresses both ordinary and Agent notifications on that device.
 
+- **Decided (Xalalau, 2026-12-05)**: Web, Android and iOS message action menus use Reply → Copy → Forward → Favorite → Tags → Edit → Delete in that relative order. Contexts omit unavailable actions; text selection stays beside Copy, file/group saving occupies the corresponding file-action position, and destructive actions remain last.
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

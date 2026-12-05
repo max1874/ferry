@@ -1191,7 +1191,8 @@ function renderMessage(message) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  if (message.kind === 'text') actions.append(editControl(message, article), forwardControl(message, article), copyControl(row));
+  // Reply is prepended when opened; keep the remaining actions in reading order.
+  if (message.kind === 'text') actions.append(copyControl(row), forwardControl(message, article));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
@@ -1203,7 +1204,9 @@ function renderMessage(message) {
   if (article.classList.contains('is-current-device')) head.append(choice); else head.prepend(choice);
   const star = actionButton('Add to favorites', ACTION_ICON_PATHS.favorite); star.classList.add('favorite-action');
   star.addEventListener('click', () => { if (activeView === 'timeline') void favorites.toggle(row, star); });
-  actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row), retractControl(message)); article.append(actions);
+  actions.append(star, messageTags.menuItem(() => [{id:message.id, article}], () => chatVisible() && rendered.get(message.id) === row));
+  if (message.kind === 'text') actions.append(editControl(message, article));
+  actions.append(retractControl(message)); article.append(actions);
   rendered.set(message.id, row); batches.add(row); favorites.updateRow(message.id);
   if (message.agent === true) { interactions.markup(row); agentProgress.decorate(row); }
   if (rendered.size === 1) renderRecallToolbar();
