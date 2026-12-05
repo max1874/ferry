@@ -17,7 +17,7 @@ const browserSettings = (() => {
     else control(id).value = value;
     if (id === 'offer-long-paste') control('long-paste').disabled = !value;
     if (id === 'storage-enabled') control('storage-style').disabled = !value;
-    if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
+    if (id === 'theme') FerryTheme.apply(value);
     if (id === 'text-size') document.documentElement.dataset.textSize = value;
     if (id === 'show-favorites') document.documentElement.classList.toggle('no-favorites', !value);
     if (id === 'density') document.documentElement.dataset.density = value;
