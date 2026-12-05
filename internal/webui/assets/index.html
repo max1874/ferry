@@ -715,7 +715,8 @@
             <div class="settings-fields">
               <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-note" disabled>Show YouTube video previews</label></div>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-status youtube-preview-note" disabled>Show YouTube video previews</label></div>
+              <output id="youtube-preview-status" role="status"></output>
               <div class="panel-copy">
                 <p id="youtube-preview-note">Link previews use the shared switch under This server. Turning them on lets the server contact linked sites. YouTube video previews remain this browser’s separate choice.</p>
                 <details class="settings-detail">
