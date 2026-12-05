@@ -2796,7 +2796,7 @@ textInput.addEventListener("paste", async (event) => {
 textInput.addEventListener("keydown", (event) => {
   if (interactions.keydown(event)) return;
   if (document.querySelector("dialog[open]")) return;
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing &&
+  if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
       (preferences["enter-mode"] === "enter" || event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     if (!sendButton.disabled) composer.requestSubmit();

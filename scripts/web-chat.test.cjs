@@ -87,3 +87,27 @@ test('recall a selection once, preserve the rest on both clients', async t => {
   assert.equal(await peer.locator('article.message').count(), 1);
   assert.deepEqual(errors, []);
 });
+
+
+test('Enter sends only after keyboard composition ends and without Alt', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  await page.bringToFront();
+  await page.evaluate(() => {
+    window.fixtureSubmissions = 0;
+    document.querySelector('#composer').addEventListener('submit', () => window.fixtureSubmissions++);
+  });
+  await page.locator('#text').fill('Keep this draft while composing');
+  await page.locator('#text').press('Alt+Enter');
+  assert.equal(await page.evaluate(() => window.fixtureSubmissions), 0, 'Alt+Enter must not submit');
+  // Some IMEs expose the final key as Enter with isComposing=false and code 229.
+  for (const flags of [{isComposing: true}, {isComposing: false, keyCode: 229}]) {
+    await page.locator('#text').dispatchEvent('keydown', {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, ...flags});
+    assert.equal(await page.evaluate(() => window.fixtureSubmissions), 0, 'IME confirmation must not submit');
+  }
+  assert.match(await page.locator('#text').inputValue(), /Keep this draft while composing/);
+  await page.locator('#text').fill('Ready to send');
+  await page.locator('#text').press('Enter');
+  await row(peer, 'Ready to send').waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureSubmissions), 1);
+  assert.deepEqual(errors, []);
+});
