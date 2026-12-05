@@ -184,10 +184,17 @@ test('defaults: Agent replies on, everything else off; the section follows Writi
   assert.ok((await list.getByRole('checkbox').evaluateAll(boxes => boxes.map(b => b.checked))).every(c => !c));
   await list.getByLabel('Travel', {exact:true}).check();
   await s.getByRole('combobox', {name:'Notify for', exact:true}).selectOption('files');
-  if (process.env.FERRY_SCREENSHOTS) for (const width of [1280, 320]) {
+  for (const width of [1280, 320]) {
     await page.setViewportSize({width, height:840}); await s.scrollIntoViewIfNeeded();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await s.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `settings-notifications-${width}.png`)});
+    const layout = await list.evaluate(list => ({left:list.getBoundingClientRect().left,
+      rows:[...list.children].map(label => { const r=label.getBoundingClientRect(); return {left:r.left, top:r.top, bottom:r.bottom}; })}));
+    assert.ok(layout.rows[0].left > layout.left, 'selected timelines are indented beneath the scope');
+    for (let i = 1; i < layout.rows.length; i++) {
+      assert.ok(Math.abs(layout.rows[i].left - layout.rows[0].left) < 1, 'timeline choices share one column');
+      assert.ok(layout.rows[i].top >= layout.rows[i-1].bottom, 'each timeline has its own row');
+    }
+    if (process.env.FERRY_SCREENSHOTS) await s.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `settings-notifications-${width}.png`)});
   }
   assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter(k => k.includes('notify')).map(k => [k, localStorage[k]]))), {
     'ferry.web.v1.notify-new-messages':'true', 'ferry.web.v1.notify-timelines':'"selected"',
