@@ -422,3 +422,32 @@ test('without a secure context or the Notification API the options stay visible,
     await f.close();
   }
 });
+
+test('timeline mute is offered before auto-cleanup only with New messages on and suppresses Agent replies too', async t => {
+  const {clickChatAction} = require('./test-actions.cjs');
+  const f = await fixture(t);
+  const page = await f.open('?' + new URLSearchParams({timeline:M}));
+  assert.equal(await page.locator('#mute-timeline').isHidden(), true);
+  await openSettings(page);
+  await section(page).getByLabel('New messages', {exact:true}).check();
+  await page.locator('#timeline-button').click();
+  await page.locator('#chat-more').click();
+  assert.equal(await page.locator('#mute-timeline').innerText(), 'Mute timeline');
+  assert.equal(await page.locator('#mute-timeline').evaluate(e => e.nextElementSibling.id), 'auto-cleanup');
+  await page.locator('#mute-timeline').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.notify-muted')), JSON.stringify([M]));
+  await setView(page, false, false);
+  f.add(M, {agent:true, text:'Muted Agent answer'});
+  await poll(page);
+  await page.locator('#messages .message-text').filter({hasText:'Muted Agent answer'}).waitFor();
+  assert.deepEqual(await notes(page), []);
+  await page.reload();
+  await page.locator('#connection').filter({hasText:'Local'}).waitFor();
+  await page.locator('#chat-more').click();
+  assert.equal(await page.locator('#mute-timeline').innerText(), 'Unmute timeline');
+  await page.locator('#mute-timeline').click();
+  await setView(page, false, false);
+  f.add(M, {agent:true, text:'Unmuted Agent answer'});
+  await poll(page); await waitNotes(page, 1);
+  assert.equal((await notes(page))[0].title, 'The Agent replied');
+});

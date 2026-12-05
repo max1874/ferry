@@ -16,12 +16,14 @@ nonisolated struct NotifySettings: Equatable, Sendable {
         static let selected = "ferry.notify.selectedTimelines"
         static let filesOnly = "ferry.notify.filesOnly"
         static let preview = "ferry.notify.preview"
+        static let muted = "ferry.notify.mutedTimelines"
     }
 
     var agentReplies = true
     var newMessages = false
     var allTimelines = true
     var selected: Set<String> = []
+    var muted: Set<String> = []
     var filesOnly = false
     var showPreview = false
 
@@ -32,6 +34,8 @@ nonisolated struct NotifySettings: Equatable, Sendable {
         newMessages = defaults.object(forKey: Key.newMessages) as? Bool ?? false
         allTimelines = defaults.object(forKey: Key.allTimelines) as? Bool ?? true
         selected = Self.ids(defaults.string(forKey: Key.selected) ?? "")
+        muted = NotifyMuteStore.ids(defaults.string(forKey: Key.muted) ?? "",
+                                    origin: defaults.string(forKey: NotifyMuteStore.serverKey) ?? "")
         filesOnly = defaults.object(forKey: Key.filesOnly) as? Bool ?? false
         showPreview = defaults.object(forKey: Key.preview) as? Bool ?? false
     }
@@ -45,7 +49,28 @@ nonisolated struct NotifySettings: Equatable, Sendable {
 
     /// Whether a check reads this timeline at all.
     func tracks(_ timeline: TimelineInfo) -> Bool {
-        (agentReplies && timeline.protected) || (newMessages && (allTimelines || selected.contains(timeline.id)))
+        !muted.contains(timeline.id) &&
+            ((agentReplies && timeline.protected) || (newMessages && (allTimelines || selected.contains(timeline.id))))
+    }
+}
+
+/// Mutes belong to one server on this installation. In particular, Default on another server is independent.
+nonisolated enum NotifyMuteStore {
+    static let serverKey = "ferry.server.origin"
+
+    static func ids(_ raw: String, origin: String) -> Set<String> {
+        guard !origin.isEmpty, let data = raw.data(using: .utf8),
+              let stored = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [] }
+        return Set((stored[origin] ?? []).filter(ServerEndpoint.validTimelineID))
+    }
+
+    static func storing(_ ids: Set<String>, origin: String, in raw: String) -> String {
+        guard !origin.isEmpty else { return raw }
+        var stored = raw.data(using: .utf8).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
+        let valid = ids.filter(ServerEndpoint.validTimelineID).sorted()
+        stored[origin] = valid.isEmpty ? nil : valid
+        guard let data = try? JSONEncoder().encode(stored) else { return raw }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 
@@ -57,6 +82,18 @@ struct NotifyPreferences: DynamicProperty {
     @AppStorage(NotifySettings.Key.selected) var selectedList = ""
     @AppStorage(NotifySettings.Key.filesOnly) var filesOnly = false
     @AppStorage(NotifySettings.Key.preview) var showPreview = false
+    @AppStorage(NotifySettings.Key.muted) private var mutedList = ""
+    @AppStorage(NotifyMuteStore.serverKey) private var origin = ""
+
+    var mutedIDs: Set<String> {
+        get { NotifyMuteStore.ids(mutedList, origin: origin) }
+        nonmutating set { mutedList = NotifyMuteStore.storing(newValue, origin: origin, in: mutedList) }
+    }
+
+    func timelineMuted(_ timeline: TimelineInfo) -> Bool {
+        mutedIDs.contains(timeline.id) ||
+            !((agentReplies && timeline.protected) || (newMessages && (allTimelines || selectedIDs.contains(timeline.id))))
+    }
 
     var selectedIDs: Set<String> {
         get { NotifySettings.ids(selectedList) }
@@ -78,7 +115,7 @@ nonisolated enum NotifyRules {
     /// Which notification, if any, a new forward-feed row deserves. Edits, recalls and tag changes never reach
     /// here: only rows past the stored cursor do. The Agent's replies follow `Agent replies` alone.
     static func kind(of message: MessagePayload, in timeline: TimelineInfo, settings: NotifySettings, viewing: Bool) -> NotifyKind? {
-        guard !message.isCurrentDevice, !viewing else { return nil }
+        guard !message.isCurrentDevice, !viewing, !settings.muted.contains(timeline.id) else { return nil }
         if message.agent && timeline.protected { return settings.agentReplies ? .agentReply : nil }
         guard settings.newMessages, settings.allTimelines || settings.selected.contains(timeline.id) else { return nil }
         if settings.filesOnly && message.kind != .file { return nil }
@@ -330,6 +367,10 @@ struct NotificationSettingsSection: View {
                     Text("Files only").tag(true)
                 }
             }
+            if catalog.contains(where: { prefs.mutedIDs.contains($0.id) }) {
+                Text("Muted timelines do not notify, including Agent replies. Unmute them from their More options menu.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Toggle("Show message preview", isOn: option(prefs.$showPreview, asks: false))
             if prefs.showPreview && model.localLock.enabled {
                 Text("Previews stay hidden while the local lock is on.").font(.footnote).foregroundStyle(.secondary)
@@ -361,9 +402,12 @@ struct NotificationSettingsSection: View {
     }
 
     private func chosen(_ id: String) -> Binding<Bool> {
-        Binding(get: { prefs.selectedIDs.contains(id) }, set: { on in
+        Binding(get: { prefs.selectedIDs.contains(id) && !prefs.mutedIDs.contains(id) }, set: { on in
             var ids = prefs.selectedIDs
-            if on { ids.insert(id) } else { ids.remove(id) }
+            if on {
+                ids.insert(id)
+                var muted = prefs.mutedIDs; muted.remove(id); prefs.mutedIDs = muted
+            } else { ids.remove(id) }
             prefs.selectedIDs = ids
             model.notificationPreferencesChanged(turnedOn: false)
         })

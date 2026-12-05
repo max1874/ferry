@@ -3,18 +3,18 @@
 // display preferences. Cursors stay in memory for one session; no message text
 // is stored. The open timeline uses the chat's own feed; other enabled
 // timelines get a small forward-only read every 15 seconds.
-function createNotifications({session, room, rooms, managed, request, lostSession, open}) {
+function createNotifications({session, room, rooms, managed, request, lostSession, open, menuVisible = () => true, menuChanged = () => {}}) {
   const $ = id => document.getElementById(id);
   const prefix = 'ferry.web.v1.', askedKey = prefix + 'notify-turn-asked';
   const defaults = {'notify-agent-replies': true, 'notify-new-messages': false, 'notify-timelines': 'all',
-    'notify-selected': [], 'notify-for': 'all', 'notify-preview': false};
+    'notify-selected': [], 'notify-muted': [], 'notify-for': 'all', 'notify-preview': false};
   const choices = {'notify-timelines': ['all', 'selected'], 'notify-for': ['all', 'files']};
   const values = {...defaults};
   const CADENCE = 15000, PAGE = 50, PAGES = 4, FRESH = 5000, EXCERPT = 100;
   const roomID = /^(?:default|[a-f0-9]{32})$/, integer = n => Number.isSafeInteger(n) && n >= 0;
   const section = $('notification-settings'), status = $('notify-status'), list = $('notify-timeline-list');
   const agent = $('notify-agent-replies'), messages = $('notify-new-messages'), scope = $('notify-timelines');
-  const kind = $('notify-for'), preview = $('notify-preview');
+  const kind = $('notify-for'), preview = $('notify-preview'), mute = $('mute-timeline');
   const boxes = new Map(); // Timeline ID → its checkbox in the Selected timelines checklist.
   const notes = new Map(); // Tag → the shown notification; the same tag replaces a burst.
   let state = null, pendingOpen = null, lastManaged = '', failed = false, asked = false;
@@ -30,7 +30,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
 
   function valid(key, value) {
     if (typeof defaults[key] === 'boolean') return typeof value === 'boolean';
-    if (key === 'notify-selected') return Array.isArray(value) && value.length <= 256 &&
+    if (key === 'notify-selected' || key === 'notify-muted') return Array.isArray(value) && value.length <= 256 &&
       value.every(id => typeof id === 'string' && roomID.test(id)) && new Set(value).size === value.length;
     return choices[key].includes(value);
   }
@@ -76,6 +76,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
     const listed = catalog(), agentRoom = values['notify-agent-replies'] ? managedID(listed) : '';
     const all = values['notify-timelines'] === 'all', picked = values['notify-selected'], out = new Map();
     for (const r of listed) {
+      if (values['notify-muted'].includes(r.id)) continue;
       const agentReplies = r.id === agentRoom;
       const newMessages = values['notify-new-messages'] && (all || picked.includes(r.id));
       if (agentReplies || newMessages) out.set(r.id, {agentReplies, newMessages});
@@ -84,6 +85,30 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
   }
   // The open timeline is read by the chat feed, never twice.
   const others = s => [...watched().keys()].filter(id => id !== room() && !s.missing.has(id));
+
+  function syncMenu() {
+    if (!mute) return;
+    mute.hidden = !values['notify-new-messages'] || !session() || !menuVisible();
+    const enabled = watched().has(room());
+    const label = enabled ? 'Mute timeline' : 'Unmute timeline';
+    mute.querySelector('span').textContent = label;
+    mute.setAttribute('aria-label', label);
+    mute.querySelector('path').setAttribute('d', enabled
+      ? 'M3 3l18 18M9 5a6 6 0 0 1 9 5v4l2 3H9M6 9v5l-2 3h1M10 21h4'
+      : 'M18 8a6 6 0 0 0-12 0v6l-2 3h16l-2-3zM10 21h4');
+    menuChanged();
+  }
+  if (mute) mute.onclick = () => {
+    if (mute.hidden || !session()) return;
+    const id = room(), silenced = values['notify-muted'];
+    const selected = values['notify-selected'];
+    const enabled = watched().has(id);
+    if (enabled) save('notify-muted', [...silenced, id]);
+    else {
+      if (values['notify-timelines'] === 'selected' && !selected.includes(id) && !save('notify-selected', [...selected, id])) return;
+      if (save('notify-muted', silenced.filter(other => other !== id))) ask();
+    }
+  };
 
   function renderList() {
     const listed = catalog(), ok = supported();
@@ -114,6 +139,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
     if (kind.value !== values['notify-for']) kind.value = values['notify-for'];
     list.hidden = !values['notify-new-messages'] || values['notify-timelines'] !== 'selected';
     renderList();
+    syncMenu();
     $('notify-lock-note').hidden = !lockSet();
     const text = !ok ? 'Browser notifications need HTTPS or localhost.' : !anyOn() ? '' :
       Notification.permission === 'denied' ? 'Notifications are blocked. Allow them in browser settings.' :
@@ -122,6 +148,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
   }
   function changed() {
     render();
+    for (const [tag, note] of notes) if (!watched().has(tag.slice('ferry-timeline-'.length))) { note.close(); notes.delete(tag); }
     if (state) { state.last = -Infinity; prune(state); } // Seed newly enabled timelines on the next poll.
   }
 
@@ -204,7 +231,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
     return chars.length > EXCERPT ? chars.slice(0, EXCERPT).join('') + '…' : chars.join('');
   }
   function show(s, id, m) {
-    if (state !== s || !granted() || viewedElsewhere(id)) return;
+    if (state !== s || !granted() || !watched().has(id) || viewedElsewhere(id)) return;
     const name = catalog().find(r => r.id === id)?.name || 'Ferry';
     const detail = values['notify-preview'] && !lockSet(), sender = typeof m.sender_name === 'string' && m.sender_name.trim();
     const title = detail ? `${sender || 'Ferry'} · ${name}` : m.agent === true ? 'The Agent replied' : `New message in ${name}`;
@@ -339,6 +366,7 @@ function createNotifications({session, room, rooms, managed, request, lostSessio
       } catch { /* Without storage, still ask only once in this tab. */ }
       asked = true; ask();
     },
+    syncMenu,
     catalogChanged() { if (state) state.missing.clear(); changed(); },
     reset,
   };

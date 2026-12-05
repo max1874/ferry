@@ -49,7 +49,7 @@ class NotificationsTest {
             selected = setOf(work.id, "default"), filesOnly = true, showPreview = true)
         assertEquals(custom, NotificationPrefs.decode(custom.encode()))
         val json = JSONObject(custom.encode())
-        assertEquals(setOf("agentReplies", "newMessages", "timelines", "selected", "filesOnly", "showPreview"), json.keys().asSequence().toSet())
+        assertEquals(setOf("agentReplies", "newMessages", "timelines", "selected", "filesOnly", "showPreview", "muted"), json.keys().asSequence().toSet())
         assertEquals("selected", json.getString("timelines"))
         assertEquals(listOf("0123456789abcdef0123456789abcdef", "default"), List(json.getJSONArray("selected").length()) { json.getJSONArray("selected").getString(it) })
         // One missing field keeps its default; unknown or malformed values never select anything.

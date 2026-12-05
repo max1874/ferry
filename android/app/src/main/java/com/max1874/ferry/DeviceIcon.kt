@@ -24,6 +24,9 @@ private val devicePaths = mapOf(
     DeviceKind.BROWSER to listOf("M4 8h16", "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6", "M8 4v4"),
 )
 
+internal val timelineBellIconPaths = listOf("M10 20a2 2 0 0 0 4 0", "M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z")
+internal val timelineBellOffIconPaths = listOf("M3 3l18 18", "M10 20a2 2 0 0 0 4 0", "M5 17h12", "M7 14V9", "M10 4a5 5 0 0 1 7 5v4", "M5 17l2-3")
+
 // Message actions, from the same Tabler set as the Web app.
 val copyIconPaths = listOf(
     "M7 9.667A2.667 2.667 0 0 1 9.667 7h8.666A2.667 2.667 0 0 1 21 9.667v8.666A2.667 2.667 0 0 1 18.333 21H9.667A2.667 2.667 0 0 1 7 18.333z",
