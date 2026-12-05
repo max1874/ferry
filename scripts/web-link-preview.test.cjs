@@ -53,7 +53,7 @@ test('link previews stay off until explicit opt-in and retain one original link 
     for (const text of titles.values()) await card.getByText(text, {exact:true}).waitFor();
     assert.equal(await card.locator('.message-text').textContent(), raw);
     assert.deepEqual(await card.locator('a').evaluateAll(as => as.map(a=>[a.textContent, a.getAttribute('href')])),
-      [[site,site], [repo,repo], [video,video], [titles.get(video),video]]);
+      [[site,site], [repo,repo], [video,video], [titles.get(site),site], [titles.get(repo),repo], [titles.get(video),video]]);
     assert.equal(await card.locator('.message-body :is(button:not(.youtube-play),input,iframe)').count(), 0);
     assert.equal(await card.locator('button.youtube-play > img').count(), 1);
     assert.deepEqual(previewRequests.filter(r=>r.frame().page()===client).map(r=>r.postDataJSON().url), [site,repo,video]);

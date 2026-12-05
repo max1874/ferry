@@ -171,11 +171,9 @@ class FerryLinkPreview extends HTMLElement {
       this[done] = true;
       if (data.title) {
         const title = document.createElement('strong');
-        if (this.link.id) {
-          const original = webAnchor(this.link.href, data.title);
-          original.title = 'Open original video on YouTube';
-          title.append(original);
-        } else title.textContent = data.title;
+        const original = webAnchor(this.link.href, data.title);
+        original.title = this.link.id ? 'Open original video on YouTube' : this.link.href;
+        title.append(original);
         this.prepend(title);
       }
       if (data.description) {

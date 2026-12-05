@@ -104,6 +104,9 @@ The Web individual-download list shows 25 attachments per page, with Previous/Ne
 
 ## Optional link previews
 
+**Decided (Xalalau, 2026-12-05)**: a preview title opens its original message URL on Web, Android and iOS. The destination keeps the query and fragment, including YouTube timestamps; provider metadata lookup does not replace the navigation destination. A title click is an explicit browser/app action, while YouTube thumbnail playback remains separate.
+
+
 Link previews are **one switch for the whole server**, and it starts **off**, in **Address only** mode. The original address remains usable. Any connected device can turn it on under Settings › This server, after a disclosure: while it is on, visible links **sent from any device** cause **your Ferry server to contact the linked site**, and every device on the server shows cards. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
 
 Cards use published titles, descriptions and, where eligible, a small same-site image. Unsupported pages, redirects, unavailable sites or unhelpful metadata can leave only the original address. Ferry does not invent a title to make a failed preview look complete.
