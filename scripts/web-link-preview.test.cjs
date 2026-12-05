@@ -69,3 +69,86 @@ test('link previews stay off until explicit opt-in and retain one original link 
   assert.equal(await peer.locator('iframe').count(), 0);
   assert.deepEqual(errors, []);
 });
+
+test('YouTube dependency warning preserves browser opt-in through pending writes and recovery', async t => {
+  const {page, errors} = await startFixture(t);
+  const youtube = page.locator('#auto-youtube-thumbnails');
+  const global = page.locator('#link-previews');
+  const warning = page.locator('#youtube-preview-status');
+  const status = page.locator('#link-previews-status');
+  const stored = () => page.evaluate(() => localStorage.getItem('ferry.web.v1.auto-youtube-thumbnails'));
+  const blocked = async () => {
+    assert.ok(await youtube.isDisabled());
+    assert.ok(await warning.isVisible());
+    assert.equal(await warning.textContent(), 'YouTube video previews are disabled while “Show link previews” is off.');
+  };
+  await openView(page, 'settings');
+  await page.locator('#link-previews:enabled').waitFor();
+  assert.equal(await youtube.isChecked(), false, 'YouTube still defaults off');
+  assert.equal(await stored(), null);
+  await blocked();
+  assert.equal(await warning.getAttribute('role'), 'status');
+  assert.match(await youtube.getAttribute('aria-describedby'), /\byoutube-preview-status\b/);
+
+  await global.check();
+  await status.filter({hasText: 'On for every device on this server.'}).waitFor();
+  assert.equal(await warning.textContent(), '');
+  assert.equal(await youtube.isChecked(), false, 'The shared switch cannot opt this browser in');
+  await youtube.check();
+
+  // A pending shared write must not consume or reset browser preference changes.
+  const endpoint = '**/api/v1/settings/link-previews';
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const arrived = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/settings/link-previews'));
+  await page.route(endpoint, async route => {
+    if (route.request().method() === 'PUT') await held;
+    return route.continue();
+  });
+  try {
+    await global.uncheck();
+    await arrived;
+    assert.equal(await warning.textContent(), '', 'The submitted value is not confirmed yet');
+    assert.equal(await youtube.isDisabled(), false);
+    await youtube.uncheck();
+    assert.equal(await stored(), null);
+    await youtube.check();
+    assert.equal(await stored(), 'true');
+  } finally { release(); }
+  await status.filter({hasText: 'Off for every device on this server.'}).waitFor();
+  await page.unroute(endpoint);
+  await blocked();
+  assert.ok(await youtube.isChecked(), 'Disabling previews preserves the saved opt-in');
+  assert.equal(await stored(), 'true');
+
+  await page.reload();
+  await page.locator('#composer').waitFor();
+  await openView(page, 'settings');
+  await page.locator('#link-previews:enabled').waitFor();
+  await blocked();
+  assert.ok(await youtube.isChecked(), 'The preference survives a reload while unavailable');
+
+  // The write reaches the real server, but its response is lost. Reopening
+  // Settings must recover the actual value without touching the local opt-in.
+  let committed;
+  await page.route(endpoint, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    committed = await response.json();
+    return route.fulfill({status: 503, json: {error: {message: 'Response unavailable'}}});
+  });
+  await global.check();
+  await status.filter({hasText: 'Could not confirm link previews.'}).waitFor();
+  assert.equal(committed.enabled, true, 'The server actually accepted the shared change');
+  await blocked();
+  assert.ok(await youtube.isChecked());
+  await page.unroute(endpoint);
+  await page.locator('#timeline-button').click();
+  await openView(page, 'settings');
+  await page.locator('#link-previews:checked:enabled').waitFor();
+  assert.equal(await warning.textContent(), '');
+  assert.equal(await youtube.isDisabled(), false);
+  assert.ok(await youtube.isChecked());
+  assert.equal(await stored(), 'true');
+  assert.deepEqual(errors, []);
+});

@@ -1,6 +1,6 @@
 // A document owns exactly one timeline. Switching opens a fresh document; no
 // mutable "last selected room" for another tab, a queued file or a late callback.
-function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, draftState, ordinary, disabledRoom, onListChange}) {
+function createTimelines({session, request, lostSession, onReadyChange, onLost, onClear, busy, dirty, leaveDirty = dirty, saveDraft = () => true, draftState, ordinary, disabledRoom, onListChange}) {
   const $ = id => document.getElementById(id);
   const ids = new URLSearchParams(location.search).getAll('timeline');
   const id = !ids.length ? 'default' : ids.length === 1 ? ids[0] : '';
@@ -150,10 +150,11 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
       status.textContent = 'Wait for the current transfer or change to finish, or cancel it first.'; return false;
     };
     if (!current() || !idle()) return;
-    if (dirty()) {
+    if (!saveDraft()) { status.textContent = 'The text draft could not be saved. Try again, shorten it, or copy and clear the text before leaving this timeline.'; return; }
+    if (leaveDirty()) {
       const before = draftState();
       const accepted = await requestConfirmation({title: 'Leave this timeline?',
-        message: 'Leave this timeline and discard unsent text, edits and queued attachments? Nothing will be sent to another timeline.',
+        message: 'Your text draft stays saved on this device. Leave this timeline and discard other unsent work, including edits and queued attachments? Nothing will be sent to another timeline.',
         action: 'Discard and leave', destructive: true, isCurrent: current});
       if (accepted !== true || !current() || !idle()) return;
       const now = draftState();
@@ -163,11 +164,13 @@ function createTimelines({session, request, lostSession, onReadyChange, onLost, 
   }
   function navigate(target) {
     if (!validID(target) || leaving || !session()) return;
+    if (!saveDraft()) { switchStatus.textContent = 'The text draft could not be saved. Try again, shorten it, or copy and clear the text before leaving this timeline.'; return; }
     leaving = true; stopRefresh();
     location.assign(target === 'default' ? '/' : `/?timeline=${target}`);
   }
   window.addEventListener('beforeunload', event => {
-    if (supported && !leaving && (dirty() || busy())) { event.preventDefault(); event.returnValue = ''; }
+    const saved = saveDraft();
+    if (supported && !leaving && (!saved || leaveDirty() || busy())) { event.preventDefault(); event.returnValue = ''; }
   });
   const problemOpen = () => !ready && !$('timeline-problem').hidden;
   $('timeline-retry').onclick = () => reviewLeave(problem, problemOpen, () => { leaving = true; location.reload(); });

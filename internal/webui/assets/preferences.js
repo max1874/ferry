@@ -17,7 +17,7 @@ const browserSettings = (() => {
     else control(id).value = value;
     if (id === 'offer-long-paste') control('long-paste').disabled = !value;
     if (id === 'storage-enabled') control('storage-style').disabled = !value;
-    if (id === 'theme') document.documentElement.dataset.theme = value === 'system' ? (dark.matches ? 'dark' : 'light') : value;
+    if (id === 'theme') FerryTheme.apply(value);
     if (id === 'text-size') document.documentElement.dataset.textSize = value;
     if (id === 'show-favorites') document.documentElement.classList.toggle('no-favorites', !value);
     if (id === 'density') document.documentElement.dataset.density = value;
@@ -58,3 +58,11 @@ const browserSettings = (() => {
   }
   return {values, bind};
 })();
+
+// Availability follows the confirmed server switch; the browser's opt-in is kept.
+function renderYouTubeAvailability(enabled) {
+  document.getElementById('auto-youtube-thumbnails').disabled = !enabled;
+  const status = document.getElementById('youtube-preview-status');
+  const message = enabled ? '' : 'YouTube video previews are disabled while “Show link previews” is off.';
+  if (status.textContent !== message) status.textContent = message;
+}

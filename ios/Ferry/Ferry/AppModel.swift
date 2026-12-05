@@ -56,7 +56,17 @@ final class AppModel {
 
     var deviceName: String
     var accessPassword = ""
-    var draft = "" { didSet { draftRevision &+= 1 } }
+    var draft = "" {
+        didSet {
+            draftRevision &+= 1
+            if !restoringComposerDraft {
+                if draftScope == nil { unboundDraftChanged = true }
+                draftNeedsRestore = false
+                persistComposerDraft()
+            }
+        }
+    }
+    private(set) var draftStorageIssue: String?
     private(set) var replyDraft: ReplyDraft?
     private(set) var supportsReplies = false
     private(set) var supportsReplyGroups = false
@@ -117,6 +127,13 @@ final class AppModel {
     private let client: any FerryServicing
     private let credentials: CredentialStoring
     private let defaults: UserDefaults
+    private let draftStore: ComposerDraftStore
+    private var draftScope: ComposerDraftScope?
+    private var restoringComposerDraft = false
+    private var draftNeedsRestore = false
+    private var unboundDraftChanged = false
+    private var draftOwnerWriteFailed = false
+    private var draftRetirements: Set<ComposerDraftScope> = []
     private var endpoint: ServerEndpoint?
     private var token: String?
     private var sessionConfirmed = false
@@ -156,6 +173,7 @@ final class AppModel {
     private var lastStorage: ServerStorage?
     private static let storageInterval: Duration = .seconds(60)
     private var sendTask: Task<MessagePayload, Error>?
+    private var forwardingText = false
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
     let integrations = IntegrationsPanel()
@@ -165,12 +183,14 @@ final class AppModel {
     static let queueLimit = 16
 
     init(client: any FerryServicing = FerryClient(), credentials: CredentialStoring = KeychainCredentialStore(),
-         defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil) {
+         defaults: UserDefaults = .standard, voice: VoiceRecording? = nil, camera: CameraCapture? = nil,
+         draftStore: ComposerDraftStore? = nil) {
         self.voice = voice ?? VoiceRecording()
         self.camera = camera ?? CameraCapture()
         self.client = client
         self.credentials = credentials
         self.defaults = defaults
+        self.draftStore = draftStore ?? ComposerDraftStore(defaults: defaults)
         // Keychain tokens outlive an uninstall; UserDefaults, which holds the server and the local lock, does not.
         // A token found on a fresh install would reconnect without the lock that guarded it. An upgrade keeps
         // its server address, so only a reinstall loses the tokens, as clearing app data does on Android.
@@ -184,6 +204,120 @@ final class AppModel {
         deviceName = UIDevice.current.name
         localLock.privacyChanged = { [weak self] in self?.notifier.clear() }
         if localLock.hidesNotificationPreviews { notifier.clear() }
+    }
+
+    /// Synchronous writes belong to the authenticated scope, never to a late network callback.
+    @discardableResult private func persistComposerDraft() -> Bool {
+        guard let scope = draftScope else {
+            if unboundDraftChanged { draftStorageIssue = "Connect to this server before this draft can be saved locally." }
+            return !unboundDraftChanged
+        }
+        guard !draftNeedsRestore, scope.origin == endpoint?.origin, scope.device == currentDevice?.id,
+              scope.timeline == timeline.id, sessionConfirmed, let token else { return false }
+        do {
+            if draftOwnerWriteFailed {
+                try draftStore.rememberOwner(scope, credential: token)
+                draftOwnerWriteFailed = false
+            }
+            try draftStore.save(draft, for: scope)
+            if draftRetirements.isEmpty { draftStorageIssue = nil }
+            return true
+        } catch {
+            draftStorageIssue = "Could not save this draft locally. \(Self.readable(error))"
+            return false
+        }
+    }
+
+    private func restoreComposerDraft() {
+        guard let endpoint, let device = currentDevice, ProfileIdentity.validID(device.id) else { return }
+        let scope = ComposerDraftScope(origin: endpoint.origin, device: device.id, timeline: timeline.id)
+        guard scope != draftScope else { return }
+        if let previous = draftScope {
+            closeComposerDraft(retiring: previous.origin != scope.origin || previous.device != scope.device)
+        }
+        draftScope = scope
+        do {
+            if let token { try draftStore.rememberOwner(scope, credential: token) }
+            draftOwnerWriteFailed = false
+        } catch {
+            draftOwnerWriteFailed = true
+            draftStorageIssue = "Could not save this draft's local identity. \(Self.readable(error))"
+        }
+        // Typing or explicitly clearing while authentication was offline is newer than disk.
+        if unboundDraftChanged {
+            unboundDraftChanged = false
+            persistComposerDraft()
+        } else { readComposerDraft() }
+    }
+
+    private func readComposerDraft() {
+        guard let scope = draftScope else { return }
+        do {
+            let saved = try draftStore.load(scope)
+            restoringComposerDraft = true
+            draft = saved
+            restoringComposerDraft = false
+            draftNeedsRestore = false
+            if draftRetirements.isEmpty && !draftOwnerWriteFailed { draftStorageIssue = nil }
+        } catch {
+            draftNeedsRestore = true
+            draftStorageIssue = "Could not restore this draft. \(Self.readable(error))"
+        }
+    }
+
+    func retryComposerDraft() {
+        guard isActive, !localLock.locked else { return }
+        retryDraftRetirements()
+        if draftNeedsRestore { readComposerDraft() }
+        if !draftNeedsRestore { persistComposerDraft() }
+    }
+
+    private func retryDraftRetirements() {
+        for scope in draftRetirements {
+            do { try draftStore.retire(scope); draftRetirements.remove(scope) }
+            catch { draftStorageIssue = "Could not remove the previous profile's local drafts. \(Self.readable(error))" }
+        }
+    }
+
+    /// Called by the existing Change server action, including drafts in timelines not currently open.
+    func requiresServerChangeConfirmation() -> Bool {
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty { return true }
+        do {
+            guard let scope = try knownComposerDraftScope() else { return false }
+            return try draftStore.hasSavedDrafts(scope)
+        } catch { return true }
+    }
+
+    private func knownComposerDraftScope() throws -> ComposerDraftScope? {
+        if let draftScope { return draftScope }
+        guard let endpoint else { return nil }
+        if let device = currentDevice, ProfileIdentity.validID(device.id) {
+            return ComposerDraftScope(origin: endpoint.origin, device: device.id, timeline: endpoint.timeline)
+        }
+        guard let token else { return nil }
+        return try draftStore.owner(origin: endpoint.origin, credential: token)
+    }
+
+    /// Resetting in-memory UI must never publish an empty draft to its previous timeline.
+    private func closeComposerDraft(retiring: Bool) {
+        var scope = draftScope
+        if retiring, scope == nil {
+            do { scope = try knownComposerDraftScope() }
+            catch { draftStorageIssue = "Could not identify the retired draft owner. \(Self.readable(error))" }
+        }
+        if let scope {
+            if retiring {
+                draftRetirements.insert(scope)
+                retryDraftRetirements()
+            } else { persistComposerDraft() }
+        }
+        draftScope = nil
+        draftNeedsRestore = false
+        draftOwnerWriteFailed = false
+        unboundDraftChanged = false
+        restoringComposerDraft = true
+        draft = ""
+        restoringComposerDraft = false
     }
 
     var canSend: Bool {
@@ -865,13 +999,15 @@ final class AppModel {
 
     /// Work that must finish (or be stopped) before leaving the timeline.
     var timelineBusy: Bool {
-        agent.pending?.busy == true || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
+        agent.pending?.busy == true || forwardingText || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
             || timelineEditor?.busy == true || autoCleanup?.working == .saving
     }
 
-    /// Unsent work that a timeline switch would discard.
-    var hasUnsentWork: Bool {
-        agent.media != nil || agent.pending?.unknown == true || replyDraft != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || voice.busy || camera.busy || preparingFiles
+    /// Text survives a timeline switch; other pending work still needs a discard decision.
+    var hasUnsentWork: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasTransientUnsentWork }
+
+    private var hasTransientUnsentWork: Bool {
+        agent.media != nil || agent.pending?.unknown == true || replyDraft != nil || !files.isEmpty || voice.busy || camera.busy || preparingFiles
     }
 
     /// Read the shared catalog. A server without named timelines leaves the app on Default only.
@@ -906,14 +1042,15 @@ final class AppModel {
         }
     }
 
-    /// Switching never carries the draft, queue or a capture along. Busy work must finish first;
-    /// unsent work needs an explicit discard. `preparing` covers view-owned queue preparation.
+    /// Text stays with its original timeline. Busy work must finish first; queued files,
+    /// replies and captures still need an explicit discard before leaving.
     func requestTimeline(_ target: TimelineInfo, preparing: Bool = false) {
         guard isActive, !localLock.locked, currentDevice != nil, target.id != timeline.id,
               let listed = timelines.first(where: { $0.id == target.id }) else { return }
         let next = TimelineInfo(id: listed.id, name: listed.name, protected: listed.protected || target.protected)
         if timelineBusy || preparing { timelineError = Self.switchBusy; return }
-        if hasUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
+        guard persistComposerDraft() else { timelineError = draftStorageIssue; return }
+        if hasTransientUnsentWork { pendingTimeline = next; timelineError = nil } else { openTimeline(next) }
     }
 
     func cancelTimelineSwitch() { pendingTimeline = nil }
@@ -929,6 +1066,7 @@ final class AppModel {
     /// Cancels all old content reads and starts an independently scoped feed.
     private func openTimeline(_ target: TimelineInfo) {
         guard let endpoint, let token, let scoped = try? endpoint.scoped(target.id) else { return }
+        guard persistComposerDraft() else { timelineError = draftStorageIssue; return }
         let catalog = timelines
         let current = resetSession(endpoint: scoped, token: token)
         timeline = target; timelines = catalog
@@ -937,6 +1075,91 @@ final class AppModel {
     }
 
     func dismissTimelineNotice() { timelineNotice = nil; timelineError = nil }
+
+    func canForward(_ message: MessagePayload) -> Bool {
+        message.kind == .text && !plainFeed && currentHistoryRow(message) != nil &&
+            timelines.contains { $0.id != timeline.id }
+    }
+
+    func refreshForwardingDestinations() async throws {
+        guard !plainFeed else { throw TransferIssue("Update the Ferry server to forward between timelines.") }
+        let list = try await foreground { try await $0.timelines(endpoint: $1, token: $2) }
+        timelines = list
+    }
+
+    func forwardingAgentStatus(to id: String) async throws -> LocalAIStatus {
+        let status = try await foreground { try await $0.localAI(endpoint: $1, token: $2, enabled: nil, revision: nil) }
+        guard status.timelineID == id else { throw TransferIssue("This timeline is no longer connected to an AI connector.") }
+        return status
+    }
+
+    /// Explicit forwarding has its own operation; it never borrows or clears either timeline's draft.
+    func forwardText(_ original: MessagePayload, to destination: TimelineInfo, requestID: String,
+                     expectedBinding: String?) async throws -> MessageForwardOutcome {
+        guard !forwardingText, canForward(original), let text = original.text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536,
+              destination.id != timeline.id else { throw TransferIssue("This message cannot be forwarded now.") }
+        let current = generation, source = timeline.id
+        forwardingText = true
+        defer { if current == generation { forwardingText = false } }
+        try await refreshForwardingDestinations()
+        guard timelines.contains(where: { $0.id == source }),
+              let target = timelines.first(where: { $0.id == destination.id }),
+              target.protected == destination.protected else {
+            throw TransferIssue("The destination changed or is no longer active. Refresh the timelines.")
+        }
+        let status: LocalAIStatus?
+        if target.protected { status = try await forwardingAgentStatus(to: target.id) } else { status = nil }
+        if let status {
+            guard status.enabled, status.canOperate, status.online else {
+                throw TransferIssue("The Agent must be enabled and online, and this device must be allowed to submit turns.")
+            }
+            guard status.revision == expectedBinding else {
+                throw TransferIssue("The AI connector binding changed. Refresh and review the destination again.")
+            }
+        }
+        guard let live = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: original.sequence, liveOnly: true) }),
+              live.id == original.id, live.kind == .text, live.text == text, live.editSequence == original.editSequence,
+              !isRecalled(original.id), current == generation else {
+            throw TransferIssue("The original changed or was deleted. Close and review it again.")
+        }
+        let body = try status.map {
+            // Forwarded text is always literal, including a leading slash. It cannot choose a connector command.
+            try IntegrationJSON.interactionBody(id: requestID, revision: $0.revision, kind: .prompt, text: text, callback: nil)
+        }
+        var dispatched = false
+        do {
+            let outcome: MessageForwardOutcome = try await foreground { client, endpoint, token in
+                let scoped = try endpoint.scoped(target.id)
+                dispatched = true
+                if let body {
+                    let receipt = try await client.submitInteraction(endpoint: scoped, token: token, timeline: target.id,
+                                                                     body: body, id: requestID)
+                    return .agent(receipt)
+                }
+                let receipt = try await client.forwardText(endpoint: scoped, token: token, text: text)
+                guard receipt.kind == .text, receipt.text == text, receipt.sequence > 0,
+                      receipt.id != original.id, TimelineJSON.hex(receipt.id) else {
+                    throw FerryClient.ClientError.invalidResponse
+                }
+                return .shared
+            }
+            if case .agent(let receipt) = outcome { agentTurnAdmitted(receipt.id, timeline: target.id, submitted: true) }
+            return outcome
+        } catch {
+            guard dispatched else { throw error }
+            if Self.definiteRefusal(error) != nil || error as? FerryClient.ClientError == .unauthorized { throw error }
+            return .uncertain(Self.readable(error), agentRequest: target.protected ? requestID : nil)
+        }
+    }
+
+    func forwardingReceipt(_ id: String, timeline: String) async throws -> AIReceipt {
+        let receipt = try await foreground {
+            try await $0.interactionReceipt(endpoint: $1, token: $2, timeline: timeline, id: id)
+        }
+        agentTurnAdmitted(receipt.id, timeline: timeline, submitted: false)
+        return receipt
+    }
 
     // ---- Clear history ---------------------------------------------------------------------------
 
@@ -1298,7 +1521,7 @@ final class AppModel {
             let claim = try await task.value
             guard ticket == serverChangeTicket, current == generation, changingServer, isActive, !localLock.locked else { return }
             // Only the acknowledged replacement retires the original session and draft.
-            let next = resetSession(endpoint: target, token: claim.token)
+            let next = resetSession(endpoint: target, token: claim.token, retireDrafts: true)
             currentDevice = claim.device; deviceName = name; serverAddress = target.origin
             defaults.set(target.origin, forKey: Self.serverKey)
             do {
@@ -1322,12 +1545,13 @@ final class AppModel {
         } catch {
             removalError = error.localizedDescription
         }
-        _ = resetSession(endpoint: endpoint, token: nil)
+        _ = resetSession(endpoint: endpoint, token: nil, retireDrafts: true)
         phase = .setup
         statusMessage = removalError
     }
 
     func setActive(_ active: Bool) {
+        if !active { persistComposerDraft() }
         isActive = active
         if !active { interruptAgent() }
         if !active {
@@ -1370,6 +1594,7 @@ final class AppModel {
     func didBackground() { voice.cancel(); camera.cancel(); if localLock.enabled { lockNow() } else { retireServerChange() } }
 
     func lockNow() {
+        persistComposerDraft()
         interruptAgent()
         replyDraft = nil
         tags.dropPanel()
@@ -1610,7 +1835,8 @@ final class AppModel {
         }
     }
 
-    private func resetSession(endpoint: ServerEndpoint, token: String?) -> UUID {
+    private func resetSession(endpoint: ServerEndpoint, token: String?, retireDrafts: Bool = false) -> UUID {
+        closeComposerDraft(retiring: retireDrafts)
         resetAgent()
         rememberNotificationCursor()
         if self.endpoint?.origin != endpoint.origin || self.token != token {
@@ -1667,9 +1893,8 @@ final class AppModel {
         messageStates = [:]
         retracting = []
         recallSelection = nil
-        draft = ""
         integrations.reset()
-        isSending = false
+        isSending = false; forwardingText = false
         upload = nil; cancellingUpload = false; uploadTicket = UUID()
         files = []
         sendError = nil
@@ -1685,6 +1910,7 @@ final class AppModel {
             if !sessionConfirmed { usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory }
             sessionConfirmed = true
             currentDevice = info.device
+            restoreComposerDraft()
             loadTimelines()
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
             linkPreviews = info.link_previews ?? false
@@ -2144,7 +2370,7 @@ final class AppModel {
         if error as? FerryClient.ClientError == .unauthorized {
             guard let endpoint else { phase = .setup; return }
             try? credentials.removeToken(for: endpoint.origin)
-            _ = resetSession(endpoint: endpoint, token: nil)
+            _ = resetSession(endpoint: endpoint, token: nil, retireDrafts: true)
             phase = .setup
         } else {
             phase = token == nil ? .setup : .offline
@@ -2611,10 +2837,11 @@ final class AppModel {
     /// managed timeline, or the latest admitted one until its receipt settles.
     private var pendingAgentTurn: NotifyTurn? {
         guard let session = notificationSession() else { return nil }
-        if timeline.protected, let id = agent.pending?.id, !id.isEmpty {
+        if timeline.protected, !notifySettings.muted.contains(timeline.id), let id = agent.pending?.id, !id.isEmpty {
             return NotifyTurn(owner: session.owner, timeline: timeline.id, receipt: id)
         }
-        guard let awaitedTurn, awaitedTurn.owner == session.owner else { return nil }
+        guard let awaitedTurn, awaitedTurn.owner == session.owner,
+              !notifySettings.muted.contains(awaitedTurn.timeline) else { return nil }
         // The chat already saw this receipt settle.
         if awaitedTurn.timeline == timeline.id, let shown = agent.receipts.first(where: { $0.id == awaitedTurn.receipt }),
            !shown.running, !shown.unavailable { return nil }
@@ -2890,6 +3117,23 @@ final class AppModel {
         if notificationAccess != access { notificationAccess = access }
     }
 
+    /// The header control changes only this server and this installation.
+    func toggleTimelineMute() {
+        guard isActive, !localLock.locked, currentDevice != nil, let endpoint else { return }
+        let settings = notifySettings
+        guard settings.newMessages else { return }
+        let unmute = !settings.tracks(timeline)
+        var muted = settings.muted
+        if unmute { muted.remove(timeline.id) } else { muted.insert(timeline.id) }
+        let raw = defaults.string(forKey: NotifySettings.Key.muted) ?? ""
+        defaults.set(NotifyMuteStore.storing(muted, origin: endpoint.origin, in: raw), forKey: NotifySettings.Key.muted)
+        if unmute && !settings.allTimelines {
+            var selected = settings.selected; selected.insert(timeline.id)
+            defaults.set(selected.sorted().joined(separator: ","), forKey: NotifySettings.Key.selected)
+        }
+        notificationPreferencesChanged(turnedOn: unmute)
+    }
+
     /// Settings changed an option. Cursors of timelines no longer followed go, so following one again reseeds it.
     func notificationPreferencesChanged(turnedOn: Bool) {
         notifier.clear()
@@ -2910,7 +3154,8 @@ final class AppModel {
     /// is on may ask for permission; asking after the POST keeps the system prompt from interrupting the submission.
     private func agentTurnAdmitted(_ receipt: String, timeline id: String, submitted: Bool) {
         if let session = notificationSession() { awaitedTurn = NotifyTurn(owner: session.owner, timeline: id, receipt: receipt) }
-        guard submitted, notifySettings.agentReplies, notificationAccess != .allowed, notificationAccess != .denied else { return }
+        guard submitted, notifySettings.agentReplies, !notifySettings.muted.contains(id),
+              notificationAccess != .allowed, notificationAccess != .denied else { return }
         notificationPermissionWanted &+= 1
     }
 

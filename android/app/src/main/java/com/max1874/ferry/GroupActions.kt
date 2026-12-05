@@ -62,7 +62,6 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                     if (tagMenu) TagMenu(row.members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
                         if (model.canReplyGroup(row.members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(row.members) })
-                        TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null)
                         if (state.display.favorites && state.favorites.pollCursor != null) {
                             val all = row.members.all { state.favorites.starred(it.id) }
@@ -70,12 +69,14 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                                 { menu = null; model.startGroupAction(if (all) GroupMode.Unfavorite else GroupMode.Favorite, row.members) },
                                 enabled = row.members.none { it.id in state.favorites.pending })
                         }
+                        TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
                         DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) },
                             { menu = null; model.startGroupAction(GroupMode.Delete, row.members) })
                     }
                 } }
             }
             if (state.display.tags) state.tags.errors[row.key]?.let { ErrorText(it) }
+            RowDownloadFeedback(groupDownloadKey(row.batch), state, model, state.bulkRecall == null)
             if (expanded) BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth < 220.dp) 1 else 2
                 val lines = batchLines(row.members, columns, prepend = true) { it.file.canPreviewInline && state.display.automaticImages &&

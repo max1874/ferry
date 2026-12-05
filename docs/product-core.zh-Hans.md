@@ -155,6 +155,11 @@
 
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的文本编辑器可在 Save 时永久移除单个生成的链接预览；Cancel 不发布更改。共享移除状态在后续文本编辑后仍保留，原始链接不受影响，并随消息删除而清理（[文本编辑](text-editing.zh-Hans.md#移除预览)）。
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 可读取保留的文本修订，并把所选文本放进当前编辑草稿。只有 Save 才会按正常并发审阅规则发布；删除后的历史不可读取，功能上线前已丢弃的版本不会被虚构（[文本编辑](text-editing.zh-Hans.md#查看与恢复编辑历史)）。
+- **Decided（Xalalau，2026-12-05）**：存在多条活动时间线时，Forward 明确把文本复制到另一条活动时间线，包括 Agent。原消息和草稿保留；Agent 提交遵循现有连接器告知与权限边界。
+- **Decided（Xalalau，2026-12-05）**：启用 New messages 后，在 Auto-cleanup 前提供当前时间线的静音/取消静音快捷操作。图标和文案反映通知状态；静音会阻止本设备上的普通与 Agent 通知。
+
+- **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的消息操作菜单按 Reply → Copy → Forward → Favorite → Tags → Edit → Delete 的相对顺序排列。各场景省略不可用的操作；文本选择紧邻 Copy，文件或文件组保存位于对应的文件操作位置，破坏性操作始终放在最后。
+- **Decided (Xalalau, 2026-12-05)**：未发送的编辑框文本按服务器、已认证设备和时间线保存在本地，跨应用重启及时间线切换保留。恢复不会发送内容；成功发送仅清理已提交的草稿版本，失败及后续输入保留文本。明确退役连接及本地存储错误的边界见[持久化文本草稿](composer-drafts.zh-Hans.md)。
 
 ## 当前明确不做
 

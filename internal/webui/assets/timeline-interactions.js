@@ -1,6 +1,6 @@
 // The descriptor enables this layer for one active chat. Only explicit sends
 // call POST. History, rendering, draft completion and receipt checks never do.
-function createTimelineInteractions({quote: suppliedQuote, context, input, send, prefill, accepted, captureFiles, upload, fileError = () => '', recalled, currentRow, changed, request, lostSession, recheck}) {
+function createTimelineInteractions({quote: suppliedQuote, context, input, send, prefill, accepted, captureDraft = () => null, captureFiles, upload, fileError = () => '', recalled, currentRow, changed, request, lostSession, recheck}) {
   const $ = id => document.getElementById('interaction-' + id);
   const bar = $('bar'), opener = $('commands'), menu = $('menu'), check = $('check'), fresh = $('new');
   const normalHint = input.placeholder;
@@ -228,7 +228,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
         pending = null;
         p.media?.clear();
         quote.clear(p.quoteKey);
-        accepted(edited ? undefined : p.draft);
+        accepted(edited ? undefined : p.draft, p.savedDraft);
         activity.remember(p, ack.state);
       });
     } catch (e) {
@@ -242,7 +242,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     if (!canSend(c) || document.querySelector('dialog[open]') || !/^[a-f0-9]{32}$/.test(c.room) || c.cap.timeline_id !== c.room || c.signal?.aborted || !c.signal || composing) return;
     const id = newID();
     notice = null;
-    const p = pending = {room:c.room, signal:c.signal, id, draft, scope:draftScope(), releaseChoice, quoteKey:quote.state?.key, busy:true, unknown:false};
+    const p = pending = {room:c.room, signal:c.signal, id, draft, scope:draftScope(), savedDraft:captureDraft(draft), releaseChoice, quoteKey:quote.state?.key, busy:true, unknown:false};
     feedback = 'Submitting…'; closeMenu(); changed();
     return exchange(p, {id, revision:c.cap.revision, ...payload});
   }
@@ -266,7 +266,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
     if (draft && !draft.trim()) { draftNotice('Enter a caption or leave it empty.'); changed(); return; }
     if (new Blob([draft]).size > 65536) { draftNotice('Caption exceeds 64 KiB. Shorten it before sending.'); changed(); return; }
     const p = pending ||= {media, room:c.room, revision:c.cap.revision, signal:c.signal, ids:[], batch:files.length > 1 ? newID() : ''};
-    p.busy = true; p.draft = draft; p.scope = draftScope(); p.uploading = {visit:c.visit}; closeMenu();
+    p.busy = true; p.draft = draft; p.scope = draftScope(); p.savedDraft = captureDraft(draft); p.uploading = {visit:c.visit}; closeMenu();
     const eligible = () => !p.uploading.stopped && sameSend(p, context());
     let inFlight = false;
     try {

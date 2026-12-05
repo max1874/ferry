@@ -14,9 +14,18 @@ Removing a star asks for confirmation and keeps the message. **Delete** removes 
 
 ## Message menus and selection
 
-On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Text actions include **Edit**, **Copy**, adding or removing a favorite, and **Delete**. On Android and iOS, **Select text** opens the full text so you can select a substring without changing the posted message.
+On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Available actions follow **Reply → Copy → Forward → Favorite → Tags → Edit → Delete**, omitting actions that do not apply to the current message or view. File and group saving appears before Favorite; destructive actions stay last. On Android and iOS, **Select text** stays beside Copy and opens the full text so you can select a substring without changing the posted message.
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
+
+## Forward text to another timeline
+
+When more than one timeline is active, a text message's menu offers **Forward**. Choose another active timeline and confirm **Forward** to publish a new text message there. The original, current timeline and unsent drafts stay in place. Default and the enabled managed Agent timeline are valid destinations; the source timeline is excluded. Files, quoted originals, tags and favorites are not copied.
+
+Forwarding to Agent explicitly submits the copied text to the configured connector as a prompt, under the same permission and availability checks as a normal Agent turn. A leading slash remains text; it is not silently interpreted as a command. The dialog identifies Agent as the destination and explains connector processing before sending. If the outcome is uncertain, review the destination or check the Agent receipt instead of automatically sending another copy.
+## Unsent text drafts
+
+Unsent composer text is saved on this device for each server connection and timeline, including Default and Agent. Reopening Ferry or returning to that timeline restores it without sending. A confirmed send clears only its submitted version; failures, uncertain results and newer typing retain their text. Text-only timeline switches keep the draft without a discard prompt. Attachments and reply context keep their existing checks. See [Persistent text drafts](composer-drafts.md) for identity, local-lock and storage-failure boundaries.
 
 ## Files sent together
 
@@ -232,6 +241,8 @@ Web, Android and iOS recompute runs as history arrives or messages are deleted. 
 ## Local notifications
 
 In **Settings → Writing and sending → Notifications**, **Agent replies** starts on, **New messages** starts off, and **Show message preview** starts off. New-message notifications can cover all or selected timelines and either messages and files or files only. These choices belong to this installation. Ferry asks for system/browser permission only after an explicit choice or the first Agent turn, and does not repeatedly ask after refusal.
+
+While **New messages** is enabled, the timeline header menu offers **Mute timeline** or **Unmute timeline** before **Auto-cleanup**, with the corresponding bell icon. This is a per-server, per-timeline preference on the current device. Muting suppresses both new-message and Agent-reply notifications, including background delivery. The action reflects the effective selection; unmuting a timeline also includes it when notifications are limited to selected timelines. Turning New messages off hides the shortcut without discarding saved mute choices.
 
 Ferry does not notify about your own messages, old history, edits, deletions, stars or tag changes, or a timeline you are viewing. Opening a notification follows the normal switch review and preserves unsent work until you choose to discard it. A configured local lock suppresses message previews even if preview display is enabled.
 

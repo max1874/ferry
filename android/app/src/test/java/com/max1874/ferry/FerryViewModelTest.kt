@@ -731,6 +731,7 @@ class FerryViewModelTest {
         assertEquals(listOf("content://media/downloads/1"), content.deleted)
         assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
         assertNull(model.state.value.savedDownload)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
         assertNull(model.state.value.downloadProgress)
         model.disconnect()
     }
@@ -743,6 +744,7 @@ class FerryViewModelTest {
         runCurrent()
         assertEquals(listOf("content://media/downloads/1"), content.deleted)
         assertNull(model.state.value.savedDownload)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
         assertTrue(model.state.value.downloadError!!.contains("could not publish"))
         assertFalse(host.events.any { it.startsWith("finished") })
         model.disconnect()
@@ -761,6 +763,103 @@ class FerryViewModelTest {
         assertTrue(content.deleted.contains("content://media/downloads/1"))
         assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
         assertNull(model.state.value.savedDownload)
+    }
+
+    @Test fun rowDownloadProgressAndOpenSurviveBannerDismissalUntilLock() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost(notifications = false)
+        val service = FakeService().apply {
+            downloadProgressResult = { progress -> progress(200); gate.await(); progress(400) }
+        }
+        val model = systemDownloadModel(service, host)
+        model.saveToDownloads(systemDownloadFile)
+        runCurrent()
+        assertEquals(200L, model.state.value.downloadProgress?.written)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        assertFalse(host.events.any { it.startsWith("publish") })
+        gate.complete(Unit); runCurrent()
+        val saved = model.state.value.savedDownloads[systemDownloadFile.id]!!
+        model.dismissDownloadFeedback()
+        assertNull(model.state.value.savedDownload)
+        assertEquals(saved, model.state.value.savedDownloads[systemDownloadFile.id])
+        model.openSavedDownload(systemDownloadFile.id)
+        assertEquals(1, host.events.count { it == "open notes.md ${saved.uri}" })
+        model.openSettings()
+        model.changeLock("", "local password"); runCurrent()
+        model.closeSettings(); model.lockNow()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(systemDownloadFile.id)
+        assertEquals(1, host.events.count { it.startsWith("open ") })
+        model.disconnect()
+    }
+
+    @Test fun groupDownloadTracksTheZipWithoutMarkingIndividualMembersSaved() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost()
+        val service = FakeService().apply {
+            groupDownloadResult = { progress -> progress(2L shl 20); gate.await() }
+        }
+        val model = systemDownloadModel(service, host)
+        val batch = "c".repeat(32)
+        val request = GroupSave(listOf(systemDownloadFile.id, "b".repeat(32)), batch, 4L shl 20)
+        assertTrue(model.saveGroupToDownloads(request)); runCurrent()
+        assertEquals(groupDownloadKey(batch), model.state.value.downloadProgress?.id)
+        assertEquals(2L shl 20, model.state.value.downloadProgress?.written)
+        assertNull(model.state.value.downloadProgress?.total)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        gate.complete(Unit); runCurrent()
+        val saved = model.state.value.savedDownloads[groupDownloadKey(batch)]!!
+        assertEquals(setOf(groupDownloadKey(batch)), model.state.value.savedDownloads.keys)
+        model.dismissDownloadFeedback()
+        model.openSavedDownload(groupDownloadKey(batch))
+        assertTrue(host.events.contains("open ${saved.name} ${saved.uri}"))
+        model.disconnect()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(groupDownloadKey(batch))
+        assertEquals(1, host.events.count { it.startsWith("open ") })
+    }
+
+    @Test fun changingTimelinesDropsSavedRowActionsFromThePreviousTimeline() = runTest {
+        val next = TimelineInfo("a".repeat(32), "Work")
+        val service = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), next) } }
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(service, host)
+        model.saveToDownloads(systemDownloadFile); runCurrent()
+        assertNotNull(model.state.value.savedDownloads[systemDownloadFile.id])
+        model.requestTimeline(next); runCurrent()
+        assertEquals(next.id, model.state.value.timelineId)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(systemDownloadFile.id)
+        assertFalse(host.events.any { it.startsWith("open ") })
+        model.disconnect()
+    }
+
+    @Test fun documentPickerDownloadsKeepTheirRowOpenActionOnlyAfterCompletion() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { gate.await() } }, host)
+        model.download(systemDownloadFile.file, systemDownloadFile.id, "content://documents/chosen")
+        runCurrent()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        gate.complete(Unit); runCurrent()
+        assertNull(model.state.value.savedDownload) // The Downloads/Ferry banner is not for a picked destination.
+        model.openSavedDownload(systemDownloadFile.id)
+        assertTrue(host.events.contains("open notes.md content://documents/chosen"))
+        model.disconnect()
+    }
+
+    @Test fun anUncooperativeOldDownloadCannotPublishOrRestoreRowActionsAfterDisconnect() = runTest {
+        lateinit var late: Continuation<Unit>
+        val host = TestDownloadHost()
+        val content = MemoryContentStore()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { suspendCoroutine { late = it } } }, host, content)
+        model.saveToDownloads(systemDownloadFile); runCurrent()
+        model.disconnect()
+        late.resume(Unit); runCurrent()
+        assertTrue(content.deleted.contains("content://media/downloads/1"))
+        assertFalse(host.events.any { it.startsWith("publish") })
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        assertNull(model.state.value.downloadProgress)
     }
 
     @Test fun downloadWithoutARestoredSessionDeletesTheEmptyDestination() = runTest {
@@ -1238,6 +1337,188 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun previewSettingsRequireAConfirmedReadAndSerializeChanges() = runTest {
+        val read = CompletableDeferred<Boolean>()
+        val write = CompletableDeferred<Boolean>()
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) read.await() else write.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); model.linkPreviews(); runCurrent()
+        assertEquals(listOf<Boolean?>(null), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        read.complete(false); runCurrent()
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.linkPreviews(true); runCurrent()
+        model.linkPreviews(false); model.linkPreviews(); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        write.complete(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        model.disconnect()
+    }
+
+    @Test fun previewReadFailureRequiresRetryAndCannotBeTreatedAsAnOffValue() = runTest {
+        val service = FakeService().apply {
+            sessionInfoResult = { SessionInfo(device(), linkPreviews = true) }
+            linkPreviewResult = { throw FerryApiException(404, "not_found", "missing") }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertTrue(model.state.value.display.linkCards)
+        model.openSettings(); runCurrent()
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertTrue(model.state.value.linkPreviewPanel.error!!.contains("does not support"))
+        assertFalse(model.state.value.display.linkCards)
+        model.linkPreviews(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null), service.linkPreviewCalls)
+        service.linkPreviewResult = { true }
+        model.linkPreviews(); runCurrent()
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        assertTrue(model.state.value.display.linkCards)
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        model.disconnect()
+    }
+
+    @Test fun aLostPreviewWriteAckIsUncertainAndRetryReadsInsteadOfRepeatingTheWrite() = runTest {
+        var stored = false
+        val metadata = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply {
+            sessionInfoResult = { metadata.await() }
+            linkPreviewResult = { value ->
+                if (value != null) { stored = value; throw FerryProtocolException("response lost") }
+                stored
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        assertTrue(stored) // The server committed, but the client did not receive its acknowledgement.
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.error!!.contains("Change not confirmed"))
+        assertFalse(model.state.value.linkPreviewPanel.error!!.contains("were not changed"))
+        metadata.complete(SessionInfo(device(), linkPreviews = true)); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        model.linkPreviews(false); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        model.linkPreviews(); runCurrent()
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        model.disconnect()
+    }
+
+    @Test fun reopeningPreviewSettingsWaitsForTheSubmittedWriteThenReadsFreshStatus() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        var stored = false
+        val service = FakeService().apply {
+            linkPreviewResult = { value -> if (value == null) stored else write.await().also { stored = it } }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.closeSettings(); model.openSettings(); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        write.complete(true); runCurrent()
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun previewReadsFromAClosedOpeningCannotChangeTheReopenedPanel() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.closeSettings()
+        service.linkPreviewResult = { false }
+        model.openSettings(); runCurrent()
+        late.resume(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        model.disconnect()
+    }
+
+    @Test fun aPreviewWriteFromAnOldSessionCannotUpdateTheNewSession() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) false else suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.disconnect()
+        service.linkPreviewResult = { false }
+        model.connect(); runCurrent()
+        model.openSettings(); runCurrent()
+        late.resume(true); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        model.disconnect()
+    }
+
+    @Test fun backgroundPreviewReadsAreDroppedAndTheForegroundRetries() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.setActive(false)
+        late.resume(true); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        service.linkPreviewResult = { false }
+        model.setActive(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun anOldSessionInfoReadCannotUndoAConfirmedPreviewChange() = runTest {
+        val metadata = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply { sessionInfoResult = { metadata.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        metadata.complete(SessionInfo(device(), linkPreviews = false)); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun sessionInfoStartedDuringAPreviewWriteCannotOverwriteItsCompletionAfterUnlock() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        val metadata = CompletableDeferred<SessionInfo>()
+        var stored = false
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) stored else write.await().also { stored = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings()
+        model.changeLock("", "local password"); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.lockNow()
+        service.sessionInfoResult = { metadata.await() }
+        model.unlock("local password"); runCurrent()
+        assertFalse(model.state.value.locked)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        write.complete(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        metadata.complete(SessionInfo(device(), linkPreviews = false)); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        model.disconnect()
+    }
+
     @Test fun accessSettingsRequireALoadedStateAndExplicitRemovalConfirmation() = runTest {
         val read = CompletableDeferred<Boolean>()
         val service = FakeService().apply { accessResult = { if (it == null) read.await() else it.isNotEmpty() } }
@@ -1546,6 +1827,66 @@ class FerryViewModelTest {
         assertEquals("saved text", (model.state.value.messages.single() as FerryMessage.Text).text)
         model.disconnect()
     }
+
+    @Test fun forwardingKeepsTheSourceAndDraftAndNeverResendsAnUnknownAgentTurn() = runTest {
+        val original = textMessage(1)
+        val work = TimelineInfo("c".repeat(32), "Work")
+        val agent = TimelineInfo("b".repeat(32), "Agent", protected = true)
+        val service = FakeService().apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work, agent) }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+            sendTextResult = { text -> textMessage(2).copy(text = text) }
+            aiResult = { _, _ -> LocalAiStatus(true, agent.id, agent.name, "d".repeat(32), true, true) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.updateDraft("keep my draft")
+        model.beginForward(original)
+        model.chooseForwardTarget(work.id)
+        model.forwardMessage(); runCurrent()
+        assertEquals(listOf(work.id to original.text), service.sentTexts)
+        assertEquals("keep my draft", model.state.value.draft)
+        assertEquals(listOf(original), model.state.value.messages)
+        assertTrue(model.state.value.forward!!.complete)
+        model.cancelForward()
+        service.interactionResult = { throw java.io.IOException("lost reply") }
+        model.beginForward(original)
+        model.chooseForwardTarget(agent.id)
+        model.forwardMessage(); runCurrent()
+        assertTrue(model.state.value.forward!!.unknown)
+        assertEquals(1, service.interactions.size)
+        model.forwardMessage(); runCurrent()
+        assertEquals(1, service.interactions.size)
+        assertEquals("prompt", service.interactions.single().getString("kind"))
+        assertEquals(original.text, service.interactions.single().getString("text"))
+        model.checkForwardOutcome(); runCurrent()
+        assertTrue(model.state.value.forward!!.complete)
+        assertEquals(1, service.interactions.size)
+        assertEquals("keep my draft", model.state.value.draft)
+        model.disconnect()
+    }
+
+
+    @Test fun aDestinationRemovedDuringForwardSelectionDoesNotReceiveText() = runTest {
+        val original = textMessage(1)
+        val default = TimelineInfo("default", "Default")
+        val work = TimelineInfo("c".repeat(32), "Work")
+        var catalog = listOf(default, work)
+        val service = FakeService().apply {
+            timelinesResult = { catalog }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.beginForward(original); runCurrent()
+        model.chooseForwardTarget(work.id)
+        catalog = listOf(default)
+        model.forwardMessage(); runCurrent()
+        assertTrue(service.sentTexts.isEmpty())
+        assertFalse(model.state.value.forward!!.busy)
+        assertFalse(model.state.value.forward!!.unknown)
+        assertTrue(model.state.value.forward!!.message!!.contains("no longer active"))
+        model.disconnect()
+    }
+
 
     @Test fun conflictingEditsKeepBothDraftsAndNeverRollBackANewerFeedVersion() = runTest {
         val original = textMessage(1).copy(isCurrentDevice = false)
@@ -2100,7 +2441,7 @@ class FerryViewModelTest {
         "0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
     )
 
-    private class FakeService : FerryService {
+    internal class FakeService : FerryService {
         var timelinesResult: suspend () -> List<TimelineInfo> = { throw FerryApiException(404, "not_found", "old server") }
         override suspend fun timelines(endpoint: ServerEndpoint, token: String) = timelinesResult()
         var aiResult: suspend (Boolean?, String?) -> LocalAiStatus = { _, _ -> throw FerryApiException(404, "not_found", "old server") }
@@ -2162,6 +2503,12 @@ class FerryViewModelTest {
         var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
         override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()
         override suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long) = setFileLimitResult(value, expected)
+        val linkPreviewCalls = mutableListOf<Boolean?>()
+        var linkPreviewResult: suspend (Boolean?) -> Boolean = { it ?: false }
+        override suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean?): Boolean {
+            linkPreviewCalls += enabled
+            return linkPreviewResult(enabled)
+        }
         val accessCalls = mutableListOf<String?>()
         var accessResult: suspend (String?) -> Boolean = { error("unexpected access request") }
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
@@ -2181,6 +2528,13 @@ class FerryViewModelTest {
         }
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
+        var downloadProgressResult: (suspend ((Long) -> Unit) -> Unit)? = null
+        var groupDownloadResult: suspend ((Long) -> Unit) -> Unit = { error("unexpected group download") }
+        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) {
+            downloadProgressResult?.invoke(onProgress) ?: downloadResult()
+        }
+        override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long, onProgress: (Long) -> Unit) =
+            groupDownloadResult(onProgress)
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
         val editWrites = mutableListOf<Pair<String, Long>>()
@@ -2215,7 +2569,11 @@ class FerryViewModelTest {
             retractCalls += id
             retractResult(id)
         }
-        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String) = sendTextResult(text)
+        val sentTexts = mutableListOf<Pair<String, String>>()
+        override suspend fun sendText(endpoint: ServerEndpoint, token: String, text: String): FerryMessage {
+            sentTexts += endpoint.timeline to text
+            return sendTextResult(text)
+        }
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage { fileWrites += file; return sendFileResult(file) }
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
@@ -2225,7 +2583,7 @@ class FerryViewModelTest {
         }
     }
 
-    private class MemoryCredentials : CredentialStore {
+    internal class MemoryCredentials : CredentialStore {
         val values = mutableMapOf<String, String>()
         var removeError: Exception? = null
         override fun token(origin: String) = values[origin]
@@ -2236,7 +2594,7 @@ class FerryViewModelTest {
         }
     }
 
-    private class MemorySettings(
+    internal class MemorySettings(
         override var origin: String? = null,
         override var deviceName: String? = null,
         override var display: DisplayOptions = DisplayOptions(),
@@ -2246,7 +2604,7 @@ class FerryViewModelTest {
         override fun replace(record: String?) { lockRecord = record }
     }
 
-    private class MemoryContentStore(val sizes: Map<String, Long> = emptyMap()) : ContentStore {
+    internal class MemoryContentStore(val sizes: Map<String, Long> = emptyMap()) : ContentStore {
         val deleted = mutableListOf<String>()
         override suspend fun describe(uri: String) = SelectedContent(uri, "file", "application/octet-stream", sizes[uri] ?: 0)
         override fun open(uri: String) = ByteArrayInputStream(ByteArray(0))

@@ -82,3 +82,7 @@
 .edit-history-list li { min-width: 0; padding: 10px; background: var(--soft); border-radius: 10px; }
 .edit-history-list strong { font-size: 12px; color: var(--muted); }
 .edit-history-list pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; max-height: 16rem; overflow: auto; }
+#forward-text { max-height: 35vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 10px; background: var(--soft); font: inherit; }
+#forward-timeline { width: 100%; min-height: 44px; padding: 8px; color: inherit; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; }
+#forward-detail, #forward-status { line-height: 1.5; }
+#forward-status:empty { display: none; }

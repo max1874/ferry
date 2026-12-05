@@ -152,9 +152,8 @@ body.compact-sidebar { --content-left: 56px; }
 .form-error { min-height: 18px; margin: -5px 0 !important; color: #c52c20 !important; font-size: 13px; }
 
 .conversation { width: calc(100% - var(--content-left)); min-height: 100vh; margin-left: var(--content-left); padding: 80px 24px max(150px, var(--composer-clearance, 0px)); }
-/* The top leaves room for the empty-timeline guide above the centered
-   composer, so the brand does not move when the guide appears. */
-.welcome { position: fixed; inset: calc(50% - 265px) 0 auto var(--content-left); display: grid; justify-items: center; pointer-events: none; }
+/* Keep the empty guide separate from the bottom-anchored draft. */
+.welcome { position: fixed; inset: max(16px, calc(50% - 125px)) 0 auto var(--content-left); display: grid; justify-items: center; pointer-events: none; }
 .welcome-guide { display: grid; justify-items: center; gap: 14px; margin-top: 14px; padding: 0 20px; text-align: center; }
 .welcome-guide p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
 .welcome-connect { pointer-events: auto; }
@@ -320,11 +319,6 @@ textarea:disabled { color: var(--faint); }
 .access-settings label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .access-settings .secondary { justify-self: start; }
 .access-settings output { min-height: 18px; }
-
-@media (min-width: 641px) {
-  .welcome:not([hidden]) ~ .composer-shell { inset: calc(50% - 101px) 0 auto var(--content-left); background: transparent; }
-  .welcome:not([hidden]) ~ .composer-shell .footnote:not(:empty) { width: min(736px, 100%); min-height: 66px; display: grid; place-items: center; margin-top: 32px; color: var(--muted); background: var(--base); border: 1px solid var(--border); border-radius: 16px; font-size: 13px; }
-}
 
 @media (prefers-color-scheme: dark) {
   :root {

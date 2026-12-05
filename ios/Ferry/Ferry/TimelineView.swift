@@ -29,6 +29,7 @@ struct TimelineView: View {
     private struct LastRow: Equatable { let id: String; let edit: Int64 }
     @Bindable var model: AppModel
     var prefs = LocalPreferences()
+    var notifyPrefs = NotifyPreferences()
     @State private var importingFile = false
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
@@ -179,6 +180,12 @@ struct TimelineView: View {
                             }
                             .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
                             .accessibilityIdentifier("select-messages")
+                            if notifyPrefs.newMessages {
+                                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
+                                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
+                                    model.toggleTimelineMute()
+                                }.accessibilityIdentifier("mute-timeline")
+                            }
                             if prefs.autoCleanup && !model.plainFeed {
                                 Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
                                     .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
@@ -209,7 +216,7 @@ struct TimelineView: View {
                 Button("Discard and leave", role: .destructive) { model.confirmTimelineSwitch(preparing: model.preparingFiles) }
                 Button("Cancel", role: .cancel) { model.cancelTimelineSwitch() }
             } message: {
-                Text("Discard unsent text, edits and queued attachments? Nothing is sent to another timeline.")
+                Text("Discard the pending reply, edits and queued attachments? Your text stays saved in this timeline. Nothing is sent to another timeline.")
             }
             .sheet(isPresented: Binding(get: { model.devices != nil }, set: { if !$0 { model.closeDevices() } })) {
                 DevicesView(model: model).playbackBar(model.playback)
@@ -609,6 +616,12 @@ struct TimelineView: View {
                     Button("Stop preparing") { model.stopPreparing() }.accessibilityIdentifier("stop-preparing")
                 }
                 .font(.footnote)
+            }
+            if let issue = model.draftStorageIssue {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(issue).foregroundStyle(.red)
+                    Button("Retry") { model.retryComposerDraft() }
+                }.font(.footnote).composerNotice()
             }
             if model.timeline.protected { AgentBar(model: model) }
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }

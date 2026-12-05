@@ -137,7 +137,7 @@ test('peer removal during upload freezes the queue, recovers drafts and requires
   held.resolve({status:201,json:{}}); assert.equal(await p.locator('#timeline-drafts textarea').inputValue(),'recover this');
   assert.deepEqual(await p.locator('#timeline-drafts a').allTextContents(),['Save queued file: one','Save queued file: two']);
   assert.equal(await p.locator('#messages article').count(),0); assert.ok(await p.locator('#composer').isHidden());
-  const cancel = decideConfirmation(p,false); await p.locator('#timeline-default').click(); assert.match(await cancel,/discard unsent/i);
+  const cancel = decideConfirmation(p,false); await p.locator('#timeline-default').click(); assert.match(await cancel,/discard other unsent/i);
   assert.ok(await p.locator('#timeline-problem').isVisible());
   assert.equal(await select(p).inputValue(),''); assert.ok(await p.locator('#timeline-remove').isDisabled());
   assert.equal(f.calls.filter(c=>c.p.endsWith('messages/file')).length,1); assert.ok(!f.calls.some(c=>c.p === api+'messages'));

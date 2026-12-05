@@ -4,6 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#ffffff">
+    <script src="/theme-boot.js"></script>
     <meta http-equiv="x-dns-prefetch-control" content="off">
     <title>Ferry</title>
     <link rel="icon" type="image/png" sizes="64x64" href="/ferry-icon-64.png">
@@ -32,12 +34,14 @@
     <script src="/profile-settings.js" defer></script>
     <script src="/local-lock.js" defer></script>
     <script src="/local-gate.js" defer></script>
+    <script src="/composer-draft.js" defer></script>
     <script src="/server-storage.js" defer></script>
     <script src="/device-presence.js" defer></script>
     <script src="/photo-crop.js" defer></script>
     <script src="/result-pages.js" defer></script>
   <script src="/current-edits.js" defer></script>
   <script src="/message-edit-history.js" defer></script>
+  <script src="/message-forward.js" defer></script>
   <script src="/transfer.js" defer></script>
   <script src="/group-actions.js" defer></script>
   <script src="/file-batches.js" defer></script>
@@ -214,6 +218,21 @@
         <button class="revoke" id="timeline-confirm" type="button" disabled></button>
       </div>
     </dialog>
+    <dialog class="timeline-dialog" id="forward-dialog" aria-labelledby="forward-title">
+      <form id="forward-form">
+        <h2 id="forward-title">Forward message</h2>
+        <pre id="forward-text"></pre>
+        <label for="forward-timeline">Destination timeline</label>
+        <select id="forward-timeline" aria-describedby="forward-detail"></select>
+        <p id="forward-detail"></p>
+        <p id="forward-status" role="status"></p>
+        <div class="timeline-buttons">
+          <button class="secondary" id="forward-cancel" type="button">Cancel</button>
+          <button class="secondary" id="forward-check" type="button" hidden>Check receipt</button>
+          <button class="primary" id="forward-send" type="submit" disabled>Forward</button>
+        </div>
+      </form>
+    </dialog>
     <dialog class="timeline-dialog duration-dialog" id="auto-cleanup-dialog" aria-labelledby="auto-cleanup-title" aria-describedby="auto-cleanup-info">
       <form id="auto-cleanup-form">
         <h2 id="auto-cleanup-title">Auto-cleanup</h2>
@@ -302,6 +321,7 @@
           </button>
           <div id="chat-more-menu" role="menu" aria-labelledby="chat-more" tabindex="-1" hidden>
             <button id="select-messages" type="button" role="menuitem"><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8"></path><path d="m8 11 4 4 9-10"></path></svg><span>Select messages</span></button>
+            <button id="mute-timeline" type="button" role="menuitem" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path></path></svg><span>Mute timeline</span></button>
             <button id="auto-cleanup" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="auto-cleanup-dialog" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13a8 8 0 1 1-16 0a8 8 0 1 1 16 0M12 9v4l2 2M10 3h4"></path></svg><span>Auto-cleanup</span></button>
             <button class="danger-quiet" id="clear-history" type="button" role="menuitem" hidden><svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path></svg><span>Clear history</span></button>
           </div>
@@ -362,6 +382,7 @@
           <button class="secondary" id="send-cancel" type="button">Cancel</button>
         </div>
         <p class="footnote" id="status" role="status"></p>
+        <p class="footnote error" id="composer-draft-status" role="status" hidden></p>
         <form class="composer" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="message-editor-template">
       <form class="message-editor" aria-label="Edit posted text">
@@ -718,7 +739,8 @@
             <div class="settings-fields">
               <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
-              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-note" disabled>Show YouTube video previews</label></div>
+              <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-status youtube-preview-note" disabled>Show YouTube video previews</label></div>
+              <output id="youtube-preview-status" role="status"></output>
               <div class="panel-copy">
                 <p id="youtube-preview-note">Link previews use the shared switch under This server. Turning them on lets the server contact linked sites. YouTube video previews remain this browser’s separate choice.</p>
                 <details class="settings-detail">

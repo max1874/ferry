@@ -184,10 +184,17 @@ test('defaults: Agent replies on, everything else off; the section follows Writi
   assert.ok((await list.getByRole('checkbox').evaluateAll(boxes => boxes.map(b => b.checked))).every(c => !c));
   await list.getByLabel('Travel', {exact:true}).check();
   await s.getByRole('combobox', {name:'Notify for', exact:true}).selectOption('files');
-  if (process.env.FERRY_SCREENSHOTS) for (const width of [1280, 320]) {
+  for (const width of [1280, 320]) {
     await page.setViewportSize({width, height:840}); await s.scrollIntoViewIfNeeded();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await s.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `settings-notifications-${width}.png`)});
+    const layout = await list.evaluate(list => ({left:list.getBoundingClientRect().left,
+      rows:[...list.children].map(label => { const r=label.getBoundingClientRect(); return {left:r.left, top:r.top, bottom:r.bottom}; })}));
+    assert.ok(layout.rows[0].left > layout.left, 'selected timelines are indented beneath the scope');
+    for (let i = 1; i < layout.rows.length; i++) {
+      assert.ok(Math.abs(layout.rows[i].left - layout.rows[0].left) < 1, 'timeline choices share one column');
+      assert.ok(layout.rows[i].top >= layout.rows[i-1].bottom, 'each timeline has its own row');
+    }
+    if (process.env.FERRY_SCREENSHOTS) await s.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS, `settings-notifications-${width}.png`)});
   }
   assert.deepEqual(await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter(k => k.includes('notify')).map(k => [k, localStorage[k]]))), {
     'ferry.web.v1.notify-new-messages':'true', 'ferry.web.v1.notify-timelines':'"selected"',
@@ -303,26 +310,32 @@ test('preview is off by default; on it shows sender and 100 characters or the fi
   assert.deepEqual((await notes(page)).slice(3).map(({title, body}) => [title, body]), [['New message in Travel', ''], ['The Agent replied', '']]);
 });
 
-test('clicking a notification opens its timeline through the switch review, never discarding the draft silently', async t => {
+test('notification switches review unsaved attachments and retain the local text draft on return', async t => {
   const f = await fixture(t);
   const page = await f.open();
   await seeded(page, M);
   await page.locator('#text').fill('Unsent draft');
+  await page.locator('#file').setInputFiles({name:'unsent.txt', mimeType:'text/plain', buffer:Buffer.from('Not saved in the local draft')});
   await setView(page, true);
   f.add(M, {agent:true, text:'Reply one'});
   await read(page, feed(M)); await waitNotes(page, 1);
   let decision = decideConfirmation(page, false);
   await click(page, 0);
-  assert.match(await decision, /discard unsent text/);
+  assert.match(await decision, /text draft stays saved on this device/);
   assert.equal((await notes(page))[0].closed, true);
   assert.equal(page.url(), `${localhost}/`); assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
+  await page.locator('.remove-file').click();
   await setView(page, true);
   f.add(M, {agent:true, text:'Reply two'});
   await read(page, feed(M)); await waitNotes(page, 2);
-  decision = decideConfirmation(page, true);
-  await click(page, 1); await decision;
+  await click(page, 1);
   await page.waitForURL(`${localhost}/?timeline=${M}`);
   await page.locator('#messages .message-text').filter({hasText:'Reply two'}).waitFor();
+  assert.equal(await page.locator('#text').inputValue(), '');
+  await page.locator('#timeline-select').selectOption('default');
+  await page.waitForURL(`${localhost}/`); await page.locator('#composer').waitFor();
+  assert.equal(await page.locator('#text').inputValue(), 'Unsent draft');
+  assert.deepEqual(f.interactions, [], 'restoring a draft never invokes the Agent');
 });
 
 test('lock and session loss close notifications and stop every read', async t => {
@@ -421,4 +434,65 @@ test('without a secure context or the Notification API the options stay visible,
     assert.deepEqual(await page.evaluate(() => [window.__perm.asks, window.__notes.length]), [[], 0]);
     await f.close();
   }
+});
+
+test('forwarding to Agent submits literal text, preserves drafts, and checks an ambiguous receipt without resending', async t => {
+  const {clickMessageAction} = require('./test-actions.cjs');
+  const f = await fixture(t);
+  const literal = '/name This must stay literal';
+  f.add('default', {text:literal});
+  const page = await f.open();
+  const article = page.locator('#messages article.message').filter({hasText:literal});
+  await page.locator('#text').fill('Keep my unsent draft');
+  await clickMessageAction(article, 'Forward');
+  assert.deepEqual(await page.locator('#forward-timeline option').evaluateAll(options => options.map(o=>o.value)), [W,T,M]);
+  await page.locator('#forward-timeline').selectOption(M);
+  await page.locator('#forward-send:enabled').waitFor();
+  assert.match(await page.locator('#forward-detail').innerText(), /AI connector.*connected service/);
+  await page.locator('#forward-send').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.equal(f.interactions.length, 1);
+  assert.deepEqual({kind:f.interactions[0].kind, text:f.interactions[0].text}, {kind:'prompt', text:literal});
+  assert.equal(await page.locator('#text').inputValue(), 'Keep my unsent draft');
+  assert.equal(await article.count(), 1);
+  let posts = 0;
+  await page.route('**/timelines/' + M + '/interactions', async route => { posts++; await route.abort(); });
+  await clickMessageAction(article, 'Forward');
+  await page.locator('#forward-timeline').selectOption(M);
+  await page.locator('#forward-send:enabled').click();
+  await page.locator('#forward-status').filter({hasText:'Outcome unknown'}).waitFor();
+  assert.equal(await page.locator('#forward-send').isDisabled(), true);
+  await page.locator('#forward-check').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.equal(posts, 1, 'receipt check is GET only; the uncertain POST is never retried');
+  assert.equal(await page.locator('#text').inputValue(), 'Keep my unsent draft');
+});
+
+test('timeline mute is offered before auto-cleanup only with New messages on and suppresses Agent replies too', async t => {
+  const {clickChatAction} = require('./test-actions.cjs');
+  const f = await fixture(t);
+  const page = await f.open('?' + new URLSearchParams({timeline:M}));
+  assert.equal(await page.locator('#mute-timeline').isHidden(), true);
+  await openSettings(page);
+  await section(page).getByLabel('New messages', {exact:true}).check();
+  await page.locator('#timeline-button').click();
+  await page.locator('#chat-more').click();
+  assert.equal(await page.locator('#mute-timeline').innerText(), 'Mute timeline');
+  assert.equal(await page.locator('#mute-timeline').evaluate(e => e.nextElementSibling.id), 'auto-cleanup');
+  await page.locator('#mute-timeline').click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('ferry.web.v1.notify-muted')), JSON.stringify([M]));
+  await setView(page, false, false);
+  f.add(M, {agent:true, text:'Muted Agent answer'});
+  await poll(page);
+  await page.locator('#messages .message-text').filter({hasText:'Muted Agent answer'}).waitFor();
+  assert.deepEqual(await notes(page), []);
+  await page.reload();
+  await page.locator('#connection').filter({hasText:'Local'}).waitFor();
+  await page.locator('#chat-more').click();
+  assert.equal(await page.locator('#mute-timeline').innerText(), 'Unmute timeline');
+  await page.locator('#mute-timeline').click();
+  await setView(page, false, false);
+  f.add(M, {agent:true, text:'Unmuted Agent answer'});
+  await poll(page); await waitNotes(page, 1);
+  assert.equal((await notes(page))[0].title, 'The Agent replied');
 });

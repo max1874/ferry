@@ -113,6 +113,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -171,6 +172,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
                 }
+                if (!state.locked) state.forward?.let { ForwardMessageDialog(it, state, model) }
                 if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.tagsPanel != null) TagsScreen(state, model)
@@ -191,7 +193,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
     var confirmChange by remember { mutableStateOf(false) }
     if (confirmChange && change != null) AlertDialog(
         onDismissRequest = { confirmChange = false }, title = { Text("Change server?") },
-        text = { Text("When the new server confirms the connection, the current draft and queued files will be cleared.") },
+        text = { Text("When the new server confirms the connection, the current text draft, saved drafts from all timelines in this connection, and queued files will be discarded.") },
         confirmButton = { TextButton({ confirmChange = false; model.confirmServerChange() }) { Text("Change") } },
         dismissButton = { TextButton({ confirmChange = false }) { Text("Cancel") } },
     )
@@ -248,7 +250,7 @@ private fun SetupScreen(state: FerryUiState, model: FerryViewModel, change: Serv
         Button(
             onClick = {
                 if (change == null) model.connect()
-                else if (state.draft.isNotBlank() || state.files.isNotEmpty()) confirmChange = true
+                else if (model.serverChangeNeedsConfirmation()) confirmChange = true
                 else model.confirmServerChange()
             },
             enabled = !connecting,
@@ -298,6 +300,7 @@ private fun TimelineScreen(
     onCamera: (CameraKind) -> Unit,
     onDownload: (String, FerryFile) -> Unit,
 ) {
+    val notificationPanel by model.notificationPanel.collectAsStateWithLifecycle()
     val filtered = state.search?.takeIf { it.filter }
     val displayed = filtered?.hits ?: state.messages
     val restored = remember { model.readingPosition }
@@ -395,6 +398,13 @@ private fun TimelineScreen(
                         DropdownMenu(more, { more = false }) {
                             DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
                                 enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                            if (notificationPanel.prefs.newMessages) {
+                                val muted = !notificationPanel.prefs.watches(state.timeline, state.serverAddress)
+                                DropdownMenuItem({ Text(if (muted) "Unmute timeline" else "Mute timeline") },
+                                    { more = false; model.toggleTimelineNotifications() },
+                                    leadingIcon = { StrokeIcon(if (muted) timelineBellIconPaths else timelineBellOffIconPaths,
+                                        LocalContentColor.current) })
+                            }
                             if (state.display.autoCleanup && !state.legacyFeed) AutoCleanupMenuItem(state) { more = false; model.loadTimelines(); model.openAutoCleanup() }
                             if (!state.legacyFeed) DropdownMenuItem({ Text("Clear history") }, { more = false; model.openClearHistory() },
                                 enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null)
@@ -589,6 +599,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (message is FerryMessage.File) RowDownloadFeedback(message.id, state, model, interactive)
             if (!browseOnly && state.timelineProtected) {
                 ReplyKeyboard(message, state, model)
                 if (message.agent) state.agent.progress.activity[message.id]?.let { ActivityDisclosure(it) }
@@ -603,12 +614,11 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
                 if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) })
-                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
                 if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
                 if (message is FerryMessage.Text) {
-                    if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
+                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
                 }
@@ -618,6 +628,8 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     menu = null
                     if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
                 }, enabled = !recalling && state.favorites.canSet(message.id))
+                if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
+                if (message is FerryMessage.Text && editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
                 if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
             }
         } }
@@ -836,6 +848,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
     )
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
+        state.draftError?.let { ErrorText(it) }
         state.statusMessage?.let {
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
