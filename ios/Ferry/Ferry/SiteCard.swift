@@ -11,6 +11,8 @@ struct LocalSiteLink {
     var isWebsite: Bool { if case .website = kind { true } else { false } }
 
     var videoID: String? { if case .video(let id) = kind { id } else { nil } }
+    // The validated source retains query parameters and fragments that provider lookup canonicalizes.
+    var destination: URL { URL(string: token) ?? url }
 
     // Keep provider recognition on the literal path, not a normalized URL.
     static func describe(_ token: Substring) -> (url: URL, card: Self?)? {
@@ -129,7 +131,10 @@ struct LinkedChatText: View {
                 let image = content?.image ?? results?.thumbnails[link.token]
                 if content != nil || image != nil {
                     VStack(alignment: .leading, spacing: 4) {
-                        if let title = content?.title, !title.isEmpty { Text(verbatim: title).font(.headline) }
+                        if let title = content?.title, !title.isEmpty {
+                            Link(destination: link.destination) { Text(verbatim: title).font(.headline) }
+                                .foregroundStyle(.primary).accessibilityIdentifier("preview-title-link")
+                        }
                         if let detail = content?.description, !detail.isEmpty { Text(verbatim: detail).font(.caption) }
                         if let image {
                             Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 200)

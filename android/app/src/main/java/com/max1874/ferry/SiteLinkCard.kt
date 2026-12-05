@@ -95,7 +95,7 @@ internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, vi
                 val ranges = remember(layout, occurrences) { layout?.let { text -> occurrences.map {
                     text.getPathForRange(it.start, it.end).getBounds()
                 } }.orEmpty() }
-                LinkDetails(message, occurrences.first(), ranges, position, viewport, surface, model)
+                LinkDetails(message, occurrences.first(), ranges, position, viewport, surface, interactive, model)
             }
         }
         if (openFailed) ErrorText("No app could open this link. You can still copy the message.")
@@ -106,7 +106,7 @@ internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, vi
  * actual token ranges with this vertical list, not an extra placeholder underneath the message. */
 @Composable
 private fun LinkDetails(message: FerryMessage.Text, link: MessageLink, ranges: List<Rect>, position: LayoutBoundsHolder,
-                        viewport: LayoutBoundsHolder, surface: PreviewSurface, model: FerryViewModel) {
+                        viewport: LayoutBoundsHolder, surface: PreviewSurface, interactive: Boolean, model: FerryViewModel) {
     val window = LocalWindowInfo.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible by remember(ranges, position, viewport, window) { derivedStateOf {
@@ -129,12 +129,17 @@ private fun LinkDetails(message: FerryMessage.Text, link: MessageLink, ranges: L
             if (link.video != null) launch { thumbnail = model.loadVideoThumbnail(message, link.url, surface, { live() }, load) }
         }
     }
+    var openFailed by remember(link.url) { mutableStateOf(false) }
     val title = details?.title
     val description = details?.description.takeIf { link.video == null }
     val image = if (link.video == null) details?.image else thumbnail
     if (title != null || description != null || image != null) Surface(Modifier.padding(top = 6.dp), shape = MaterialTheme.shapes.medium, tonalElevation = 2.dp) {
         Column(Modifier.padding(12.dp)) {
-            title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+            title?.let { title ->
+                Text(linkedBody(title, listOf(link.copy(start = 0, end = title.length)), interactive) { openFailed = it },
+                    style = MaterialTheme.typography.titleSmall)
+            }
+            if (openFailed) ErrorText("No app could open this link.")
             description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             image?.let { bitmap -> Image(remember(bitmap) { bitmap.asImageBitmap() }, if (link.video == null) "Link preview image" else "YouTube thumbnail",
                 Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 195.dp)) }
