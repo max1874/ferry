@@ -80,8 +80,8 @@ internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, vi
     val links = remember(message.text) { messageLinks(message.text) }
     var openFailed by remember(message.text) { mutableStateOf(false) }
     val body = linkedBody(message.text, links, interactive) { openFailed = it }
-    val candidates = remember(links, display.linkCards, display.automaticYouTubeThumbnails) {
-        links.filter { it.enabled(display) }.groupBy { it.url }.values.take(3)
+    val candidates = remember(links, message.dismissedPreviews, display.linkCards, display.automaticYouTubeThumbnails) {
+        links.filter { it.enabled(display) && !previewIsDismissed(it, message.dismissedPreviews) }.groupBy { it.url }.values.take(3)
     }
     Column(modifier) {
         if (viewport == null || candidates.isEmpty()) {

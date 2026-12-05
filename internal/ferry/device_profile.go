@@ -3,6 +3,7 @@ package ferry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 )
 
@@ -20,7 +21,7 @@ const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
 	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),
-	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')` + messageLifecycleColumns + replyColumns + aiMessageColumn
+	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = e.editor_device_id), ''), COALESCE(m.batch_id,'')` + messageLifecycleColumns + replyColumns + aiMessageColumn + dismissedPreviewColumn
 
 type profileRow struct {
 	row         rowScanner
@@ -35,6 +36,8 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	if len(extra) > 0 {
 		row = appendedRow{row, extra}
 	}
+	var dismissed string
+	row = appendedRow{row, []any{&dismissed}}
 	var markup any
 	row = appendedRow{row, []any{&markup}}
 	var replyID, replyOriginal any
@@ -49,6 +52,12 @@ func scanModernMessage(row rowScanner, extra ...any) (Message, string, error) {
 	message, blob, err := scanMessage(profileRow{editRow{row, &editSequence, &editedBy, &editorName}, &photo, &name})
 	if err != nil {
 		return Message{}, "", err
+	}
+	if err := json.Unmarshal([]byte(dismissed), &message.DismissedPreviews); err != nil {
+		return Message{}, "", fmt.Errorf("stored dismissed previews are invalid: %w", err)
+	}
+	if len(message.DismissedPreviews) == 0 {
+		message.DismissedPreviews = nil
 	}
 	if editSequence < 0 || (editSequence == 0) != (editedBy == "") {
 		return Message{}, "", fmt.Errorf("stored edit metadata is invalid")

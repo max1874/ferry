@@ -73,9 +73,10 @@ struct LinkedMessageText {
     var body = AttributedString()
     var cards: [LocalSiteLink] = []
 
-    init(_ text: String, previews: Bool = true, videos: Bool = true) {
+    init(_ text: String, previews: Bool = true, videos: Bool = true, dismissed: Set<String> = []) {
         // No detectors, HTML, remote metadata, icons or thumbnail requests.
         let wrappers: [Character: Character] = ["(": ")", "[": "]", "{": "}", "<": ">", "\"": "\"", "'": "'", "“": "”", "‘": "’"]
+        let dismissedURLs = Set(dismissed.compactMap { LocalSiteLink.describe(Substring($0))?.card?.url })
         var cursor = text.startIndex, count = 0
         if text.utf8.count <= 65_536 {
             for word in text.split(whereSeparator: \.isWhitespace) where word.utf8.count <= 4096 {
@@ -87,7 +88,8 @@ struct LinkedMessageText {
                 body.append(AttributedString(String(text[cursor..<token.startIndex])))
                 var span = AttributedString(String(token)); span.link = link.url; body.append(span)
                 cursor = token.endIndex
-                if previews, let card = link.card, videos || card.videoID == nil,
+                if previews, let card = link.card, !dismissed.contains(card.token), !dismissedURLs.contains(card.url),
+                   videos || card.videoID == nil,
                    !cards.contains(where: { $0.url == card.url }) {
                     // Preserve the existing per-message cap and provider priority.
                     if cards.count == 3, !card.isWebsite, let last = cards.lastIndex(where: \.isWebsite) { cards.remove(at: last) }
@@ -108,6 +110,8 @@ struct LinkedChatText: View {
     let memory: LinkPreviewMemory
     let active: Bool
     let loadPreview: (String) async throws -> LinkPreviewPayload
+    var showSource = true
+    var removePreview: ((String) -> Void)? = nil
     @State private var results: MessageLinkPreviews?
     @State private var visible = false
     @Environment(\.scenePhase) private var scenePhase
@@ -117,7 +121,7 @@ struct LinkedChatText: View {
     }
 
     var body: some View {
-        if linked.cards.isEmpty { source }
+        if linked.cards.isEmpty { if showSource { source } }
         else { previewedSource }
     }
 
@@ -125,20 +129,33 @@ struct LinkedChatText: View {
         let links = linked.cards
         let work = active && visible && scenePhase == .active ? links : []
         return VStack(alignment: mine ? .trailing : .leading, spacing: 6) {
-            source
+            if showSource { source }
             ForEach(links, id: \.token) { link in
                 let content = results?.metadata[link.token]
                 let image = content?.image ?? results?.thumbnails[link.token]
-                if content != nil || image != nil {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let title = content?.title, !title.isEmpty {
-                            Link(destination: link.destination) { Text(verbatim: title).font(.headline) }
-                                .foregroundStyle(.primary).accessibilityIdentifier("preview-title-link")
+                if content != nil || image != nil || removePreview != nil {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let title = content?.title, !title.isEmpty {
+                                Link(destination: link.destination) { Text(verbatim: title).font(.headline) }
+                                    .foregroundStyle(.primary).accessibilityIdentifier("preview-title-link")
+                            } else if removePreview != nil {
+                                Link(destination: URL(string: link.token) ?? link.url) { Text(verbatim: link.token).font(.caption).lineLimit(3) }
+                            }
+                            if let detail = content?.description, !detail.isEmpty { Text(verbatim: detail).font(.caption) }
+                            if let image {
+                                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 200)
+                                    .accessibilityLabel(link.videoID == nil ? "Website preview image" : "YouTube thumbnail")
+                            }
                         }
-                        if let detail = content?.description, !detail.isEmpty { Text(verbatim: detail).font(.caption) }
-                        if let image {
-                            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 200)
-                                .accessibilityLabel(link.videoID == nil ? "Website preview image" : "YouTube thumbnail")
+                        if let removePreview {
+                            Spacer(minLength: 0)
+                            Button { removePreview(link.token) } label: {
+                                Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove preview for \(link.url.host ?? link.token)")
+                            .accessibilityIdentifier("remove-message-preview")
                         }
                     }.padding(8).background(.quaternary, in: .rect(cornerRadius: 12))
                 }

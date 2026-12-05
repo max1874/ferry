@@ -44,3 +44,7 @@ artifacts/
 /android/*.jks
 /android/*.keystore
 /android/**/build/
+
+# Local test tooling
+/node_modules/
+/ferry-test

@@ -13,6 +13,27 @@ internal data class YouTubeVideo(val id: String) {
 internal data class MessageLink(val start: Int, val end: Int, val url: String, val video: YouTubeVideo?, val canRequestPreview: Boolean) {
     fun enabled(display: DisplayOptions) = canRequestPreview && display.linkCards && (video == null || display.automaticYouTubeThumbnails)
 }
+/** Only recognized provider cards share an identity. Ordinary pages, issues and query-specific URLs stay exact. */
+private fun previewIdentity(link: MessageLink): String {
+    link.video?.let { return "youtube:${it.id}" }
+    val uri = try { URI(link.url) } catch (_: URISyntaxException) { return link.url }
+    if (uri.scheme.equals("https", true) && uri.rawAuthority.lowercase(Locale.ROOT).removeSuffix(":443") == "github.com") {
+        val repo = githubRepository.matchEntire(uri.rawPath)
+        if (repo != null && repo.groupValues[2] !in setOf(".", ".."))
+            return "github:${repo.groupValues[1]}/${repo.groupValues[2]}".lowercase(Locale.ROOT)
+    }
+    return link.url
+}
+private val githubRepository = Regex("^/([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)/([a-z0-9._-]{1,100})/?$", RegexOption.IGNORE_CASE)
+
+/** Opening a suppressed provider variant still uses its own original address, including timestamp/query. */
+internal fun previewIsDismissed(link: MessageLink, dismissed: Set<String>): Boolean {
+    if (link.url in dismissed) return true
+    val identity = previewIdentity(link)
+    if (identity == link.url) return false
+    return dismissed.any { raw -> messageLinks(raw).singleOrNull()?.let(::previewIdentity) == identity }
+}
+
 private val token = Regex("[^\\s\\p{Z}\\uFEFF]+")
 private val wrappers = mapOf('(' to ')', '[' to ']', '{' to '}', '<' to '>', '"' to '"', '\'' to '\'', '“' to '”', '‘' to '’')
 private val videoId = Regex("[A-Za-z0-9_-]{11}")

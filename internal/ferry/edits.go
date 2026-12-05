@@ -29,6 +29,10 @@ const modernMessageFrom = ` FROM messages m JOIN timelines t ON t.id=m.timeline_
 const selectModernMessage = `SELECT ` + modernMessageColumns + modernMessageFrom
 
 func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expected int64) (Message, error) {
+	return s.editTextWithPreviews(ctx, requesterID, id, text, expected, nil)
+}
+
+func (s *Store) editTextWithPreviews(ctx context.Context, requesterID, id, text string, expected int64, dismissed []string) (Message, error) {
 	if !validID(requesterID) {
 		return Message{}, ErrUnauthorized
 	}
@@ -39,6 +43,9 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 		return Message{}, fmt.Errorf("%w: expected_edit_sequence must be nonnegative", ErrInvalid)
 	}
 	if err := validateText(text); err != nil {
+		return Message{}, err
+	}
+	if err := validateDismissedPreviews(dismissed); err != nil {
 		return Message{}, err
 	}
 	tx, err := s.beginContentWrite(ctx)
@@ -65,6 +72,9 @@ func (s *Store) EditText(ctx context.Context, requesterID, id, text string, expe
 	}
 	if updated == 0 {
 		return Message{}, editRejection(ctx, tx, requesterID, id)
+	}
+	if err := dismissMessagePreviews(ctx, tx, id, text, dismissed); err != nil {
+		return Message{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE timeline_id = ? AND id = ?`, text, timelineID(ctx), id); err != nil {
 		return Message{}, fmt.Errorf("replace message text: %w", err)

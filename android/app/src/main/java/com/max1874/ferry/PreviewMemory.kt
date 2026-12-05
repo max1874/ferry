@@ -31,6 +31,8 @@ internal class PreviewMemory<T>(private val imageBytes: (T) -> Int) {
         result
     }
 
+    fun peek(message: FerryMessage.Text, url: String): T? = recent[Key(message, url)]
+
     fun forget(id: String) { recent.keys.removeAll { it.message.id == id } }
     fun clear() = recent.clear()
 }

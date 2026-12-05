@@ -62,6 +62,7 @@ type Message struct {
 	Tags                []string   `json:"tags,omitempty"`
 	ExpiresAt           string     `json:"expires_at,omitempty"`
 	BatchID             string     `json:"batch_id,omitempty"`
+	DismissedPreviews   []string   `json:"dismissed_previews,omitempty"`
 	EditSequence        int64      `json:"edit_sequence,omitempty"`
 	EditedBy            string     `json:"edited_by,omitempty"`
 	EditedByDisplayName string     `json:"edited_by_display_name,omitempty"`

@@ -670,7 +670,7 @@ class FerryViewModel(
         if (!active || state.locked || !state.editSupported || message == null || state.currentDevice == null ||
             state.serverChange != null || state.access != null || state.devices != null || state.isSending || state.preparingFile ||
             state.bulkRecall != null || state.edit != null || id in state.recalling) state
-        else state.copy(edit = MessageEdit(id, message.editSequence, message.text))
+        else state.copy(edit = MessageEdit(id, message.editSequence, message.text, dismissedPreviews = message.dismissedPreviews))
     }
     }
 
@@ -681,11 +681,19 @@ class FerryViewModel(
 
     fun cancelEdit() = mutableState.update { if (it.edit?.saving == true) it else it.copy(edit = null, selectText = null) }
 
+    fun dismissEditPreview(url: String) = mutableState.update { s ->
+        val edit = s.edit
+        if (!active || s.locked || !s.features.previewDismissal || edit == null || edit.saving || s.editTarget == null ||
+            messageLinks(edit.draft).none { it.url == url }) s
+        else if (edit.dismissedPreviews.size >= 128) s.copy(edit = edit.copy(error = "This message has reached its preview removal limit."))
+        else s.copy(edit = edit.copy(dismissedPreviews = edit.dismissedPreviews + url, error = null))
+    }
+
     /** Review the exact server version shown in the dialog, without changing the draft or saving it. */
     fun reviewLatestEdit(shownSequence: Long) = mutableState.update { state ->
         val edit = state.edit
         if (!active || state.locked || edit == null || edit.saving || shownSequence <= edit.base || state.editTarget?.editSequence != shownSequence) state
-        else state.copy(edit = edit.copy(base = shownSequence, conflict = false, error = null))
+        else state.copy(edit = edit.copy(base = shownSequence, dismissedPreviews = edit.dismissedPreviews + state.editTarget!!.dismissedPreviews, conflict = false, error = null))
     }
 
     fun saveEdit() {
@@ -700,9 +708,11 @@ class FerryViewModel(
         mutableState.update { it.copy(edit = saving) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val updated = service.editText(server, credential, edit.id, edit.draft, edit.base)
+                val updated = if (state.features.previewDismissal)
+                    service.editText(server, credential, edit.id, edit.draft, edit.base, edit.dismissedPreviews)
+                    else service.editText(server, credential, edit.id, edit.draft, edit.base)
                 if (current != generation || mutableState.value.edit !== saving) return@launch
-                if (updated.id != edit.id || updated.sequence != latest.sequence || updated.editSequence <= edit.base || updated.text != edit.draft) {
+                if (updated.id != edit.id || updated.sequence != latest.sequence || updated.editSequence <= edit.base || updated.text != edit.draft || !updated.dismissedPreviews.containsAll(edit.dismissedPreviews)) {
                     throw FerryProtocolException("The server did not confirm this edit. Compare the current version before retrying.")
                 }
                 append(updated)
@@ -4039,10 +4049,12 @@ class FerryViewModel(
         val current = generation
         val link = messageLinks(message.text).firstOrNull { it.url == url } ?: throw CancellationException("Link changed")
         fun live() = active && current == generation && visible() && state.value.let {
-            link.enabled(it.display) && message.id !in it.recalling && it.owns(surface, message)
+            !previewIsDismissed(link, message.dismissedPreviews) && link.enabled(it.display) && message.id !in it.recalling && it.owns(surface, message)
         }
         return memory.load(message, url, ::live) { fetch(link, ::live) }
     }
+
+    internal fun cachedEditPreview(message: FerryMessage.Text, url: String): LinkPreview? = metadata.peek(message, url)
 
     internal suspend fun loadLinkPreview(message: FerryMessage.Text, url: String, surface: PreviewSurface = PreviewSurface.Timeline,
         visible: () -> Boolean = { true }): LinkPreview? {

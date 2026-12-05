@@ -10,8 +10,19 @@ Each save includes the exact version that was opened or explicitly reviewed. If 
 
 Clients poll edits independently from newly posted messages and deletions. They apply only newer versions, so a delayed successful response cannot replace a newer edit. Deleted messages do not reappear. Deletion while editing reports that the message was deleted and keeps the draft readable for copying, without replacing the unsent composer draft.
 
+## Remove a preview
+
+The editor lists the message's eligible website and YouTube cards below the text. Use a card's **×** to remove its preview, then **Save**. A preview-only change can be saved without changing the text. **Cancel** discards these removals. The original URL stays clickable.
+
+Dismissal belongs to the shared message and its exact original URL token. Once saved, that token's card stays hidden on updated clients after reload and later text edits. An older client editing the text without the new field cannot clear the dismissal. Other URLs keep their cards. The server also rejects metadata requests for a dismissed URL. This does not delete a file attachment or its original bytes.
+
 ## Compatibility and acceptance
+
+The optional `dismissed_previews` array on a text Save permanently adds exact original URL tokens. Omission or `[]` retains previous dismissals. A message retains up to 128 tokens, each at most 4096 UTF-8 bytes. `X-Ferry-Preview-Dismissal: 1` on join and session responses advertises support; earlier servers keep ordinary text editing usable. Save commits text, version and dismissals together; a stale or failed Save publishes none of them.
+
 
 `after_edit=0` opts in to the modern feed. The presence of `next_edit_cursor` and `edited_messages` announces editing; older servers leave Edit unavailable. A save uses `PUT /api/v1/messages/{id}/text` with `text` and `expected_edit_sequence`. Legacy message projections retain their original fields.
 
 Verify two clients editing the same row, Cancel without a request, a rejected stale version, explicit review followed by Save, independent edit pagination, deletion during editing and a late response after another edit or session change. Copy must use the current posted text. Edits should preserve the position of a reader browsing older messages, while a reader at the bottom continues following the latest content.
+
+Preview removal acceptance: Cancel publishes nothing; preview-only Save synchronizes to peers and survives reload/restart and later text edits. Removing a card preserves its clickable source text and other distinct cards. Failed/stale edits cannot partially remove previews. Deletion removes the dismissal set.
