@@ -42,8 +42,10 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
                 OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving || latest == null,
                     label = { Text("Message text") }, maxLines = 18, modifier = Modifier.fillMaxWidth())
                 if (latest != null && state.features.previewDismissal) {
-                    val links = remember(edit.draft, edit.dismissedPreviews, latest.dismissedPreviews) {
-                        messageLinks(edit.draft).filter { it.canRequestPreview && !previewIsDismissed(it, edit.dismissedPreviews + latest.dismissedPreviews) }.distinctBy { it.url }
+                    val draftMarkdown = remember(edit.draft) { parseMessageMarkdown(edit.draft) }
+                    val links = remember(edit.draft, draftMarkdown, edit.dismissedPreviews, latest.dismissedPreviews) {
+                        markdownPreviewLinks(edit.draft, draftMarkdown)
+                            .filter { it.canRequestPreview && !previewIsDismissed(it, edit.dismissedPreviews + latest.dismissedPreviews) }.distinctBy { it.url }
                     }
                     for (link in links) {
                         val preview = model.cachedEditPreview(latest, link.url)

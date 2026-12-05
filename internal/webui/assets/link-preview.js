@@ -94,10 +94,39 @@ function dismissedPreviewIdentities(message) {
   }));
 }
 
+// The editor keeps its literal textarea. Its separate preview controls must
+// obey the same projection, bounds and source-token gate as a displayed body.
+// The disconnected renderer creates no resource-loading nodes or preview cards.
+function messageMarkdownPreviewLinks(raw) {
+  const projection = document.createElement('ferry-message-text');
+  const visible = projection.formatAnswer(raw);
+  return messageLinks(raw).filter(link => visible?.has(link.href));
+}
+
 // cards: the server's link preview switch; videos: this browser's YouTube thumbnail choice.
 function renderMessageLinks(body, message, {cards: previews, videos}, requestPreview) {
   for (const old of body.querySelectorAll('ferry-link-preview')) old.remove();
-  const raw = message.text, links = messageLinks(raw), cards = new Map();
+  const raw = message.text, text = body.querySelector('.message-text'), cards = new Map();
+  const sourceLinks = messageLinks(raw);
+  let links;
+  if (typeof text.formatAnswer === 'function') {
+    // Only an exact source token AND a visible, validated Markdown link may
+    // authorize a card. Code, HTML, images and literal overflow create none.
+    // Decoded/reference destinations can navigate but never expand this scanner.
+    const visible = text.formatAnswer(raw);
+    links = sourceLinks.filter(link => visible?.has(link.href)).map(link => ({...link, anchor:visible.get(link.href)}));
+  } else {
+    // Address-only callers without the shared message element keep the same
+    // bounded source tokenizer (for example isolated preview fixtures).
+    let at = 0;
+    const nodes = [];
+    links = sourceLinks.map(link => {
+      const anchor = webAnchor(link.href);
+      nodes.push(raw.slice(at, link.start), anchor); at = link.end;
+      return {...link, anchor};
+    });
+    text.replaceChildren(...nodes, raw.slice(at));
+  }
   if (previews) {
     const dismissed = dismissedPreviewIdentities(message);
     const eligible = links.filter(l => l.previewable && (!l.id || videos) && !dismissed.has(previewIdentity(l)));
@@ -108,16 +137,10 @@ function renderMessageLinks(body, message, {cards: previews, videos}, requestPre
     }
   }
   body.classList.toggle('with-video-preview', [...cards.values()].some(link => link.id));
-  let at = 0;
-  const nodes = [], panels = [];
-  for (const link of links) {
-    const anchor = webAnchor(link.href);
-    nodes.push(raw.slice(at, link.start), anchor);
-    if (cards.get(previewIdentity(link)) === link) panels.push(FerryLinkPreview.forLink(anchor, link, message, requestPreview));
-    at = link.end;
+  // Preserve source order for the selected cards, independently of priority.
+  for (const link of links) if (cards.get(previewIdentity(link)) === link) {
+    body.append(FerryLinkPreview.forLink(link.anchor, link, message, requestPreview));
   }
-  body.querySelector('.message-text').replaceChildren(...nodes, raw.slice(at));
-  body.append(...panels);
 }
 
 async function thumbnailJPEG(response) {

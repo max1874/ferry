@@ -145,7 +145,7 @@ Current-source user behavior and feature boundaries are recorded in the [history
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Agent media uses exact ordered admitted originals and atomic result publication; ambiguous uploads and turns never auto-replay.
 
-- **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Web rich display is a presentation of attributed Agent answers; raw text, safe links and preview controls remain authoritative.
+- **Decided (Xalalau, 2026-12-05)**: Web, Android and iOS render CommonMark/GFM in every posted text message while creation and editing remain literal source. Copy, Forward, search and export preserve that source; safe-link and preview boundaries remain authoritative. This replaces the earlier Web-only Agent formatter. The parser dependency choice and acceptance boundary are recorded in [Markdown messages](message-markdown.md).
 
 - **Current source ([issue #5](https://github.com/max1874/ferry/issues/5))**: Connector status communicates the observed bridge connection and does not introduce device presence or read receipts.
 

@@ -134,7 +134,6 @@ const agentProgress = createAgentProgress({
   paintText(host, text) {
     // Live progress is not a stored message yet, so there is nothing to ask a card for: addresses only, never HTML.
     renderMessageLinks(host, {text}, {cards: false, videos: false});
-    host.querySelector('.message-text').formatAnswer?.(text);
   },
   atBottom: () => nearChatBottom(), changed: () => updateJumpToBottom(),
   toBottom: () => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'}),
@@ -1182,7 +1181,7 @@ function messageFrame(message) {
 
   if (message.kind === "text") {
     if (message.reply_to) body.append(replyQuoteBlock(message.reply_to));
-    const text = document.createElement(message.agent === true ? 'ferry-agent-text' : 'p');
+    const text = document.createElement('ferry-message-text');
     text.className = "message-text";
     text.textContent = message.text;
     body.append(text);
@@ -1375,16 +1374,18 @@ function renderEditPreviews(e) {
   host.replaceChildren();
   if (!supportsPreviewDismissal || !serverLinkPreviews) return;
   const dismissed = dismissedPreviewIdentities({dismissed_previews:[...(e.message.dismissed_previews || []), ...e.dismissed]});
-  const links = messageLinks(e.input.value).filter(link => link.previewable && (!link.id || preferences['auto-youtube-thumbnails']) && !dismissed.has(previewIdentity(link)));
+  const draftLinks = messageMarkdownPreviewLinks(e.input.value);
+  const postedLinks = new Set((e.input.value === e.message.text ? draftLinks : messageMarkdownPreviewLinks(e.message.text)).map(link => link.href));
+  const links = draftLinks.filter(link => link.previewable && (!link.id || preferences['auto-youtube-thumbnails']) && !dismissed.has(previewIdentity(link)));
   const shown = new Set();
   for (const link of [...links.filter(l => l.provider), ...links.filter(l => !l.provider)]) {
     if (shown.has(previewIdentity(link))) continue;
     shown.add(previewIdentity(link)); if (shown.size > MAX_LINK_CARDS) break;
     const row = document.createElement('div'); row.className = 'edit-preview';
     const anchor = webAnchor(link.href); row.append(anchor);
-    // Only a posted URL can be fetched before Save; a newly typed URL still
+    // Only a posted, visibly linkable URL can be fetched before Save; a new URL still
     // has its removal control but never authorizes a premature server fetch.
-    if (messageLinks(e.message.text).some(posted => posted.href === link.href)) {
+    if (postedLinks.has(link.href)) {
       row.append(FerryLinkPreview.forLink(anchor, link, e.message, async (url, signal) => {
         const response = await authenticatedFetch('/api/v1/messages/' + e.message.id + '/link-preview', {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url}), signal, cache:'no-store',
@@ -3297,10 +3298,6 @@ function renderPreviewText(body,message){
     if(response.status===401)connectionLost();
     return response;
   });
-  // Preserve Ferry's existing link controls and raw text; format only attributed Agent answers.
-  if (!localAI.ordinary && message.kind === 'text' && message.agent === true) {
-    body.querySelector('.message-text').formatAnswer?.(message.text);
-  }
 }
 document.addEventListener('visibilitychange',syncLinkPreviews);
 

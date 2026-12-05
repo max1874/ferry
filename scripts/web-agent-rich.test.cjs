@@ -8,7 +8,7 @@ const {startFixture, sendText, enableLinkPreviews} = require('./web-test-fixture
 const {clickMessageAction, openChatView} = require('../internal/webui/test-actions.cjs');
 
 const id = () => randomBytes(16).toString('hex');
-test('only attributed final text gets rich display; chat, search, favorites and export share the original', async t => {
+test('ordinary messages, prompts and Agent answers share Markdown while editing, copying and export keep source', async t => {
   // The answer's link follows the link setting like any timeline. The fixture answers for the publisher:
   // the packaged server never fetches a page here, and the thumbnail host says no.
   const external = [], title = 'Harbor crossing';
@@ -29,9 +29,12 @@ test('only attributed final text gets rich display; chat, search, favorites and 
   const {token} = await api('/settings/integrations', owner, 'POST', {name:'Text fixture', scope:'ai_bridge', timeline_id});
   const claim = () => api('/ai/claim', token, 'POST', {client_id, busy:false});
   assert.equal((await claim()).job, null);
-  const prompt = '# Prompt\n**Not rich**';
+  const prompt = '# Prompt\n**Formatted prompt**';
+  await peer.locator('#text').fill(prompt);
+  assert.equal(await peer.locator('#text').inputValue(), prompt); // Creation stays literal.
   await sendText(peer, prompt);
-  assert.equal(await peer.locator('#messages p.message-text').textContent(), prompt); // Default
+  assert.equal(await peer.locator('#messages .message-text h1').textContent(), 'Prompt');
+  assert.equal(await peer.locator('#messages .message-text strong').textContent(), 'Formatted prompt');
   const receipt = await api(root + '/interactions', owner, 'POST', {id:id(), revision, kind:'prompt', text:prompt});
   const {job, generation} = await claim(); assert.equal(job.id, receipt.id);
   const url = 'https://youtu.be/dQw4w9WgXcQ', long = 'a'.repeat(510);
@@ -59,7 +62,8 @@ test('only attributed final text gets rich display; chat, search, favorites and 
     assert.equal(await bubble.locator('.message-body :is(img,video,audio,iframe)').count(), 0);
   }
   await checkRich(row); await row.getByRole('button', {name:'More', exact:true}).waitFor();
-  assert.equal(await peer.locator('#messages p.message-text').textContent(), prompt); // Same managed timeline
+  const promptRow = peer.locator('#messages article').filter({has:peer.getByRole('heading', {name:'Prompt', exact:true})});
+  assert.equal(await promptRow.locator('.message-text strong').textContent(), 'Formatted prompt');
   await clickMessageAction(row, 'Copy'); assert.equal(await peer.locator('body').getAttribute('data-copied'), raw);
   await peer.locator('body').evaluate(el => { el.dataset.denyCopy = '1'; });
   await clickMessageAction(row, /^(Copy|Copied)$/);
@@ -75,7 +79,9 @@ test('only attributed final text gets rich display; chat, search, favorites and 
   await openChatView(peer, 'favorites');
   const favorite = peer.locator('#favorites-results article'); await checkRich(favorite);
   await peer.setViewportSize({width:360, height:760});
-  assert.ok(await favorite.locator('.agent-rich *').evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().right <= innerWidth)));
+  assert.ok(await favorite.locator('.message-body, .message-markdown > *, .markdown-table').evaluateAll(nodes =>
+    nodes.every(n => n.getBoundingClientRect().right <= innerWidth)));
+  assert.ok(await favorite.locator('pre').evaluate(node => node.scrollWidth > node.clientWidth), 'long literal code scrolls within the bubble');
   await peer.setViewportSize({width:1280, height:840});
   await peer.locator('#export-button').click(); await peer.locator('#export-prepare').click();
   const [download] = await Promise.all([peer.waitForEvent('download'), peer.locator('#export-transcript').click()]);
