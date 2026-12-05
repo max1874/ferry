@@ -110,7 +110,7 @@ Before changing versions, stop writes and make a new server backup using the sam
 
 ## Native apps
 
-The browser is enough, or install FerryDrop:
+The browser is enough, or install the native iOS App and Android App:
 
 - **iOS 26+:** [App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820).
 - **Android 8+:** [Signed Android 1.0.2 (4) APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk).
@@ -127,4 +127,4 @@ Use Ferry on a **trusted private network**; it serves plain HTTP. Joined devices
 
 ## License
 
-Ferry is [MIT licensed](LICENSE). The Web app's [Tabler Icons](internal/webui/assets/tabler-icons-LICENSE.txt) and [QR generator](internal/webui/assets/qrcodegen-LICENSE.txt) are also MIT licensed.
+Ferry is licensed under the [MIT License](LICENSE). The Web app's [Tabler Icons](internal/webui/assets/tabler-icons-LICENSE.txt) and [QR generator](internal/webui/assets/qrcodegen-LICENSE.txt) are also MIT licensed.
