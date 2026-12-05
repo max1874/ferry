@@ -14,7 +14,7 @@ Removing a star asks for confirmation and keeps the message. **Delete** removes 
 
 ## Message menus and selection
 
-On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Text actions include **Edit**, **Copy**, adding or removing a favorite, and **Delete**. On Android and iOS, **Select text** opens the full text so you can select a substring without changing the posted message.
+On Web, right-click or long-press a message to open its menu; with the message focused, **Shift+F10** provides the keyboard route. Native apps offer the same relevant actions from the message menu. The highlighted message is the target. Available actions follow **Reply → Copy → Forward → Favorite → Tags → Edit → Delete**, omitting actions that do not apply to the current message or view. File and group saving appears before Favorite; destructive actions stay last. On Android and iOS, **Select text** stays beside Copy and opens the full text so you can select a substring without changing the posted message.
 
 Use **Select messages** (or **Select**) to enter bulk selection. Opening a context menu does not enter selection mode. Select the intended originals, review the count, and confirm Delete once. Cancel changes nothing. After a partial failure, only failed or unsent items remain selected for Retry; successful deletions are not repeated. Entering or leaving selection preserves your reading position. See [Message recall](message-recall.md) for the existing deletion boundaries.
 

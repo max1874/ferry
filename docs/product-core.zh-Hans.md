@@ -155,6 +155,8 @@
 
 - **Decided（Xalalau，2026-12-05）**：存在多条活动时间线时，Forward 明确把文本复制到另一条活动时间线，包括 Agent。原消息和草稿保留；Agent 提交遵循现有连接器告知与权限边界。
 
+- **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的消息操作菜单按 Reply → Copy → Forward → Favorite → Tags → Edit → Delete 的相对顺序排列。各场景省略不可用的操作；文本选择紧邻 Copy，文件或文件组保存位于对应的文件操作位置，破坏性操作始终放在最后。
+
 ## 当前明确不做
 
 - 好友、联系人、群管理、实时在线指示、已读回执和“正在输入”。
