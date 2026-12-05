@@ -110,7 +110,7 @@ struct SettingsView: View {
                     LocalLockControls(lock: model.localLock)
                     Text("Creating, regenerating or revoking API tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.")
                         .font(.footnote)
-                    Text("On iOS, this lock activates whenever Ferry goes to the background.").font(.footnote)
+                    Text("On iOS, this lock activates whenever Ferry goes to the background and discards the reply draft.").font(.footnote)
                 }
                 AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }

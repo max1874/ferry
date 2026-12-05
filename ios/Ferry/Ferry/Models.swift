@@ -41,6 +41,8 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
     let editedByDisplayName: String?
     let expiresAt: Date?
     let tags: [String]
+    let replyTo: ReplyRef?
+    private enum ReplyKeys: String, CodingKey { case replyTo = "reply_to" }
     private enum TagKeys: String, CodingKey { case tags }
     let text: String?
     let file: FileInfo?
@@ -78,6 +80,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
         let labels = try decoder.container(keyedBy: TagKeys.self)
         tags = try labels.decodeIfPresent([String].self, forKey: .tags) ?? []
         guard TagJSON.validList(tags) else { throw DecodingError.dataCorruptedError(forKey: .tags, in: labels, debugDescription: "Invalid tag list") }
+        let reply = try decoder.container(keyedBy: ReplyKeys.self)
+        replyTo = reply.contains(.replyTo) && (try? reply.decodeNil(forKey: .replyTo)) != true
+            ? ((try? reply.decode(ReplyRef.self, forKey: .replyTo)) ?? .unavailable) : nil
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
@@ -103,6 +108,8 @@ struct SessionPayload: Decodable, Sendable {
     var supportsHistory = false
     var senderNames = false
     var senderPhotos = false
+    var replies = false
+    var replyGroups = false
     enum CodingKeys: String, CodingKey { case device, max_file_bytes, link_previews }
 }
 

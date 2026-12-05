@@ -73,6 +73,7 @@ let cursor = 0;
 let retractionCursor = 0;
 let editCursor = 0;
 let supportsEdit = false;
+let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
 let supportsHistory = false;
@@ -158,7 +159,19 @@ const favorites = createFavorites({
 });
 favoritesButton.addEventListener('click', () => { if (favorites.shown) selectView('favorites'); });
 let imageGallery = null;
-const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable:true});
+const batches = fileBatchLayout(messagesElement, () => preferences['group-files'], {selectable:true,
+  articleAction: article => replyQuote.action(rendered.get(article.dataset.messageId)),
+  groupAction: rows => supportsReplyGroups ? replyQuote.action(rows[0], rows.length) : null,
+});
+function replyContext() {
+  return {room:timelines.id, ordinary:true, replies:supportsReplies, visit:confirmationVisit,
+    active:!!currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && chatVisible() &&
+      !!deviceToken && (!!storageError || readStoredToken() === deviceToken),
+    blocked:!!(sendProgress || sendingText || editor || selectingMessages || voice.busy),
+    files:attachmentQueue.childElementCount, signal:authController.signal};
+}
+const replyQuote = createReplyQuote({context:replyContext, currentRow:id => rendered.get(id), input:textInput,
+  changed:updateComposer, available:c => c.active && !c.blocked && !c.files});
 const contextActions = batches.context;
 const searchButton = document.querySelector('#chat-search'), searchPage = document.querySelector('#search-page');
 const messageSearch = createMessageSearch({
@@ -229,7 +242,7 @@ document.querySelector('#export-back').addEventListener('click',()=>{selectView(
 
 function voiceSession() {
   return currentDevice && localGate.open && timelines.ready && activeView === 'timeline' && !document.hidden &&
-    chatVisible() && !selectingMessages && !editor && !sendProgress &&
+    chatVisible() && !selectingMessages && !editor && !sendProgress && !replyQuote.state &&
     !document.querySelector('dialog[open]') && authController.signal;
 }
 const voice = createVoiceRecorder({session:voiceSession, report:setAttachmentError, changed:updateComposer,
@@ -251,8 +264,8 @@ const recovery = document.querySelector('#timeline-recovery'), drafts = document
 const timelines = createTimelines({
   session: () => currentDevice && localGate.open && authController.signal,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden),
-  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, !recovery.hidden,
+  dirty: () => !!(textInput.value || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state),
+  draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
   busy: () => !!(voice.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
   onListChange: () => { syncAutoCleanup(); messageTags.timelinesChanged(); },
@@ -441,6 +454,7 @@ function confirmationIsCurrent(visit, generation) {
 }
 
 function resetTimeline() {
+  replyQuote.reset();
   FerryMedia.stop();
   FerryLinkPreview.reset();
   exportManager.reset();
@@ -487,7 +501,7 @@ function setAttachmentError(message) {
 
 // Picking, dropping and pasting only add to the queue; nothing is sent until Send.
 function stageAttachments(files, { fromDrop = false } = {}) {
-  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || voice.busy || !chatVisible() || !files.length) return;
+  if (!localGate.open || document.hidden || !currentDevice || !timelines.ready || sendProgress || replyQuote.state || voice.busy || !chatVisible() || !files.length) return;
   if (fromDrop && !attachmentQueue.childElementCount && textInput.value.length) {
     return setAttachmentError("Send or clear your text draft before dropping files.");
   }
@@ -618,6 +632,7 @@ function createSidebar() {
 }
 
 function showAccess(message = "", clearCredential = true, passwordRequired = false) {
+  replyQuote.reset(); supportsReplies = supportsReplyGroups = false;
   expiryComposer.reset(); autoCleanup.close(false);
   timelines.disconnect(); discardRecovery(); activeWrites.clear();
   tagsPage.hidden = true;
@@ -753,6 +768,8 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   sidebarLayout.footer.clear();
   photoCrop.discard();
   profiles.reset();
+  supportsReplies = headers?.get("X-Ferry-Replies") === "1";
+  supportsReplyGroups = headers?.get("X-Ferry-Reply-Groups") === "1";
   supportsProfiles = headers?.get("X-Ferry-Sender-Names") === "1" && headers?.get("X-Ferry-Sender-Photos") === "1";
   invalidateConfirmation();
   FerryLinkPreview.reset();
@@ -888,6 +905,10 @@ function updateComposer() {
   updatePreview(count === 1 && currentDevice && !sendProgress && !voice.busy && activeView === 'timeline' && chatVisible() && !document.hidden ? attachmentQueue.firstElementChild : null);
   expiryComposer.sync(selectingMessages);
   syncFilterDisabled();
+  const quoteReady = replyQuote.sync(replyContext(), !!(sendProgress || sendingText));
+  attachButton.disabled = !!(sendProgress || sendingText || replyQuote.state);
+  sendButton.disabled ||= !quoteReady;
+  conversationElement.classList.toggle('has-reply-quote', !!replyQuote.state);
 }
 
 function resizeComposer() {
@@ -901,6 +922,94 @@ function formatSize(bytes) {
   if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
 }
+
+// The quote block of a reply. The server resolves reply_to on every read; a
+// recalled or expired original arrives as {id, available:false}.
+// A reply to a whole send carries group_count; once fewer than two of its files
+// remain, the group it quoted no longer exists and the quote is unavailable too.
+function replyQuoteBlock(ref) {
+  const live = ref?.available === true && Number.isSafeInteger(ref.sequence) && ref.sequence > 0 && ['text','file'].includes(ref.kind) &&
+    (ref.group_count === undefined || ref.kind === 'file' && Number.isSafeInteger(ref.group_count) && ref.group_count >= 2);
+  const block = document.createElement(live ? 'button' : 'div');
+  block.className = 'reply-ref';
+  if (typeof ref?.id === 'string') block.dataset.replyId = ref.id;
+  if (!live) {
+    block.classList.add('is-unavailable');
+    block.textContent = 'Original message unavailable';
+    return block;
+  }
+  block.type = 'button';
+  const sender = document.createElement('span'), excerpt = document.createElement('span');
+  sender.className = 'reply-ref-sender'; excerpt.className = 'reply-ref-excerpt';
+  sender.textContent = replySender(ref); excerpt.textContent = replyExcerpt(ref);
+  block.append(sender, excerpt);
+  const group = ref.group_count !== undefined;
+  if (group) block.dataset.groupCount = ref.group_count;
+  block.setAttribute('aria-label', `Go to original ${group ? 'group' : 'message'} from ${sender.textContent}: ${excerpt.textContent.slice(0, 80)}`);
+  block.addEventListener('click', () => void openQuotedMessage({...ref, group_count: group ? Number(block.dataset.groupCount) : undefined}));
+  return block;
+}
+
+// A recalled or expired file leaves its send: shrink the quotes of that group
+// whose first file is mounted here (the server's count is current on any reload).
+function shrinkGroupQuotes(batch) {
+  if (!batch) return;
+  for (const block of document.querySelectorAll('.reply-ref[data-group-count]')) {
+    const first = rendered.get(block.dataset.replyId)?.message;
+    if (first?.batch_id !== batch) continue;
+    const ref = {...first, available: true, group_count: Number(block.dataset.groupCount) - 1};
+    const focused = block === document.activeElement, next = replyQuoteBlock(ref);
+    block.replaceWith(next);
+    if (focused) (next.matches('button') ? next : next.closest('article'))?.focus({preventScroll: true});
+  }
+}
+
+// Every mounted quote of this original, in the chat and in result lists.
+function replyBlocks(id) {
+  return [...document.querySelectorAll('.reply-ref')].filter(block => block.dataset.replyId === id);
+}
+
+function markReplyUnavailable(id) {
+  for (const block of replyBlocks(id)) {
+    if (block.classList.contains('is-unavailable')) continue;
+    const focused = block === document.activeElement;
+    const next = replyQuoteBlock({id, available: false});
+    block.replaceWith(next);
+    if (focused) next.closest('article')?.focus({preventScroll: true});
+  }
+}
+
+function refreshReplyQuotes(original) {
+  for (const block of replyBlocks(original.id)) {
+    const excerpt = block.querySelector('.reply-ref-excerpt');
+    if (excerpt && original.kind === 'text') excerpt.textContent = replyExcerpt(original);
+  }
+}
+
+// Reuses Search/Favorites' jump: the original may be older than the loaded page.
+async function openQuotedMessage(ref) {
+  const signal = authController.signal, generation = authGeneration;
+  if (!currentDevice || signal.aborted) return;
+  if (retracted.has(ref.id)) return markReplyUnavailable(ref.id);
+  try {
+    if (rendered.has(ref.id)) focusTimelineMessage(ref.id);
+    else await openTimelineOriginal(ref.id, ref.sequence, signal, () => true);
+  } catch (error) {
+    if (signal.aborted || generation !== authGeneration || error.name === 'AbortError') return;
+    if (error.name === 'NotFoundError') return markReplyUnavailable(ref.id);
+    sendError = error.message; renderStatus();
+    return;
+  }
+  const article = rendered.get(ref.id)?.article;
+  if (!article) return;
+  // A quoted send highlights its group, when the timeline shows one.
+  const target = ref.group_count >= 2 && article.closest('details.file-batch') || article;
+  target.classList.remove('jump-highlight');
+  void target.offsetWidth; // Restart the animation on a repeated jump.
+  target.classList.add('jump-highlight');
+  target.addEventListener('animationend', () => target.classList.remove('jump-highlight'), {once: true});
+}
+
 
 function messageFrame(message) {
   applySenderProfile(message); // Cached Favorites must not restore an older name or photo.
@@ -932,6 +1041,7 @@ function messageFrame(message) {
   attachTagPills(head, message);
 
   if (message.kind === "text") {
+    if (message.reply_to) body.append(replyQuoteBlock(message.reply_to));
     const text = document.createElement("p");
     text.className = "message-text";
     text.textContent = message.text;
@@ -1027,6 +1137,9 @@ function followSenderProfiles(rows) {
 }
 
 function removeMessage(id) {
+  replyQuote.sourceChanged(id, true);
+  markReplyUnavailable(id);
+  if (!retracted.has(id)) shrinkGroupQuotes(rendered.get(id)?.message.batch_id);
   FerryMedia.forget(id);
   FerryLinkPreview.forget(id);
   const removedRow = rendered.get(id);
@@ -1084,6 +1197,7 @@ function receiveEdit(version, creationCursor = cursor) {
   Object.assign(message, {text: version.text, edit_sequence: editVersion(version), edited_by: version.edited_by || '', edited_by_display_name: version.edited_by_display_name || ''});
   const article = messagesElement.querySelector(`[data-message-id="${message.id}"]`);
   if (article) paintEditedText(article, message);
+  refreshReplyQuotes(message); replyQuote.sourceChanged(message.id, false);
   favorites.updateRow(message.id, message);
   if (editor?.message === message) refreshEditor();
 }
@@ -1884,14 +1998,14 @@ function rememberSent(place, message) {
   else place.afterRead = Math.max(place.afterRead, pager.readSerial + 1);
 }
 
-async function sendText(text, expiresIn = 0) {
+async function sendText(text, expiresIn = 0, replyTo = '', replyGroup = false) {
   // "Keep as text" can leave a draft the server must refuse; say how to send it instead.
   if (new Blob([text]).size > 65536) throw new Error("Text is limited to 64 KiB. Shorten it, or cut it and paste it again to queue it as a .txt file. Your draft was kept.");
   const generation = authGeneration;
   const response = await authenticatedFetch("/api/v1/messages/text", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {})}),
+    body: JSON.stringify({text, ...(expiresIn ? {expires_in: expiresIn} : {}), ...(replyTo ? {reply_to:replyTo} : {}), ...(replyTo && replyGroup ? {reply_to_group:true} : {})}),
     signal: authController.signal,
   });
   if (generation !== authGeneration) return false;
@@ -2384,6 +2498,7 @@ composer.addEventListener("submit", async (event) => {
   const total = attachmentQueue.childElementCount;
   const text = textInput.value;
   if (!localGate.open || document.hidden || !currentDevice || sendProgress || sendingText || voice.busy || document.querySelector('dialog[open]') || (!total && !text.trim())) return;
+  if (replyQuote.state && !replyQuote.sync(replyContext(), false)) return;
   // Sample before status, queue or draft changes resize the page. If an earlier
   // Send is still waiting to appear, keep its place and confirmed rows too.
   const place = {
@@ -2448,9 +2563,12 @@ async function sendOrdinary(total, text, place) {
       }
       if (total > 1 && !expiryIgnored) sendResult = `Sent ${total} files.`;
     } else {
-      const message = await sendText(text, expiry);
+      const quote = replyQuote.state;
+      if (quote && !quote.row) return;
+      const message = await sendText(text, expiry, quote?.message.id, !!quote?.group);
       if (!message || generation !== authGeneration) return;
       rememberSent(place, message);
+      if (quote) replyQuote.clear(quote.key);
       if (textInput.value === text) textInput.value = "";
       resizeComposer();
       expiryIgnored = expiry > 0 && typeof message.expires_at !== 'string';
@@ -2501,7 +2619,7 @@ textInput.addEventListener("paste", async (event) => {
   if (event.defaultPrevented || !event.cancelable) return;
   const image = pastedImage(event);
   if (image) { event.preventDefault(); stageAttachments([image]); return; }
-  if (!preferences["offer-long-paste"]) return;
+  if (!preferences["offer-long-paste"] || replyQuote.state) return;
   const text = event.clipboardData?.getData("text/plain");
   if (!text || new Blob([text]).size <= 65536) return;
   const visit = confirmationVisit, generation = authGeneration;

@@ -1,5 +1,6 @@
 package com.max1874.ferry
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -35,11 +36,12 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     var menu by remember(row.key) { mutableStateOf<Offset?>(null) }
     val groupSave = LocalGroupSave.current
     val first = row.members.first()
+    val quotedGroup = reveal?.group == true && row.members.any { it.id == reveal.id }
     val mine = first.isCurrentDevice
     val sender = if (first.isCurrentDevice && state.display.aliasConfigured) state.display.alias.ifBlank { first.senderName }
         else first.profile?.displayName?.let { "$it · ${first.senderName}" } ?: first.senderName
     Box(Modifier.fillMaxWidth(), contentAlignment = if (first.isCurrentDevice) Alignment.CenterEnd else Alignment.CenterStart) {
-    Surface(Modifier.fillMaxWidth(.94f), shape = bubbleShape(mine), color = bubbleColor(mine)) {
+    Surface(Modifier.fillMaxWidth(.94f).then(if (quotedGroup) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = .15f)) else Modifier), shape = bubbleShape(mine), color = bubbleColor(mine)) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Row(Modifier.fillMaxWidth().then(if (state.bulkRecall == null) Modifier.messageContext("Group actions") { menu = it } else Modifier)
@@ -59,6 +61,7 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
                     if (tagMenu) TagMenu(row.members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
+                        if (model.canReplyGroup(row.members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(row.members) })
                         TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
                         DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null)
                         if (state.display.favorites && state.favorites.pollCursor != null) {

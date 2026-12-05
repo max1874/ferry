@@ -54,6 +54,8 @@ paths:
         "201":
           description: Device connected; token is returned once for origin-scoped client storage.
           headers:
+            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends accept reply_to and modern messages resolve its live quote. Hide Reply when absent. }
+            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
@@ -77,6 +79,8 @@ paths:
             X-Ferry-History: { schema: { const: "1" }, description: Independent newest-first history snapshots and live polling are supported. }
             X-Ferry-Export: { schema: { const: "1" }, description: Revision-fenced export pages and streamed ZIP exports are supported. }
             X-Ferry-Link-Previews: { schema: { const: "1" }, description: Optional public link preview POST is supported, behind the server-wide switch at /api/v1/settings/link-previews (default off). }
+            X-Ferry-Replies: { schema: { const: "1" }, description: Text sends accept reply_to and modern messages resolve its live quote. Hide Reply when absent. }
+            X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
           content:
@@ -514,6 +518,8 @@ paths:
               type: object
               required: [text]
               properties:
+                reply_to: { type: string, pattern: "^[0-9a-f]{32}$", description: "Optional live original in this timeline. A missing, recalled, expired or other-timeline original returns 409 reply_unavailable." }
+                reply_to_group: { type: boolean, description: "Optional; true requires reply_to and quotes the original file's send, which must have at least two live members." }
                 expires_in:
                   $ref: "#/components/schemas/CleanupSeconds"
                   description: Optional lifetime; expires_at is creation plus lifetime rounded up to the whole second. Edits never change it. Expired messages are recalled for all devices.
@@ -527,10 +533,11 @@ paths:
           description: Created text message
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TextMessage" }
+              schema: { $ref: "#/components/schemas/ModernTextMessage" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { description: The original or its requested file group is no longer available (reply_unavailable). }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/messages/file:
@@ -1728,6 +1735,7 @@ components:
       type: object
       required: [id, sequence, kind, sender_name, sender_kind, created_at, text]
       properties:
+        reply_to: { $ref: "#/components/schemas/ReplyRef" }
         tags: { $ref: "#/components/schemas/MessageTags" }
         expires_at: { $ref: "#/components/schemas/ExpiresAt" }
         id: { type: string, pattern: "^[0-9a-f]{32}$" }
@@ -1745,6 +1753,29 @@ components:
         edited_by_display_name: { type: string, description: "Current shared display name of the device that made the latest edit, resolved when the row is read; omitted without one or for edits stored before this field existed." }
         text: { type: string }
       additionalProperties: false
+    ReplyRef:
+      type: object
+      description: 'The message this text replies to, resolved on every read. When the original is recalled, expired or cleaned up, only id and available:false remain.'
+      required: [id, available]
+      additionalProperties: false
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        available: { type: boolean }
+        sequence: { type: integer, minimum: 1, description: Present when available; use it with the id to open the original. }
+        kind: { type: string, enum: [text, file] }
+        sender_name: { type: string }
+        sender_display_name:
+          type: string
+          description: 'The original sender device''s current shared display name, read like the message''s sender_display_name; absent when not set or the device was revoked. Show it, else sender_name, as the quote''s sender.'
+        text: { type: string, description: 'Text originals: the first 300 characters of the current version.' }
+        file:
+          type: object
+          required: [name, media_type]
+          additionalProperties: false
+          properties:
+            name: { type: string }
+            media_type: { type: string }
+        group_count: { type: integer, minimum: 1, description: 'Present on a reply to a whole send (reply_to_group) while the quoted file is live: the live files of its send now. Below 2 the group no longer exists.' }
     ModernMessage:
       oneOf:
         - $ref: "#/components/schemas/ModernTextMessage"

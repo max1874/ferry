@@ -55,6 +55,8 @@ struct TimelineView: View {
     @State private var showingSearch = false
     @State private var query = TimelineFilterQuery()
     @State private var pendingJump: MessagePayload?
+    @State private var pendingGroupJump = false
+    @State private var readingGroup = false
     @State private var readingID: String?
     @State private var topBlock: String?
     @State private var earlierJob: Task<Void, Never>?
@@ -103,12 +105,13 @@ struct TimelineView: View {
                     if query.isEmpty {
                         chat(proxy)
                     } else {
-                        FilteredTimeline(model: model, query: query, close: closeFilter) { original in
+                        FilteredTimeline(model: model, query: query, close: closeFilter) { original, group in
                             closeFilter()
-                            reveal(original, proxy: proxy)
+                            reveal(original, proxy: proxy, group: group)
                         }
                     }
                 }
+                .environment(\.openQuote, QuoteAction { openQuote($0, proxy: proxy) })
                 .onChange(of: model.playback.reveal) { _, request in
                     guard let request else { return }
                     model.playback.finishReveal(request)
@@ -118,13 +121,15 @@ struct TimelineView: View {
                 .sheet(isPresented: $showingSearch, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil
-                    reveal(target, proxy: proxy)
-                }) { HistoryBrowser(model: model) { pendingJump = $0 }.playbackBar(model.playback) }
+                    reveal(target, proxy: proxy, group: pendingGroupJump)
+                    pendingGroupJump = false
+                }) { HistoryBrowser(model: model) { pendingJump = $0; pendingGroupJump = $1 }.playbackBar(model.playback) }
                 .sheet(isPresented: $showingFavorites, onDismiss: {
                     guard let target = pendingJump else { return }
                     pendingJump = nil
-                    reveal(target, proxy: proxy)
-                }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0 }.playbackBar(model.playback) }
+                    reveal(target, proxy: proxy, group: pendingGroupJump)
+                    pendingGroupJump = false
+                }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0; pendingGroupJump = $1 }.playbackBar(model.playback) }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
@@ -284,12 +289,29 @@ struct TimelineView: View {
     }
 
     /// Realize the containing lazy block first, then the row's onChange centers the exact member.
-    private func reveal(_ message: MessagePayload, proxy: ScrollViewProxy) {
+    private func reveal(_ message: MessagePayload, proxy: ScrollViewProxy, group: Bool = false) {
+        readingGroup = group
         earlierJob?.cancel(); composerFocused = false; followingNewest = false
         if let batch = message.batchID { collapsedGroups.remove("batch:" + batch) }
         readingID = message.id
         if let block = TimelineBlock.collect(model.messages, grouped: prefs.groupFiles).first(where: { $0.members.contains { $0.id == message.id } }) {
             proxy.scrollTo(block.id, anchor: .center)
+        }
+    }
+
+    private func openQuote(_ ref: ReplyRef, proxy: ScrollViewProxy) {
+        guard ref.live, model.recallSelection == nil else { return }
+        revealJob?.cancel(); revealRevision = UUID()
+        let revision = revealRevision, session = model.sessionID
+        revealJob = Task {
+            defer { if revision == revealRevision { revealJob = nil } }
+            do {
+                let original = try await model.locate(id: ref.id, sequence: ref.sequence)
+                guard !Task.isCancelled, revision == revealRevision, session == model.sessionID else { return }
+                closeFilter(); reveal(original, proxy: proxy, group: ref.group)
+            } catch {
+                if !Task.isCancelled, revision == revealRevision, session == model.sessionID { model.fileImportFailed(error) }
+            }
         }
     }
 
@@ -306,7 +328,7 @@ struct TimelineView: View {
                 let original = try await model.locate(message)
                 guard !Task.isCancelled, revision == revealRevision, session == model.sessionID, model.isActive else { return }
                 if showingSearch || showingFavorites {
-                    pendingJump = original
+                    pendingJump = original; pendingGroupJump = false
                     showingSearch = false; showingFavorites = false
                 } else { closeFilter(); reveal(original, proxy: proxy) }
             } catch {
@@ -425,6 +447,7 @@ struct TimelineView: View {
                     TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
                         messageRow(message, grouped: grouped, proxy: proxy)
                     }
+                    .background(readingGroup && block.members.contains { $0.id == readingID } ? Color.accentColor.opacity(0.15) : Color.clear, in: .rect(cornerRadius: 12))
                 }
             }
             .scrollTargetLayout()
@@ -563,6 +586,7 @@ struct TimelineView: View {
                 }
                 .font(.footnote)
             }
+            if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
                 HStack(alignment: .bottom, spacing: 10) {
@@ -570,7 +594,7 @@ struct TimelineView: View {
                     if prefs.expiringMessages && !model.plainFeed {
                         ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
                     }
-                    MessageInput(text: $model.draft, isFocused: $composerFocused,
+                    MessageInput(hint: model.replyDraft == nil ? "Send to other devices" : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
                     microphoneButton

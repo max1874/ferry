@@ -549,9 +549,11 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
             MessageBubble(mine, padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 widthFraction = if (grouped) 1f else .9f, fill = message is FerryMessage.File) {
                 when (message) {
-                    is FerryMessage.Text ->
-                        MessageText(message, display, LocalPreviewViewport.current, Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    is FerryMessage.Text -> Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                        message.replyTo?.let { ReplyQuote(it, model, interactive) }
+                        MessageText(message, display, LocalPreviewViewport.current, Modifier,
                             interactive, LocalPreviewSurface.current, model)
+                    }
                     is FerryMessage.File -> {
                         var tapped by remember(message.id, display.automaticImages) { mutableStateOf(false) }
                         val kind = message.file.playbackKind.takeIf { display.inlineMedia }
@@ -580,6 +582,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
+                if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) })
                 if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
                 if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
                 if (message is FerryMessage.Text) {
@@ -822,6 +825,7 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                 TextButton(onClick = model::cancelPreparation) { Text("Cancel") }
             }
         }
+        if (state.reply != null) ReplyPreview(state, model)
         if (state.files.isNotEmpty()) SendQueue(state, model)
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
