@@ -589,6 +589,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                     }
                 }
             }
+            if (message is FerryMessage.File) RowDownloadFeedback(message.id, state, model, interactive)
             if (!browseOnly && state.timelineProtected) {
                 ReplyKeyboard(message, state, model)
                 if (message.agent) state.agent.progress.activity[message.id]?.let { ActivityDisclosure(it) }

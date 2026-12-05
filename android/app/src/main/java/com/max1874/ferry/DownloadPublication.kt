@@ -5,6 +5,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 data class SavedDownload(val name: String, val uri: String)
+
+internal fun groupDownloadKey(batch: String) = "group:$batch"
 data class DownloadProgress(val id: String, val name: String, val written: Long, val total: Long?)
 
 /**

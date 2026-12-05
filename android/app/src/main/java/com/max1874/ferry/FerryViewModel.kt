@@ -120,6 +120,8 @@ data class FerryUiState(
     val downloadingMessageId: String? = null,
     val downloadProgress: DownloadProgress? = null,
     val savedDownload: SavedDownload? = null,
+    /** Row completion actions last until this timeline/session is closed or locked. */
+    val savedDownloads: Map<String, SavedDownload> = emptyMap(),
     val downloadError: String? = null,
     val downloadAsk: DownloadAsk? = null,
     val statusMessage: String? = null,
@@ -976,6 +978,12 @@ class FerryViewModel(
         }
     }
 
+    fun openSavedDownload(key: String) {
+        if (!active || state.value.locked) return
+        // Resolve from the live session instead of retaining a URI in a stale row callback.
+        state.value.savedDownloads[key]?.let(::openDownload)
+    }
+
     fun dismissDownloadFeedback(expected: SavedDownload? = null) = mutableState.update {
         if (expected != null && it.savedDownload != expected) it else it.copy(savedDownload = null, downloadError = null)
     }
@@ -1018,7 +1026,8 @@ class FerryViewModel(
                 }) { progress -> service.download(parsed, credential, file, destinationUri, progress) }
                 if (current == generation && ticket == downloadTicket) mutableState.update {
                     it.copy(statusMessage = if (system == null) "Saved ${file.name}" else null,
-                        savedDownload = if (system != null) SavedDownload(file.name, destinationUri) else null) }
+                        savedDownload = if (system != null) SavedDownload(file.name, destinationUri) else null,
+                        savedDownloads = it.savedDownloads + (messageId to SavedDownload(file.name, destinationUri))) }
             } catch (_: CancellationException) { return@launch }
             catch (error: Exception) {
                 if (current == generation && ticket == downloadTicket) {
@@ -2520,7 +2529,7 @@ class FerryViewModel(
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
-            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null, downloadProgress = null, savedDownload = null, downloadError = null, downloadAsk = null,
+            photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null,
             phase = if (state.currentDevice == null && token == null) ConnectionPhase.SETUP else state.phase,
             sendError = if (state.isSending) "Send interrupted. Check the timeline before retrying." else state.sendError) }
     }
@@ -3172,7 +3181,7 @@ class FerryViewModel(
                 files = emptyList(),
                 draft = "",
                 isSending = false,
-                downloadingMessageId = null, downloadProgress = null, savedDownload = null, downloadError = null, downloadAsk = null,
+                downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null,
                 sendError = null,
                 credentialWarning = null,
             )
@@ -3247,7 +3256,8 @@ class FerryViewModel(
         retractionCursor = 0
         retracted.clear()
         loadingImages.clear()
-        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null) }
+        mutableState.update { it.copy(images = emptyMap(), recalling = emptySet(), bulkRecall = null, isSending = false, stoppingUploads = false, upload = null,
+            downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null) }
     }
 
     internal fun setStorageHeaderVisible(visible: Boolean) {
@@ -3654,7 +3664,7 @@ class FerryViewModel(
         }
         val current = generation
         val ticket = ++downloadTicket
-        val id = "group:${request.batch}"
+        val id = groupDownloadKey(request.batch)
         val name = "Ferry-group-${request.batch.take(8)}.zip"
         mutableState.update { it.copy(downloadingMessageId = id, downloadProgress = DownloadProgress(id, name, 0, null),
             savedDownload = null, downloadError = null) }
@@ -3666,7 +3676,8 @@ class FerryViewModel(
                 }) { progress -> service.saveGroup(server, credential, request.ids, request.batch, destination, request.limit, progress) }
                 if (current == generation && ticket == downloadTicket) mutableState.update {
                     it.copy(statusMessage = if (system == null) "Group ZIP saved." else null,
-                        savedDownload = if (system != null) SavedDownload(name, destination) else null) }
+                        savedDownload = if (system != null) SavedDownload(name, destination) else null,
+                        savedDownloads = it.savedDownloads + (id to SavedDownload(name, destination))) }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (current == generation && ticket == downloadTicket) {

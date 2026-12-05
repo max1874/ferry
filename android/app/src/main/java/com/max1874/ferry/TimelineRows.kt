@@ -11,18 +11,20 @@ internal fun timelineContentType(entry: TimelineEntry): Int = when (entry) {
 }
 
 /**
- * The state one chat row composes with: [this] with [FerryUiState.images] narrowed to [messages].
- * A row reads decoded previews only for its own messages (a group: its members). Each preview that
- * finishes elsewhere replaces the whole state, which would otherwise recompose every visible row and
- * every member of a visible group. Every other field is the current state's.
+ * Narrow preview, activity and download feedback to the row's own messages (a group: its members).
+ * Updates elsewhere then avoid recomposing every visible row and every member of a visible group.
+ * Session-wide busy flags still reach every row so its available actions stay current.
  */
 internal fun FerryUiState.forRow(messages: List<FerryMessage>): FerryUiState {
     val own = HashMap<String, Bitmap?>()
     for (message in messages) if (images.containsKey(message.id)) own[message.id] = images[message.id]
     val ids = messages.mapTo(HashSet()) { it.id }
     val ownProgress = AgentProgress(activity = agent.progress.activity.filterKeys { it in ids })
-    return if (own.size == images.size && ownProgress == agent.progress) this
-        else copy(images = own, agent = agent.copy(progress = ownProgress))
+    val downloadKeys = ids + messages.filterIsInstance<FerryMessage.File>().mapNotNull { it.batchId?.let(::groupDownloadKey) }
+    val ownSaved = savedDownloads.filterKeys { it in downloadKeys }
+    val ownDownload = downloadProgress?.takeIf { it.id in downloadKeys }
+    return if (own.size == images.size && ownProgress == agent.progress && ownSaved == savedDownloads && ownDownload == downloadProgress) this
+        else copy(images = own, agent = agent.copy(progress = ownProgress), savedDownloads = ownSaved, downloadProgress = ownDownload)
 }
 
 /** [forRow], returning the previous instance while it is equal, so the row can skip recomposition. */

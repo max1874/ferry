@@ -66,3 +66,24 @@ internal fun DownloadFeedback(state: FerryUiState, model: FerryViewModel) {
         }
     }
 }
+
+/** The row keeps its Open action after the transient completion banner is dismissed. */
+@Composable
+internal fun RowDownloadFeedback(key: String, state: FerryUiState, model: FerryViewModel, interactive: Boolean = true) {
+    val progress = state.downloadProgress?.takeIf { it.id == key }
+    val saved = state.savedDownloads[key]
+    if (progress == null && saved == null) return
+    val enabled = interactive && !state.locked
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (progress == null) "Saved" else progress.total?.let { "${downloadStep(progress.written, it)}%" }
+                ?: byteCount(progress.written), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            if (progress != null) TextButton({ model.cancelDownload(key) }, enabled = enabled) { Text("Cancel") }
+            else TextButton({ model.openSavedDownload(key) }, enabled = enabled) { Text("Open") }
+        }
+        if (progress != null) {
+            if (progress.total == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { downloadStep(progress.written, progress.total) / 100f }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}

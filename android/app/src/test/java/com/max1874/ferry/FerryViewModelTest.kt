@@ -731,6 +731,7 @@ class FerryViewModelTest {
         assertEquals(listOf("content://media/downloads/1"), content.deleted)
         assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
         assertNull(model.state.value.savedDownload)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
         assertNull(model.state.value.downloadProgress)
         model.disconnect()
     }
@@ -743,6 +744,7 @@ class FerryViewModelTest {
         runCurrent()
         assertEquals(listOf("content://media/downloads/1"), content.deleted)
         assertNull(model.state.value.savedDownload)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
         assertTrue(model.state.value.downloadError!!.contains("could not publish"))
         assertFalse(host.events.any { it.startsWith("finished") })
         model.disconnect()
@@ -761,6 +763,103 @@ class FerryViewModelTest {
         assertTrue(content.deleted.contains("content://media/downloads/1"))
         assertFalse(host.events.any { it.startsWith("publish") || it.startsWith("finished") })
         assertNull(model.state.value.savedDownload)
+    }
+
+    @Test fun rowDownloadProgressAndOpenSurviveBannerDismissalUntilLock() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost(notifications = false)
+        val service = FakeService().apply {
+            downloadProgressResult = { progress -> progress(200); gate.await(); progress(400) }
+        }
+        val model = systemDownloadModel(service, host)
+        model.saveToDownloads(systemDownloadFile)
+        runCurrent()
+        assertEquals(200L, model.state.value.downloadProgress?.written)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        assertFalse(host.events.any { it.startsWith("publish") })
+        gate.complete(Unit); runCurrent()
+        val saved = model.state.value.savedDownloads[systemDownloadFile.id]!!
+        model.dismissDownloadFeedback()
+        assertNull(model.state.value.savedDownload)
+        assertEquals(saved, model.state.value.savedDownloads[systemDownloadFile.id])
+        model.openSavedDownload(systemDownloadFile.id)
+        assertEquals(1, host.events.count { it == "open notes.md ${saved.uri}" })
+        model.openSettings()
+        model.changeLock("", "local password"); runCurrent()
+        model.closeSettings(); model.lockNow()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(systemDownloadFile.id)
+        assertEquals(1, host.events.count { it.startsWith("open ") })
+        model.disconnect()
+    }
+
+    @Test fun groupDownloadTracksTheZipWithoutMarkingIndividualMembersSaved() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost()
+        val service = FakeService().apply {
+            groupDownloadResult = { progress -> progress(2L shl 20); gate.await() }
+        }
+        val model = systemDownloadModel(service, host)
+        val batch = "c".repeat(32)
+        val request = GroupSave(listOf(systemDownloadFile.id, "b".repeat(32)), batch, 4L shl 20)
+        assertTrue(model.saveGroupToDownloads(request)); runCurrent()
+        assertEquals(groupDownloadKey(batch), model.state.value.downloadProgress?.id)
+        assertEquals(2L shl 20, model.state.value.downloadProgress?.written)
+        assertNull(model.state.value.downloadProgress?.total)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        gate.complete(Unit); runCurrent()
+        val saved = model.state.value.savedDownloads[groupDownloadKey(batch)]!!
+        assertEquals(setOf(groupDownloadKey(batch)), model.state.value.savedDownloads.keys)
+        model.dismissDownloadFeedback()
+        model.openSavedDownload(groupDownloadKey(batch))
+        assertTrue(host.events.contains("open ${saved.name} ${saved.uri}"))
+        model.disconnect()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(groupDownloadKey(batch))
+        assertEquals(1, host.events.count { it.startsWith("open ") })
+    }
+
+    @Test fun changingTimelinesDropsSavedRowActionsFromThePreviousTimeline() = runTest {
+        val next = TimelineInfo("a".repeat(32), "Work")
+        val service = FakeService().apply { timelinesResult = { listOf(TimelineInfo("default", "Default"), next) } }
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(service, host)
+        model.saveToDownloads(systemDownloadFile); runCurrent()
+        assertNotNull(model.state.value.savedDownloads[systemDownloadFile.id])
+        model.requestTimeline(next); runCurrent()
+        assertEquals(next.id, model.state.value.timelineId)
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        model.openSavedDownload(systemDownloadFile.id)
+        assertFalse(host.events.any { it.startsWith("open ") })
+        model.disconnect()
+    }
+
+    @Test fun documentPickerDownloadsKeepTheirRowOpenActionOnlyAfterCompletion() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val host = TestDownloadHost()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { gate.await() } }, host)
+        model.download(systemDownloadFile.file, systemDownloadFile.id, "content://documents/chosen")
+        runCurrent()
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        gate.complete(Unit); runCurrent()
+        assertNull(model.state.value.savedDownload) // The Downloads/Ferry banner is not for a picked destination.
+        model.openSavedDownload(systemDownloadFile.id)
+        assertTrue(host.events.contains("open notes.md content://documents/chosen"))
+        model.disconnect()
+    }
+
+    @Test fun anUncooperativeOldDownloadCannotPublishOrRestoreRowActionsAfterDisconnect() = runTest {
+        lateinit var late: Continuation<Unit>
+        val host = TestDownloadHost()
+        val content = MemoryContentStore()
+        val model = systemDownloadModel(FakeService().apply { downloadResult = { suspendCoroutine { late = it } } }, host, content)
+        model.saveToDownloads(systemDownloadFile); runCurrent()
+        model.disconnect()
+        late.resume(Unit); runCurrent()
+        assertTrue(content.deleted.contains("content://media/downloads/1"))
+        assertFalse(host.events.any { it.startsWith("publish") })
+        assertTrue(model.state.value.savedDownloads.isEmpty())
+        assertNull(model.state.value.downloadProgress)
     }
 
     @Test fun downloadWithoutARestoredSessionDeletesTheEmptyDestination() = runTest {
@@ -2108,6 +2207,13 @@ class FerryViewModelTest {
         }
         var sendFileResult: suspend (SelectedContent) -> FerryMessage = { error("unexpected file send") }
         var downloadResult: suspend () -> Unit = { }
+        var downloadProgressResult: (suspend ((Long) -> Unit) -> Unit)? = null
+        var groupDownloadResult: suspend ((Long) -> Unit) -> Unit = { error("unexpected group download") }
+        override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) {
+            downloadProgressResult?.invoke(onProgress) ?: downloadResult()
+        }
+        override suspend fun saveGroup(endpoint: ServerEndpoint, token: String, ids: List<String>, batch: String, destinationUri: String, limit: Long, onProgress: (Long) -> Unit) =
+            groupDownloadResult(onProgress)
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
         val editWrites = mutableListOf<Pair<String, Long>>()
