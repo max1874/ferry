@@ -35,4 +35,3 @@ test('theme is resolved before the application script loads, including saved ove
   }
   assert.deepEqual(errors, []);
 });
-
