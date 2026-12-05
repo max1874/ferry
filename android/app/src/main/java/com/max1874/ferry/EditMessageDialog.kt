@@ -27,7 +27,7 @@ internal fun EditMessageDialog(edit: MessageEdit, latest: FerryMessage.Text?, su
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(value = edit.draft, onValueChange = model::updateEditDraft, readOnly = edit.saving || latest == null,
-                    label = { Text("Message text") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                    label = { Text("Message text") }, maxLines = 18, modifier = Modifier.fillMaxWidth())
                 if (latest == null) Text("This message was deleted. Copy your draft before closing it.", color = MaterialTheme.colorScheme.error)
                 else edit.validation?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 edit.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

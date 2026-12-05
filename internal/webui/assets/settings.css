@@ -57,7 +57,7 @@
 .edited-by { color: var(--muted); font-size: 10px; }
 .message-editor { width: min(32rem, 100%); min-width: 0; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; font-size: 14px; }
 .message-editor label { display: grid; gap: 6px; }
-.message-editor textarea { width: 100%; box-sizing: border-box; min-height: 5em; max-height: 50vh; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; font-size: 15px; line-height: 1.5; }
+.message-editor textarea { width: 100%; box-sizing: border-box; min-height: 5em; max-height: 150vh; padding: 8px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; font-size: 15px; line-height: 1.5; }
 .message-editor textarea:focus-visible { outline: 2px solid var(--focus-border); }
 .message-editor p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .edit-latest { max-height: 200px; overflow: auto; padding: 10px; background: var(--soft); border-radius: 10px; }
