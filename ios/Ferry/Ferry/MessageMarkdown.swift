@@ -245,7 +245,9 @@ private struct MessageMarkdownBlock: View {
     @Environment(\.font) private var font
 
     // Type erasure is confined to the recursive block boundary.
-    var body: AnyView {
+    var body: some View { content }
+
+    private var content: AnyView {
         switch block {
         case .paragraph(let text):
             AnyView(Text(text).fixedSize(horizontal: false, vertical: true))
