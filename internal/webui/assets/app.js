@@ -897,7 +897,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   serverLinkPreviews = linkPreviews === true;
   supportsPreviewDismissal = headers?.get('X-Ferry-Preview-Dismissal') === '1';
-  document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
+  renderYouTubeAvailability(serverLinkPreviews);
   sendProgress = sendResult = "";
   sendingText = false;
   activityStatus = "";
@@ -3244,7 +3244,7 @@ function syncLinkPreviews() {
 }
 function linkPreviewsChanged() {
   renderSettingsExample();
-  document.querySelector('#auto-youtube-thumbnails').disabled = !serverLinkPreviews;
+  renderYouTubeAvailability(serverLinkPreviews);
   for (const {message,body} of rendered.values()) if(message.kind==='text') renderPreviewText(body,message);
   syncLinkPreviews();
 }
