@@ -34,6 +34,7 @@ protocol FerryServicing {
     func retention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?) async throws -> RetentionPreview
     func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int?
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
+    func forwardText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
     func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail

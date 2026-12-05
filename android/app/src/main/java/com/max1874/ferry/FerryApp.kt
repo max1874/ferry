@@ -171,6 +171,7 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
                 if (!state.locked) state.edit?.let { edit ->
                     EditMessageDialog(edit, state.editTarget, state.editSupported, state.statusMessage, model)
                 }
+                if (!state.locked) state.forward?.let { ForwardMessageDialog(it, state, model) }
                 if (!state.locked && state.serverChange != null) ServerChangeDialog(state, model)
                 if (!state.locked && state.devices != null) DevicesScreen(state, model)
                 if (!state.locked && state.tagsPanel != null) TagsScreen(state, model)
@@ -607,6 +608,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
                 if (message is FerryMessage.Text) {
                     if (editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
+                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) })
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
                 } else if (message is FerryMessage.File) {

@@ -39,6 +39,7 @@
     <script src="/photo-crop.js" defer></script>
     <script src="/result-pages.js" defer></script>
   <script src="/current-edits.js" defer></script>
+  <script src="/message-forward.js" defer></script>
   <script src="/transfer.js" defer></script>
   <script src="/group-actions.js" defer></script>
   <script src="/file-batches.js" defer></script>
@@ -214,6 +215,21 @@
         <button class="secondary" id="timeline-cancel" type="button" autofocus>Cancel</button>
         <button class="revoke" id="timeline-confirm" type="button" disabled></button>
       </div>
+    </dialog>
+    <dialog class="timeline-dialog" id="forward-dialog" aria-labelledby="forward-title">
+      <form id="forward-form">
+        <h2 id="forward-title">Forward message</h2>
+        <pre id="forward-text"></pre>
+        <label for="forward-timeline">Destination timeline</label>
+        <select id="forward-timeline" aria-describedby="forward-detail"></select>
+        <p id="forward-detail"></p>
+        <p id="forward-status" role="status"></p>
+        <div class="timeline-buttons">
+          <button class="secondary" id="forward-cancel" type="button">Cancel</button>
+          <button class="secondary" id="forward-check" type="button" hidden>Check receipt</button>
+          <button class="primary" id="forward-send" type="submit" disabled>Forward</button>
+        </div>
+      </form>
     </dialog>
     <dialog class="timeline-dialog duration-dialog" id="auto-cleanup-dialog" aria-labelledby="auto-cleanup-title" aria-describedby="auto-cleanup-info">
       <form id="auto-cleanup-form">
