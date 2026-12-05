@@ -181,6 +181,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		devicePhotosSchema,
 		editsSchema,
 		previewDismissalSchema,
+		textHistorySchema,
 		favoritesSchema,
 		integrationTokensSchema,
 		maintenanceSchema,

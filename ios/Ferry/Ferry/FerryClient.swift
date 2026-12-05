@@ -60,6 +60,7 @@ protocol FerryServicing {
     func setFavorite(endpoint: ServerEndpoint, token: String, id: String, value: Bool) async throws -> FavoriteChange
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String, dismissedPreviews: [String]) async throws -> MessagePayload
+    func textHistory(endpoint: ServerEndpoint, token: String, message: String, before: Int64?) async throws -> TextHistoryPage
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64) async throws -> MessagePayload?
     func message(endpoint: ServerEndpoint, token: String, sequence: Int64, liveOnly: Bool) async throws -> MessagePayload?
     func retract(endpoint: ServerEndpoint, token: String, id: String) async throws
@@ -107,6 +108,7 @@ struct FerryClient: FerryServicing {
         let headers = response as? HTTPURLResponse
         payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"
         payload.supportsPreviewDismissal = headers?.value(forHTTPHeaderField: "X-Ferry-Preview-Dismissal") == "1"
+        payload.supportsTextHistory = headers?.value(forHTTPHeaderField: "X-Ferry-Text-History") == "1"
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
         payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"
         payload.replies = headers?.value(forHTTPHeaderField: "X-Ferry-Replies") == "1"

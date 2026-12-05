@@ -14,6 +14,14 @@ struct MessageEditView: View {
     @State private var conflict = false
     @State private var latest: MessagePayload?
     @State private var operation: Task<Void, Never>?
+    @State private var showingHistory = false
+    @State private var revisions: [TextRevision] = []
+    @State private var historyCurrent: Int64 = 0
+    @State private var historyLoaded = false
+    @State private var historyBefore: Int64?
+    @State private var historyIssue: String?
+    @State private var historyTask: Task<Void, Never>?
+    @State private var historyTicket = UUID()
 
     init(model: AppModel, original: MessagePayload) {
         self.model = model
@@ -66,6 +74,8 @@ struct MessageEditView: View {
                         Button("Use latest text") { rebase(latest, replaceText: true) }
                     }
                 }
+                if model.supportsTextHistory { historySection }
+                else { Text("Update the Ferry server to view edit history.").font(.caption).foregroundStyle(.secondary) }
             }
             .navigationTitle("Edit text")
             .toolbar {
@@ -76,6 +86,7 @@ struct MessageEditView: View {
         .interactiveDismissDisabled()
         .onDisappear {
             operation?.cancel(); operation = nil
+            historyTicket = UUID(); historyTask?.cancel(); historyTask = nil
         }
         .onChange(of: model.sessionID) { dismiss() }
         .onChange(of: model.localLock.locked) { _, locked in if locked { dismiss() } }
@@ -104,6 +115,71 @@ struct MessageEditView: View {
                     removedPreviews = DismissedPreviews.adding([token], to: removedPreviews)
                 })
                 .disabled(operation != nil)
+            }
+        }
+    }
+
+    private var historySection: some View {
+        Section {
+            Button(showingHistory ? "Hide edit history" : "Show edit history", systemImage: "clock.arrow.circlepath") {
+                showingHistory.toggle()
+                if showingHistory && !historyLoaded { loadHistory(reset: true) }
+                if !showingHistory { historyTicket = UUID(); historyTask?.cancel(); historyTask = nil }
+            }.accessibilityIdentifier("show-edit-history")
+            if showingHistory {
+                if let historyIssue {
+                    Text(historyIssue).foregroundStyle(.red)
+                    Button("Retry history") { loadHistory(reset: !historyLoaded) }.disabled(historyTask != nil)
+                }
+                ForEach(revisions) { revision in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(revision.editSequence == historyCurrent ? "Current version" : revision.editSequence == 0 ? "Original text" : "Previous version")
+                                .font(.headline)
+                            Spacer()
+                            if let date = revision.editedAt.flatMap({ try? Date($0.replacing(/\.\d+/, with: ""), strategy: .iso8601) }) {
+                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(verbatim: revision.editedByDisplayName ?? revision.editedBy).font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: revision.text).textSelection(.enabled)
+                        Button("Use this text") { text = revision.text }
+                            .disabled(operation != nil || !exists || text == revision.text)
+                            .accessibilityIdentifier("restore-edit-history")
+                    }.padding(.vertical, 4)
+                }
+                if historyTask != nil { ProgressView("Loading edit history…") }
+                if historyLoaded && historyBefore != nil && historyIssue == nil {
+                    Button("Load earlier versions") { loadHistory(reset: false) }.disabled(historyTask != nil)
+                }
+                Text("Use this text fills the editor. Save shares it as a new edit. Earlier versions from before the server added history may be unavailable.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func loadHistory(reset: Bool) {
+        guard historyTask == nil, model.supportsTextHistory, exists, session == model.sessionID,
+              reset || historyBefore != nil else { return }
+        historyIssue = nil
+        let before = reset ? nil : historyBefore
+        let ticket = UUID()
+        historyTicket = ticket
+        historyTask = Task {
+            defer { if historyTicket == ticket { historyTask = nil } }
+            do {
+                let page = try await model.textHistory(for: original, before: before)
+                guard !Task.isCancelled, historyTicket == ticket, session == model.sessionID else { return }
+                if reset { revisions = page.revisions }
+                else {
+                    let shown = Set(revisions.map(\.editSequence))
+                    revisions.append(contentsOf: page.revisions.filter { !shown.contains($0.editSequence) })
+                }
+                historyCurrent = page.currentEditSequence
+                historyBefore = page.hasMore ? page.nextBefore : nil
+                historyLoaded = true
+            } catch {
+                if !Task.isCancelled, historyTicket == ticket, session == model.sessionID { historyIssue = error.localizedDescription }
             }
         }
     }

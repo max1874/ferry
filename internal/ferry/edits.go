@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 const editsSchema = `
@@ -54,7 +55,10 @@ func (s *Store) editTextWithPreviews(ctx context.Context, requesterID, id, text 
 	}
 	defer tx.Rollback()
 
-	// Take the write lock and claim the expected version in one statement.
+	if err := snapshotTextBeforeEdit(ctx, tx, requesterID, id, expected); err != nil {
+		return Message{}, fmt.Errorf("preserve previous text: %w", err)
+	}
+	// Claim the expected version under the same write lock as the snapshot.
 	// REPLACE keeps only the latest metadata per message. AUTOINCREMENT keeps
 	// its high-water mark even if recall deletes the last edited message.
 	result, err := tx.ExecContext(ctx, `
@@ -78,6 +82,13 @@ func (s *Store) editTextWithPreviews(ctx context.Context, requesterID, id, text 
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET text_body = ? WHERE timeline_id = ? AND id = ?`, text, timelineID(ctx), id); err != nil {
 		return Message{}, fmt.Errorf("replace message text: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO message_text_history
+		(message_id,edit_sequence,text_body,edited_at,edited_by,editor_device_id)
+		SELECT m.id,e.sequence,m.text_body,?,e.edited_by,e.editor_device_id
+		FROM messages m JOIN message_edits e ON e.message_id=m.id WHERE m.timeline_id=? AND m.id=?`,
+		time.Now().UTC().Format(time.RFC3339Nano), timelineID(ctx), id); err != nil {
+		return Message{}, fmt.Errorf("preserve edited text: %w", err)
 	}
 	message, _, err := scanModernMessage(tx.QueryRowContext(ctx, selectModernMessage+`WHERE m.timeline_id = ? AND m.id = ?`, timelineID(ctx), id))
 	if err != nil {

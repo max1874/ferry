@@ -10,27 +10,34 @@ Each save includes the exact version that was opened or explicitly reviewed. If 
 
 Clients poll edits independently from newly posted messages and deletions. They apply only newer versions, so a delayed successful response cannot replace a newer edit. Deleted messages do not reappear. Deletion while editing reports that the message was deleted and keeps the draft readable for copying, without replacing the unsent composer draft.
 
-<<<<<<< HEAD
 ## Remove a preview
 
 The editor lists the message's eligible website and YouTube cards below the text. Use a card's **×** to remove its preview, then **Save**. A preview-only change can be saved without changing the text. **Cancel** discards these removals. The original URL stays clickable.
 
 Dismissal belongs to the shared message and its exact original URL token. Once saved, that token's card stays hidden on updated clients after reload and later text edits. An older client editing the text without the new field cannot clear the dismissal. Other URLs keep their cards. The server also rejects metadata requests for a dismissed URL. This does not delete a file attachment or its original bytes.
-=======
+
 ## Editor space
 
 **Decided (Xalalau, 2026-12-05)**: give posted-text editing three times its previous visible-height allowance. Web keeps its native vertical resize handle and raises the ceiling from 50vh to 150vh. Android grows through up to 18 lines instead of six, inside the existing scrollable dialog. iOS adds an accessible height slider from 220 to 660 points. Enlarging the field changes only the local editing view; publishing still requires Save, and Cancel keeps the posted message.
 
 Acceptance: enlarge a multiline draft beyond the previous allowance, reach Save and Cancel through the page/dialog scroll, and confirm resizing preserves both the draft and conflict review.
->>>>>>> pr77
+
+## Read and restore edit history
+
+Open **Edit history** in the editor to read retained versions, newest first. Load more to reach earlier versions. Each entry identifies its editor and its time when known. Choosing a version places that text in the current draft; only **Save** publishes it, against the current reviewed message version. It does not rewind the live edit version or erase intervening history. Concurrent edits still require explicit review.
+
+The server retains the original text when the first edit is saved, then each saved version. For messages edited before this upgrade, only the text still present at upgrade can be preserved as a baseline; earlier discarded versions and unknown edit times cannot be reconstructed. History is confined to the message's timeline and disappears with message deletion, expiry or timeline cleanup. Copies in backups remain outside deletion.
 
 ## Compatibility and acceptance
 
 The optional `dismissed_previews` array on a text Save permanently adds exact original URL tokens. Omission or `[]` retains previous dismissals. A message retains up to 128 tokens, each at most 4096 UTF-8 bytes. `X-Ferry-Preview-Dismissal: 1` on join and session responses advertises support; earlier servers keep ordinary text editing usable. Save commits text, version and dismissals together; a stale or failed Save publishes none of them.
 
+`GET /api/v1/messages/{id}/text-history` lists retained revisions newest first with an exclusive `before` cursor and `limit` (default 50, maximum 100). Named timelines have the same scoped endpoint. `X-Ferry-Text-History: 1` on join and session responses advertises support; earlier servers keep ordinary text editing usable. A failed history write rolls back the text edit and version too.
 
 `after_edit=0` opts in to the modern feed. The presence of `next_edit_cursor` and `edited_messages` announces editing; older servers leave Edit unavailable. A save uses `PUT /api/v1/messages/{id}/text` with `text` and `expected_edit_sequence`. Legacy message projections retain their original fields.
 
 Verify two clients editing the same row, Cancel without a request, a rejected stale version, explicit review followed by Save, independent edit pagination, deletion during editing and a late response after another edit or session change. Copy must use the current posted text. Edits should preserve the position of a reader browsing older messages, while a reader at the bottom continues following the latest content.
 
 Preview removal acceptance: Cancel publishes nothing; preview-only Save synchronizes to peers and survives reload/restart and later text edits. Removing a card preserves its clickable source text and other distinct cards. Failed/stale edits cannot partially remove previews. Deletion removes the dismissal set.
+
+History acceptance: restore changes only the draft until Save, which compares the currently reviewed version. A failed or late history read cannot replace a newer draft or completed save. Wrong-timeline and pending-deletion reads are unavailable; physical deletion removes revisions. Upgrades preserve only known text, without inventing old versions or times.

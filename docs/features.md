@@ -294,3 +294,6 @@ When the final reply arrives, the client keeps the observed work in a collapsed 
 ## Remove a generated link preview
 
 The text editor can remove an individual generated card while preserving its source URL. Save shares the dismissal with updated clients; Cancel changes nothing. An older client omitting the new field cannot clear a saved dismissal. This changes generated cards, not file attachment bytes ([Editing contract](text-editing.md#remove-a-preview)).
+## Read and restore text revisions
+
+The text editor lists retained versions and lets a selected version fill the current draft. Save remains explicit and version checked; the original sender and timeline position remain intact. Deletion and cleanup remove retained revisions, and an upgrade cannot reconstruct text discarded by an older server ([Editing contract](text-editing.md#read-and-restore-edit-history)).

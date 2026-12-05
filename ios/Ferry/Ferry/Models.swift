@@ -153,6 +153,7 @@ struct SessionPayload: Decodable, Sendable {
     var link_previews: Bool? = nil
     var supportsHistory = false
     var supportsPreviewDismissal = false
+    var supportsTextHistory = false
     var senderNames = false
     var senderPhotos = false
     var replies = false

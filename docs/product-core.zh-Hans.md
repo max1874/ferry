@@ -154,6 +154,7 @@
 - **当前源码 ([issue #5](https://github.com/max1874/ferry/issues/5))**: Agent 实时活动是临时内容，时间线获授权操作者可见；它既不是持久消息，也不是任务权限来源。
 
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的文本编辑器可在 Save 时永久移除单个生成的链接预览；Cancel 不发布更改。共享移除状态在后续文本编辑后仍保留，原始链接不受影响，并随消息删除而清理（[文本编辑](text-editing.zh-Hans.md#移除预览)）。
+- **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 可读取保留的文本修订，并把所选文本放进当前编辑草稿。只有 Save 才会按正常并发审阅规则发布；删除后的历史不可读取，功能上线前已丢弃的版本不会被虚构（[文本编辑](text-editing.zh-Hans.md#查看与恢复编辑历史)）。
 
 ## 当前明确不做
 

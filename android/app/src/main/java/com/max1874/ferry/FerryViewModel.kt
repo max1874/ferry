@@ -194,6 +194,8 @@ class FerryViewModel(
     // An edit can arrive before its creation row during catch-up. Retain it only until that row is read.
     private val pendingEdits = mutableMapOf<String, FerryMessage>()
     private var editJob: Job? = null
+    private var editHistoryJob: Job? = null
+    private var editHistoryRequest = 0L
     private val retracted = mutableSetOf<String>()
     private var generation = 0L
     private var sessionGeneration = 0L
@@ -679,7 +681,58 @@ class FerryViewModel(
         if (!active || state.locked || edit == null || edit.saving) state else state.copy(edit = edit.copy(draft = text, error = null))
     }
 
-    fun cancelEdit() = mutableState.update { if (it.edit?.saving == true) it else it.copy(edit = null, selectText = null) }
+    fun cancelEdit() {
+        if (state.value.edit?.saving == true) return
+        editHistoryRequest++; editHistoryJob?.cancel(); editHistoryJob = null
+        mutableState.update { it.copy(edit = null, selectText = null) }
+    }
+
+    /** Restoring changes only the current draft; Save still compares the current message version. */
+    fun restoreEditRevision(sequence: Long) = mutableState.update { s ->
+        val edit = s.edit
+        val revision = edit?.history?.rows?.find { it.sequence == sequence }
+        if (!active || s.locked || edit == null || edit.saving || revision == null || s.editTarget == null) s
+        else s.copy(edit = edit.copy(draft = revision.text, error = null))
+    }
+
+    fun loadEditHistory(more: Boolean = false) {
+        val s = state.value
+        val edit = s.edit ?: return
+        val server = endpoint ?: return
+        val credential = token ?: return
+        if (!active || s.locked || !s.features.textHistory || edit.saving || edit.history.loading ||
+            (more && (!edit.history.hasMore || edit.history.stale))) return
+        val before = if (more) edit.history.nextBefore else 0L
+        val current = generation
+        val request = ++editHistoryRequest
+        editHistoryJob?.cancel()
+        mutableState.update { it.copy(edit = it.edit?.copy(history = edit.history.copy(loading = true, error = null))) }
+        editHistoryJob = scope.launch {
+            fun live() = current == generation && request == editHistoryRequest && state.value.edit?.id == edit.id
+            try {
+                val page = service.textHistory(server, credential, edit.id, before)
+                if (!live()) return@launch
+                mutableState.update { now ->
+                    val editor = now.edit ?: return@update now
+                    val old = editor.history
+                    val history = if (more && old.version != page.currentSequence)
+                        old.copy(loading = false, stale = true, error = "History changed. Refresh to read the latest revisions.")
+                    else TextEditHistory(rows = (if (more) old.rows else emptyList()) + page.revisions,
+                        version = page.currentSequence, loaded = true, hasMore = page.hasMore, nextBefore = page.nextBefore)
+                    now.copy(edit = editor.copy(history = history))
+                }
+            } catch (_: CancellationException) { return@launch }
+            catch (error: Exception) {
+                if (!live()) return@launch
+                if (isUnauthorized(error)) handle(error, current, authenticated = true)
+                else mutableState.update { now -> now.copy(edit = now.edit?.let {
+                    it.copy(history = it.history.copy(loading = false, error = "Could not load edit history: ${readable(error)}"))
+                }) }
+            } finally {
+                if (editHistoryJob === currentCoroutineContext()[Job]) editHistoryJob = null
+            }
+        }
+    }
 
     fun dismissEditPreview(url: String) = mutableState.update { s ->
         val edit = s.edit
@@ -698,12 +751,13 @@ class FerryViewModel(
 
     fun saveEdit() {
         val state = mutableState.value
-        val edit = state.edit ?: return
+        val edit = state.edit?.let { it.copy(history = it.history.copy(loading = false)) } ?: return
         val latest = state.editTarget ?: return
         if (!active || state.locked || !state.editSupported || !edit.canSave(latest)) return
         val server = endpoint ?: return
         val credential = token ?: return
         val current = generation
+        editHistoryRequest++; editHistoryJob?.cancel(); editHistoryJob = null
         val saving = edit.copy(saving = true, error = null)
         mutableState.update { it.copy(edit = saving) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -743,6 +797,10 @@ class FerryViewModel(
     }
 
     private fun suspendEdit() {
+        editHistoryRequest++; editHistoryJob?.cancel(); editHistoryJob = null
+        mutableState.update { state -> state.copy(edit = state.edit?.let { edit ->
+            if (edit.history.loading) edit.copy(history = edit.history.copy(loading = false, error = "History loading interrupted. Try again.")) else edit
+        }) }
         editJob?.cancel(); editJob = null
         mutableState.update { state -> state.copy(edit = state.edit?.let {
             if (it.saving) it.copy(saving = false, error = "Edit interrupted. Compare the current version before retrying.") else it

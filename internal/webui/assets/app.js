@@ -75,6 +75,7 @@ let retractionCursor = 0;
 let editCursor = 0;
 let supportsEdit = false;
 let supportsPreviewDismissal = false;
+let supportsTextHistory = false;
 let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
@@ -874,6 +875,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
   serverLinkPreviews = linkPreviews === true;
   supportsPreviewDismissal = headers?.get('X-Ferry-Preview-Dismissal') === '1';
+  supportsTextHistory = headers?.get('X-Ferry-Text-History') === '1';
   document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
   sendProgress = sendResult = "";
   sendingText = false;
@@ -1387,6 +1389,16 @@ function openEditor(message, article) {
   form.addEventListener('submit', event => { event.preventDefault(); void saveEdit(e); });
   article.append(form);
   renderEditPreviews(e);
+  if (supportsTextHistory) e.history = createMessageEditHistory({
+    host:form.querySelector('.edit-history-host'), message, request:authenticatedFetch,
+    current:() => editor === e && !e.deleted && localGate.open && e.generation === authGeneration,
+    lostSession:() => showAccess('This device is no longer connected.'),
+    restore(text) {
+      if (editor !== e || e.request || e.deleted) return;
+      input.value = text; e.note = 'Historical text restored to your draft. Choose Save to publish.';
+      refreshEditor(); input.focus({preventScroll:true});
+    },
+  });
   messagesElement.classList.add('is-editing');
   renderRecallToolbar();
   refreshEditor();
@@ -1401,6 +1413,7 @@ function refreshEditor() {
   const tooLarge = new TextEncoder().encode(e.input.value).byteLength > 65536;
   e.input.readOnly = busy;
   for (const button of e.form.querySelectorAll('.edit-preview-remove')) button.disabled = busy;
+  e.history?.sync(busy);
   e.cancel.disabled = busy;
   e.save.disabled = busy || !supportsEdit || newer || e.conflict || tooLarge || !e.input.value.trim() || e.input.value === e.message.text && !e.dismissed.size;
   e.rebase.hidden = !supportsEdit || !newer || busy;
@@ -1417,7 +1430,7 @@ function closeEditor(restoreFocus = false) {
   const e = editor;
   if (!e) return;
   editor = null;
-  e.request?.abort();
+  e.request?.abort(); e.history?.dispose();
   const hadFocus = e.form.contains(document.activeElement) || document.activeElement === document.body;
   e.form.remove();
   messagesElement.classList.remove('is-editing');
@@ -1432,7 +1445,7 @@ function recoverDeletedEdit(id) {
   const e = editor;
   if (!e || e.deleted || e.message.id !== id) return;
   const hadFocus = e.form.contains(document.activeElement);
-  e.deleted = true;
+  e.deleted = true; e.history?.sync(true); e.history?.dispose();
   e.request?.abort(); e.request = null;
   e.input.readOnly = true;
   e.save.hidden = e.rebase.hidden = e.latest.hidden = true;
