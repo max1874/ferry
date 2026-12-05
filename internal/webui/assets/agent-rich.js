@@ -1,112 +1,196 @@
-// A display projection, not a Markdown transport. renderMessageLinks has already
-// painted the text and its link anchors; reuse those exact anchors, never infer a
-// destination from a label or add a link. A link card belongs to its anchor: an
-// address shown as code is not a link and loads no card. On budget overflow leave
-// that DOM untouched.
-class FerryAgentText extends HTMLElement {
+// Shared presentation for posted text and live Agent text. The pinned Marked
+// lexer owns Markdown grammar; Ferry owns every DOM node, link and preview.
+// No parser HTML is inserted. Source text remains authoritative for editing,
+// copying, forwarding, search and export.
+const MAX_MARKDOWN_BYTES = 64 * 1024;
+const MAX_MARKDOWN_DEPTH = 64;
+const MAX_MARKDOWN_NODES = 8192;
+
+function messageMarkdownTokens(raw) {
+  if (typeof raw !== 'string' || raw.length > MAX_MARKDOWN_BYTES ||
+      new TextEncoder().encode(raw).length > MAX_MARKDOWN_BYTES) return null;
+  try {
+    const lexer = new marked.Lexer({gfm:true, breaks:true});
+    // Bound recursive lexer calls before a pathological source reaches the JS
+    // stack limit. The separate token budget bounds DOM work after parsing.
+    let parsingDepth = 0;
+    for (const method of ['blockTokens', 'inlineTokens']) {
+      const parse = lexer[method];
+      lexer[method] = function(...args) {
+        if (++parsingDepth > MAX_MARKDOWN_DEPTH) throw new RangeError('Markdown nesting limit');
+        try { return parse.apply(this, args); } finally { parsingDepth--; }
+      };
+    }
+    const tokens = lexer.lex(raw), pending = tokens.map(token => [token, 1]);
+    let count = 0;
+    while (pending.length) {
+      const [token, depth] = pending.pop();
+      if (++count > MAX_MARKDOWN_NODES || depth > MAX_MARKDOWN_DEPTH) return null;
+      for (const child of token.tokens || []) pending.push([child, depth + 1]);
+      for (const child of token.items || []) pending.push([child, depth + 1]);
+      for (const cell of Array.isArray(token.header) ? token.header : []) pending.push([cell, depth + 1]);
+      for (const row of token.rows || []) for (const cell of row) pending.push([cell, depth + 1]);
+    }
+    return tokens;
+  } catch {
+    // Preserve the complete source on a parser failure, without links or fetches.
+    return null;
+  }
+}
+
+// Marked leaves named references encoded, and decodes some numeric references.
+// Decode each source reference exactly once. Only one syntactically bounded
+// entity (never a tag, attribute, source string or parser HTML) reaches this
+// disconnected RCDATA element. Its result is always inserted as plain text.
+let markdownEntityHolder;
+function markdownEntities(value) {
+  return value.replace(/&(?:#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});/g, entity => {
+    const holder = markdownEntityHolder ||= document.createElement('textarea');
+    holder.innerHTML = entity;
+    // A complete HTML named reference decodes to one or two code points.
+    // Reject legacy partial matches such as &notit; -> [not]it;: CommonMark
+    // requires the entire name and its semicolon to be a recognized reference.
+    return Array.from(holder.value).length <= 2 ? holder.value : entity;
+  });
+}
+
+function markdownText(token) {
+  return token.type === 'text' ? markdownEntities(token.raw ?? token.text ?? '') : token.text || '';
+}
+
+class FerryMessageText extends HTMLElement {
   formatAnswer(raw) {
-    if (raw.length > MAX_LINK_TEXT) return;
-    // Keep separators for source offsets (including CRLF). Bound block and inline
-    // work independently; no recursive block parsing or delimiter backtracking.
-    const maxLines = 512, maxRuns = 512;
-    const lines = raw.split(/(\r\n|\r|\n)/, 2 * maxLines);
-    if (lines.length === 2 * maxLines) return;
-    let runs = 0;
-    for (const _ of raw.matchAll(/`+|\*+|_+/g)) if (++runs > maxRuns) return;
+    this.sourceText = raw;
+    const tokens = messageMarkdownTokens(raw);
+    if (!tokens) { this.replaceChildren(document.createTextNode(raw)); return null; }
+    const root = document.createElement('div'); root.className = 'message-markdown';
+    const links = new Map();
+    let indentation = 0;
+    const element = (tag, parent, text) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      parent.append(node); return node;
+    };
+    const safeDestination = token => {
+      const href = markdownEntities(token.href || '');
+      return href.length <= MAX_LINK_TOKEN ? describeWebLink(href) : null;
+    };
+    const imageLabel = tokens => (tokens || []).map(token => {
+      if (token.tokens) return imageLabel(token.tokens);
+      if (token.type === 'br') return ' ';
+      return markdownText(token);
+    }).join('');
+    const hasImage = tokens => (tokens || []).some(token => token.type === 'image' || token.tokens && hasImage(token.tokens));
 
-    const links = [];
-    let offset = 0;
-    for (const node of this.childNodes) {
-      const end = offset + node.textContent.length;
-      if (node.nodeName === 'A') links.push({start:offset, end, node});
-      offset = end;
-    }
-
-    const root = document.createElement('div'); root.className = 'agent-rich';
-    let block, fence, codeLines, at = 0, linkIndex = 0;
-    function add(tag) {
-      block = document.createElement(tag); root.append(block); return block;
-    }
-    function inline(parent, text, start) {
-      while (links[linkIndex]?.end <= start) linkIndex++;
-      const spans = FerryAgentText.codeSpans(text);
-      while (links[linkIndex]?.start < start + text.length) {
-        const link = links[linkIndex++], a = link.start - start, b = link.end - start;
-        if (a >= 0 && b <= text.length) spans.push({start:a, end:b, node:link.node});
-      }
-      // The earlier token owns its contents: a URL inside code is inert,
-      // punctuation inside a URL isn't markup. Never clip a navigation target.
-      const protectedSpans = [];
-      for (const span of spans.sort((a,b) => a.start - b.start)) {
-        if (!protectedSpans.length || protectedSpans.at(-1).end <= span.start) protectedSpans.push(span);
-      }
-      FerryAgentText.inline(parent, text, protectedSpans);
-    }
-    const closeFence = () => { block.firstChild.textContent = codeLines.join('\n'); block = fence = codeLines = null; };
-    for (let i = 0; i < lines.length; i += 2) {
-      const line = lines[i], start = at; at += line.length + (lines[i + 1]?.length || 0);
-      if (fence) {
-        const end = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
-        if (end && end[0] === fence[0] && end.length >= fence.length) closeFence();
-        else codeLines.push(line);
-        continue;
-      }
-      const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      fence = opening && (opening[1][0] === '~' || !opening[2].includes('`')) && opening[1];
-      if (fence) { add('pre').append(document.createElement('code')); codeLines = []; continue; }
-      if (!line.trim()) { block = null; continue; }
-      // A pipe table: a header row, a delimiter row with the same number of cells,
-      // then body rows until a blank line or a line without a cell separator.
-      const header = line.includes('|') && FerryAgentText.cells(line);
-      const delimiter = header && i + 2 < lines.length && FerryAgentText.cells(lines[i + 2]);
-      const aligns = delimiter && delimiter.length === header.length &&
-        delimiter.map(([a, b]) => /^:?-+:?$/.exec(lines[i + 2].slice(a, b))?.[0]);
-      if (aligns && aligns.every(Boolean)) {
-        const wrap = add('div'), table = document.createElement('table'), head = document.createElement('thead'), body = document.createElement('tbody');
-        wrap.className = 'agent-table'; table.append(head, body); wrap.append(table);
-        const align = aligns.map(d => d.endsWith(':') ? (d.startsWith(':') ? 'center' : 'right') : d.startsWith(':') ? 'left' : '');
-        const row = (section, text, ranges, from, tag) => {
-          const tr = document.createElement('tr'); section.append(tr);
-          for (let c = 0; c < align.length; c++) {
-            const cell = document.createElement(tag); tr.append(cell);
-            if (align[c]) cell.style.textAlign = align[c];
-            const r = ranges[c]; // Missing cells stay empty; extra cells are ignored.
-            if (r && r[1] > r[0]) inline(cell, text.slice(r[0], r[1]), from + r[0]);
+    function paint(parent, tokens, {tight = false, inLink = false} = {}) {
+      for (const token of tokens) {
+        switch (token.type) {
+          case 'space': case 'def': break;
+          case 'paragraph':
+            paint(tight ? parent : element('p', parent), token.tokens, {inLink}); break;
+          case 'text':
+            if (token.tokens) {
+              paint(tight ? parent : element('p', parent), token.tokens, {inLink});
+            } else parent.append(markdownText(token));
+            break;
+          case 'escape': parent.append(token.text); break;
+          case 'heading':
+            paint(element('h' + token.depth, parent), token.tokens, {inLink}); break;
+          case 'strong': case 'em': case 'del':
+            paint(element(token.type, parent), token.tokens, {inLink}); break;
+          case 'codespan': element('code', parent, token.text); break;
+          case 'code': element('code', element('pre', parent), token.text); break;
+          case 'br': element('br', parent); parent.append('\n'); break;
+          case 'hr': element('hr', parent); break;
+          case 'blockquote': {
+            const quote = element('blockquote', parent);
+            if (indentation >= 4) quote.className = 'markdown-deep';
+            indentation++; paint(quote, token.tokens); indentation--;
+            break;
           }
-        };
-        row(head, line, header, start, 'th');
-        at += lines[i + 2].length + (lines[i + 3]?.length || 0); i += 2;
-        while (i + 2 < lines.length) {
-          const next = lines[i + 2], cells = next.trim() && next.includes('|') && FerryAgentText.cells(next);
-          if (!cells) break;
-          const from = at; at += next.length + (lines[i + 3]?.length || 0); i += 2;
-          row(body, next, cells, from, 'td');
+          case 'list': {
+            const list = element(token.ordered ? 'ol' : 'ul', parent);
+            if (token.ordered) list.start = token.start;
+            if (indentation >= 4) list.className = 'markdown-deep';
+            indentation++;
+            for (const item of token.items) {
+              const li = element('li', list);
+              if (item.task) li.className = 'markdown-task';
+              paint(li, item.tokens, {tight:!token.loose});
+            }
+            indentation--;
+            break;
+          }
+          case 'checkbox': {
+            const checkbox = element('input', parent);
+            checkbox.type = 'checkbox'; checkbox.disabled = true; checkbox.checked = token.checked;
+            checkbox.setAttribute('aria-label', token.checked ? 'Completed task' : 'Incomplete task');
+            parent.append(' ');
+            break;
+          }
+          case 'table': {
+            const wrap = element('div', parent); wrap.className = 'markdown-table';
+            const table = element('table', wrap), head = element('thead', table), body = element('tbody', table);
+            const row = (parent, cells, tag) => {
+              const tr = element('tr', parent);
+              cells.forEach((cell, i) => {
+                const td = element(tag, tr);
+                if (['left', 'center', 'right'].includes(token.align[i])) td.style.textAlign = token.align[i];
+                paint(td, cell.tokens, {inLink});
+              });
+            };
+            row(head, token.header, 'th');
+            for (const cells of token.rows) row(body, cells, 'td');
+            break;
+          }
+          case 'link': {
+            const link = safeDestination(token);
+            if (!link || inLink) { paint(parent, token.tokens, {inLink}); break; }
+            const anchor = webAnchor(link.href, '');
+            anchor.title = link.href;
+            parent.append(anchor); paint(anchor, token.tokens, {inLink:true});
+            // Images never authorize generated cards, including an image inside a link.
+            if (!hasImage(token.tokens) && !links.has(link.href)) links.set(link.href, anchor);
+            break;
+          }
+          case 'image': {
+            const label = imageLabel(token.tokens) || token.text || 'Image', link = safeDestination(token);
+            const placeholder = element('span', parent); placeholder.className = 'markdown-image';
+            placeholder.append('Image: ');
+            if (link && !inLink) {
+              const anchor = webAnchor(link.href, label); anchor.title = link.href;
+              placeholder.append(anchor);
+            } else placeholder.append(label);
+            break;
+          }
+          case 'html': {
+            // Keep the exact HTML source visible and inactive, even script,
+            // form, iframe, event attributes or a block containing Markdown.
+            const literal = element(token.block ? 'div' : 'span', parent, token.raw);
+            literal.className = 'markdown-literal-html';
+            break;
+          }
+          default: throw new Error('Unsupported Markdown token');
         }
-        block = null; continue;
       }
-      const head = /^ {0,3}(#{1,6})[ \t]+/.exec(line);
-      const list = /^ {0,3}(?:([-*+])|(\d{1,9})[.)])[ \t]+/.exec(line);
-      const quote = /^ {0,3}>[ \t]?/.exec(line);
-      const prefix = (head || list || quote)?.[0].length || 0;
-      let parent;
-      if (head) parent = add('h' + head[1].length);
-      else if (list) {
-        const tag = list[1] ? 'ul' : 'ol';
-        if (block?.localName !== tag) { add(tag); if (list[2]) block.start = Number(list[2]); }
-        parent = document.createElement('li'); block.append(parent);
-      } else {
-        const tag = quote ? 'blockquote' : 'p';
-        if (block?.localName === tag) block.append('\n'); else add(tag);
-        parent = block;
-      }
-      inline(parent, line.slice(prefix), start + prefix);
     }
-    if (fence) closeFence(); // Like a fenced block at EOF: never interpret its contents.
-    this.replaceChildren(root);
+    try {
+      paint(root, tokens);
+      // Count the actual presentation too: tables, checkboxes and placeholders
+      // can create more DOM nodes than the parser's token count.
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+      let count = 1;
+      while (walker.nextNode()) if (++count > MAX_MARKDOWN_NODES) throw new RangeError('Markdown node limit');
+      this.replaceChildren(root);
+      return links;
+    } catch {
+      this.replaceChildren(document.createTextNode(raw));
+      return null;
+    }
   }
 
   showSourceForSelection(raw) {
-    const rich = this.querySelector('.agent-rich');
+    const rich = this.querySelector('.message-markdown');
     if (!rich) return;
     const source = document.createTextNode(raw);
     this.replaceChildren(source);
@@ -115,78 +199,7 @@ class FerryAgentText extends HTMLElement {
       if (source.parentNode === this) this.replaceChildren(rich);
     }, {once:true});
   }
-
-  // Cell [start, end) offsets of one pipe-table row, trimmed, at most 64. A pipe
-  // inside a code span or escaped as \| is cell text, not a separator.
-  static cells(line) {
-    const bounds = []; let from = 0;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '\\') { i++; continue; }
-      if (ch === '`') {
-        const run = /^`+/.exec(line.slice(i))[0], close = line.indexOf(run, i + run.length);
-        if (close > 0) i = close + run.length - 1; else i += run.length - 1;
-        continue;
-      }
-      if (ch === '|') { bounds.push([from, i]); from = i + 1; }
-    }
-    bounds.push([from, line.length]);
-    const trim = ([a, b]) => { while (a < b && /\s/.test(line[a])) a++; while (b > a && /\s/.test(line[b - 1])) b--; return [a, b]; };
-    let cells = bounds.map(trim);
-    if (cells.length > 1 && cells[0][0] === cells[0][1] && !line.slice(0, bounds[0][1]).trim()) cells = cells.slice(1);
-    if (cells.length > 1 && cells.at(-1)[0] === cells.at(-1)[1] && !line.slice(bounds.at(-1)[0]).trim()) cells = cells.slice(0, -1);
-    return cells.length && cells.length <= 64 ? cells : false;
-  }
-
-  // Pair equal-length backtick runs. Looking up the next match from the right
-  // also handles an unmatched opener followed by valid, shorter code spans.
-  static codeSpans(text) {
-    const ticks = [...text.matchAll(/`+/g)], next = new Map(), spans = [];
-    for (let i = ticks.length - 1; i >= 0; --i) {
-      const n = ticks[i][0].length; ticks[i].close = next.get(n); next.set(n, i);
-    }
-    for (let i = 0; i < ticks.length; i++) {
-      const open = ticks[i];
-      if (open.close === undefined) continue;
-      i = open.close;
-      const close = ticks[i], node = document.createElement('code');
-      node.textContent = text.slice(open.index + open[0].length, close.index);
-      spans.push({start:open.index, end:close.index + close[0].length, node});
-    }
-    return spans;
-  }
-
-  static inline(parent, text, spans) {
-    const stack = [], pairs = [];
-    let i = 0;
-    for (const m of text.matchAll(/\*+|_+/g)) {
-      const marker = m[0], start = m.index, end = start + marker.length;
-      while (i < spans.length && spans[i].end <= start) i++;
-      if (marker.length > 2 || (spans[i] && end > spans[i].start)) continue;
-      const prev = text[start - 1], after = text[end];
-      // Whole-word edges, not arbitrary punctuation inside paths/identifiers.
-      // In particular, don't turn __init__.py or my_file_name into emphasis.
-      const opens = (!prev || /[\s(\["'“‘]/.test(prev)) && after && !/\s/.test(after);
-      const closes = prev && !/\s/.test(prev) && (!after || /[\s)\],:;!?'"。”’*_]/.test(after) ||
-        after === '.' && !/[\p{L}\p{N}_]/u.test(text[end + 1] || ''));
-      const index = stack.findIndex(open => open.marker === marker);
-      if (closes && index >= 0) {
-        const open = stack[index]; stack.length = index; // Leave unmatched inner markers literal.
-        pairs.push({...open, tag:marker.length === 2 ? 'strong' : 'em'}, {start, end, close:true});
-      } else if (opens) {
-        if (index >= 0) stack.splice(index, 1); // Nearest opener; at most four pending marker types.
-        stack.push({start, end, marker});
-      }
-    }
-    let at = 0;
-    for (const t of spans.concat(pairs).sort((a,b) => a.start - b.start)) {
-      if (t.start > at) parent.append(text.slice(at, t.start));
-      if (t.node) parent.append(t.node);
-      else if (t.close) parent = parent.parentElement;
-      else { const el = document.createElement(t.tag); parent.append(el); parent = el; }
-      at = t.end;
-    }
-    if (at < text.length) parent.append(text.slice(at));
-  }
 }
-customElements.define('ferry-agent-text', FerryAgentText);
+customElements.define('ferry-message-text', FerryMessageText);
+// Live Agent blocks keep their existing element name and the same renderer.
+customElements.define('ferry-agent-text', class extends FerryMessageText {});

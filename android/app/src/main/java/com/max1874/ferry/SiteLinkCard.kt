@@ -11,21 +11,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutBoundsHolder
-import androidx.compose.ui.layout.layoutBounds
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -60,16 +56,13 @@ private fun linkedBody(text: String, links: List<MessageLink>, interactive: Bool
     }
 }
 
-/** The Agent's live answer in the Working… bubble, drawn as its reply will be in the timeline: the same text size
- * and tappable links. No link cards here: a preview is read for a posted message, which this text is not yet. The
- * reply gets them once it is posted, under this server's link preview setting like any other message. */
+/** The Agent's live answer uses the same native rendering as a posted message, without link-card requests. */
 @Composable
 internal fun AgentLiveText(text: String, display: DisplayOptions) {
-    val links = remember(text) { messageLinks(text) }
+    val document = remember(text) { parseMessageMarkdown(text) }
     var openFailed by remember(text) { mutableStateOf(false) }
-    val body = linkedBody(text, links, interactive = true) { openFailed = it }
     Column {
-        Text(body, fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
+        MarkdownMessageBody(document, display, interactive = true) { openFailed = it }
         if (openFailed) ErrorText("No app could open this link.")
     }
 }
@@ -77,45 +70,31 @@ internal fun AgentLiveText(text: String, display: DisplayOptions) {
 @Composable
 internal fun MessageText(message: FerryMessage.Text, display: DisplayOptions, viewport: LayoutBoundsHolder?, modifier: Modifier,
                          interactive: Boolean, surface: PreviewSurface, model: FerryViewModel) {
-    val links = remember(message.text) { messageLinks(message.text) }
+    val document = remember(message.text) { parseMessageMarkdown(message.text) }
+    val links = remember(message.text, document) { markdownPreviewLinks(message.text, document) }
     var openFailed by remember(message.text) { mutableStateOf(false) }
-    val body = linkedBody(message.text, links, interactive) { openFailed = it }
     val candidates = remember(links, message.dismissedPreviews, display.linkCards, display.automaticYouTubeThumbnails) {
-        links.filter { it.enabled(display) && !previewIsDismissed(it, message.dismissedPreviews) }.groupBy { it.url }.values.take(3)
+        links.filter { it.enabled(display) && !previewIsDismissed(it, message.dismissedPreviews) }.distinctBy { it.url }.take(3)
     }
+    val geometry = remember(document) { MarkdownGeometry() }
     Column(modifier) {
-        if (viewport == null || candidates.isEmpty()) {
-            Text(body, fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
-        } else {
-            val position = remember { LayoutBoundsHolder() }
-            var layout by remember(body) { mutableStateOf<TextLayoutResult?>(null) }
-            Text(body, Modifier.layoutBounds(position), fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp,
-                onTextLayout = { layout = it })
-            for (occurrences in candidates) key(message, surface, occurrences.first().url) {
-                val ranges = remember(layout, occurrences) { layout?.let { text -> occurrences.map {
-                    text.getPathForRange(it.start, it.end).getBounds()
-                } }.orEmpty() }
-                LinkDetails(message, occurrences.first(), ranges, position, viewport, surface, interactive, model)
-            }
+        MarkdownMessageBody(document, display, interactive,
+            geometry = geometry.takeIf { viewport != null && candidates.isNotEmpty() }) { openFailed = it }
+        if (viewport != null) for (link in candidates) key(message, surface, link.url) {
+            LinkDetails(message, link, geometry, viewport, surface, interactive, model)
         }
         if (openFailed) ErrorText("No app could open this link. You can still copy the message.")
     }
 }
 
-/** A composed row (or even the top of its text) need not contain a visible URL. Intersect the
- * actual token ranges with this vertical list, not an extra placeholder underneath the message. */
+/** Composition alone does not admit a fetch. A safe link label must intersect this surface's visible viewport. */
 @Composable
-private fun LinkDetails(message: FerryMessage.Text, link: MessageLink, ranges: List<Rect>, position: LayoutBoundsHolder,
+private fun LinkDetails(message: FerryMessage.Text, link: MessageLink, geometry: MarkdownGeometry,
                         viewport: LayoutBoundsHolder, surface: PreviewSurface, interactive: Boolean, model: FerryViewModel) {
     val window = LocalWindowInfo.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val visible by remember(ranges, position, viewport, window) { derivedStateOf {
-        val origin = position.bounds?.positionInRoot
-        val clip = viewport.bounds?.boundsInRoot
-        window.isWindowFocused && origin != null && clip != null && ranges.any {
-            it.top + origin.y < clip.bottom && it.bottom + origin.y > clip.top &&
-                it.left + origin.x < clip.right && it.right + origin.x > clip.left
-        }
+    val visible by remember(geometry, link.url, viewport, window) { derivedStateOf {
+        window.isWindowFocused && geometry.visible(link.url, viewport)
     } }
     val live by rememberUpdatedState { visible && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
     var details by remember { mutableStateOf<LinkPreview?>(null) }

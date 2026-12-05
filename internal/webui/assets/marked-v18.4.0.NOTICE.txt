@@ -1,0 +1,10 @@
+Marked 18.4.0
+
+Source: https://registry.npmjs.org/marked/-/marked-18.4.0.tgz
+Repository: https://github.com/markedjs/marked/tree/v18.4.0
+Vendored file: package/lib/marked.umd.js (unmodified)
+SHA-256: ab94b9fb8f0be18b3f0e3e25982653014149e36edde6a16367e327f10e273bdc
+
+See marked-v18.4.0.LICENSE.txt for the complete upstream license notices.
+The bundle is served locally with Ferry; no CDN or runtime package download is used.
+Ferry uses the lexer only and creates its own allowlisted DOM nodes, never parser HTML.
