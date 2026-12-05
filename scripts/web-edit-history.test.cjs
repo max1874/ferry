@@ -1,9 +1,14 @@
 // Current packaged server + real browser. Publisher metadata stays inside this fixture.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {startFixture, sendText, enableLinkPreviews} = require('./web-test-fixture.cjs');
+const {startFixture, sendText} = require('./web-test-fixture.cjs');
 const {clickMessageAction} = require('../internal/webui/test-actions.cjs');
 const row = (page, text) => page.locator('#messages article.message').filter({hasText:text});
+async function openEditHistory(page, message) {
+  assert.equal(await message.locator('.history-action').count(), 0, 'History stays inside the editor without a separate message action');
+  await clickMessageAction(message, 'Edit');
+  await page.locator('.edit-history summary').click();
+}
 async function api(page, path, method = 'GET', body) {
   return page.evaluate(async ({path, method, body}) => {
     const response = await fetch(path, {method, headers:{Authorization:'Bearer ' + localStorage.getItem('ferry_device_token'),
@@ -20,13 +25,13 @@ test('history restores an older version only to the draft and publishes it as a 
   await page.locator('.edit-text').fill(changed);
   await page.locator('.edit-save').click();
   await page.locator('.message-editor').waitFor({state:'detached'});
-  await clickMessageAction(row(page,original), 'Edit history');
+  await openEditHistory(page, row(page,original));
   await page.locator('.edit-history-list li').filter({hasText:'Original version'}).getByRole('button', {name:'Restore to editor'}).click();
   assert.equal(await page.locator('.edit-text').inputValue(), original);
   assert.equal(await row(page,original).locator('.message-body > .message-text').innerText(), changed);
   await page.locator('.edit-cancel').click();
   assert.equal(await row(page,original).locator('.message-body > .message-text').innerText(), changed);
-  await clickMessageAction(row(page,original), 'Edit history');
+  await openEditHistory(page, row(page,original));
   await page.locator('.edit-history-list li').filter({hasText:'Original version'}).getByRole('button', {name:'Restore to editor'}).click();
   await page.locator('.edit-save').click();
   await page.locator('.message-editor').waitFor({state:'detached'});
@@ -46,7 +51,7 @@ test('a failed or late history read cannot replace a draft or publish a restored
   const firstID = await row(page,'First saved note').getAttribute('data-message-id');
   const path = '**/messages/' + firstID + '/text-history?*';
   await page.route(path, route => route.fulfill({status:404, json:{error:{code:'not_found',message:'History unavailable'}}}));
-  await clickMessageAction(row(page,'First saved note'), 'Edit history');
+  await openEditHistory(page, row(page,'First saved note'));
   await page.locator('.edit-history .edit-status').filter({hasText:'Could not read edit history'}).waitFor();
   await page.locator('.edit-text').fill('My unsaved first draft');
   assert.equal(await page.locator('.edit-save').isEnabled(), true, 'History failure does not block an ordinary edit');
@@ -61,7 +66,7 @@ test('a failed or late history read cannot replace a draft or publish a restored
     await route.fulfill({json:{message_id:firstID,current_edit_sequence:0,
       revisions:[{edit_sequence:0,text:'First saved note',edited_by:'Device'}],has_more:false,next_before:0}}).catch(()=>{});
   });
-  await clickMessageAction(row(page,'First saved note'), 'Edit history');
+  await openEditHistory(page, row(page,'First saved note'));
   await started;
   await page.locator('.edit-cancel').click();
   await clickMessageAction(row(page,'Second saved note'), 'Edit');

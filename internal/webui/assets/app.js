@@ -1168,7 +1168,7 @@ function renderMessage(message) {
   article.setAttribute('aria-keyshortcuts', 'Enter Shift+F10');
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
-  if (message.kind === 'text') actions.append(editControl(message, article), historyControl(message, article), copyControl(row));
+  if (message.kind === 'text') actions.append(editControl(message, article), copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
@@ -1318,16 +1318,6 @@ function editControl(message, article) {
   button.classList.add('edit-action');
   button.hidden = !supportsEdit;
   button.addEventListener('click', () => openEditor(message, article));
-  return button;
-}
-
-function historyControl(message, article) {
-  const button = actionButton('Edit history', ['M3 12a9 9 0 1 0 3-6M3 3v6h6M12 7v5l3 2']);
-  button.classList.add('history-action'); button.hidden = !supportsTextHistory;
-  button.addEventListener('click', () => {
-    if (!editor) openEditor(message, article);
-    if (editor?.message === message) editor.history?.open();
-  });
   return button;
 }
 
