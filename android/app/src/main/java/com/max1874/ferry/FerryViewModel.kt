@@ -85,6 +85,7 @@ data class FerryUiState(
     /** The session's file limit and features are read; Send waits for them, as on iOS. */
     val sessionInfoLoaded: Boolean = false,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
+    val linkPreviewPanel: LinkPreviewPanel = LinkPreviewPanel(),
     val display: DisplayOptions = DisplayOptions(),
     val features: ServerFeatures = ServerFeatures(),
     val settingsMessage: String? = null,
@@ -233,6 +234,9 @@ class FerryViewModel(
     private var fileLimitJob: Job? = null
     private var fileLimitWriting = false
     private var fileLimitRevision = 0L
+    private var linkPreviewJob: Job? = null
+    private var linkPreviewWriting = false
+    private var linkPreviewRevision = 0L
     private var sessionInfoJob: Job? = null
     private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
     private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
@@ -1896,9 +1900,11 @@ class FerryViewModel(
         if (!active || state.locked || state.edit != null || state.serverChange != null || state.access != null || state.phase == ConnectionPhase.CONNECTING) return
         closeDevices()
         stopStorageRead(clear = true)
-        mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
+        mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting),
+            linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting)) }
         if (!accessWriting) requestAccess()
         if (!fileLimitWriting) requestFileLimit()
+        if (!linkPreviewWriting) linkPreviews()
     }
 
     fun closeSettings() {
@@ -1913,6 +1919,7 @@ class FerryViewModel(
         // A submitted write belongs to the session; closing the screen does not undo it.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
+        pauseLinkPreviewRead()
         mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
     }
 
@@ -2546,24 +2553,71 @@ class FerryViewModel(
         }
     }
 
-    /** Reads the server-wide link preview switch, or sets it to [enabled]; the server's answer replaces the local copy. */
+    /** Read before writing. A submitted change belongs to the session even when Settings closes. */
     fun linkPreviews(enabled: Boolean? = null) {
         val parsed = endpoint ?: return
         val credential = token ?: return
-        if (!active || mutableState.value.locked || mutableState.value.currentDevice == null) return
+        val state = mutableState.value
+        val panel = state.linkPreviewPanel
+        if (!active || state.locked || state.currentDevice == null || state.access == null || linkPreviewWriting || panel.busy ||
+            (enabled != null && !panel.loaded)) return
         val current = generation
-        scope.launch {
+        val owner = sessionGeneration
+        val writing = enabled != null
+        linkPreviewWriting = writing
+        linkPreviewRevision++
+        val pending = LinkPreviewPanel(loaded = panel.loaded, busy = true)
+        mutableState.update { it.copy(linkPreviewPanel = pending) }
+        linkPreviewJob = scope.launch {
+            fun live(): Boolean = if (writing) owner == sessionGeneration else
+                current == generation && active && !mutableState.value.locked &&
+                    mutableState.value.access != null && mutableState.value.linkPreviewPanel === pending
             try {
                 val stored = service.linkPreviews(parsed, credential, enabled)
-                if (current == generation) applyLinkPreviews(stored)
+                if (!live()) return@launch
+                if (writing && stored != enabled) throw FerryProtocolException("The server returned a different link preview setting.")
+                // A session-info request started during this operation must not overwrite its result.
+                linkPreviewRevision++
+                if (writing) linkPreviewWriting = false
+                applyLinkPreviews(stored)
+                val visible = active && !mutableState.value.locked && mutableState.value.access != null
+                val reopened = visible && mutableState.value.linkPreviewPanel !== pending
+                mutableState.update { it.copy(linkPreviewPanel = LinkPreviewPanel(loaded = visible && !reopened)) }
+                if (reopened) linkPreviews()
             } catch (_: CancellationException) {
                 return@launch
             } catch (error: Exception) {
-                if (current != generation) return@launch
-                if (isUnauthorized(error)) handle(error, current, authenticated = true)
-                else if (enabled != null) mutableState.update { it.copy(settingsMessage = "Link previews were not changed. ${readable(error)}") }
+                if (!live()) return@launch
+                linkPreviewRevision++
+                if (isUnauthorized(error)) handle(error, if (writing) generation else current, authenticated = true)
+                else {
+                    // The PUT may have reached the server. Do not promise rollback or automatically repeat it.
+                    applyLinkPreviews(false)
+                    val reason = if (!writing && (error as? FerryApiException)?.status == 404)
+                        "This server does not support link preview settings." else readable(error)
+                    val message = if (writing) "Change not confirmed. Read the server status before changing it again. $reason"
+                        else "Could not read link preview status. $reason"
+                    mutableState.update { it.copy(linkPreviewPanel = LinkPreviewPanel(error = message)) }
+                }
+            } finally {
+                if (writing && owner == sessionGeneration) linkPreviewWriting = false
+                if (linkPreviewJob === currentCoroutineContext()[Job]) linkPreviewJob = null
             }
         }
+    }
+
+    /** Reads belong to this opening; writes settle before a reopened panel can issue another read. */
+    private fun pauseLinkPreviewRead() {
+        if (!linkPreviewWriting) {
+            linkPreviewRevision++
+            linkPreviewJob?.cancel(); linkPreviewJob = null
+        }
+        mutableState.update { it.copy(linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting, error = it.linkPreviewPanel.error)) }
+    }
+
+    private fun applySessionLinkPreviews(enabled: Boolean, revision: Long) {
+        if (revision == linkPreviewRevision && !linkPreviewWriting && linkPreviewJob?.isActive != true &&
+            mutableState.value.linkPreviewPanel.error == null) applyLinkPreviews(enabled)
     }
 
     private fun applyLinkPreviews(enabled: Boolean) {
@@ -2634,11 +2688,12 @@ class FerryViewModel(
             try {
                 while (current == generation && active) {
                     try {
+                        val previewRevision = linkPreviewRevision
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
                             maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
-                        applyLinkPreviews(session.linkPreviews)
+                        applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         loadTimelines()
                         shareProfile()
                         return@launch
@@ -2705,6 +2760,7 @@ class FerryViewModel(
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
+        pauseLinkPreviewRead()
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
@@ -3312,7 +3368,7 @@ class FerryViewModel(
             finishPickerIfReady()
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
-            if (mutableState.value.access != null) { requestAccess(); requestFileLimit() }
+            if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); linkPreviews() }
             if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
@@ -3338,6 +3394,7 @@ class FerryViewModel(
             }
             finishPaste(false)
             cancelSharedPasswordRemoval()
+            pauseLinkPreviewRead()
             // Settings can remain underneath the system photo picker; secret fields clear on pause.
             // Ferry does not transfer in the background: the queue stops after the upload in flight.
             stopUploads()
@@ -3422,6 +3479,10 @@ class FerryViewModel(
         accessWriting = false
         fileLimitWriting = false
         fileLimitRevision++
+        linkPreviewWriting = false
+        linkPreviewRevision++
+        linkPreviewJob?.cancel(); linkPreviewJob = null
+        mutableState.update { it.copy(linkPreviewPanel = LinkPreviewPanel()) }
         sessionInfoJob?.cancel(); sessionInfoJob = null
         mutableState.update { it.copy(sessionInfoLoaded = false) }
         closeSettings()
@@ -3509,11 +3570,12 @@ class FerryViewModel(
                     val parsed = endpoint ?: return@launch
                     val credential = token ?: return@launch
                     try {
+                        val previewRevision = linkPreviewRevision
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
-                        applyLinkPreviews(session.linkPreviews)
+                        applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         shareProfile()
                         refresh(current)
                         startPolling()

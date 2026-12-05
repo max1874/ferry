@@ -1337,6 +1337,188 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun previewSettingsRequireAConfirmedReadAndSerializeChanges() = runTest {
+        val read = CompletableDeferred<Boolean>()
+        val write = CompletableDeferred<Boolean>()
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) read.await() else write.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); model.linkPreviews(); runCurrent()
+        assertEquals(listOf<Boolean?>(null), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        read.complete(false); runCurrent()
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.linkPreviews(true); runCurrent()
+        model.linkPreviews(false); model.linkPreviews(); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        write.complete(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        model.disconnect()
+    }
+
+    @Test fun previewReadFailureRequiresRetryAndCannotBeTreatedAsAnOffValue() = runTest {
+        val service = FakeService().apply {
+            sessionInfoResult = { SessionInfo(device(), linkPreviews = true) }
+            linkPreviewResult = { throw FerryApiException(404, "not_found", "missing") }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        assertTrue(model.state.value.display.linkCards)
+        model.openSettings(); runCurrent()
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertTrue(model.state.value.linkPreviewPanel.error!!.contains("does not support"))
+        assertFalse(model.state.value.display.linkCards)
+        model.linkPreviews(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null), service.linkPreviewCalls)
+        service.linkPreviewResult = { true }
+        model.linkPreviews(); runCurrent()
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        assertTrue(model.state.value.display.linkCards)
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        model.disconnect()
+    }
+
+    @Test fun aLostPreviewWriteAckIsUncertainAndRetryReadsInsteadOfRepeatingTheWrite() = runTest {
+        var stored = false
+        val metadata = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply {
+            sessionInfoResult = { metadata.await() }
+            linkPreviewResult = { value ->
+                if (value != null) { stored = value; throw FerryProtocolException("response lost") }
+                stored
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        assertTrue(stored) // The server committed, but the client did not receive its acknowledgement.
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.error!!.contains("Change not confirmed"))
+        assertFalse(model.state.value.linkPreviewPanel.error!!.contains("were not changed"))
+        metadata.complete(SessionInfo(device(), linkPreviews = true)); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        model.linkPreviews(false); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        model.linkPreviews(); runCurrent()
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        model.disconnect()
+    }
+
+    @Test fun reopeningPreviewSettingsWaitsForTheSubmittedWriteThenReadsFreshStatus() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        var stored = false
+        val service = FakeService().apply {
+            linkPreviewResult = { value -> if (value == null) stored else write.await().also { stored = it } }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.closeSettings(); model.openSettings(); runCurrent()
+        assertEquals(listOf(null, true), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        write.complete(true); runCurrent()
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun previewReadsFromAClosedOpeningCannotChangeTheReopenedPanel() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.closeSettings()
+        service.linkPreviewResult = { false }
+        model.openSettings(); runCurrent()
+        late.resume(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertNull(model.state.value.linkPreviewPanel.error)
+        model.disconnect()
+    }
+
+    @Test fun aPreviewWriteFromAnOldSessionCannotUpdateTheNewSession() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) false else suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.disconnect()
+        service.linkPreviewResult = { false }
+        model.connect(); runCurrent()
+        model.openSettings(); runCurrent()
+        late.resume(true); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        model.disconnect()
+    }
+
+    @Test fun backgroundPreviewReadsAreDroppedAndTheForegroundRetries() = runTest {
+        lateinit var late: Continuation<Boolean>
+        val service = FakeService().apply { linkPreviewResult = { suspendCoroutine { late = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.setActive(false)
+        late.resume(true); runCurrent()
+        assertFalse(model.state.value.display.linkCards)
+        assertFalse(model.state.value.linkPreviewPanel.loaded)
+        assertFalse(model.state.value.linkPreviewPanel.busy)
+        service.linkPreviewResult = { false }
+        model.setActive(true); runCurrent()
+        assertEquals(listOf<Boolean?>(null, null), service.linkPreviewCalls)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun anOldSessionInfoReadCannotUndoAConfirmedPreviewChange() = runTest {
+        val metadata = CompletableDeferred<SessionInfo>()
+        val service = FakeService().apply { sessionInfoResult = { metadata.await() } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        metadata.complete(SessionInfo(device(), linkPreviews = false)); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        model.disconnect()
+    }
+
+    @Test fun sessionInfoStartedDuringAPreviewWriteCannotOverwriteItsCompletionAfterUnlock() = runTest {
+        val write = CompletableDeferred<Boolean>()
+        val metadata = CompletableDeferred<SessionInfo>()
+        var stored = false
+        val service = FakeService().apply { linkPreviewResult = { if (it == null) stored else write.await().also { stored = it } } }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings()
+        model.changeLock("", "local password"); runCurrent()
+        model.linkPreviews(true); runCurrent()
+        model.lockNow()
+        service.sessionInfoResult = { metadata.await() }
+        model.unlock("local password"); runCurrent()
+        assertFalse(model.state.value.locked)
+        assertTrue(model.state.value.linkPreviewPanel.busy)
+        write.complete(true); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        metadata.complete(SessionInfo(device(), linkPreviews = false)); runCurrent()
+        assertTrue(model.state.value.display.linkCards)
+        assertTrue(model.state.value.linkPreviewPanel.loaded)
+        assertEquals(listOf(null, true, null), service.linkPreviewCalls)
+        model.disconnect()
+    }
+
     @Test fun accessSettingsRequireALoadedStateAndExplicitRemovalConfirmation() = runTest {
         val read = CompletableDeferred<Boolean>()
         val service = FakeService().apply { accessResult = { if (it == null) read.await() else it.isNotEmpty() } }
@@ -2274,6 +2456,12 @@ class FerryViewModelTest {
         var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
         override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()
         override suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long) = setFileLimitResult(value, expected)
+        val linkPreviewCalls = mutableListOf<Boolean?>()
+        var linkPreviewResult: suspend (Boolean?) -> Boolean = { it ?: false }
+        override suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean?): Boolean {
+            linkPreviewCalls += enabled
+            return linkPreviewResult(enabled)
+        }
         val accessCalls = mutableListOf<String?>()
         var accessResult: suspend (String?) -> Boolean = { error("unexpected access request") }
         override suspend fun access(endpoint: ServerEndpoint, token: String, newPassword: String?): Boolean {
