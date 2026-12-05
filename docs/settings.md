@@ -37,6 +37,12 @@ Links remain address-only by default. Previews are one server-wide switch under 
 
 Acceptance: change presentation preferences on one client and confirm another is unchanged; reload and confirm persistence. Change a profile and read a message on another modern client; its display name/photo must be shared while the original legacy feed fields stay unchanged. In Web, type a name, save a photo and verify the sidebar and reload retain both; failed or unsupported sync must leave local editing usable with an explicit notice. Switch image preference without clearing the draft, selection or timeline. Remove a name/photo and verify the fallback. Failed or stale profile writes must not show a successful sync or overwrite a newer edit or another session.
 
+## Web theme at startup
+
+**Decided (Xalalau, 2026-12-05)**: resolve the browser's saved light/dark choice, or its system preference, before the application scripts load. A dark session starts with a dark application background; a light session starts white. Browser chrome is hinted through the same color metadata. Unreadable or invalid local preferences fall back to the system, and Settings continues to own subsequent changes.
+
+Acceptance: delay the main application script and inspect the background in system light/dark modes, including saved preferences that disagree with the system. Theme initialization must stay on this origin and work with the existing script security policy.
+
 ## Long text pasted as a file
 
 **Decided (Max, 2026-11-30)**: an explicit paste over 64 KiB of UTF-8 text can offer a .txt attachment. The local preference asks first by default, can queue directly, or can disable the offer to retain ordinary paste. Asking offers **Queue .txt file** or **Keep as text**; it never sends. Choosing a file preserves the existing text draft. Keeping text inserts it at the original selection. A changed draft, session, view or setting invalidates a pending decision. Clipboard contents are taken only from that Paste event. Android keyboard images keep their existing attachment path.
