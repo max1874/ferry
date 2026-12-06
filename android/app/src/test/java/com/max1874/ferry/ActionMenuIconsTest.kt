@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -62,6 +63,7 @@ class ActionMenuIconsTest {
         }
         compose.onNodeWithText("+").performClick()
         assertActionIcons("Photos", "Files")
+        compose.onNode(isPopup()).saveUiScreenshot("android-attachment-actions.png")
         compose.onNodeWithText("Photos").performClick()
         assertEquals(1, photos)
         compose.onNodeWithText("+").performClick()
@@ -84,6 +86,7 @@ class ActionMenuIconsTest {
         }
         compose.onNodeWithText(message.text).performTouchInput { longClick() }
         assertActionIcons("Copy", "Select text", "Add to favorites", "Tags", "Edit", "Delete")
+        compose.onNode(isPopup()).saveUiScreenshot("android-message-actions.png")
         compose.onNodeWithText("Copy").performClick()
         compose.runOnIdle {
             val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
