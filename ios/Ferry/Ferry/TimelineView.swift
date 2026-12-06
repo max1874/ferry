@@ -34,6 +34,7 @@ struct TimelineView: View {
     @State private var pickingPhotos = false
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @State private var composerFocused = false
+    @ScaledMetric(relativeTo: .body) private var composerBodySize: CGFloat = 17
     @State private var awayFromNewest = false
     @State private var readerScrolling = false
     @State private var followingNewest = true
@@ -627,18 +628,23 @@ struct TimelineView: View {
             if let reply = model.replyDraft { ReplyComposerPreview(model: model, draft: reply) }
             if !model.files.isEmpty { sendQueue }
             GlassEffectContainer(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    attachMenu
-                    if prefs.expiringMessages && !model.plainFeed {
-                        ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
+                ComposerLayout(minimumEditorWidth: ComposerLayoutMetrics.minimumWritingWidth(bodyPointSize: composerBodySize)
+                               + 2 * MessageInput.horizontalInset) {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        attachMenu
+                        if prefs.expiringMessages && !model.plainFeed {
+                            ComposerExpiryMenu(model: model, disabled: model.isSending, sheet: $expirySheet)
+                        }
                     }
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
-                    microphoneButton
-                    Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                        .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
-                        .disabled(!model.canSend).accessibilityIdentifier("send-message")
+                    HStack(alignment: .bottom, spacing: 10) {
+                        microphoneButton
+                        Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
+                            .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
+                            .disabled(!model.canSend).accessibilityIdentifier("send-message")
+                    }
                 }
                 .padding(10).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28))
             }
@@ -656,8 +662,7 @@ struct TimelineView: View {
                 pickingPhotos = true
             }
             Button("Files", systemImage: "doc") { importingFile = true }
-            // The camera lives here, not beside the field: with the expiry timer in the row,
-            // a separate camera button left the message field a dozen points wide on a 6.3" phone.
+            // Capture choices share the attachment menu; all of them prepare the same outgoing queue.
             Section {
                 Button("Take Photo", systemImage: "camera") { openCamera(.photo) }
                 Button("Record Video", systemImage: "video") { openCamera(.video) }

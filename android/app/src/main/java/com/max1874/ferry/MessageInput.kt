@@ -106,10 +106,14 @@ private class PasteEditor(context: Context, val model: FerryViewModel) : EditTex
 }
 
 @Composable
-internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: Modifier, onFocus: (Boolean) -> Unit = {}) {
+internal fun MessageInput(state: FerryUiState, model: FerryViewModel, modifier: Modifier,
+                          onTextMetrics: (textSizePx: Float, horizontalPaddingPx: Int) -> Unit = { _, _ -> },
+                          onFocus: (Boolean) -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     val focus by rememberUpdatedState(onFocus)
+    val metrics by rememberUpdatedState(onTextMetrics)
     AndroidView(modifier = modifier, factory = { PasteEditor(it, model).apply { setOnFocusChangeListener { _, has -> focus(has) } } }, update = {
+        metrics(it.textSize, it.totalPaddingLeft + it.totalPaddingRight)
         it.isEnabled = !state.locked && state.files.isEmpty()
         it.hint = if (state.reply != null) "Write your reply" else if (state.timelineProtected) { if (state.files.isNotEmpty() || state.agent.media != null) "Optional caption" else "Message the AI connector" } else "Send to other devices"
         it.setTextColor(colors.onSurface.toArgb()); it.setHintTextColor(colors.onSurfaceVariant.toArgb())

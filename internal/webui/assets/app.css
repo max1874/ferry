@@ -235,13 +235,28 @@ body.compact-sidebar { --content-left: 56px; }
 }
 #jump-to-bottom { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--focus-border); border-radius: 50%; background: var(--raised); box-shadow: 0 2px 8px rgb(0 0 0 / .14); cursor: pointer; }
 #jump-to-bottom:hover { background: var(--soft); }
-.composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
+.composer { width: min(752px, 100%); min-height: 60px; margin: 0 auto; padding: 9px; background: var(--raised); border: 1px solid var(--border); border-radius: 32px; box-shadow: 0 8px 30px rgba(0, 0, 0, .06); }
 .composer.has-attachment { border-radius: 32px; }
 #composer-controls { min-width: 0; padding: 0; margin: 0; border: 0; }
 #attachment-queue { display: flex; flex-wrap: wrap; align-items: center; max-height: min(192px, 30vh); overflow-y: auto; margin: 0; padding: 6px 3px 0; list-style: none; }
 .composer:focus-within { border-color: var(--focus-border); }
-.composer-row { position: relative; display: flex; align-items: center; gap: 8px; }
-.composer-row textarea { min-width: 0; }
+.composer-row { position: relative; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: end; gap: 8px; }
+.composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; max-width: 100%; }
+.composer-tools-start { grid-column: 1; grid-row: 1; justify-self: start; }
+.composer-tools-end { grid-column: 3; grid-row: 1; justify-self: end; }
+.composer-row textarea { grid-column: 2; grid-row: 1; min-width: 0; padding-inline: 8px; scrollbar-gutter: stable; }
+.composer.is-stacked { border-radius: 32px; }
+.composer.is-stacked .composer-row { grid-template-columns: minmax(0, 1fr) max-content; }
+.composer.is-stacked .composer-row textarea { grid-column: 1 / -1; grid-row: 1; }
+.composer.is-stacked .composer-tools-start { grid-column: 1; grid-row: 2; }
+.composer.is-stacked .composer-tools-end { grid-column: 2; grid-row: 2; }
+.composer.is-tools-wrapped .composer-tools-start { grid-column: 1 / -1; }
+.composer.is-tools-wrapped .composer-tools-end { grid-column: 1 / -1; grid-row: 3; }
+/* Older browsers must reserve scrollbar space too, so draft length cannot
+   alternate the composer between inline and stacked layouts. */
+@supports not (scrollbar-gutter: stable) {
+  .composer-row textarea { overflow-y: scroll; }
+}
 .attachment-picker { flex: 0 0 auto; }
 .attach, .send { width: 40px; height: 40px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
 .attach { background: var(--soft); }

@@ -232,8 +232,12 @@ test('expiry badge in Search, Favorites and filter results; one shared minute ti
   // The narrow styles are laid out with the next frame; before it the composer still has part of the wide layout.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const row = await page.evaluate(() => ['#attach', '#expiry-button', '#text', '#voice-record', '#send'].map(s => document.querySelector(s).getBoundingClientRect().toJSON()));
-  for (let i = 1; i < row.length; i++) assert.ok(row[i - 1].right <= row[i].left + 0.5 && row[i].right <= 320, `control ${i} overlaps or overflows`);
-  assert.ok(row[1].width <= 42 && row[2].width >= 40, JSON.stringify(row.map(r => r.width)));
+  const [plus, clock, field, voice, send] = row, tools = [plus, clock, voice, send];
+  for (let i = 0; i < tools.length; i++) {
+    assert.ok(field.bottom <= tools[i].top && tools[i].right <= 320, `control ${i} overlaps the writing row or overflows`);
+    if (i) assert.ok(tools[i - 1].right <= tools[i].left + 0.5, `control ${i} overlaps its neighbor`);
+  }
+  assert.ok(clock.width <= 42 && field.left <= plus.left && field.right >= send.right, 'The editor uses the full row above the timer and other controls');
   assert.equal(await shown(page), '1w');
   await screenshot(page, 'expiry-320.png');
   assert.deepEqual(errors, []);

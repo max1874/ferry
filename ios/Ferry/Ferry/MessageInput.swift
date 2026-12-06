@@ -42,6 +42,7 @@ struct PastedImage: Equatable {
 /// This text view also accepts an image and hands it to `onPasteImage`; text
 /// pastes as before.
 struct MessageInput: UIViewRepresentable {
+    static let horizontalInset: CGFloat = 4
     var hint = "Send to other devices"
     @Binding var text: String
     @Binding var isFocused: Bool
@@ -56,7 +57,7 @@ struct MessageInput: UIViewRepresentable {
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
+        view.textContainerInset = UIEdgeInsets(top: 10, left: Self.horizontalInset, bottom: 10, right: Self.horizontalInset)
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -137,10 +138,10 @@ final class PastingTextView: UITextView {
         placeholder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(placeholder)
         NSLayoutConstraint.activate([
-            placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: 4),
+            placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor, constant: MessageInput.horizontalInset),
             placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor, constant: 10),
             // Truncates inside the field instead of running under the buttons beside it.
-            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor, constant: -4),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor, constant: -MessageInput.horizontalInset),
         ])
     }
 
