@@ -26,9 +26,9 @@ internal fun TimelineNavigation(state: FerryUiState, model: FerryViewModel, open
                 StrokeIcon(listOf("M3 5h15", "M3 10h9", "M3 15h5", "M12 15l7-7 3 3-7 7-4 1z", "M17 10l3 3"), LocalContentColor.current, size = 20.dp)
             }
             DropdownMenu(manage, { manage = false }) {
-                DropdownMenuItem({ Text("Add timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Add) }, enabled = state.timelines.size < 64)
-                DropdownMenuItem({ Text("Rename timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Rename) }, enabled = !state.timeline.isDefault && !state.timeline.protected)
-                DropdownMenuItem({ Text("Remove timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Remove) }, enabled = !state.timeline.isDefault && !state.timeline.protected)
+                DropdownMenuItem({ Text("Add timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Add) }, enabled = state.timelines.size < 64, leadingIcon = { ActionMenuIcon(addIconPaths) })
+                DropdownMenuItem({ Text("Rename timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Rename) }, enabled = !state.timeline.isDefault && !state.timeline.protected, leadingIcon = { ActionMenuIcon(editIconPaths) })
+                DropdownMenuItem({ Text("Remove timeline") }, { manage = false; model.openTimelineEditor(TimelineEdit.Remove) }, enabled = !state.timeline.isDefault && !state.timeline.protected, leadingIcon = { ActionMenuIcon(recallIconPaths) })
                 if (state.timeline.isDefault || state.timeline.protected) Text("Default and protected timelines can’t be renamed or removed.",
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp).widthIn(max = 240.dp), style = MaterialTheme.typography.bodySmall)
             }

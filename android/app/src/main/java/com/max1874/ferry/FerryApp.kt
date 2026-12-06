@@ -397,7 +397,8 @@ private fun TimelineScreen(
                         IconButton({ more = true }, Modifier.semantics { contentDescription = "More options" }) { Text("⋮", fontSize = 24.sp) }
                         DropdownMenu(more, { more = false }) {
                             DropdownMenuItem({ Text("Select messages") }, { more = false; model.startRecallSelection() },
-                                enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile)
+                                enabled = state.messages.isNotEmpty() && state.recalling.isEmpty() && !state.isSending && !state.preparingFile,
+                                leadingIcon = { ActionMenuIcon(selectMessagesIconPaths) })
                             if (notificationPanel.prefs.newMessages) {
                                 val muted = !notificationPanel.prefs.watches(state.timeline, state.serverAddress)
                                 DropdownMenuItem({ Text(if (muted) "Unmute timeline" else "Mute timeline") },
@@ -407,7 +408,8 @@ private fun TimelineScreen(
                             }
                             if (state.display.autoCleanup && !state.legacyFeed) AutoCleanupMenuItem(state) { more = false; model.loadTimelines(); model.openAutoCleanup() }
                             if (!state.legacyFeed) DropdownMenuItem({ Text("Clear history") }, { more = false; model.openClearHistory() },
-                                enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null)
+                                enabled = !state.timelineBusy && !state.hasUnsentWork && state.timelinePage.before != null,
+                                leadingIcon = { ActionMenuIcon(recallIconPaths) })
                         }
                     }
                 }
@@ -613,24 +615,25 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
         menu?.let { point -> if (interactive) Box(Modifier.absoluteOffset { point.round() }) {
             if (tagMenu) TagMenu(listOf(message), message.id, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
             else DropdownMenu(true, { menu = null }) {
-                if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) })
-                if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy)
+                if (!browseOnly && model.canReply(message)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginReply(message) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                if (browseOnly) DropdownMenuItem({ Text("Go to message") }, { menu = null; model.goToSearchHit(message) }, enabled = !state.search!!.busy, leadingIcon = { ActionMenuIcon(messageLinkIconPaths) })
                 if (message is FerryMessage.Text) {
-                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) })
-                    if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) })
-                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) })
+                    DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
+                    if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
+                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 } else if (message is FerryMessage.File) {
-                    DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy)
+                    DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
                 if (!browseOnly && state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
                 }, {
                     menu = null
                     if (state.favorites.starred(message.id)) unstar = state.favorites.versions[message.id] else model.setFavorite(message.id, true)
-                }, enabled = !recalling && state.favorites.canSet(message.id))
+                }, enabled = !recalling && state.favorites.canSet(message.id), leadingIcon = { ActionMenuIcon(starIconPaths) })
                 if (!browseOnly) TagsMenuItem(state, !recalling) { tagMenu = true }
-                if (message is FerryMessage.Text && editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling)
-                if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling)
+                if (message is FerryMessage.Text && editable) DropdownMenuItem({ Text("Edit") }, { menu = null; onEdit() }, enabled = !recalling, leadingIcon = { ActionMenuIcon(editIconPaths) })
+                if (!browseOnly) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, { menu = null; confirmingRecall = true }, enabled = !recalling,
+                    leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })
             }
         } }
         // While selecting, a tap anywhere on the row toggles it, even on an image or a file card.
@@ -657,7 +660,7 @@ private fun SelectionSlot(selected: Boolean, enabled: Boolean) {
     }
 }
 
-private val editIconPaths = listOf("M16 3l5 5", "M4 15 16 3l5 5L9 20l-6 1z")
+internal val editIconPaths = listOf("M16 3l5 5", "M4 15 16 3l5 5L9 20l-6 1z")
 private val SelectionSlotSize = 32.dp
 
 // Compact like ChatGPT's action row: 18dp glyphs on a 36dp pitch, below
@@ -838,7 +841,7 @@ private fun UploadBar(upload: UploadProgress, stopping: Boolean, cancel: () -> U
 private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count messages"
 
 @Composable
-private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
+internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     if (state.pasteOffer != null) AlertDialog(
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
@@ -867,8 +870,8 @@ private fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: ()
                 Box {
                     TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp)) { Text("+", fontSize = 26.sp) }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() })
-                        DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() })
+                        DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
+                        DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
                         Text("Pasted images: up to 16 MiB. Use Files for larger images.",
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                     }
@@ -912,8 +915,8 @@ private fun CameraButton(enabled: Boolean, capture: (CameraKind) -> Unit) {
             contentDescription = "Camera"
         }) { StrokeIcon(cameraIcon, LocalContentColor.current, size = 22.dp) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem({ Text("Take photo") }, { open = false; capture(CameraKind.Photo) }, enabled = enabled)
-            DropdownMenuItem({ Text("Record video") }, { open = false; capture(CameraKind.Video) }, enabled = enabled)
+            DropdownMenuItem({ Text("Take photo") }, { open = false; capture(CameraKind.Photo) }, enabled = enabled, leadingIcon = { ActionMenuIcon(cameraIcon) })
+            DropdownMenuItem({ Text("Record video") }, { open = false; capture(CameraKind.Video) }, enabled = enabled, leadingIcon = { ActionMenuIcon(videoIconPaths) })
         }
     }
 }
