@@ -108,6 +108,7 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Decided (Max, 2026-11-30)**: voice, photo and video captures go into the outgoing queue for review; nothing is sent before Send ([Capture](features.md#record-or-capture-before-sending)).
 
 - **Decided (Max, 2026-11-30)**: a file Send shows the item count and the whole queue's byte progress; **Cancel** keeps the current file and the rest queued, and a file whose bytes all left the device is reported as possibly arrived, never as sent ([Upload progress](features.md#upload-progress-and-cancellation)).
+- **Requested (Xalalau, 2026-12-07)**: the Web desktop upload queue and progress panel use a distinct surface and border. Long queues remain bounded and scroll independently, with the composer and Cancel control reachable ([Upload progress](features.md#upload-progress-and-cancellation)).
 
 - **Decided (Max, 2026-11-30)**: Chat, Search and Favorites share one message bubble with clickable http(s) addresses, the source device and edit details ([Message bubbles](features.md#message-bubbles-and-metadata)).
 
