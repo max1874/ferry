@@ -482,18 +482,28 @@ private fun TimelineScreen(
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
         if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
-        else if (batch != null) Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
-            if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
-            if (batch.attemptSize == 0) {
-                if (batch.favoriteAttempt == null && batch.tagAttempt == null) Text("Select messages, then choose an action.")
-                SelectionActionFeedback(state)
-            } else {
-                val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
-                Text(if (batch.busy) "Deleting… $progress" else progress)
-                if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
-                val unattempted = batch.selectedIds.size - batch.failures.size
-                if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
-                else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
+        else if (batch != null) Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
+                if (batch.attemptSize == 0) {
+                    if (batch.favoriteAttempt == null && batch.tagAttempt == null) Text("Select messages, then choose an action.")
+                    SelectionActionFeedback(state)
+                } else {
+                    val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
+                    Text(if (batch.busy) "Deleting… $progress" else progress)
+                    if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
+                    val unattempted = batch.selectedIds.size - batch.failures.size
+                    if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
+                    else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
+                }
             }
         }
     }
@@ -621,10 +631,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 if (message is FerryMessage.Text) {
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
-                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
+                if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 if (!browseOnly && state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
                 }, {

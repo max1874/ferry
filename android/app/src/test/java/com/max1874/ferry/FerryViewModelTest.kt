@@ -2397,29 +2397,28 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
-    @Test fun selectedActionsKeepRawTextInTimelineOrderAndNeverIgnoreSelectedFiles() = runTest {
+    @Test fun selectedCopyKeepsRawOrderAndLegacyForwardDoesNotIgnoreFiles() = runTest {
         val first = textMessage(1).copy(text = "**First**", isCurrentDevice = false)
         val second = textMessage(2).copy(text = "# Second")
         val file = imageMessage().copy(id = "file", sequence = 3)
-        val peer = selectionService(listOf(first, second, file))
+        val peer = selectionService(listOf(first, second, file)).apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), TimelineInfo("c".repeat(32), "Work")) }
+        }
         val model = connectedComposer(MemoryContentStore(), peer)
         model.updateDraft("keep this draft")
         model.startRecallSelection()
         model.toggleRecallSelection(second.id)
         model.toggleRecallSelection(first.id)
         assertEquals("**First**\n\n# Second", model.selectedTextToCopy())
-        model.beginEditSelection()
-        assertNull(model.state.value.edit)
+        assertTrue(model.canForwardSelection())
         model.toggleRecallSelection(file.id)
         assertNull(model.selectedTextToCopy())
         assertFalse(model.canForwardSelection())
-        model.toggleRecallSelection(file.id)
-        model.toggleRecallSelection(second.id)
-        model.beginEditSelection()
-        assertEquals(first.id, model.state.value.edit?.id)
-        assertEquals(first.text, model.state.value.edit?.draft)
+        model.beginForwardSelection()
+        assertNull(model.state.value.forward)
+        assertTrue(peer.forwardedMessages.isEmpty())
         assertEquals("keep this draft", model.state.value.draft)
-        assertNull(model.state.value.bulkRecall)
+        assertEquals(setOf(first.id, second.id, file.id), model.state.value.bulkRecall?.selectedIds)
         model.disconnect()
     }
 
@@ -2564,35 +2563,87 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
-    @Test fun selectedForwardPreservesOrderAndStopResumesOnlyUnsentOriginals() = runTest {
+    @Test fun selectedMixedForwardPreservesOrderAndStopResumesOnlyUnsentOriginals() = runTest {
         val work = TimelineInfo("c".repeat(32), "Work")
+        val agent = TimelineInfo("b".repeat(32), "Agent", protected = true)
         val pending = CompletableDeferred<Unit>()
-        val rows = (1..3).map(::textMessage)
+        val file = imageMessage().copy(id = "m2", sequence = 2, menuSequence = 91,
+            file = FerryFile("photo.png", "image/png", 4, "/api/v1/files/m2"))
+        val rows: List<FerryMessage> = listOf(textMessage(1), file, textMessage(3))
         val peer = selectionService(rows).apply {
-            timelinesResult = { listOf(TimelineInfo("default", "Default"), work) }
-            sendTextResult = { text ->
-                if (text == rows[1].text) pending.await()
-                textMessage(10).copy(text = text)
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(messageForward = true)) }
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work, agent) }
+            forwardResult = { source ->
+                if (source.id == file.id) pending.await()
+                forwardedCopy(source)
             }
         }
         val model = connectedComposer(MemoryContentStore(), peer)
+        assertTrue(model.canForward(file))
         model.updateDraft("keep this draft")
         model.startRecallSelection()
         listOf("m3", "m1", "m2").forEach(model::toggleRecallSelection)
-        model.beginForwardSelection(); model.chooseForwardTarget(work.id)
+        assertNull(model.selectedTextToCopy())
+        assertTrue(model.canForwardSelection())
+        model.beginForwardSelection()
+        model.chooseForwardTarget(agent.id)
+        assertNull(model.state.value.forward?.targetId)
+        model.chooseForwardTarget(work.id)
         model.forwardMessage(); runCurrent()
         model.stopForward()
         pending.complete(Unit); runCurrent()
-        assertEquals(rows.take(2).map { work.id to it.text }, peer.sentTexts)
+        assertEquals(rows.take(2), peer.forwardedMessages.map { it.third })
         assertEquals(2, model.state.value.forward?.completedCount)
         assertEquals(setOf("m3"), model.state.value.bulkRecall?.selectedIds)
         model.forwardMessage(); runCurrent()
-        assertEquals(rows.map { work.id to it.text }, peer.sentTexts)
+        assertEquals(rows, peer.forwardedMessages.map { it.third })
+        assertTrue(peer.forwardedMessages.all { it.first == work.id && it.second == "default" })
+        assertTrue(peer.sentTexts.isEmpty())
+        assertTrue(peer.fileWrites.isEmpty())
+        assertEquals(0, peer.attachmentCalls)
+        assertTrue(peer.interactions.isEmpty())
         assertTrue(model.state.value.forward!!.complete)
         assertNull(model.state.value.bulkRecall)
         assertEquals("keep this draft", model.state.value.draft)
         assertEquals(rows, model.state.value.messages)
         model.disconnect()
+    }
+
+    @Test fun uncertainFileCopyStopsMixedForwardWithoutRepeatingConfirmedOrUnknownCopies() = runTest {
+        val work = TimelineInfo("c".repeat(32), "Work")
+        val file = imageMessage().copy(id = "m2", sequence = 2)
+        val rows: List<FerryMessage> = listOf(textMessage(1), file, textMessage(3))
+        for (failure in listOf("timeout", "same ID", "wrong metadata", "source changed")) {
+            val peer = selectionService(rows).apply {
+                sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(messageForward = true)) }
+                timelinesResult = { listOf(TimelineInfo("default", "Default"), work) }
+                forwardResult = { source ->
+                    if (source.id != file.id) forwardedCopy(source)
+                    else when (failure) {
+                        "timeout" -> throw java.net.SocketTimeoutException("lost reply")
+                        "same ID" -> source
+                        "wrong metadata" -> file.copy(id = "new", file = file.file.copy(size = 99))
+                        else -> throw FerryApiException(409, "source_changed", "The source changed.")
+                    }
+                }
+            }
+            val model = connectedComposer(MemoryContentStore(), peer)
+            model.startRecallSelection()
+            rows.forEach { model.toggleRecallSelection(it.id) }
+            model.beginForwardSelection(); model.chooseForwardTarget(work.id)
+            model.forwardMessage(); runCurrent()
+            assertEquals(rows.take(2), peer.forwardedMessages.map { it.third })
+            assertEquals(1, model.state.value.forward?.completedCount)
+            assertEquals(setOf("m2", "m3"), model.state.value.bulkRecall?.selectedIds)
+            assertEquals(failure != "source changed", model.state.value.forward?.unknown)
+            if (failure != "source changed") {
+                model.forwardMessage(); model.checkForwardOutcome(); runCurrent()
+                assertEquals(2, peer.forwardedMessages.size)
+            }
+            assertTrue(peer.fileWrites.isEmpty())
+            assertTrue(peer.sentTexts.isEmpty())
+            model.disconnect()
+        }
     }
 
     @Test fun anUnknownSelectedAgentForwardRequiresItsReceiptBeforeTheNextOriginal() = runTest {
@@ -2626,6 +2677,12 @@ class FerryViewModelTest {
         assertTrue(model.state.value.forward!!.complete)
         assertEquals(2, peer.interactions.map { it.getString("id") }.distinct().size)
         model.disconnect()
+    }
+
+    private fun forwardedCopy(source: FerryMessage): FerryMessage = when (source) {
+        is FerryMessage.Text -> source.copy(id = "copy-" + source.id, sequence = source.sequence + 10)
+        is FerryMessage.File -> source.copy(id = "copy-" + source.id, sequence = source.sequence + 10,
+            file = source.file.copy(downloadUrl = "/api/v1/files/copy-" + source.id))
     }
 
     private fun selectionService(rows: List<FerryMessage>, stars: List<FavoriteChange> = emptyList()) = FakeService().apply {
@@ -2765,6 +2822,12 @@ class FerryViewModelTest {
             FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
         }
         var sendTextResult: suspend (String) -> FerryMessage = { error("unexpected send") }
+        val forwardedMessages = mutableListOf<Triple<String, String, FerryMessage>>()
+        var forwardResult: suspend (FerryMessage) -> FerryMessage = { error("unexpected forward") }
+        override suspend fun forwardMessage(endpoint: ServerEndpoint, token: String, sourceTimeline: String, source: FerryMessage): FerryMessage {
+            forwardedMessages += Triple(endpoint.timeline, sourceTimeline, source)
+            return forwardResult(source)
+        }
         val fileWrites = mutableListOf<SelectedContent>()
         var uploadSteps: Map<String, List<Long>> = emptyMap()
         override suspend fun sendGroupedFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long, batchId: String?, progress: (Long) -> Unit): FerryMessage {

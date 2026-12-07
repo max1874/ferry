@@ -980,6 +980,9 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 		return 0, err
 	}
 	defer tx.Rollback()
+	if err := checkForwardMessage(ctx, tx); err != nil {
+		return 0, err
+	}
 	var sequence int64
 	scope := timelineID(ctx)
 	err = tx.QueryRowContext(ctx, insert+` FROM timelines t WHERE t.id = ? AND (? = '' OR EXISTS (

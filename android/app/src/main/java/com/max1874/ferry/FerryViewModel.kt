@@ -753,28 +753,33 @@ class FerryViewModel(
         return revealOriginal(ref.id, checkNotNull(ref.sequence), group = ref.group)
     }
 
-    fun canForward(message: FerryMessage.Text): Boolean = canForwardSources(listOf(message), selecting = false)
+    fun canForward(message: FerryMessage): Boolean = canForwardSources(listOf(message), selecting = false)
 
-    private fun canForwardSources(messages: List<FerryMessage.Text>, selecting: Boolean): Boolean {
+    private fun canForwardSources(messages: List<FerryMessage>, selecting: Boolean): Boolean {
         val s = state.value
-        return active && messages.isNotEmpty() && !s.locked && s.currentDevice != null && s.forward == null && s.edit == null &&
+        val allText = messages.all { it is FerryMessage.Text }
+        return (allText || s.features.messageForward) && active && messages.isNotEmpty() && !s.locked && s.currentDevice != null && s.forward == null && s.edit == null &&
             (s.bulkRecall == null || selecting && s.selectionActionsReady) && !s.timelineBusy && !s.preparingFile &&
             s.access == null && s.devices == null && messages.all { row ->
                 row.id !in s.recalling && s.actionMessages.any { it == row }
-            } && forwardDestinations(s.timelines, s.timelineId).isNotEmpty()
+            } && forwardDestinations(s.timelines, s.timelineId, allowAgent = allText).isNotEmpty()
     }
 
-    fun canForwardSelection(): Boolean = state.value.selectedTexts?.let { canForwardSources(it, selecting = true) } == true
+    fun canForwardSelection(): Boolean {
+        val s = state.value
+        val rows = s.selectedMessages
+        return rows.size == s.bulkRecall?.selectedIds?.size && canForwardSources(rows, selecting = true)
+    }
 
-    fun beginForward(message: FerryMessage.Text) {
+    fun beginForward(message: FerryMessage) {
         if (!canForward(message)) return
         mutableState.update { it.copy(forward = MessageForward(message, it.timelineId)) }
         loadTimelines()
     }
 
     fun beginForwardSelection() {
-        val rows = state.value.selectedTexts ?: return
-        if (!canForwardSources(rows, selecting = true)) return
+        if (!canForwardSelection()) return
+        val rows = state.value.selectedMessages
         mutableState.update { it.copy(forward = MessageForward(rows.first(), it.timelineId, sources = rows)) }
         loadTimelines()
     }
@@ -783,7 +788,7 @@ class FerryViewModel(
         val panel = s.forward
         if (panel == null || panel.busy || panel.unknown || panel.complete ||
             panel.completedCount > 0 && panel.targetId != id ||
-            forwardDestinations(s.timelines, panel.sourceTimeline).none { it.id == id }) s
+            forwardDestinations(s.timelines, panel.sourceTimeline, allowAgent = panel.allText).none { it.id == id }) s
         else s.copy(forward = panel.copy(targetId = id, message = null))
     }
 
@@ -797,7 +802,7 @@ class FerryViewModel(
         s.copy(forward = s.forward?.let { if (it.busy) it.copy(stopping = true) else it })
     }
 
-    private fun confirmForwarded(source: FerryMessage.Text) = mutableState.update { s ->
+    private fun confirmForwarded(source: FerryMessage) = mutableState.update { s ->
         val panel = s.forward ?: return@update s
         if (panel.sources.getOrNull(panel.completedCount)?.id != source.id) return@update s
         val count = panel.completedCount + 1
@@ -814,7 +819,7 @@ class FerryViewModel(
         val panel = s.forward ?: return
         val server = endpoint ?: return
         val credential = token ?: return
-        val target = forwardDestinations(s.timelines, panel.sourceTimeline).find { it.id == panel.targetId } ?: return
+        val target = forwardDestinations(s.timelines, panel.sourceTimeline, allowAgent = panel.allText).find { it.id == panel.targetId } ?: return
         if (!active || s.locked || panel.busy || panel.unknown || panel.complete || s.timelineId != panel.sourceTimeline) return
         val current = generation
         mutableState.update { it.copy(forward = panel.copy(busy = true, stopping = false, submitted = false, message = null, receipt = null, receiptTarget = target)) }
@@ -828,8 +833,8 @@ class FerryViewModel(
                     if (!live() || !active || state.value.locked || state.value.forward?.stopping == true) break
                     submitted = false
                     receiptId = null
-                    val original = state.value.actionMessages.find { it.id == source.id } as? FerryMessage.Text
-                    if (original == null || original.text != source.text || original.sequence != source.sequence || original.editSequence != source.editSequence)
+                    val original = state.value.actionMessages.find { it.id == source.id }
+                    if (!forwardSourceMatches(source, original))
                         throw FerryProtocolException("The original changed or was deleted. Close and review the message before forwarding.")
                     // Every copy gets a fresh destination and connector admission check.
                     val catalog = service.timelines(server, credential)
@@ -842,16 +847,20 @@ class FerryViewModel(
                     if (state.value.forward?.stopping == true) break
                     if (target.protected && (ai == null || !ai.enabled || !ai.canOperate || !ai.online || ai.timelineId != target.id))
                         throw FerryProtocolException("The Agent is unavailable or this device cannot submit turns.")
-                    val latest = state.value.actionMessages.find { it.id == source.id } as? FerryMessage.Text
-                    if (latest == null || latest.text != source.text || latest.editSequence != source.editSequence || source.id in state.value.recalling)
+                    val latest = state.value.actionMessages.find { it.id == source.id }
+                    if (!forwardSourceMatches(source, latest) || source.id in state.value.recalling)
                         throw FerryProtocolException("The original changed or was deleted. Review it before forwarding.")
+                    val text = source as? FerryMessage.Text
+                    val serverCopy = state.value.features.messageForward
+                    if (text == null && (!serverCopy || target.protected))
+                        throw FerryProtocolException("Forwarding files requires an updated server and a regular destination timeline.")
                     val requestId = if (ai != null) newRequestId() else null
                     receiptId = requestId
                     submitted = true
                     mutableState.update { it.copy(forward = it.forward?.copy(submitted = true, receipt = requestId)) }
                     if (ai != null && requestId != null) {
                         val receipt = service.submitInteraction(server, credential, target.id,
-                            IntegrationJson.interactionBody(requestId, ai.revision, "prompt", source.text, null, emptyList()), requestId)
+                            IntegrationJson.interactionBody(requestId, ai.revision, "prompt", checkNotNull(text).text, null, emptyList()), requestId)
                         if (receipt.id != requestId) throw FerryProtocolException("The Agent did not confirm this forward.")
                         if (!live()) return@launch
                         recentTurn = AgentWait(server.origin, target.id, target.name, receipt.id, -1L) to elapsedMillis()
@@ -859,8 +868,9 @@ class FerryViewModel(
                             if (!notices.requestable() || promptForNotifications()) notices.store.agentPrompted = true
                         }
                     } else {
-                        val sent = service.sendText(server.scoped(target.id), credential, source.text)
-                        if (sent !is FerryMessage.Text || sent.text != source.text) throw FerryProtocolException("The destination did not confirm this forward.")
+                        val sent = if (serverCopy) service.forwardMessage(server.scoped(target.id), credential, panel.sourceTimeline, source)
+                            else service.sendText(server.scoped(target.id), credential, checkNotNull(text).text)
+                        if (!forwardCopyMatches(source, sent)) throw FerryProtocolException("The destination did not confirm this forward.")
                         if (!live()) return@launch
                     }
                     confirmForwarded(source)
@@ -1120,14 +1130,6 @@ class FerryViewModel(
     fun selectedTextToCopy(): String? {
         val s = state.value
         return if (active && s.selectionActionsReady) s.selectedTexts?.joinToString("\n\n") { it.text } else null
-    }
-
-    fun beginEditSelection() {
-        val s = state.value
-        val message = s.selectedTexts?.singleOrNull() ?: return
-        if (!active || !s.selectionActionsReady || !s.editSupported) return
-        mutableState.update { it.copy(bulkRecall = null) }
-        beginEdit(message.id)
     }
 
     fun selectionFavoriteRequest(retry: Boolean = false): SelectionFavoriteRequest? {

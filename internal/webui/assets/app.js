@@ -78,6 +78,7 @@ let supportsEdit = false;
 let supportsPreviewDismissal = false;
 let supportsTextHistory = false;
 let supportsLocalAI = false;
+let supportsMessageForward = false;
 let supportsReplies = false, supportsReplyGroups = false;
 let editor = null;
 const retracted = new Set();
@@ -409,7 +410,7 @@ const notifications = createNotifications({
 
 const forwarding = createMessageForwarding({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
-  room: () => timelines.id, rooms: () => timelines.rooms, aiSupported: () => supportsLocalAI,
+  room: () => timelines.id, rooms: () => timelines.rooms, aiSupported: () => supportsLocalAI, copySupported: () => supportsMessageForward,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
   canOpen: selected => activeView === 'timeline' && chatVisible() && !document.hidden && (!selectingMessages || selected) && !editor && !recallingSelection && !selectionActions.busy,
   source: id => messageData.get(id), report: text => setRecallResult(text), changed: () => renderRecallToolbar(),
@@ -418,7 +419,7 @@ const forwarding = createMessageForwarding({
 
 function forwardControl(message, article) {
   const button = actionButton('Forward', ['M9 10h-4v10M5 15c0-5 4-8 9-8V3l7 6-7 6v-4c-4 0-7 1-9 4']);
-  button.classList.add('forward-action'); button.hidden = !forwarding.available();
+  button.classList.add('forward-action'); button.dataset.forwardId = message.id; button.hidden = !forwarding.available(message);
   button.addEventListener('click', () => forwarding.open(message, article));
   return button;
 }
@@ -459,8 +460,6 @@ const selectionActions = createSelectionActions({
   selectedRows: () => Array.from(checkedMessages(), choice => rendered.get(choice.closest('.message').dataset.messageId)).filter(Boolean),
   live: row => !!row && rendered.get(row.message.id) === row && row.article.isConnected && !retracted.has(row.message.id),
   favorites, tags:messageTags, forwarding, copy:copyToClipboard,
-  canEdit: () => supportsEdit,
-  edit(row) { resetMessageSelection(); openEditor(row.message, row.article); },
   changed:renderRecallToolbar, report:setRecallResult,
 });
 
@@ -774,7 +773,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   tagsPage.hidden = true;
   favorites.reset(); messageTags.reset(); favoritesPage.hidden = true; messageSearch.reset(); searchPage.hidden = true;
   closeEditor();
-  supportsEdit = false;
+  supportsEdit = supportsMessageForward = false;
   stopDeviceReads();
   sidebarLayout.footer.clear();
   localGate.clearPasswords();
@@ -919,6 +918,7 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   sendPlace = lastScroll = null;
   currentDevice = device;
   supportsLocalAI = headers?.get("X-Ferry-Local-AI") === "1";
+  supportsMessageForward = headers?.get("X-Ferry-Message-Forward") === "1";
   composerDraft.open(device.id, timelines.id); resizeComposer();
   localAI.reset(supportsLocalAI);
   supportsHistory = headers?.get("X-Ferry-History") === "1";
@@ -1226,11 +1226,12 @@ function renderMessage(message) {
   const actions = document.createElement('div'); actions.className = 'message-actions';
   actions.hidden = true; actions.setAttribute('role','group'); actions.setAttribute('aria-label','Message actions');
   // Reply is prepended when opened; keep the remaining actions in reading order.
-  if (message.kind === 'text') actions.append(copyControl(row), forwardControl(message, article));
+  if (message.kind === 'text') actions.append(copyControl(row));
   else if (message.kind === 'file') {
     const save = actionButton('Save file', ACTION_ICON_PATHS.save);
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
   }
+  actions.append(forwardControl(message, article));
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
   choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
   const description = message.kind === 'text' ? message.text.slice(0,80) : message.file.name;

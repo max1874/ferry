@@ -4,7 +4,6 @@ import UIKit
 /// One compact, named menu fits an iPhone toolbar at large text sizes.
 struct SelectionActionsMenu: View {
     let model: AppModel
-    let edit: (MessagePayload) -> Void
     let delete: () -> Void
     private var prefs = LocalPreferences()
     @State private var review: SelectionActionReview?
@@ -31,7 +30,7 @@ struct SelectionActionsMenu: View {
             .accessibilityIdentifier("copy-selected")
             if !model.plainFeed, model.timelines.contains(where: { $0.id != model.timeline.id }) {
                 Button("Forward", systemImage: "arrowshape.turn.up.right") { present(.forward) }
-                    .disabled(!MessageSelection.allText(messages) || !messages.allSatisfy({ model.canForward($0) }))
+                    .disabled(!messages.allSatisfy({ model.canForward($0) }))
                     .accessibilityIdentifier("forward-selected")
             }
             if prefs.favorites && model.supportsFavorites {
@@ -43,15 +42,6 @@ struct SelectionActionsMenu: View {
             if prefs.tags && model.tags.supported != false && !model.plainFeed {
                 Button("Tags", systemImage: "tag") { present(.tags) }
                     .accessibilityIdentifier("tag-selected")
-            }
-            if model.supportsTextEdits {
-                Button("Edit", systemImage: "pencil") {
-                    guard valid, let message = MessageSelection.editable(selected) else { return }
-                    model.cancelRecallSelection()
-                    edit(message)
-                }
-                .disabled(MessageSelection.editable(messages) == nil)
-                .accessibilityIdentifier("edit-selected")
             }
             Button(model.recallSelection?.attempted == 0 ? "Delete" : "Retry delete", systemImage: "trash", role: .destructive,
                    action: delete)

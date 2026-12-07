@@ -976,7 +976,6 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
 #selection-actions-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 .selection-failure { margin: 4px 9px; font-size: 12px; color: #b32a20; overflow-wrap: anywhere; }
 .selection-copy-dialog textarea { width: 100%; min-height: 10rem; max-height: 45vh; margin-block: 12px; resize: vertical; }
-#forward-text { max-height: 38vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 400px) {
   .recall-toolbar.is-selecting { gap: 3px; font-size: 12px; }
   #cancel-selection, #recall-selected { padding-inline: 8px; }
@@ -997,5 +996,5 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
 
 /* Like group feedback, selection results occupy their own space above the
    editor. The composer's existing observer reserves this height in the chat. */
-.selection-feedback { width: min(704px, 100%); margin: 0 auto 6px; padding: 8px 10px; color: var(--contrast); background: var(--raised); border: 1px solid var(--border); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.selection-feedback { width: min(704px, 100%); margin: 0 auto 6px; padding: 8px 10px; color: var(--contrast); background: var(--hover); border: 1px solid var(--focus-border); border-inline-start: 3px solid var(--muted); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
 .selection-feedback #recall-result { display: block; margin: 0; max-height: min(25vh, 8rem); overflow: auto; }

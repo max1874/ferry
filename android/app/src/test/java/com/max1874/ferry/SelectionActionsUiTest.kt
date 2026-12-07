@@ -55,7 +55,8 @@ class SelectionActionsUiTest {
         compose.onNodeWithText("Cancel").assertIsDisplayed()
         compose.onNodeWithText("1 selected").assertIsDisplayed()
         compose.onNodeWithContentDescription("Selected message actions").assertIsEnabled().performClick()
-        val labels = listOf("Copy", "Forward", "Add to favorites", "Tags", "Edit", "Delete")
+        val labels = listOf("Copy", "Forward", "Add to favorites", "Tags", "Delete")
+        compose.onNodeWithText("Edit").assertDoesNotExist()
         val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.top < b.top })
         val menu = compose.onNode(isPopup()).fetchSemanticsNode().boundsInRoot
@@ -75,15 +76,15 @@ class SelectionActionsUiTest {
         compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
     }
 
-    @Test fun selectedFilesDoNotPretendToSupportTextCopyForwardOrEdit() {
+    @Test fun selectedFilesKeepCopyDisabledAndDoNotExposeEdit() {
         val file = FerryMessage.File("2".repeat(32), 2, "Other device", DeviceKind.BROWSER,
             "2026-12-07T13:17:00Z", FerryFile("notes.txt", "text/plain", 2, "/file"))
         val mixed = state.copy(messages = listOf(row, file), bulkRecall = BulkRecall(setOf(row.id, file.id)))
         compose.setContent { MaterialTheme { SelectionActionsMenu(mixed, model) } }
         compose.onNodeWithContentDescription("Selected message actions").performClick()
         compose.onNodeWithText("Copy").assertIsNotEnabled()
-        compose.onNodeWithText("Forward").assertIsNotEnabled()
-        compose.onNodeWithText("Edit").assertIsNotEnabled()
+        compose.onNodeWithText("Forward").assertIsDisplayed()
+        compose.onNodeWithText("Edit").assertDoesNotExist()
         compose.onNodeWithText("Add to favorites").assertIsEnabled()
         compose.onNodeWithText("Delete").assertIsEnabled()
     }

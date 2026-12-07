@@ -17,10 +17,6 @@ nonisolated enum MessageSelection {
         guard allText(messages) else { return nil }
         return messages.compactMap(\.text).joined(separator: "\n\n")
     }
-
-    static func editable(_ messages: [MessagePayload]) -> MessagePayload? {
-        messages.count == 1 && messages[0].kind == .text ? messages[0] : nil
-    }
 }
 
 nonisolated enum MessageSelectionResult: Equatable, Sendable {

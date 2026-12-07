@@ -5,7 +5,7 @@ function selectedText(rows) {
     ? rows.map(row => row.message.text).join('\n\n') : null;
 }
 
-function createSelectionActions({context, selectedRows, live, favorites, tags, forwarding, copy, edit, canEdit, changed, report}) {
+function createSelectionActions({context, selectedRows, live, favorites, tags, forwarding, copy, changed, report}) {
   const button = document.getElementById('selection-actions');
   const menu = document.getElementById('selection-actions-menu');
   let opened = null, tagOwner = null, operation = null, retry = null, lastSelection = '', copyDialog = null;
@@ -81,9 +81,6 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
     () => exact(opened) && !operation && !context().blocked,
     (text, error) => { if (current(tagOwner)) report(text, error); }, {explicit:true});
   menu.append(tagging);
-  const editing = action('Edit', ACTION_ICON_PATHS.edit, owner => {
-    if (owner.rows.length === 1 && owner.rows[0].message.kind === 'text' && canEdit()) edit(owner.rows[0]);
-  });
 
   function sync() {
     const c = context(), rows = selectedRows(), key = signature(rows);
@@ -92,13 +89,12 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
     button.disabled = !c.active || !rows.length || c.blocked || busy() || forwarding.opened;
     const textOnly = rows.length > 0 && rows.every(row => row.message.kind === 'text');
     copying.hidden = !textOnly;
-    forwardingButton.hidden = !textOnly || !forwarding.available();
+    forwardingButton.hidden = !forwarding.available(rows.map(row => row.message));
     favorite.hidden = !favorites.shown;
     tagging.hidden = !tags.shown;
     // The shared tags endpoint explicitly bounds one atomic operation.
     tagging.disabled = rows.length > MAX_TAGGED_MESSAGES;
     tagging.title = tagging.disabled ? 'Select up to ' + MAX_TAGGED_MESSAGES + ' messages to change tags.' : 'Tags';
-    editing.hidden = !textOnly || rows.length !== 1 || !canEdit();
     const allStarred = rows.length && rows.every(row => favorites.version(row.message.id)?.favorite);
     setActionLabel(favorite, retry ? 'Retry favorites' : allStarred ? 'Remove from favorites' : 'Add to favorites');
     favorite.setAttribute('aria-pressed', String(!!allStarred));

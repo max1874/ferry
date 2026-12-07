@@ -118,9 +118,6 @@ internal fun SelectionActionsMenu(state: FerryUiState, model: FerryViewModel) {
                             enabled = ready, leadingIcon = { ActionMenuIcon(starIconPaths) })
                 }
                 TagsMenuItem(state, ready) { tags = true }
-                DropdownMenuItem({ Text("Edit") }, { open = false; model.beginEditSelection() },
-                    enabled = ready && state.selectedTexts?.size == 1 && state.editSupported,
-                    leadingIcon = { ActionMenuIcon(editIconPaths) })
                 DropdownMenuItem({ Text(if (batch.attemptSize > 0) "Retry delete" else "Delete", color = MaterialTheme.colorScheme.error) },
                     { open = false; model.requestBulkRecall() }, enabled = ready,
                     leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })

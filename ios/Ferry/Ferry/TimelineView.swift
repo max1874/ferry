@@ -141,8 +141,7 @@ struct TimelineView: View {
             if selection.isBusy {
                 ProgressView()
             } else {
-                SelectionActionsMenu(model: model, edit: { editingMessage = $0 },
-                                     delete: { confirmingRecall = true })
+                SelectionActionsMenu(model: model, delete: { confirmingRecall = true })
             }
         } else if query.isEmpty {
             timelineMoreMenu
@@ -797,7 +796,15 @@ struct TimelineView: View {
             summary += " \(unattempted) not attempted."
         }
         return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
-            .foregroundStyle(failed > 0 ? Color.red : Color.secondary).composerNotice()
+            .font(.footnote)
+            .foregroundStyle(failed > 0 ? Color.red : Color.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.separator), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
     }
 }
 

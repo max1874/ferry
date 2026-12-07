@@ -11,9 +11,6 @@ import XCTest
         XCTAssertNil(MessageSelection.text([]))
         XCTAssertNil(MessageSelection.text([first, try message(3, file: true)]),
                      "Mixed selections must never silently omit attachments")
-        XCTAssertEqual(MessageSelection.editable([first]), first)
-        XCTAssertNil(MessageSelection.editable([first, second]))
-        XCTAssertNil(MessageSelection.editable([try message(3, file: true)]))
     }
 
     func testStopSettlesCurrentRequestAndRetrySkipsItsConfirmedMessage() async throws {

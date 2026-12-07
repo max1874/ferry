@@ -57,6 +57,82 @@ class FerryClientTest {
         assertEquals(token, claim.token)
     }
 
+    @Test fun messageForwardCapabilityRequiresTheExplicitSessionHeader() = runBlocking {
+        val response = """{"device":{"id":"$id","name":"Pixel","kind":"android","created_at":"2026-08-30T10:00:00Z"}}""".toByteArray()
+        for (header in listOf(null, "0", "true", "1")) {
+            val connection = object : FakeConnection(200, response, "application/json") {
+                override fun getHeaderField(name: String): String? = if (name == "X-Ferry-Message-Forward") header else null
+            }
+            val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+            assertEquals(header == "1", client.sessionInfo(ServerEndpoint.parse("http://ferry.local"), "token").features.messageForward)
+        }
+    }
+
+    @Test fun forwardCopiesUseOnlySourceReferencesAndPreserveTextAndFileVersions() = runBlocking {
+        val text = FerryMessage.Text(id, 3, "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "**exact text**", editSequence = 12)
+        val file = FerryMessage.File(id, 4, "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z",
+            FerryFile("photo.png", "image/png", 5L shl 30, "/api/v1/files/$id"), menuSequence = 87)
+        for (source in listOf(text, file)) for (destination in listOf("default", "c".repeat(32))) {
+            val connection = FakeConnection(201, forwardResponse(source).toString().toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+                assertEquals(if (destination == "default") "/api/v1/messages/forward" else "/api/v1/timelines/$destination/messages/forward", url.path)
+                connection
+            })
+            val sourceTimeline = if (destination == "default") "b".repeat(32) else "default"
+            val copied = client.forwardMessage(ServerEndpoint.parse("http://ferry.local").scoped(destination), "token", sourceTimeline, source)
+            assertEquals("POST", connection.requestMethod)
+            assertEquals(false, connection.instanceFollowRedirects)
+            assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+            assertEquals("application/json", connection.getRequestProperty("Content-Type"))
+            assertEquals(if (source is FerryMessage.File) 75_000 else 15_000, connection.readTimeout)
+            val body = JSONObject(connection.sent.toString(Charsets.UTF_8))
+            assertEquals(setOf("source_timeline_id", "source_message_id", "source_edit_sequence"), body.keys().asSequence().toSet())
+            assertEquals(sourceTimeline, body.getString("source_timeline_id"))
+            assertEquals(id, body.getString("source_message_id"))
+            assertEquals(if (source is FerryMessage.Text) 12L else 0L, body.getLong("source_edit_sequence"))
+            assertEquals("a".repeat(32), copied.id)
+            if (copied is FerryMessage.File) assertEquals("/api/v1/files/" + copied.id, copied.file.downloadUrl)
+        }
+    }
+
+    @Test fun forwardsRejectUnconfirmedStatusReusedIdsAndMismatchedCopiedContent() = runBlocking {
+        val source = FerryMessage.File(id, 1, "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z",
+            FerryFile("photo.png", "image/png", 4, "/api/v1/files/$id"))
+        val answers = listOf(
+            200 to forwardResponse(source),
+            201 to forwardResponse(source, id),
+            201 to forwardResponse(source).apply { getJSONObject("file").put("name", "wrong.png") },
+            201 to forwardResponse(source).apply { getJSONObject("file").put("media_type", "application/octet-stream") },
+            201 to forwardResponse(source).apply { getJSONObject("file").put("size", 5) },
+            201 to forwardResponse(source).apply { getJSONObject("file").put("download_url", source.file.downloadUrl) },
+            201 to forwardResponse(source).apply { remove("file"); put("kind", "text"); put("text", "wrong kind") },
+        )
+        for ((status, body) in answers) {
+            val connection = FakeConnection(status, body.toString().toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+            assertTrue(runCatching { client.forwardMessage(ServerEndpoint.parse("http://ferry.local"), "token", "default", source) }
+                .exceptionOrNull() is FerryProtocolException)
+        }
+        val text = FerryMessage.Text(id, 1, "Browser", DeviceKind.BROWSER, "2026-08-30T10:00:00Z", "literal")
+        val connection = FakeConnection(201, forwardResponse(text).put("text", "changed").toString().toByteArray(), "application/json")
+        val client = FerryClient(MemoryContentStore(), openConnection = { connection })
+        assertTrue(runCatching { client.forwardMessage(ServerEndpoint.parse("http://ferry.local"), "token", "default", text) }
+            .exceptionOrNull() is FerryProtocolException)
+    }
+
+    private fun forwardResponse(source: FerryMessage, copyId: String = "a".repeat(32)): JSONObject =
+        JSONObject().put("id", copyId).put("sequence", 5).put("sender_name", "Pixel").put("sender_kind", "android")
+            .put("created_at", "2026-08-30T10:00:00Z").apply {
+                when (source) {
+                    is FerryMessage.Text -> { put("kind", "text"); put("text", source.text) }
+                    is FerryMessage.File -> {
+                        put("kind", "file")
+                        put("file", JSONObject().put("name", source.file.name).put("media_type", source.file.mediaType)
+                            .put("size", source.file.size).put("download_url", "/api/v1/files/$copyId"))
+                    }
+                }
+            }
+
     @Test fun accessSettingsUseAuthenticatedReadsAndExplicitPasswordWrites() = runBlocking {
         for (password in listOf(null, " secret ", "")) {
             val connection = FakeConnection(200, """{"password_required":true}""".toByteArray(), "application/json")

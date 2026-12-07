@@ -4,7 +4,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {startFixture} = require('./web-test-fixture.cjs');
-const {clickChatAction} = require('../internal/webui/test-actions.cjs');
+const {clickChatAction, clickMessageAction} = require('../internal/webui/test-actions.cjs');
 const {decideConfirmation} = require('../internal/webui/confirmation-test.cjs');
 
 const article = (page, id) => page.locator('#messages article[data-message-id="' + id + '"]');
@@ -21,6 +21,16 @@ async function post(page, text, sender = page) {
   await page.evaluate(() => pager.refresh());
   await article(page, r.body.id).waitFor();
   return r.body.id;
+}
+async function upload(page, file) {
+  await page.locator('#file').setInputFiles(file);
+  const pending = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/messages/file'));
+  await page.locator('#send').click();
+  const response = await pending;
+  assert.equal(response.status(),201);
+  const message = await response.json();
+  await article(page,message.id).waitFor();
+  return message;
 }
 async function destination(page) {
   const r = await api(page, '/api/v1/timelines', 'POST', {name:'Selected destination'});
@@ -55,7 +65,7 @@ async function readableFeedback(page) {
   });
 }
 
-test('selected menu copies literal sources in conversation order, includes received text, and edits only one', async t => {
+test('selected menu copies literal sources in conversation order and keeps Edit in the individual context menu', async t => {
   const {page, peer, errors} = await startFixture(t);
   await destination(page);
   const a = await post(page, '**First source**');
@@ -79,29 +89,68 @@ test('selected menu copies literal sources in conversation order, includes recei
   await article(page,b).locator('.recall-choice').uncheck();
   await page.locator('#selection-actions').press('ArrowDown');
   assert.equal(await page.locator('#selection-actions-menu .message-action').first().evaluate(el => document.activeElement === el), true);
-  await page.locator('#selection-actions-menu').getByRole('button', {name:'Edit', exact:true}).click();
+  assert.equal(await page.locator('#selection-actions-menu').getByRole('button', {name:'Edit', exact:true}).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('#cancel-selection').click();
+  await clickMessageAction(article(page,a), 'Edit');
   assert.equal(await article(page,a).locator('.message-editor textarea').inputValue(), '**First source**');
   assert.equal(await page.locator('#text').inputValue(), 'Keep my unsent draft');
   assert.equal(await page.locator('#cancel-selection').isHidden(), true);
   assert.deepEqual(errors, []);
 });
 
-test('a mixed text/file selection does not silently copy or forward a subset', async t => {
+test('a mixed selection forwards text, a file and a photo in order, keeping independent copies after source deletion', async t => {
   const {page, errors} = await startFixture(t);
-  await destination(page);
-  const a = await post(page, 'Text beside a file');
-  await page.locator('#file').setInputFiles({name:'selection.txt',mimeType:'text/plain',buffer:Buffer.from('original')});
-  await page.locator('#send').click();
-  const file = page.locator('#messages article').filter({has:page.locator('.file-card')});
-  await file.waitFor();
-  const id = await file.getAttribute('data-message-id');
-  await select(page,[a,id]);
-  const popup = await menu(page);
-  assert.equal(await popup.getByRole('button',{name:'Copy',exact:true}).count(), 0);
-  assert.equal(await popup.getByRole('button',{name:'Forward',exact:true}).count(), 0);
-  assert.equal(await popup.getByRole('button',{name:'Edit',exact:true}).count(), 0);
-  assert.equal(await page.locator('#recall-selected').isEnabled(), true);
-  assert.deepEqual(errors, []);
+  const target = await destination(page);
+  const text = '**Keep the original source**';
+  const a = await post(page,text);
+  const file = {name:'checklist.txt',mimeType:'text/plain',buffer:Buffer.from('Original file bytes\n')};
+  const photo = {name:'photo.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFUlEQVR4nGNUyahgYGBgYGBgYoABABIwAQik+6jsAAAAAElFTkSuQmCC','base64')};
+  const b = await upload(page,file), d = await upload(page,photo);
+  const agent = 'f'.repeat(32);
+  await page.route('**/api/v1/timelines',async route => {
+    if(route.request().method()!=='GET')return route.continue();
+    const response=await route.fetch(), body=await response.json();
+    body.timelines.push({id:agent,name:'Agent',protected:true});
+    return route.fulfill({response,json:body});
+  });
+  await page.evaluate(()=>timelines.refresh(true));
+  await page.locator('#text').fill('Keep this mixed draft.');
+  await select(page,[d.id,a,b.id]);
+  const popup=await menu(page);
+  assert.equal(await popup.getByRole('button',{name:'Copy',exact:true}).count(),0);
+  assert.equal(await popup.getByRole('button',{name:'Forward',exact:true}).count(),1);
+  assert.equal(await popup.getByRole('button',{name:'Edit',exact:true}).count(),0);
+  const writes=[];
+  await page.route('**/api/v1/timelines/'+target+'/messages/forward',route=>{
+    writes.push(route.request().postDataJSON());return route.continue();
+  });
+  await choose(page,'Forward');
+  assert.deepEqual(await page.locator('#forward-timeline option').evaluateAll(options=>options.map(option=>option.value)),[target]);
+  assert.equal((await page.locator('#forward-dialog').innerText()).includes(text),false);
+  await page.locator('#forward-send:enabled').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.deepEqual(writes,[a,b.id,d.id].map(id=>({source_timeline_id:'default',source_message_id:id,source_edit_sequence:0})));
+  assert.deepEqual(await checked(page),[]);
+  assert.equal(await page.locator('#text').inputValue(),'Keep this mixed draft.');
+  const destinationMessages=(await api(page,'/api/v1/timelines/'+target+'/messages?history=timeline&limit=50')).body.messages.reverse();
+  assert.deepEqual(destinationMessages.map(message=>message.kind),['text','file','file']);
+  assert.equal(destinationMessages[0].text,text);
+  for(const [copy,original] of [[destinationMessages[1],b],[destinationMessages[2],d]]) {
+    assert.notEqual(copy.id,original.id);
+    assert.notEqual(copy.file.download_url,original.file.download_url);
+    assert.deepEqual([copy.file.name,copy.file.media_type,copy.file.size],[original.file.name,original.file.media_type,original.file.size]);
+  }
+  for(const id of [a,b.id,d.id])assert.equal((await api(page,'/api/v1/messages/'+id,'DELETE')).status,200);
+  for(const [copy,original] of [[destinationMessages[1],file],[destinationMessages[2],photo]]) {
+    const downloaded=await page.evaluate(async pathname=>{
+      const response=await fetch(pathname,{headers:{Authorization:'Bearer '+localStorage.getItem('ferry_device_token')}});
+      return {status:response.status,bytes:Array.from(new Uint8Array(await response.arrayBuffer()))};
+    },copy.file.download_url.replace('/api/v1/','/api/v1/timelines/'+target+'/'));
+    assert.equal(downloaded.status,200);
+    assert.deepEqual(Buffer.from(downloaded.bytes),original.buffer);
+  }
+  assert.deepEqual(errors,[]);
 });
 
 test('favorite retry retains its removal direction and sends only the failed original', async t => {
@@ -173,8 +222,8 @@ test('batch Forward stops after the in-flight receipt and continuing never repea
   await select(page,[ids[2],ids[0],ids[1]]);
   const held=deferred(), release=deferred(), writes=[];
   t.after(() => release.resolve());
-  await page.route('**/api/v1/timelines/' + target + '/messages/text',async route => {
-    writes.push(route.request().postDataJSON().text);
+  await page.route('**/api/v1/timelines/' + target + '/messages/forward',async route => {
+    writes.push(route.request().postDataJSON().source_message_id);
     if(writes.length===1) {
       const response=await route.fetch(); held.resolve(); await release.promise;
       return route.fulfill({response});
@@ -183,18 +232,20 @@ test('batch Forward stops after the in-flight receipt and continuing never repea
   });
   await choose(page,'Forward');
   assert.equal(await page.locator('#forward-title').textContent(),'Forward 3 messages');
+  const pickerText = await page.locator('#forward-dialog').innerText();
+  for (const text of texts) assert.equal(pickerText.includes(text),false);
   await page.locator('#forward-send').click();
   await held.promise;
   await page.locator('#forward-cancel').click();
   release.resolve();
   await page.waitForFunction(() => !document.querySelector('#forward-send').disabled);
-  assert.deepEqual(writes,[texts[0]]);
+  assert.deepEqual(writes,[ids[0]]);
   assert.deepEqual(await checked(page),ids.slice(1));
   assert.match(await page.locator('#forward-status').innerText(),/Stopped/);
   assert.equal(await page.locator('#forward-timeline').isDisabled(),true);
   await page.locator('#forward-send').click();
   await page.locator('#forward-dialog').waitFor({state:'hidden'});
-  assert.deepEqual(writes,texts);
+  assert.deepEqual(writes,ids);
   const posted=await api(page,'/api/v1/timelines/' + target + '/messages?history=timeline&limit=50');
   assert.deepEqual(posted.body.messages.map(m=>m.text).reverse(),texts);
   assert.equal(await page.locator('#text').inputValue(),'Keep this forward draft');
@@ -206,19 +257,19 @@ test('an ambiguous Forward stops the batch and cannot be retried by its send con
   const target = await destination(page), ids=[];
   for (const text of ['Before ambiguity','Ambiguous source','Never submitted']) ids.push(await post(page,text));
   const writes=[];
-  await page.route('**/api/v1/timelines/' + target + '/messages/text',async route => {
-    writes.push(route.request().postDataJSON().text);
+  await page.route('**/api/v1/timelines/' + target + '/messages/forward',async route => {
+    writes.push(route.request().postDataJSON().source_message_id);
     if(writes.length===2) return route.abort('failed');
     return route.continue();
   });
   await select(page,ids); await choose(page,'Forward');
   await page.locator('#forward-send').click();
   await page.waitForFunction(() => /Outcome unknown/.test(document.querySelector('#forward-status').textContent));
-  assert.deepEqual(writes,['Before ambiguity','Ambiguous source']);
+  assert.deepEqual(writes,ids.slice(0,2));
   assert.deepEqual(await checked(page),ids.slice(1));
   assert.equal(await page.locator('#forward-send').isDisabled(),true);
   await page.locator('#forward-form').evaluate(form => form.dispatchEvent(new Event('submit',{cancelable:true})));
-  assert.deepEqual(writes,['Before ambiguity','Ambiguous source']);
+  assert.deepEqual(writes,ids.slice(0,2));
   await page.locator('#forward-cancel').click();
   await result(page,/outcome.*unknown/);
   assert.equal(await page.locator('#text').inputValue(),'');
@@ -239,6 +290,7 @@ test('320px touch selection keeps count, cancel, Delete and a scrollable action 
     assert.ok(b && b.x>=0 && b.x+b.width<=320,id+': '+JSON.stringify(b));
   }
   assert.ok((await popup.getByRole('button',{name:'Copy',exact:true}).boundingBox()).height>=44);
+  assert.equal(await popup.getByRole('button',{name:'Edit',exact:true}).count(),0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth),true);
   if(process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,'selection-actions-mobile.png')});
   await popup.getByRole('button',{name:'Copy',exact:true}).tap();
@@ -274,5 +326,61 @@ test('a favorite acknowledgement stays confirmed when a newer peer change alread
   assert.equal(await page.evaluate(id => favorites.version(id)?.favorite,a),false);
   assert.equal(await page.evaluate(id => favorites.version(id)?.favorite,b),true);
   assert.equal(await (await menu(page)).getByRole('button',{name:'Retry favorites',exact:true}).count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('file context forwarding keeps an ambiguous copy paused without repeating its write',async t=>{
+  const {page,errors}=await startFixture(t);
+  const target=await destination(page);
+  const source=await upload(page,{name:'original.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,128,255,10])});
+  await page.locator('#text').fill('Keep this file draft.');
+  let writes=0;
+  await page.route('**/api/v1/timelines/'+target+'/messages/forward',async route=>{
+    writes++;
+    const response=await route.fetch();
+    assert.equal(response.status(),201);
+    return route.abort('failed');
+  });
+  await clickMessageAction(article(page,source.id),'Forward');
+  await page.locator('#forward-send:enabled').click();
+  await page.waitForFunction(()=>/Outcome unknown/.test(document.querySelector('#forward-status').textContent));
+  assert.equal(await page.locator('#forward-send').isDisabled(),true);
+  await page.locator('#forward-form').evaluate(form=>form.dispatchEvent(new Event('submit',{cancelable:true})));
+  assert.equal(writes,1);
+  await page.locator('#forward-cancel').click();
+  assert.equal(await page.locator('#text').inputValue(),'Keep this file draft.');
+  assert.equal(await article(page,source.id).count(),1);
+  const copies=(await api(page,'/api/v1/timelines/'+target+'/messages?history=timeline&limit=50')).body.messages;
+  assert.equal(copies.length,1);assert.equal(copies[0].kind,'file');
+  assert.notEqual(copies[0].id,source.id);
+  assert.deepEqual(errors,[]);
+});
+
+test('a server without the forwarding capability keeps text forwarding and omits files',async t=>{
+  const {page,errors}=await startFixture(t);
+  const target=await destination(page), text='Compatible text forwarding';
+  const a=await post(page,text);
+  const b=await upload(page,{name:'unsupported.txt',mimeType:'text/plain',buffer:Buffer.from('File source')});
+  await page.route('**/api/v1/session',async route=>{
+    const response=await route.fetch(), headers={...response.headers()};
+    delete headers['x-ferry-message-forward'];
+    return route.fulfill({response,headers});
+  });
+  await page.reload();
+  await article(page,b.id).waitFor();
+  await select(page,[a,b.id]);
+  assert.equal(await (await menu(page)).getByRole('button',{name:'Forward',exact:true}).count(),0);
+  await page.keyboard.press('Escape');
+  await article(page,b.id).locator('.recall-choice').uncheck();
+  const legacy=[];
+  await page.route('**/api/v1/timelines/'+target+'/messages/text',route=>{
+    legacy.push(route.request().postDataJSON());return route.continue();
+  });
+  await choose(page,'Forward');
+  await page.locator('#forward-send:enabled').click();
+  await page.locator('#forward-dialog').waitFor({state:'hidden'});
+  assert.deepEqual(legacy,[{text}]);
+  const copied=(await api(page,'/api/v1/timelines/'+target+'/messages?history=timeline&limit=50')).body.messages;
+  assert.deepEqual(copied.map(message=>message.text),[text]);
   assert.deepEqual(errors,[]);
 });
