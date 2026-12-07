@@ -2,7 +2,7 @@
 
 > [English](user-guide.md) | 简体中文
 
-本指南描述当前源码。已发布的 [1.0.6 版本](releases/1.0.6.zh-Hans.md)和单独分发的原生 App 各有自己的功能范围。新功能需要匹配的源码服务端和客户端。[快速开始](../README.zh-Hans.md#快速开始) · [图文指南](whats-new.zh-Hans.md) · [功能约定](features.zh-Hans.md)。
+本指南描述当前源码。已发布的 [1.0.7 版本](releases/1.0.7.zh-Hans.md)和单独分发的原生 App 各有自己的功能范围。新功能需要匹配的源码服务端和客户端。[快速开始](../README.zh-Hans.md#快速开始) · [图文指南](whats-new.zh-Hans.md) · [功能约定](features.zh-Hans.md)。
 
 ## 更新与备份
 

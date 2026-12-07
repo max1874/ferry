@@ -2,7 +2,7 @@
 
 > English | [简体中文](user-guide.zh-Hans.md)
 
-This guide describes the current source. The published [1.0.6 release](releases/1.0.6.md) and separately distributed native apps have their own feature sets. Use a matching source server and client for newer features. [Quick start](../README.md#quick-start) · [Visual guide](whats-new.md) · [Feature contracts](features.md).
+This guide describes the current source. The published [1.0.7 release](releases/1.0.7.md) and separately distributed native apps have their own feature sets. Use a matching source server and client for newer features. [Quick start](../README.md#quick-start) · [Visual guide](whats-new.md) · [Feature contracts](features.md).
 
 ## Update and back up
 

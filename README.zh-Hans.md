@@ -57,11 +57,11 @@ Ferry 是自己设备之间的共享聊天工具，运行在**可信私网**中�
 
 ### 安装正式发布的 Docker 镜像
 
-从[发布页](https://github.com/max1874/ferry/releases/latest)下载 **Compose 部署包**，其中包含部署和备份文件。以下以 [v1.0.6](docs/releases/1.0.6.zh-Hans.md) 为例：
+从[发布页](https://github.com/max1874/ferry/releases/latest)下载 **Compose 部署包**，其中包含部署和备份文件。以下以 [v1.0.7](docs/releases/1.0.7.zh-Hans.md) 为例：
 
 ```sh
-curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.6/ferry-1.0.6-docker-compose.tar.gz
-tar -xzf ferry-1.0.6-docker-compose.tar.gz
+curl -fLO https://github.com/max1874/ferry/releases/download/v1.0.7/ferry-1.0.7-docker-compose.tar.gz
+tar -xzf ferry-1.0.7-docker-compose.tar.gz
 cd ferry
 cp .env.example .env
 docker compose up -d
@@ -113,7 +113,7 @@ docker compose logs --tail=50 ferry
 使用浏览器即可，也可以安装 FerryDrop：
 
 - **iOS 26+：**[App Store](https://apps.apple.com/us/app/ferrydrop/id6810960820)。
-- **Android 8+：**[Android 1.0.2 (4) 签名 APK](https://github.com/max1874/ferry/releases/download/v1.0.6/FerryDrop-1.0.2-4.apk)。
+- **Android 8+：**[Android 1.0.3 (5) 签名 APK](https://github.com/max1874/ferry/releases/download/v1.0.7/FerryDrop-1.0.3-5.apk)。
 
 源码新功能可能需要更新的客户端。自行构建 [Android](android/) 或 [iOS](ios/Ferry/Ferry.xcodeproj)，请参阅[构建说明](docs/user-guide.zh-Hans.md#其他运行方式)。
 
