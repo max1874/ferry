@@ -51,8 +51,8 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
         }
     }
 
-    /// "Name · device name" when the device shares a name, as on the Web; else the device name.
-    var title: String { displayName.map { "\($0) · \(name)" } ?? name }
+    /// The stable device name stays first; the optional profile name follows it.
+    var title: String { displayName.map { "\(name) · \($0)" } ?? name }
 
     /// The same symbols as a message's sender kind.
     var symbol: String {
@@ -275,7 +275,7 @@ struct DevicesView: View {
             Image(systemName: device.symbol).frame(width: 28).foregroundStyle(.secondary)
                 .accessibilityLabel(Text(verbatim: device.kindLabel))
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: device.title).lineLimit(2)
+                Text("\(Text(verbatim: device.name).bold())\(Text(verbatim: device.displayName.map { " · \($0)" } ?? ""))").lineLimit(2)
                 // Ticks every second between lists.
                 SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
                     let presence = DeviceJSON.presenceText(device.presence, elapsed: context.date.timeIntervalSince(panel.listedAt ?? context.date))
