@@ -106,8 +106,8 @@ func (s *Store) aiInstallArtifacts(ctx context.Context, tx *sql.Tx, timeline, jo
 		if err := os.Link(f.path, filepath.Join(s.blobsDir, blob)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO messages(timeline_id,id,kind,sender_name,sender_kind,file_name,media_type,file_size,blob_name,created_at,batch_id)
-		 VALUES(?,?,'file','Agent','browser',?,?,?,?,?,NULLIF(?,''))`, timeline, f.id, f.Name, f.MediaType, f.Size, blob, time.Now().UTC().Format(time.RFC3339Nano), batch)
+		_, err := tx.ExecContext(ctx, `INSERT INTO messages(timeline_id,id,kind,sender_name,sender_kind,file_name,media_type,file_size,blob_name,created_at,batch_id,file_presentation)
+		 VALUES(?,?,'file','Agent','browser',?,?,?,?,?,NULLIF(?,''),`+newImagePresentationSQL+`)`, timeline, f.id, f.Name, f.MediaType, f.Size, blob, time.Now().UTC().Format(time.RFC3339Nano), batch, f.MediaType, f.Size)
 		if err != nil {
 			return err
 		}

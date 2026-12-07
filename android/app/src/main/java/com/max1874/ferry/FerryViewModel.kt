@@ -86,6 +86,8 @@ data class FerryUiState(
     /** The session's file limit and features are read; Send waits for them, as on iOS. */
     val sessionInfoLoaded: Boolean = false,
     val fileLimit: FileLimitPanel = FileLimitPanel(),
+    val maxImageBytes: Long = FerryImageLimit.DEFAULT_BYTES,
+    val imageLimit: FileLimitPanel = FileLimitPanel(),
     val linkPreviewPanel: LinkPreviewPanel = LinkPreviewPanel(),
     val display: DisplayOptions = DisplayOptions(),
     val features: ServerFeatures = ServerFeatures(),
@@ -129,12 +131,17 @@ data class FerryUiState(
     val downloadAsk: DownloadAsk? = null,
     val statusMessage: String? = null,
     val sendError: String? = null,
+    val photoFallbackIds: Set<Long> = emptySet(),
     val credentialWarning: String? = null,
     // Decoded attachments by message id. A present-but-null value means the
     // fetch or decode failed and the row keeps its file card rather than
     // retrying on every recomposition.
     val images: Map<String, Bitmap?> = emptyMap(),
 ) {
+    val photosAsFilesNotice: String? get() = photoFallbackIds.size.takeIf { it > 0 && !isSending }?.let { count ->
+        (if (count == 1) "1 photo sent as a file." else "$count photos sent as files.") +
+            " Increase Maximum image size in Settings → Timeline & sending to keep photos as images."
+    }
     val replyProblem: String? get() = reply?.let { pendingReplyProblem(it, messages) }
     val timelineId: String get() = timeline.id
     val timelineProtected: Boolean get() = timeline.protected
@@ -176,6 +183,7 @@ class FerryViewModel(
     private val exportDestination: ExportDestination? = null,
     private val downloads: DownloadHost? = null,
     private val draftStore: ComposerDraftStore = MemoryComposerDraftStore(),
+    private val pasteCacheDir: File = File(System.getProperty("java.io.tmpdir")),
 ) : ViewModel() {
     private fun hasOpeningLock(): Boolean = try { settings.read() != null } catch (_: Exception) { true }
     private val initiallyLocked = hasOpeningLock()
@@ -241,6 +249,9 @@ class FerryViewModel(
     private var fileLimitJob: Job? = null
     private var fileLimitWriting = false
     private var fileLimitRevision = 0L
+    private var imageLimitJob: Job? = null
+    private var imageLimitWriting = false
+    private var imageLimitRevision = 0L
     private var linkPreviewJob: Job? = null
     private var linkPreviewWriting = false
     private var linkPreviewRevision = 0L
@@ -449,15 +460,15 @@ class FerryViewModel(
     }
 
     /**
-     * An image pasted into the message field joins the queue like a picked photo; only its
-     * bytes are read at once. At most one in-memory clipboard snapshot is kept, so a paste is
-     * accepted only into an empty queue. A provider that reports no type falls back to the one
-     * the clip declared, so the image is still previewed instead of arriving as bytes.
+     * Snapshot a pasted image to private disk while its read grant is valid. The existing
+     * empty-queue admission stays unchanged. Missing provider MIME falls back to the clip's
+     * declared image type; the server decides photo/file presentation from the actual size.
      */
     fun pasteContent(uri: String, declaredType: String? = null, lease: Closeable? = null) {
         if (mutableState.value.files.isNotEmpty() || !canPrepare(1)) { lease?.close(); return }
+        val limit = state.value.maxFileBytes
         prepare(listOf(uri)) {
-            val file = lease.use { _ -> contentStore.snapshot(it) }
+            val file = lease.use { _ -> contentStore.snapshot(it, pasteCacheDir, limit) }
             if (declaredType != null && !file.mediaType.startsWith("image/")) file.copy(mediaType = declaredType) else file
         }
     }
@@ -642,6 +653,7 @@ class FerryViewModel(
         var snapshot = mutableState.value
         if (!snapshot.canSend) return
         if (snapshot.timelineProtected) { sendAgent(); return }
+        val continuingPhotoSummary = snapshot.files.any { it.assigned }
         val expiry = snapshot.expiryChoice.takeIf { it > 0 }
         val newCount = snapshot.files.count { !it.assigned }
         val batch = if (newCount > 1) java.util.UUID.randomUUID().toString().replace("-", "") else null
@@ -658,7 +670,8 @@ class FerryViewModel(
         val first = snapshot.files.firstOrNull()
         val upload = first?.let { UploadProgress(ticket, 1, snapshot.files.size, it.file.name, 0, 0, it.file.size,
             if (snapshot.files.any { entry -> entry.file.size == null }) null else snapshot.files.sumOf { entry -> entry.file.size!! }) }
-        mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null, upload = upload) }
+        mutableState.update { it.copy(isSending = true, stoppingUploads = false, sendError = null, upload = upload,
+            photoFallbackIds = if (continuingPhotoSummary) it.photoFallbackIds else emptySet()) }
         sendJob?.cancel()
         sendJob = scope.launch {
             try {
@@ -691,7 +704,7 @@ class FerryViewModel(
                         val message = service.sendExpiringFile(parsed, credential, entry.file, mutableState.value.maxFileBytes, entry.batchId, entry.expiresIn, progress)
                         if (current != generation || ticket != sendTicket) return@launch
                         append(ownReceipt(message))
-                        mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
+                        confirmUploadedFile(entry, message)
                         entry.file.droppedFile?.close()
                         resetExpiryChoice()
                         if (entry.expiresIn != null && message.expiresAt == null) { expiryIgnored(); return@launch }
@@ -715,6 +728,14 @@ class FerryViewModel(
                 if (current == generation && ticket == sendTicket) mutableState.update { it.copy(isSending = false, stoppingUploads = false, upload = null) }
             }
         }
+    }
+
+    /** Count only acknowledged originals. Confirmed queue IDs are never counted again on retry. */
+    private fun confirmUploadedFile(entry: QueuedFile, message: FerryMessage) {
+        val asFile = entry.file.mediaType.startsWith("image/") &&
+            (message as? FerryMessage.File)?.file?.presentation == FilePresentation.File
+        mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id },
+            photoFallbackIds = if (asFile) it.photoFallbackIds + entry.id else it.photoFallbackIds) }
     }
 
     fun canReply(message: FerryMessage): Boolean {
@@ -1190,6 +1211,8 @@ class FerryViewModel(
                         throw error
                     } catch (_: Exception) {
                         null
+                    } catch (_: OutOfMemoryError) {
+                        null // Keep the original downloadable on devices with a smaller image budget.
                     }
                     if (current != generation || message.id in retracted || (!explicitlyRequested && !mutableState.value.display.automaticImages)) return@withLock
                     mutableState.update { state ->
@@ -2034,9 +2057,11 @@ class FerryViewModel(
         closeDevices()
         stopStorageRead(clear = true)
         mutableState.update { it.copy(access = AccessPanel(busy = accessWriting), fileLimit = FileLimitPanel(busy = fileLimitWriting),
+            imageLimit = FileLimitPanel(busy = imageLimitWriting),
             linkPreviewPanel = LinkPreviewPanel(busy = linkPreviewWriting)) }
         if (!accessWriting) requestAccess()
         if (!fileLimitWriting) requestFileLimit()
+        if (!imageLimitWriting) requestImageLimit()
         if (!linkPreviewWriting) linkPreviews()
     }
 
@@ -2052,8 +2077,9 @@ class FerryViewModel(
         // A submitted write belongs to the session; closing the screen does not undo it.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
+        if (!imageLimitWriting) { imageLimitJob?.cancel(); imageLimitJob = null }
         pauseLinkPreviewRead()
-        mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting)) }
+        mutableState.update { it.copy(access = null, fileLimit = FileLimitPanel(busy = fileLimitWriting), imageLimit = FileLimitPanel(busy = imageLimitWriting)) }
     }
 
     // ---- Agent turns -----------------------------------------------------------------------------
@@ -2307,7 +2333,8 @@ class FerryViewModel(
         val timeline = s.timelineId
         val uploading = AgentSubmission("", draft = caption, draftRevision = draftRevision, media = true)
         updateAgent { it.copy(pending = uploading, media = media) }
-        mutableState.update { it.copy(isSending = true, sendError = null, stoppingUploads = false) }
+        mutableState.update { it.copy(isSending = true, sendError = null, stoppingUploads = false,
+            photoFallbackIds = if (existing != null) it.photoFallbackIds else emptySet()) }
         agentJob = scope.launch {
             var ids = media.ids
             var bytes = media.bytes
@@ -2336,7 +2363,7 @@ class FerryViewModel(
                     ids = ids + message.id
                     bytes += entry.file.size ?: 0L // Keep acknowledged originals across a definite refusal.
                     inFlight = null
-                    mutableState.update { it.copy(files = it.files.filterNot { file -> file.id == entry.id }) }
+                    confirmUploadedFile(entry, message)
                     entry.file.droppedFile?.close()
                     updateAgent { it.copy(media = it.media?.copy(ids = ids, bytes = bytes, inFlight = null)) }
                 }
@@ -2812,11 +2839,65 @@ class FerryViewModel(
         }
     }
 
+    fun requestImageLimit() = performImageLimit(null)
+
+    fun saveImageLimit(value: Long) {
+        if (FerryImageLimit.valid(value) && value != mutableState.value.maxImageBytes) performImageLimit(value)
+    }
+
+    private fun performImageLimit(value: Long?) {
+        val parsed = endpoint ?: return
+        val credential = token ?: return
+        val state = mutableState.value
+        val panel = state.imageLimit
+        if (!active || state.locked || !state.features.imageLimit || state.currentDevice == null || state.access == null || imageLimitWriting || panel.busy ||
+            (value != null && !panel.loaded)) return
+        val current = generation
+        val owner = sessionGeneration
+        val writing = value != null
+        val expected = state.maxImageBytes
+        imageLimitWriting = writing
+        imageLimitRevision++
+        val pending = FileLimitPanel(loaded = panel.loaded, busy = true)
+        mutableState.update { it.copy(imageLimit = pending) }
+        imageLimitJob = scope.launch {
+            var notice: String? = null
+            try {
+                val stored = if (value == null) service.imageLimit(parsed, credential) else try {
+                    service.setImageLimit(parsed, credential, value, expected)
+                } catch (error: FerryApiException) {
+                    if (error.status != 409 || error.code != "image_limit_changed") throw error
+                    notice = "The maximum image size changed on another device. Review it and save again."
+                    service.imageLimit(parsed, credential)
+                }
+                if ((if (writing) owner != sessionGeneration else current != generation) || (!writing && mutableState.value.imageLimit !== pending)) return@launch
+                if (writing) { imageLimitWriting = false; imageLimitRevision++ }
+                val reopened = mutableState.value.access != null && mutableState.value.imageLimit !== pending
+                mutableState.update { it.copy(maxImageBytes = stored,
+                    imageLimit = if (it.access == null || reopened) FileLimitPanel() else FileLimitPanel(loaded = true, notice = notice)) }
+                if (reopened) requestImageLimit()
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (error: Exception) {
+                if ((if (writing) owner != sessionGeneration else current != generation) || (!writing && mutableState.value.imageLimit !== pending)) return@launch
+                if (isUnauthorized(error)) handle(error, if (writing) generation else current, authenticated = true)
+                else if (mutableState.value.access != null) {
+                    val reason = if ((error as? FerryApiException)?.status == 404)
+                        "This server does not support changing the maximum image size." else readable(error)
+                    mutableState.update { it.copy(imageLimit = FileLimitPanel(error = listOfNotNull(notice, reason).joinToString(" "))) }
+                }
+            } finally {
+                if (writing && owner == sessionGeneration) imageLimitWriting = false
+            }
+        }
+    }
+
     private fun readSessionInfo(current: Long) {
         if (!active || mutableState.value.locked || mutableState.value.sessionInfoLoaded || sessionInfoJob?.isActive == true) return
         val parsed = endpoint ?: return
         val credential = token ?: return
         val revision = fileLimitRevision
+        val imageRevision = imageLimitRevision
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 while (current == generation && active) {
@@ -2825,7 +2906,9 @@ class FerryViewModel(
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(sessionInfoLoaded = true, features = session.features,
-                            maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes) }
+                            maxFileBytes = if (revision == fileLimitRevision) session.maxFileBytes else it.maxFileBytes,
+                            maxImageBytes = if (imageRevision == imageLimitRevision) session.maxImageBytes else it.maxImageBytes) }
+                        if (state.value.access != null && !state.value.imageLimit.loaded) requestImageLimit()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         loadTimelines()
                         shareProfile()
@@ -2894,12 +2977,14 @@ class FerryViewModel(
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
+        if (!imageLimitWriting) { imageLimitJob?.cancel(); imageLimitJob = null }
         pauseLinkPreviewRead()
         photoRevision++; photoJob?.cancel(); photoJob = null
         if (mutableState.value.preparingFile) cancelPreparation()
         mutableState.update { state -> state.copy(locked = true, password = "", lockError = null, lockBusy = false,
             pasteOffer = null, bulkRecall = null, recalling = emptySet(), images = emptyMap(), senderPhotos = emptyMap(),
             access = state.access?.let { AccessPanel(busy = accessWriting) }, fileLimit = FileLimitPanel(busy = fileLimitWriting),
+            imageLimit = FileLimitPanel(busy = imageLimitWriting),
             photoBusy = false, photoDraft = null, isSending = false, stoppingUploads = false, upload = null, downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null,
             phase = if (state.currentDevice == null && token == null) ConnectionPhase.SETUP else state.phase,
             sendError = if (state.isSending) "Send interrupted. Check the timeline before retrying." else state.sendError) }
@@ -3529,7 +3614,7 @@ class FerryViewModel(
             finishPickerIfReady()
             finishCameraIfReady()
             if (mutableState.value.devices != null) refreshDevices()
-            if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); linkPreviews() }
+            if (mutableState.value.access != null) { requestAccess(); requestFileLimit(); requestImageLimit(); linkPreviews() }
             if (token != null && mutableState.value.currentDevice != null) readSessionInfo(generation)
             if (token != null && mutableState.value.currentDevice == null) startRestoring()
             else if (mutableState.value.phase in setOf(ConnectionPhase.CONNECTED, ConnectionPhase.OFFLINE)) startPolling()
@@ -3575,10 +3660,11 @@ class FerryViewModel(
                 currentDevice = null,
                 timeline = TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default"), timelines = emptyList(), timelineError = null,
                 maxFileBytes = FerryJson.LEGACY_MAX_FILE_BYTES,
+                maxImageBytes = FerryImageLimit.DEFAULT_BYTES, imageLimit = FileLimitPanel(),
                 features = ServerFeatures(),
                 display = it.display.copy(linkCards = false),
                 messages = emptyList(),
-                files = emptyList(),
+                files = emptyList(), photoFallbackIds = emptySet(),
                 draft = "", draftError = null,
                 isSending = false,
                 downloadingMessageId = null, downloadProgress = null, savedDownload = null, savedDownloads = emptyMap(), downloadError = null, downloadAsk = null,
@@ -3643,6 +3729,8 @@ class FerryViewModel(
         accessWriting = false
         fileLimitWriting = false
         fileLimitRevision++
+        imageLimitWriting = false
+        imageLimitRevision++
         linkPreviewWriting = false
         linkPreviewRevision++
         linkPreviewJob?.cancel(); linkPreviewJob = null
@@ -3738,7 +3826,8 @@ class FerryViewModel(
                         val session = service.sessionInfo(parsed, credential)
                         if (current != generation) return@launch
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
-                            sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, features = session.features, statusMessage = null) }
+                            sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, maxImageBytes = session.maxImageBytes,
+                            features = session.features, statusMessage = null) }
                         restoreComposerDraft()
                         applySessionLinkPreviews(session.linkPreviews, previewRevision)
                         shareProfile()

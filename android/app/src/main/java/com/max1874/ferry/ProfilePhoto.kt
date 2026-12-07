@@ -14,6 +14,7 @@ import java.io.InputStream
 import java.util.Base64
 
 internal const val HEADER_PHOTO_SIDE = 144
+internal const val MAX_HEADER_PHOTO_BYTES = 8L shl 20
 internal const val MAX_PHOTO_ENCODING = 160_000
 
 internal fun decodeHeaderPhoto(encoded: String): Bitmap? = runCatching {
@@ -32,7 +33,7 @@ internal fun headerPhotoSource(input: InputStream): Bitmap {
     while (true) {
         val count = input.read(buffer)
         if (count < 0) break
-        require(out.size() + count <= FerryFile.MAX_INLINE_IMAGE_BYTES) { "Choose a raster photo under 8 MiB." }
+        require(out.size() + count <= MAX_HEADER_PHOTO_BYTES) { "Choose a raster photo under 8 MiB." }
         out.write(buffer, 0, count)
     }
     val bytes = out.toByteArray()

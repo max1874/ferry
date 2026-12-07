@@ -510,6 +510,55 @@ class FerryViewModelTest {
         }
     }
 
+    @Test fun mixedPhotoBatchCountsOnlyConfirmedFallbacksWithoutRepeatingSuccessfulUploads() = runTest {
+        val metadata = linkedMapOf(
+            "small" to SelectedContent("small", "small.png", "image/png", 2L shl 20),
+            "large1" to SelectedContent("large1", "large-one.jpg", "image/jpeg", 17L shl 20),
+            "large2" to SelectedContent("large2", "large-two.png", "image/png", 20L shl 20),
+            "document" to SelectedContent("document", "notes.pdf", "application/pdf", 1024),
+        )
+        val content = object : ContentStore by MemoryContentStore() {
+            override suspend fun describe(uri: String) = metadata.getValue(uri)
+        }
+        var failed = false
+        var sequence = 0L
+        val service = FakeService().apply {
+            sendFileResult = { selected ->
+                if (selected.uri == "large2" && !failed) {
+                    failed = true
+                    throw java.io.IOException("connection lost")
+                }
+                sequence++
+                val presentation = when (selected.uri) {
+                    "small" -> FilePresentation.Image
+                    "large1", "large2" -> FilePresentation.File
+                    else -> null
+                }
+                FerryMessage.File("receipt$sequence", sequence, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+                    FerryFile(selected.name, selected.mediaType, selected.size!!, "/api/v1/files/receipt$sequence", presentation))
+            }
+        }
+        val model = connectedComposer(content, service)
+        model.pick(*metadata.keys.toTypedArray()); runCurrent()
+        assertEquals(metadata.values.toList(), model.state.value.files.map { it.file })
+        model.send(); runCurrent()
+        assertEquals(listOf("small", "large1", "large2"), service.fileWrites.map { it.uri })
+        assertEquals(listOf("large2", "document"), model.state.value.files.map { it.file.uri })
+        assertEquals(1, model.state.value.photoFallbackIds.size)
+        assertTrue(model.state.value.photosAsFilesNotice!!.contains("1 photo sent as a file"))
+        model.send(); runCurrent()
+        assertEquals(listOf("small", "large1", "large2", "large2", "document"), service.fileWrites.map { it.uri })
+        assertTrue(model.state.value.files.isEmpty())
+        assertEquals(2, model.state.value.photoFallbackIds.size)
+        assertTrue(model.state.value.photosAsFilesNotice!!.contains("2 photos sent as files"))
+        assertTrue(model.state.value.photosAsFilesNotice!!.contains("Settings → Timeline & sending"))
+        assertEquals(metadata.values.toList(), service.fileWrites.distinctBy { it.uri })
+        assertTrue((model.state.value.messages.first() as FerryMessage.File).file.canPreviewInline)
+        assertTrue(model.state.value.messages.drop(1).filterIsInstance<FerryMessage.File>().none { it.file.canPreviewInline })
+        model.disconnect()
+        assertNull(model.state.value.photosAsFilesNotice)
+    }
+
     @Test fun mixedSourcesAndStopKeepTheUnattemptedSuffixForExplicitSend() = runTest {
         val inFlight = CompletableDeferred<Unit>()
         val sent = mutableListOf<String>()
@@ -1335,6 +1384,66 @@ class FerryViewModelTest {
         assertEquals(4096, model.state.value.maxFileBytes)
         assertEquals(listOf(4096L to 1024L, 4096L to 2048L), saves)
         model.disconnect()
+    }
+
+    @Test fun imageLimitConflictsRefreshTheExactValueAndPendingWritesSurviveSettingsReopening() = runTest {
+        var stored = FerryImageLimit.DEFAULT_BYTES + 7
+        val saves = mutableListOf<Pair<Long, Long>>()
+        val service = FakeService().apply {
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(imageLimit = true), maxImageBytes = stored) }
+            imageLimitResult = { stored }
+            setImageLimitResult = { value, expected ->
+                saves += value to expected
+                stored = 20L shl 20
+                throw FerryApiException(409, "image_limit_changed", "changed")
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); runCurrent()
+        assertEquals(FerryImageLimit.DEFAULT_BYTES + 7, model.state.value.maxImageBytes)
+        model.saveImageLimit(24L shl 20); runCurrent()
+        assertEquals(listOf((24L shl 20) to (FerryImageLimit.DEFAULT_BYTES + 7)), saves)
+        assertEquals(20L shl 20, model.state.value.maxImageBytes)
+        assertTrue(model.state.value.imageLimit.notice!!.contains("another device"))
+        val pending = CompletableDeferred<Long>()
+        var reads = 0
+        service.imageLimitResult = { reads++; stored }
+        service.setImageLimitResult = { value, expected -> saves += value to expected; pending.await() }
+        model.saveImageLimit(24L shl 20); runCurrent()
+        model.closeSettings(); model.openSettings(); runCurrent()
+        assertEquals(0, reads)
+        assertTrue(model.state.value.imageLimit.busy)
+        stored = 24L shl 20
+        pending.complete(stored); runCurrent()
+        assertEquals(1, reads)
+        assertTrue(model.state.value.imageLimit.loaded)
+        assertEquals(stored, model.state.value.maxImageBytes)
+        assertEquals(listOf((24L shl 20) to (FerryImageLimit.DEFAULT_BYTES + 7), (24L shl 20) to (20L shl 20)), saves)
+        model.disconnect()
+    }
+
+    @Test fun unavailableImageLimitCannotBeWrittenAndLateRepliesCannotCrossSessions() = runTest {
+        var reads = 0
+        var writes = 0
+        val service = FakeService().apply {
+            imageLimitResult = { reads++; FerryImageLimit.DEFAULT_BYTES }
+            setImageLimitResult = { value, _ -> writes++; value }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.openSettings(); model.requestImageLimit(); model.saveImageLimit(24L shl 20); runCurrent()
+        assertEquals(0, reads)
+        assertEquals(0, writes)
+        model.disconnect()
+        service.sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(imageLimit = true)) }
+        lateinit var late: Continuation<Long>
+        service.imageLimitResult = { reads++; suspendCoroutine { late = it } }
+        model.connect(); runCurrent(); model.openSettings(); runCurrent()
+        model.saveImageLimit(24L shl 20); runCurrent() // A confirmed read is required.
+        assertEquals(0, writes)
+        model.disconnect()
+        late.resume(32L shl 20); runCurrent()
+        assertEquals(FerryImageLimit.DEFAULT_BYTES, model.state.value.maxImageBytes)
+        assertFalse(model.state.value.imageLimit.loaded)
     }
 
     @Test fun previewSettingsRequireAConfirmedReadAndSerializeChanges() = runTest {
@@ -2510,6 +2619,10 @@ class FerryViewModelTest {
         var setFileLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
         override suspend fun fileLimit(endpoint: ServerEndpoint, token: String) = fileLimitResult()
         override suspend fun setFileLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long) = setFileLimitResult(value, expected)
+        var imageLimitResult: suspend () -> Long = { FerryImageLimit.DEFAULT_BYTES }
+        var setImageLimitResult: suspend (Long, Long) -> Long = { value, _ -> value }
+        override suspend fun imageLimit(endpoint: ServerEndpoint, token: String) = imageLimitResult()
+        override suspend fun setImageLimit(endpoint: ServerEndpoint, token: String, value: Long, expected: Long) = setImageLimitResult(value, expected)
         val linkPreviewCalls = mutableListOf<Boolean?>()
         var linkPreviewResult: suspend (Boolean?) -> Boolean = { it ?: false }
         override suspend fun linkPreviews(endpoint: ServerEndpoint, token: String, enabled: Boolean?): Boolean {

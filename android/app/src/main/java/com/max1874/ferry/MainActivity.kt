@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     defaultDeviceName = deviceName,
                     downloads = AndroidDownloadHost(applicationContext, settings),
                     draftStore = FileComposerDraftStore(applicationContext.noBackupFilesDir),
+                    pasteCacheDir = applicationContext.cacheDir,
                 ).apply { attachNotifications(AndroidNotificationHost(applicationContext)) } as T
             }
         }

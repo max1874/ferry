@@ -46,22 +46,30 @@ private fun SampleBubble(modifier: Modifier = Modifier, content: @Composable () 
 }
 
 @Composable
-private fun SamplePhoto(scene: Scene, automatic: Boolean) {
-    if (automatic) SceneTile(scene) else Text("${scene.name}.jpg · Preview on tap", style = MaterialTheme.typography.bodySmall)
+private fun SamplePhoto(scene: Scene, automatic: Boolean, imageLimit: Long) {
+    val size = (if (scene == Scene.Pier) 2L else 24L) * FerryImageLimit.MIB
+    when {
+        size > imageLimit -> Text("${scene.name}.jpg · ${FerryImageLimit.label(size)} · File", style = MaterialTheme.typography.bodySmall)
+        automatic -> SceneTile(scene)
+        else -> Text("${scene.name}.jpg · Preview on tap", style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable
-internal fun TimelineContentPreview(display: DisplayOptions) {
+internal fun TimelineContentPreview(display: DisplayOptions, imageLimit: Long = FerryFile.LEGACY_INLINE_IMAGE_BYTES) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Example · Two photos, one send", style = MaterialTheme.typography.labelLarge)
             if (display.groupFiles) SampleBubble(Modifier.semantics { contentDescription = "Grouped photos" }) {
-                if (display.automaticImages) Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (display.automaticImages && imageLimit >= 24 * FerryImageLimit.MIB) Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     SceneTile(Scene.Pier); SceneTile(Scene.Cove)
-                } else Column { SamplePhoto(Scene.Pier, false); SamplePhoto(Scene.Cove, false) }
+                } else Column {
+                    SamplePhoto(Scene.Pier, display.automaticImages, imageLimit)
+                    SamplePhoto(Scene.Cove, display.automaticImages, imageLimit)
+                }
             } else {
-                SampleBubble { SamplePhoto(Scene.Pier, display.automaticImages) }
-                SampleBubble { SamplePhoto(Scene.Cove, display.automaticImages) }
+                SampleBubble { SamplePhoto(Scene.Pier, display.automaticImages, imageLimit) }
+                SampleBubble { SamplePhoto(Scene.Cove, display.automaticImages, imageLimit) }
             }
             Box(Modifier.align(Alignment.End)) {
                 SampleBubble {

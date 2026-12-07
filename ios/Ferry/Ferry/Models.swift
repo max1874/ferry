@@ -13,9 +13,15 @@ nonisolated struct FileInfo: Codable, Equatable, Sendable {
     let mediaType: String
     let size: Int64
     let downloadURL: String
+    let presentation: ImagePresentation?
+
+    init(name: String, mediaType: String, size: Int64, downloadURL: String, presentation: ImagePresentation? = nil) {
+        self.name = name; self.mediaType = mediaType; self.size = size; self.downloadURL = downloadURL
+        self.presentation = presentation
+    }
 
     enum CodingKeys: String, CodingKey {
-        case name, size
+        case name, size, presentation
         case mediaType = "media_type"
         case downloadURL = "download_url"
     }
@@ -131,6 +137,9 @@ nonisolated struct MessagePayload: Codable, Equatable, Identifiable, Sendable {
             ? ((try? reply.decode(ReplyRef.self, forKey: .replyTo)) ?? .unavailable) : nil
         text = try values.decodeIfPresent(String.self, forKey: .text)
         file = try values.decodeIfPresent(FileInfo.self, forKey: .file)
+        guard file?.validPresentation != false else {
+            throw DecodingError.dataCorruptedError(forKey: .file, in: values, debugDescription: "Invalid file presentation")
+        }
         guard kind == .text ? text != nil && file == nil : file != nil && text == nil else {
             throw DecodingError.dataCorrupted(.init(codingPath: values.codingPath, debugDescription: "Message payload does not match kind"))
         }
@@ -150,6 +159,8 @@ struct AccessClaim: Decodable, Sendable { let device: Device; let token: String 
 struct SessionPayload: Decodable, Sendable {
     let device: Device
     var max_file_bytes: Int64? = nil
+    var max_image_bytes: Int64? = nil
+    var supportsImageLimit = false
     var link_previews: Bool? = nil
     var supportsHistory = false
     var supportsPreviewDismissal = false
@@ -158,7 +169,7 @@ struct SessionPayload: Decodable, Sendable {
     var senderPhotos = false
     var replies = false
     var replyGroups = false
-    enum CodingKeys: String, CodingKey { case device, max_file_bytes, link_previews }
+    enum CodingKeys: String, CodingKey { case device, max_file_bytes, max_image_bytes, link_previews }
 }
 
 nonisolated enum ProfileIdentity {
@@ -302,18 +313,18 @@ nonisolated struct SelectedFile: Identifiable, Equatable, Sendable {
         self.mediaType = mediaType
     }
 
-    nonisolated init(dropped copy: DroppedFile, size: Int64) {
+    nonisolated init(dropped copy: DroppedFile, size: Int64, mediaType: String? = nil) {
         contents = .dropped(copy)
         name = copy.url.lastPathComponent
         self.size = size
-        mediaType = UTType(filenameExtension: copy.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        self.mediaType = mediaType ?? (UTType(filenameExtension: copy.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
     }
 
-    nonisolated init(snapshot: TransferFile, size: Int64, isVoiceRecording: Bool = false) {
+    nonisolated init(snapshot: TransferFile, size: Int64, isVoiceRecording: Bool = false, mediaType: String? = nil) {
         contents = .snapshot(snapshot, isVoiceRecording: isVoiceRecording)
         name = snapshot.url.lastPathComponent
         self.size = size
-        mediaType = isVoiceRecording ? "audio/mp4" : (UTType(filenameExtension: snapshot.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+        self.mediaType = mediaType ?? (isVoiceRecording ? "audio/mp4" : (UTType(filenameExtension: snapshot.url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"))
     }
 
     nonisolated var voicePreviewURL: URL? {

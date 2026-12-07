@@ -41,7 +41,7 @@ func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, e
 		return "", nil, err
 	}
 	mediaType := message.File.MediaType
-	if !strings.HasPrefix(mediaType, "image/") {
+	if !strings.HasPrefix(mediaType, "image/") || message.File.Presentation == ImagePresentationFile {
 		original.Close()
 		return "", nil, ErrNotFound
 	}

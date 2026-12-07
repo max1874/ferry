@@ -3,23 +3,20 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// An image taken off the pasteboard, in the encoding Ferry will upload.
-struct PastedImage: Equatable {
+nonisolated struct PastedImage: Equatable, Sendable {
     let data: Data
     let mediaType: String
     let filenameExtension: String
 
-    /// Formats every Ferry client can preview are kept byte for byte, so a
-    /// pasted screenshot arrives as the PNG it was. Anything else (HEIC from
-    /// Photos, TIFF, an app's private type) is decoded and re-encoded.
-    private static let portable: [UTType] = [.png, .jpeg, .gif, .webP]
-
+    /// Encoded representations stay byte for byte, including formats a particular client cannot preview.
+    /// A UIImage-only provider has no original encoding to preserve, so that fallback must encode once.
     /// Reads the first pasteboard item. Called only from the user's own Paste
     /// command, which is why iOS shows no paste prompt and why Ferry still
     /// never reads the pasteboard on its own.
-    static func read(from pasteboard: UIPasteboard) -> PastedImage? {
+    @MainActor static func read(from pasteboard: UIPasteboard) -> PastedImage? {
         guard pasteboard.hasImages else { return nil }
         let types = pasteboard.types.compactMap { UTType($0) }
-        if let type = types.first(where: { candidate in portable.contains { candidate.conforms(to: $0) } }),
+        if let type = types.first(where: { $0.conforms(to: .image) && $0.preferredMIMEType != nil && $0.preferredFilenameExtension != nil }),
            let data = pasteboard.data(forPasteboardType: type.identifier),
            let mediaType = type.preferredMIMEType, let ext = type.preferredFilenameExtension {
             return PastedImage(data: data, mediaType: mediaType, filenameExtension: ext)
@@ -50,6 +47,7 @@ struct MessageInput: UIViewRepresentable {
     var maximumLines = 5
     var onPasteImage: (PastedImage) -> Void
     var onLongPaste: ((LongTextPaste) -> Void)?
+    var onPasteImageProvider: ((NSItemProvider) -> Void)? = nil
 
     func makeUIView(context: Context) -> PastingTextView {
         let view = PastingTextView()
@@ -70,6 +68,7 @@ struct MessageInput: UIViewRepresentable {
     func updateUIView(_ view: PastingTextView, context: Context) {
         context.coordinator.parent = self
         view.onPasteImage = onPasteImage
+        view.onPasteImageProvider = onPasteImageProvider
         view.onLongPaste = onLongPaste
         if view.text != text { view.text = text }
         // Touched only on a change: restyling every update would rewrite the
@@ -127,6 +126,7 @@ struct LongTextPaste {
 final class PastingTextView: UITextView {
     var onLongPaste: ((LongTextPaste) -> Void)?
     var onPasteImage: ((PastedImage) -> Void)?
+    var onPasteImageProvider: ((NSItemProvider) -> Void)?
     let placeholder = UILabel()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -154,7 +154,9 @@ final class PastingTextView: UITextView {
 
     override func paste(_ sender: Any?) {
         guard isEditable else { return }
-        if let image = PastedImage.read(from: .general) {
+        if let onPasteImageProvider, let provider = ImagePasteIntake.provider(from: .general) {
+            onPasteImageProvider(provider)
+        } else if let image = PastedImage.read(from: .general) {
             onPasteImage?(image)
         } else if let onLongPaste, let pasted = UIPasteboard.general.string, pasted.utf8.count > 65536 {
             let original = text, range = selectedRange
