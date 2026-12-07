@@ -151,7 +151,7 @@ jobs:
           # repository no longer serves.
           packages: platform-tools
       - name: Android SDK 37
-        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0'
+        run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Android tests, lint and debug APK
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
