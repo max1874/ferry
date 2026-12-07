@@ -9,6 +9,10 @@ struct SelectionActionsMenu: View {
     @State private var review: SelectionActionReview?
     @State private var copied = false
 
+    init(model: AppModel, delete: @escaping () -> Void) {
+        self.model = model; self.delete = delete
+    }
+
     private var selected: [MessagePayload] {
         MessageSelection.ordered(model.messages, ids: model.recallSelection?.ids ?? [])
     }
