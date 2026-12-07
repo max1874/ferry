@@ -7,7 +7,7 @@ extension FileInfo {
     static let previewLimit = 8 << 20 // Legacy rows have no persisted image policy.
     var previewByteLimit: Int { presentation == .image ? Int(ImageLimitFormat.maximum) : Self.previewLimit }
     var canPreview: Bool { presentation != .file && mediaType.hasPrefix("image/") && size > 0 && size <= previewByteLimit }
-    var validPresentation: Bool {
+    nonisolated var validPresentation: Bool {
         guard let presentation else { return true }
         return mediaType.hasPrefix("image/") && size >= 0 && (presentation == .file || size <= ImageLimitFormat.maximum)
     }
