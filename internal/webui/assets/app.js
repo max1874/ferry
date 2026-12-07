@@ -6,6 +6,7 @@ const cancelSelectionButton = document.querySelector("#cancel-selection");
 const recallSelectedButton = document.querySelector("#recall-selected");
 const selectionCount = document.querySelector("#selection-count");
 const recallResult = document.querySelector("#recall-result");
+const selectionFeedback = document.querySelector("#selection-feedback");
 const sidebar = document.querySelector("#sidebar");
 const welcome = document.querySelector("#welcome");
 const conversationElement = document.querySelector("#conversation");
@@ -159,6 +160,7 @@ const messageTags = createTags({session: () => localGate.open && currentDevice &
   request: authenticatedFetch, lostSession: () => connectionLost(),
   room: () => ({id: timelines.id, name: timelines.name || 'Default', rooms: timelines.rooms.map(room => ({id: room.id, name: room.name}))}),
   refreshRooms: () => void timelines.refresh(true), recalled: retracted, messagesElement, openPage: openTagsPage, changed: tagQueriesChanged, filterChanged: tagFilterChanged,
+  busyChanged: () => renderRecallToolbar(),
 });
 // A tag query's membership belongs to the server. Drop a hit that lost the
 // tag; say when another message gained it.
@@ -302,7 +304,7 @@ const timelines = createTimelines({
   leaveDirty: () => !!(composerDraft.unsaved || attachmentQueue.childElementCount || editor || !recovery.hidden || replyQuote.state || interactions.unresolved || forwarding.unresolved),
   draftState: () => [confirmationVisit, textInput.value, editor, editor?.input.value, replyQuote.state?.key, interactions.unresolved, !recovery.hidden,
     ...attachmentQueue.children, ...drafts.children, ...Array.from(drafts.querySelectorAll('textarea'), area => area.value)],
-  busy: () => !!(voice.busy || interactions.busy || forwarding.busy || sendProgress || sendingText || editor?.request || recallingSelection || activeWrites.size || exportManager.busy),
+  busy: () => !!(voice.busy || interactions.busy || forwarding.busy || sendProgress || sendingText || editor?.request || recallingSelection || selectionActions.busy || activeWrites.size || exportManager.busy),
   ordinary: () => localAI.managed ? false : localAI.ordinary || null, disabledRoom: () => localAI.disabledRoom,
   onListChange: () => { localAI.syncOpen(); syncAutoCleanup(); messageTags.timelinesChanged(); notifications.catalogChanged(); forwarding.catalogChanged(); },
   onReadyChange() { selectView(activeView); },
@@ -409,8 +411,8 @@ const forwarding = createMessageForwarding({
   session: () => currentDevice && localGate.open && timelines.ready && authController.signal,
   room: () => timelines.id, rooms: () => timelines.rooms, aiSupported: () => supportsLocalAI,
   request: authenticatedFetch, lostSession: () => showAccess('This device is no longer connected.'),
-  canOpen: () => activeView === 'timeline' && chatVisible() && !document.hidden && !selectingMessages && !editor,
-  source: id => messageData.get(id), report: text => setRecallResult(text),
+  canOpen: selected => activeView === 'timeline' && chatVisible() && !document.hidden && (!selectingMessages || selected) && !editor && !recallingSelection && !selectionActions.busy,
+  source: id => messageData.get(id), report: text => setRecallResult(text), changed: () => renderRecallToolbar(),
   permission: cap => notifications.agentTurn(cap),
 });
 
@@ -448,6 +450,18 @@ const ACTION_ICON_PATHS = Object.freeze({
   save: ["M12 3v12m-5-5 5 5 5-5", "M4 16v4h16v-4"],
   favorite: ["m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"],
   recall: ["M4 7h16", "M10 11v6", "M14 11v6", "M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12", "M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"],
+});
+
+const selectionActions = createSelectionActions({
+  context: () => ({selected:selectingMessages,
+    active:selectingMessages && confirmationIsCurrent(confirmationVisit, authGeneration) && chatVisible(),
+    session:localGate.open && currentDevice && authController.signal, visit:confirmationVisit, blocked:recallingSelection || !!editor}),
+  selectedRows: () => Array.from(checkedMessages(), choice => rendered.get(choice.closest('.message').dataset.messageId)).filter(Boolean),
+  live: row => !!row && rendered.get(row.message.id) === row && row.article.isConnected && !retracted.has(row.message.id),
+  favorites, tags:messageTags, forwarding, copy:copyToClipboard,
+  canEdit: () => supportsEdit,
+  edit(row) { resetMessageSelection(); openEditor(row.message, row.article); },
+  changed:renderRecallToolbar, report:setRecallResult,
 });
 
 const localDeviceKind = defaultDeviceKind();
@@ -554,6 +568,7 @@ function storeToken(token) {
 
 function invalidateConfirmation() {
   forwarding.reset();
+  selectionActions.reset();
   chatMenu.close(false);
   contextActions.close();
   confirmationVisit += 1;
@@ -1217,7 +1232,7 @@ function renderMessage(message) {
     save.addEventListener('click', () => downloadMessageFile(message, article)); actions.append(save);
   }
   const choice = document.createElement('input'); choice.type = 'checkbox'; choice.className = 'recall-choice';
-  choice.disabled = recallingSelection;
+  choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
   const description = message.kind === 'text' ? message.text.slice(0,80) : message.file.name;
   choice.setAttribute('aria-label', 'Select message from ' + message.sender_name + ': ' + description);
   if (article.classList.contains('is-current-device')) head.append(choice); else head.prepend(choice);
@@ -1297,7 +1312,7 @@ function removeMessage(id) {
   senderRuns.refresh();
   if (!recallingSelection && article?.querySelector(".recall-failure")) setRecallResult();
   welcome.hidden = rendered.size !== 0 || Boolean(editor);
-  if (!rendered.size && selectingMessages && !recallingSelection) resetMessageSelection();
+  if (!rendered.size && selectingMessages && !recallingSelection && !selectionActions.busy && !forwarding.opened) resetMessageSelection();
   else renderRecallToolbar();
   // A focused row can vanish, for example when another device recalls it.
   if (restoreFocus && activeView === "timeline") {
@@ -1607,6 +1622,14 @@ function retractControl(message) {
 function setRecallResult(message = "", error = false) {
   recallResult.textContent = message;
   recallResult.classList.toggle("error", error);
+  syncSelectionFeedback();
+}
+
+function syncSelectionFeedback() {
+  if (selectingMessages) {
+    if (recallResult.parentElement !== selectionFeedback) selectionFeedback.append(recallResult);
+  } else if (recallResult.parentElement !== recallToolbar) favoritesButton.before(recallResult);
+  selectionFeedback.hidden = !selectingMessages || !recallResult.textContent;
 }
 
 function checkedMessages() {
@@ -1614,6 +1637,7 @@ function checkedMessages() {
 }
 
 function renderRecallToolbar() {
+  syncSelectionFeedback();
   updateComposer();
   recallToolbar.classList.toggle("is-selecting",selectingMessages);
   batches.syncSelection();
@@ -1628,17 +1652,20 @@ function renderRecallToolbar() {
   autoCleanup.sync(!messagesElement.hidden && timelines.managed && !selectingMessages, selectingMessages);
   notifications.syncMenu();
   chatMenu.sync();
+  selectionActions.sync();
   if (!selectingMessages) return;
+  for (const choice of messagesElement.querySelectorAll('.recall-choice')) choice.disabled = recallingSelection || selectionActions.busy || forwarding.opened;
   const count = checkedMessages().length;
   selectionCount.textContent = `${count} selected`;
-  const stopping = recallingSelection && recallAttempt.stopping;
-  cancelSelectionButton.disabled = stopping;
-  cancelSelectionButton.textContent = stopping ? "Stopping…" : recallingSelection ? "Stop" : "Cancel";
-  recallSelectedButton.disabled = recallingSelection || !count;
+  const stopping = recallingSelection && recallAttempt.stopping || selectionActions.stopping;
+  cancelSelectionButton.disabled = stopping || selectionActions.busy && !selectionActions.stoppable || forwarding.opened;
+  cancelSelectionButton.textContent = stopping ? "Stopping…" : recallingSelection || selectionActions.stoppable ? "Stop" : selectionActions.busy ? "Updating…" : "Cancel";
+  recallSelectedButton.disabled = recallingSelection || selectionActions.busy || forwarding.opened || !count;
   recallSelectedButton.textContent = recallingSelection ? "Deleting…" : recallAttempt ? "Retry" : "Delete";
 }
 
 function resetMessageSelection() {
+  selectionActions.reset();
   selectingMessages = false;
   recallingSelection = false;
   recallAttempt = null;
@@ -1659,6 +1686,8 @@ selectMessagesButton.addEventListener("click", () => {
   cancelSelectionButton.focus();
 });
 function cancelMessageSelection() {
+  if (selectionActions.busy) { selectionActions.stop(); return; }
+  if (forwarding.opened) return;
   if (recallingSelection) {
     // The DELETE in flight may have committed; let it resolve and stop before the next one.
     recallAttempt.stopping = true;
@@ -1674,7 +1703,7 @@ cancelSelectionButton.addEventListener("click", cancelMessageSelection);
 // while a confirmed batch is running. Rows are not focusable, so a click on
 // one leaves focus on the page body.
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || event.defaultPrevented || !selectingMessages || recallingSelection) return;
+  if (event.key !== "Escape" || event.defaultPrevented || !selectingMessages || recallingSelection || selectionActions.busy) return;
   if (event.target !== document.body && !conversationElement.contains(event.target)) return;
   if (composerShell.contains(event.target) || !attachmentMenu.hidden || document.querySelector("dialog[open]")) return;
   event.preventDefault();
@@ -1693,13 +1722,14 @@ messagesElement.addEventListener("click", (event) => {
 messagesElement.addEventListener("change", (event) => {
   if (!event.target.matches(".recall-choice")) return;
   event.target.closest(".message").querySelector(".recall-failure")?.remove();
+  event.target.closest(".message").querySelector(".selection-failure")?.remove();
   recallAttempt = null;
   setRecallResult();
   renderRecallToolbar();
 });
 
 recallSelectedButton.addEventListener("click", async () => {
-  if (!selectingMessages || recallingSelection) return;
+  if (!selectingMessages || recallingSelection || selectionActions.busy || forwarding.opened) return;
   // Freeze IDs before opening the dialog: polling continues during the decision.
   const selectedIDs = () => Array.from(checkedMessages(), choice => choice.closest(".message").dataset.messageId);
   const ids = selectedIDs();
@@ -1707,7 +1737,7 @@ recallSelectedButton.addEventListener("click", async () => {
   const visit = confirmationVisit, generation = authGeneration;
   const isCurrent = () => {
     const selected = new Set(selectedIDs());
-    return confirmationIsCurrent(visit, generation) && selectingMessages && !recallingSelection &&
+    return confirmationIsCurrent(visit, generation) && selectingMessages && !recallingSelection && !selectionActions.busy && !forwarding.opened &&
       ids.length === selected.size && ids.every(id => selected.has(id) && rendered.has(id));
   };
   const scope = `${ids.length} selected ${ids.length === 1 ? "message" : "messages"}`;

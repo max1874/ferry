@@ -419,11 +419,10 @@ private fun TimelineScreen(
                 TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
                     Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
                 }
-                Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!batch.busy) {
-                    Button(onClick = model::requestBulkRecall, enabled = batch.selectedIds.isNotEmpty()) {
-                        Text(if (batch.attemptSize == 0) "Delete" else "Retry")
-                    }
+                    SelectionActionsMenu(state, model)
                 }
             }
         }
@@ -486,7 +485,8 @@ private fun TimelineScreen(
         else if (batch != null) Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
             if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
             if (batch.attemptSize == 0) {
-                Text("Select messages to delete.")
+                if (batch.favoriteAttempt == null && batch.tagAttempt == null) Text("Select messages, then choose an action.")
+                SelectionActionFeedback(state)
             } else {
                 val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
                 Text(if (batch.busy) "Deleting… $progress" else progress)
@@ -573,7 +573,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
                 Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (selection != null) SelectionSlot(selected, enabled = selection.phase == BulkRecallPhase.SELECTING)
+                if (selection != null) SelectionSlot(selected, enabled = state.selectionActionsReady)
             }
             MessageBubble(mine, padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 widthFraction = if (grouped) 1f else .9f, fill = message is FerryMessage.File) {
@@ -644,11 +644,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 is FerryMessage.File -> message.file.name
             }
             Box(Modifier.matchParentSize()
-                .toggleable(value = selected, enabled = selection.phase == BulkRecallPhase.SELECTING, role = Role.Checkbox,
+                .toggleable(value = selected, enabled = state.selectionActionsReady, role = Role.Checkbox,
                     onValueChange = { onToggleSelection() })
                 .semantics {
                     contentDescription = "Select message from ${message.senderName}: $description" +
-                        (failure?.let { ". Delete failed: $it" } ?: "")
+                        (failure?.let { ". Delete failed: $it" } ?: "") +
+                        (state.favorites.errors[message.id]?.let { ". $it" } ?: "")
                 })
         }
     }

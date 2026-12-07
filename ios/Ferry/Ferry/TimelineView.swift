@@ -168,10 +168,8 @@ struct TimelineView: View {
                         if selection.isBusy {
                             ProgressView()
                         } else {
-                            let count = selection.ids.count
-                            let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
-                            Button(title, role: .destructive) { confirmingRecall = true }
-                                .disabled(count == 0).accessibilityIdentifier("recall-selected")
+                            SelectionActionsMenu(model: model, edit: { editingMessage = $0 },
+                                                 delete: { confirmingRecall = true })
                         }
                     } else if query.isEmpty {
                         Menu {

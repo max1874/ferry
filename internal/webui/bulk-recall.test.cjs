@@ -126,7 +126,7 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
   await select();
   await row(page, 'a').getByText('Text a').click();
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
-  assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'recall-selected']);
+  assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'selection-actions', 'recall-selected']);
   assert.equal(await recall.innerText(), 'Delete');
   // A click on a row leaves focus on the page; Escape still leaves selection.
   await page.keyboard.press('Escape');

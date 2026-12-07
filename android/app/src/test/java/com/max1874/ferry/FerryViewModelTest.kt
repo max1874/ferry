@@ -2397,6 +2397,244 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun selectedActionsKeepRawTextInTimelineOrderAndNeverIgnoreSelectedFiles() = runTest {
+        val first = textMessage(1).copy(text = "**First**", isCurrentDevice = false)
+        val second = textMessage(2).copy(text = "# Second")
+        val file = imageMessage().copy(id = "file", sequence = 3)
+        val peer = selectionService(listOf(first, second, file))
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.updateDraft("keep this draft")
+        model.startRecallSelection()
+        model.toggleRecallSelection(second.id)
+        model.toggleRecallSelection(first.id)
+        assertEquals("**First**\n\n# Second", model.selectedTextToCopy())
+        model.beginEditSelection()
+        assertNull(model.state.value.edit)
+        model.toggleRecallSelection(file.id)
+        assertNull(model.selectedTextToCopy())
+        assertFalse(model.canForwardSelection())
+        model.toggleRecallSelection(file.id)
+        model.toggleRecallSelection(second.id)
+        model.beginEditSelection()
+        assertEquals(first.id, model.state.value.edit?.id)
+        assertEquals(first.text, model.state.value.edit?.draft)
+        assertEquals("keep this draft", model.state.value.draft)
+        assertNull(model.state.value.bulkRecall)
+        model.disconnect()
+    }
+
+    @Test fun selectedFavoritesPreserveSelectionAndRetryOnlyFailuresInTheOriginalDirection() = runTest {
+        val rows = (1..3).map(::textMessage)
+        val writes = mutableListOf<Pair<String, Boolean>>()
+        var failing = true
+        val peer = selectionService(rows, listOf(FavoriteChange("m1", true, 1))).apply {
+            favoriteResult = { id, favorite ->
+                writes += id to favorite
+                if (id == "m2" && failing) throw java.io.IOException("offline")
+                FavoriteChange(id, favorite, writes.size.toLong() + 1)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection()
+        listOf("m3", "m1", "m2").forEach(model::toggleRecallSelection)
+        val request = model.selectionFavoriteRequest()!!
+        assertTrue(request.favorite)
+        assertEquals(listOf("m2", "m3"), request.ids)
+        model.setSelectedFavorites(request); runCurrent()
+        assertEquals(listOf("m2" to true), writes)
+        assertEquals(setOf("m1", "m2", "m3"), model.state.value.bulkRecall?.selectedIds)
+        assertEquals(setOf("m2", "m3"), model.state.value.bulkRecall?.favoriteAttempt?.remaining)
+        failing = false
+        val retry = model.selectionFavoriteRequest(retry = true)!!
+        assertTrue(retry.favorite)
+        assertEquals(listOf("m2", "m3"), retry.ids)
+        model.setSelectedFavorites(retry); runCurrent()
+        assertEquals(listOf("m2" to true, "m2" to true, "m3" to true), writes)
+        assertTrue(rows.all { model.state.value.favorites.starred(it.id) })
+        val removal = model.selectionFavoriteRequest()!!
+        assertFalse(removal.favorite)
+        model.toggleRecallSelection("m3")
+        model.setSelectedFavorites(removal); runCurrent() // stale confirmation must not affect a changed selection.
+        assertEquals(3, writes.size)
+        model.disconnect()
+    }
+
+    @Test fun selectedFavoriteStopWaitsForTheCurrentWriteAndDoesNotRetryConfirmedMessages() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val peer = selectionService((1..3).map(::textMessage)).apply {
+            favoriteResult = { id, favorite ->
+                writes += id
+                if (id == "m2") pending.await()
+                FavoriteChange(id, favorite, writes.size.toLong())
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection()
+        listOf("m1", "m2", "m3").forEach(model::toggleRecallSelection)
+        model.setSelectedFavorites(model.selectionFavoriteRequest()!!); runCurrent()
+        model.cancelBulkRecall()
+        assertEquals(BulkRecallPhase.STOPPING, model.state.value.bulkRecall?.phase)
+        pending.complete(Unit); runCurrent()
+        assertEquals(listOf("m1", "m2"), writes)
+        assertEquals(setOf("m3"), model.state.value.bulkRecall?.favoriteAttempt?.remaining)
+        model.setSelectedFavorites(model.selectionFavoriteRequest(retry = true)!!); runCurrent()
+        assertEquals(listOf("m1", "m2", "m3"), writes)
+        assertEquals(setOf("m1", "m2", "m3"), model.state.value.bulkRecall?.selectedIds)
+        model.disconnect()
+    }
+
+    @Test fun aLateSelectedFavoriteCannotMutateARetiredConnection() = runTest {
+        lateinit var response: Continuation<FavoriteChange>
+        val peer = selectionService(listOf(textMessage(1))).apply {
+            favoriteResult = { _, _ -> suspendCoroutine { response = it } }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection(); model.toggleRecallSelection("m1")
+        model.setSelectedFavorites(model.selectionFavoriteRequest()!!); runCurrent()
+        model.disconnect()
+        response.resume(FavoriteChange("m1", true, 1)); runCurrent()
+        assertNull(model.state.value.bulkRecall)
+        assertEquals(Favorites(), model.state.value.favorites)
+    }
+
+    @Test fun selectedTagsCanExplicitlyRemoveFromAMixedSelectionAndApplyToAll() = runTest {
+        val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+        val revision = "b".repeat(32)
+        val first = textMessage(1).copy(tags = listOf(tag.id))
+        val second = textMessage(2)
+        val requests = mutableListOf<Triple<List<String>, List<String>, List<String>>>()
+        val peer = selectionService(listOf(first, second)).apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(first, second), 0), 2, 0, 0, 0, 1, revision) }
+            tagsResult = { TagCatalog(revision, listOf(tag)) }
+            taggedFeedResult = { after, retract, edit, favorite, mark ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retract, nextEditCursor = edit,
+                    nextFavoriteCursor = favorite, nextTagCursor = mark, tagsRevision = revision)
+            }
+            tagWriteResult = { ids, add, remove ->
+                requests += Triple(ids, add, remove)
+                ids.map { TagChange(it, if (add.isEmpty()) emptyList() else listOf(tag.id), requests.size.toLong() + 1) }
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection()
+        model.toggleRecallSelection(second.id); model.toggleRecallSelection(first.id)
+        model.setSelectedTag(tag.id, adding = false); runCurrent()
+        assertEquals(Triple(listOf(first.id), emptyList<String>(), listOf(tag.id)), requests[0])
+        assertEquals(setOf(first.id, second.id), model.state.value.bulkRecall?.selectedIds)
+        model.setSelectedTag(tag.id, adding = true); runCurrent()
+        assertEquals(Triple(listOf(first.id, second.id), listOf(tag.id), emptyList<String>()), requests[1])
+        assertEquals(listOf(tag.id), model.state.value.tags.ids(first))
+        assertEquals(listOf(tag.id), model.state.value.tags.ids(second))
+        model.disconnect()
+    }
+
+    @Test fun selectedTagChunksStopAfterTheCurrentAtomicWriteAndRetryOnlyTheRest() = runTest {
+        val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+        val revision = "b".repeat(32)
+        val rows = (1..205).map(::textMessage)
+        val requests = mutableListOf<List<String>>()
+        val pending = CompletableDeferred<Unit>()
+        val peer = selectionService(rows).apply {
+            historyResult = { _, _ -> HistoryPage(SearchPage(rows, 0), 205, 0, 0, 0, 1, revision) }
+            tagsResult = { TagCatalog(revision, listOf(tag)) }
+            taggedFeedResult = { after, retract, edit, favorite, mark ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retract, nextEditCursor = edit,
+                    nextFavoriteCursor = favorite, nextTagCursor = mark, tagsRevision = revision)
+            }
+            tagWriteResult = { ids, add, remove ->
+                assertEquals(listOf(tag.id), add); assertTrue(remove.isEmpty())
+                requests += ids
+                if (requests.size == 1) pending.await()
+                ids.map { TagChange(it, listOf(tag.id), requests.size.toLong() + 1) }
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection(); rows.reversed().forEach { model.toggleRecallSelection(it.id) }
+        model.setSelectedTag(tag.id, adding = true); runCurrent()
+        model.cancelBulkRecall()
+        pending.complete(Unit); runCurrent()
+        assertEquals(listOf(200), requests.map { it.size })
+        assertEquals(rows.drop(200).map { it.id }.toSet(), model.state.value.bulkRecall?.tagAttempt?.remaining)
+        model.retrySelectedTags(); runCurrent()
+        assertEquals(listOf(200, 5), requests.map { it.size })
+        assertEquals(rows.map { it.id }, requests.flatten())
+        assertEquals(205, model.state.value.bulkRecall?.selectedIds?.size)
+        assertTrue(rows.all { tag.id in model.state.value.tags.ids(it) })
+        model.disconnect()
+    }
+
+    @Test fun selectedForwardPreservesOrderAndStopResumesOnlyUnsentOriginals() = runTest {
+        val work = TimelineInfo("c".repeat(32), "Work")
+        val pending = CompletableDeferred<Unit>()
+        val rows = (1..3).map(::textMessage)
+        val peer = selectionService(rows).apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work) }
+            sendTextResult = { text ->
+                if (text == rows[1].text) pending.await()
+                textMessage(10).copy(text = text)
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.updateDraft("keep this draft")
+        model.startRecallSelection()
+        listOf("m3", "m1", "m2").forEach(model::toggleRecallSelection)
+        model.beginForwardSelection(); model.chooseForwardTarget(work.id)
+        model.forwardMessage(); runCurrent()
+        model.stopForward()
+        pending.complete(Unit); runCurrent()
+        assertEquals(rows.take(2).map { work.id to it.text }, peer.sentTexts)
+        assertEquals(2, model.state.value.forward?.completedCount)
+        assertEquals(setOf("m3"), model.state.value.bulkRecall?.selectedIds)
+        model.forwardMessage(); runCurrent()
+        assertEquals(rows.map { work.id to it.text }, peer.sentTexts)
+        assertTrue(model.state.value.forward!!.complete)
+        assertNull(model.state.value.bulkRecall)
+        assertEquals("keep this draft", model.state.value.draft)
+        assertEquals(rows, model.state.value.messages)
+        model.disconnect()
+    }
+
+    @Test fun anUnknownSelectedAgentForwardRequiresItsReceiptBeforeTheNextOriginal() = runTest {
+        val agent = TimelineInfo("b".repeat(32), "Agent", protected = true)
+        val rows = (1..2).map(::textMessage)
+        var first = true
+        val peer = selectionService(rows).apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), agent) }
+            aiResult = { _, _ -> LocalAiStatus(true, agent.id, agent.name, "d".repeat(32), true, true) }
+            interactionResult = {
+                if (first) { first = false; throw java.io.IOException("lost reply") }
+                AiReceipt(it.getString("id"), "queued")
+            }
+        }
+        val model = connectedComposer(MemoryContentStore(), peer)
+        model.startRecallSelection()
+        listOf("m2", "m1").forEach(model::toggleRecallSelection)
+        model.beginForwardSelection(); model.chooseForwardTarget(agent.id)
+        model.forwardMessage(); runCurrent()
+        assertTrue(model.state.value.forward!!.unknown)
+        assertEquals(1, peer.interactions.size)
+        model.forwardMessage(); runCurrent()
+        assertEquals(1, peer.interactions.size)
+        model.checkForwardOutcome(); runCurrent()
+        assertEquals(1, model.state.value.forward?.completedCount)
+        assertFalse(model.state.value.forward!!.complete)
+        assertEquals(1, peer.interactions.size)
+        assertEquals(setOf("m2"), model.state.value.bulkRecall?.selectedIds)
+        model.forwardMessage(); runCurrent()
+        assertEquals(rows.map { it.text }, peer.interactions.map { it.getString("text") })
+        assertTrue(model.state.value.forward!!.complete)
+        assertEquals(2, peer.interactions.map { it.getString("id") }.distinct().size)
+        model.disconnect()
+    }
+
+    private fun selectionService(rows: List<FerryMessage>, stars: List<FavoriteChange> = emptyList()) = FakeService().apply {
+        historyResult = { _, _ -> HistoryPage(SearchPage(rows, 0, stars), rows.maxOf { it.sequence }, 0, 0, stars.maxOfOrNull { it.sequence } ?: 0L) }
+        favoriteFeedResult = { after, retract, edit, favorite ->
+            MessagesPage(emptyList(), after, nextRetractionCursor = retract, nextEditCursor = edit, nextFavoriteCursor = favorite)
+        }
+    }
+
     private fun TestScope.connectedComposer(
         content: ContentStore,
         service: FakeService = FakeService(),

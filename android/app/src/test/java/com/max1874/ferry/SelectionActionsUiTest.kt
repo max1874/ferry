@@ -1,0 +1,90 @@
+package com.max1874.ferry
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w320dp-h640dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SelectionActionsUiTest {
+    @get:Rule val compose = createComposeRule()
+    private val row = FerryMessage.Text("1".repeat(32), 1, "Other device", DeviceKind.BROWSER,
+        "2026-12-07T13:17:00Z", "**A selected message**")
+    private val tag = TagInfo("a".repeat(32), "Work", TagColor.BLUE, TagScope.ALL)
+    private val model = FerryViewModel(
+        FerryViewModelTest.FakeService(), FerryViewModelTest.MemoryCredentials(),
+        FerryViewModelTest.MemorySettings(), FerryViewModelTest.MemoryContentStore(), "Pixel",
+    )
+    private val state = FerryUiState(
+        deviceName = "Pixel", currentDevice = FerryDevice("pixel", "Pixel", DeviceKind.ANDROID, "2026-12-07T13:17:00Z"),
+        phase = ConnectionPhase.CONNECTED, messages = listOf(row), editSupported = true,
+        bulkRecall = BulkRecall(setOf(row.id)), favorites = Favorites(pollCursor = 0),
+        tags = Tags(catalog = TagCatalog("b".repeat(32), listOf(tag)), pollCursor = 0),
+    )
+
+    @Test fun narrowSelectionBarOffersEveryActionAndATouchNavigableTagMenu() {
+        compose.setContent {
+            MaterialTheme {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({}) { Text("Cancel") }
+                    Text("1 selected", Modifier.weight(1f))
+                    SelectionActionsMenu(state, model)
+                }
+            }
+        }
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Selected message actions").assertIsEnabled().performClick()
+        val labels = listOf("Copy", "Forward", "Add to favorites", "Tags", "Edit", "Delete")
+        val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        assertTrue(bounds.zipWithNext().all { (a, b) -> a.top < b.top })
+        val menu = compose.onNode(isPopup()).fetchSemanticsNode().boundsInRoot
+        assertTrue("The actions must fit within a 320 dp phone", menu.width <= 320f)
+        compose.onNode(isPopup()).saveUiScreenshot("android-selection-actions-320.png")
+        compose.onNodeWithText("Tags").performClick()
+        compose.onNodeWithText("Work").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Apply to all selected").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Remove from all selected").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Back to tags").performClick()
+        compose.onNodeWithContentDescription("Back to actions").performClick()
+        compose.onNodeWithText("Delete").assertIsDisplayed()
+    }
+
+    @Test fun anEmptySelectionCannotOpenActions() {
+        compose.setContent { MaterialTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall()), model) } }
+        compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
+    }
+
+    @Test fun selectedFilesDoNotPretendToSupportTextCopyForwardOrEdit() {
+        val file = FerryMessage.File("2".repeat(32), 2, "Other device", DeviceKind.BROWSER,
+            "2026-12-07T13:17:00Z", FerryFile("notes.txt", "text/plain", 2, "/file"))
+        val mixed = state.copy(messages = listOf(row, file), bulkRecall = BulkRecall(setOf(row.id, file.id)))
+        compose.setContent { MaterialTheme { SelectionActionsMenu(mixed, model) } }
+        compose.onNodeWithContentDescription("Selected message actions").performClick()
+        compose.onNodeWithText("Copy").assertIsNotEnabled()
+        compose.onNodeWithText("Forward").assertIsNotEnabled()
+        compose.onNodeWithText("Edit").assertIsNotEnabled()
+        compose.onNodeWithText("Add to favorites").assertIsEnabled()
+        compose.onNodeWithText("Delete").assertIsEnabled()
+    }
+}
