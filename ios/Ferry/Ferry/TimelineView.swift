@@ -99,6 +99,82 @@ struct TimelineView: View {
         return { paste in handlePaste(paste) }
     }
 
+    @ToolbarContentBuilder
+    private var navigationToolbar: some ToolbarContent {
+        if model.recallSelection == nil && !model.plainFeed {
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if query.isEmpty {
+                    Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }
+                        .labelStyle(.iconOnly)
+                } else {
+                    Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly)
+                }
+            }
+        }
+        if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
+                    .labelStyle(.iconOnly)
+            }
+        }
+        ToolbarItem(placement: .topBarLeading) { leadingNavigationAction }
+        ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
+    }
+
+    @ViewBuilder private var leadingNavigationAction: some View {
+        if let selection = model.recallSelection {
+            let title: String = selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel"
+            Button(title) { model.cancelRecallSelection() }
+                .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
+        } else {
+            Button("Open menu", systemImage: "line.3.horizontal") {
+                composerFocused = false; clearPendingPaste(); showingMenu = true
+            }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
+        }
+    }
+
+    @ViewBuilder private var trailingNavigationAction: some View {
+        if let selection = model.recallSelection {
+            if selection.isBusy {
+                ProgressView()
+            } else {
+                SelectionActionsMenu(model: model, edit: { editingMessage = $0 },
+                                     delete: { confirmingRecall = true })
+            }
+        } else if query.isEmpty {
+            timelineMoreMenu
+        }
+    }
+
+    private var timelineMoreMenu: some View {
+        Menu {
+            Button("Select messages", systemImage: "checklist") {
+                composerFocused = false
+                model.startRecallSelection()
+            }
+            .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
+            .accessibilityIdentifier("select-messages")
+            if notifyPrefs.newMessages {
+                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
+                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
+                    model.toggleTimelineMute()
+                }.accessibilityIdentifier("mute-timeline")
+            }
+            if prefs.autoCleanup && !model.plainFeed {
+                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
+                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
+            }
+            if !model.plainFeed {
+                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
+                    .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
+            }
+        } label: { Label("More options", systemImage: "ellipsis") }
+        .accessibilityIdentifier("more-options")
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             // Two statements: as one expression the chain is too long for Xcode 26 to type-check.
@@ -135,69 +211,7 @@ struct TimelineView: View {
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
             .navigationTitle("FerryDrop")
-            .toolbar {
-                if model.recallSelection == nil && !model.plainFeed {
-                    ToolbarItem(placement: .topBarLeading) {
-                        HStack(spacing: 10) { typeFilterMenu; tagFilterMenu }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if query.isEmpty { Button("Search", systemImage: "magnifyingglass") { composerFocused = false; showingSearch = true }.labelStyle(.iconOnly) }
-                        else { Button("Reset filters", systemImage: "xmark") { closeFilter() }.labelStyle(.iconOnly) }
-                    }
-                }
-                if query.isEmpty && prefs.favorites && model.supportsFavorites && model.recallSelection == nil && !model.plainFeed {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Favorites", systemImage: "star") { composerFocused = false; showingFavorites = true }
-                            .labelStyle(.iconOnly)
-                    }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    if let selection = model.recallSelection {
-                        Button(selection.phase == .stopping ? "Stopping…" : selection.isBusy ? "Stop" : "Cancel") {
-                            model.cancelRecallSelection()
-                        }
-                        .disabled(selection.phase == .stopping).accessibilityIdentifier("cancel-selection")
-                    } else {
-                        Button("Open menu", systemImage: "line.3.horizontal") {
-                            composerFocused = false; clearPendingPaste(); showingMenu = true
-                        }.labelStyle(.iconOnly).accessibilityIdentifier("open-menu")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let selection = model.recallSelection {
-                        if selection.isBusy {
-                            ProgressView()
-                        } else {
-                            SelectionActionsMenu(model: model, edit: { editingMessage = $0 },
-                                                 delete: { confirmingRecall = true })
-                        }
-                    } else if query.isEmpty {
-                        Menu {
-                            Button("Select messages", systemImage: "checklist") {
-                                composerFocused = false
-                                model.startRecallSelection()
-                            }
-                            .disabled(model.messages.isEmpty || !model.retracting.isEmpty || model.isSending)
-                            .accessibilityIdentifier("select-messages")
-                            if notifyPrefs.newMessages {
-                                Button(notifyPrefs.timelineMuted(model.timeline) ? "Unmute timeline" : "Mute timeline",
-                                       systemImage: notifyPrefs.timelineMuted(model.timeline) ? "bell" : "bell.slash") {
-                                    model.toggleTimelineMute()
-                                }.accessibilityIdentifier("mute-timeline")
-                            }
-                            if prefs.autoCleanup && !model.plainFeed {
-                                Button(AutoCleanupReview.menuTitle(model.retentionSeconds), systemImage: "timer") { model.openAutoCleanup() }
-                                    .disabled(model.phase != .connected || !model.canConfigureAutoCleanup)
-                            }
-                            if !model.plainFeed {
-                                Button("Clear history", systemImage: "trash", role: .destructive) { composerFocused = false; model.openClearHistory() }
-                                    .disabled(model.timelineBusy || model.hasUnsentWork || model.timelineBefore == nil)
-                            }
-                        } label: { Label("More options", systemImage: "ellipsis") }
-                        .accessibilityIdentifier("more-options")
-                    }
-                }
-            }
+            .toolbar { navigationToolbar }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
                 case .devices: DevicesView(model: model)
