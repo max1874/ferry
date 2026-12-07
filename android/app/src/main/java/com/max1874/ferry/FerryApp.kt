@@ -68,6 +68,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -843,6 +844,9 @@ private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count 
 @Composable
 internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
+    // Start stacked until the native editor reports its actual scaled font and insets.
+    var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
     if (state.pasteOffer != null) AlertDialog(
         onDismissRequest = { model.finishPaste(false) }, title = { Text("Queue pasted text as a file?") },
         text = { Text("This paste exceeds 64 KiB. Queue Pasted text.txt without sending it. Your existing draft stays.") },
@@ -866,35 +870,49 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         if (state.reply != null) ReplyPreview(state, model)
         if (state.files.isNotEmpty()) SendQueue(state, model)
         Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
-                Box {
-                    TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp)) { Text("+", fontSize = 26.sp) }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
-                        DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
-                        Text("Pasted images: up to 16 MiB. Use Files for larger images.",
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+            AdaptiveComposerLayout(
+                minimumInlineEditorWidth = { minimumEditorWidth },
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                leadingActions = {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box {
+                            TextButton(onClick = { menuOpen = true }, enabled = state.canAddFiles, modifier = Modifier.size(48.dp).semantics { contentDescription = "Add attachments" }) { Text("+", fontSize = 26.sp) }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
+                                DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
+                                Text("Pasted images: up to 16 MiB. Use Files for larger images.",
+                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (state.showsExpiry) ExpiryButton(state, model)
                     }
-                }
-                if (state.showsExpiry) ExpiryButton(state, model)
-                MessageInput(state, model, Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                val canCapture = state.captureEligible && !state.capturing
-                CameraButton(canCapture, onCamera)
-                VoiceButton(canCapture, model::requestVoice)
-                val retry = state.files.firstOrNull()?.error != null && !state.isSending
-                Button(
-                    onClick = model::send,
-                    enabled = state.canSend,
-                    shape = CircleShape,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                    modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
-                        contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
-                    },
-                    colors = ButtonDefaults.buttonColors(),
-                ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
-            }
+                },
+                editor = {
+                    MessageInput(state, model, Modifier.fillMaxWidth(), onTextMetrics = { textSize, padding ->
+                        minimumEditorWidth = maxOf(minimumTextWidth, 12 * textSize) + padding
+                    })
+                },
+                trailingActions = {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        val canCapture = state.captureEligible && !state.capturing
+                        CameraButton(canCapture, onCamera)
+                        VoiceButton(canCapture, model::requestVoice)
+                        val retry = state.files.firstOrNull()?.error != null && !state.isSending
+                        Button(
+                            onClick = model::send,
+                            enabled = state.canSend,
+                            shape = CircleShape,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                            modifier = Modifier.size(if (retry) 56.dp else 48.dp).semantics {
+                                contentDescription = if (retry) "Retry queued files" else if (state.timelineProtected && !state.timeline.isDefault && state.files.isEmpty() && state.agent.media == null && state.draft.startsWith("/") && !AgentCommands.isCommand(state.agentStatus, state.draft)) "Send text" else if (state.files.isEmpty()) "Send" else "Send queued files"
+                            },
+                            colors = ButtonDefaults.buttonColors(),
+                        ) { if (retry) Text("Retry") else Text("↑", fontSize = 22.sp) }
+                    }
+                },
+            )
         }
+
         Text(
             "Your data stays on this Ferry server.",
             style = MaterialTheme.typography.labelSmall,

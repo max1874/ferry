@@ -1,0 +1,63 @@
+// Keep the same editor alive while its controls move below it. Replacing or
+// reparenting the textarea can interrupt selection, focus and IME composition.
+(() => {
+  const composer = document.querySelector('#composer');
+  const row = composer.querySelector('.composer-row');
+  const editor = document.querySelector('#text');
+  const leading = row.querySelector('.composer-tools-start');
+  const trailing = row.querySelector('.composer-tools-end');
+  const px = value => parseFloat(value) || 0;
+  let pending = 0, lastEditorWidth = 0, lastFont = '';
+
+  function toolsWidth(group) {
+    const widths = Array.from(group.children, element => element.getBoundingClientRect().width).filter(width => width > 0);
+    return widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * px(getComputedStyle(group).columnGap);
+  }
+
+  function update() {
+    pending = 0;
+    if (!row.clientWidth) return; // Another view or the voice recorder is open.
+    const rowStyle = getComputedStyle(row), editorStyle = getComputedStyle(editor);
+    const contentWidth = row.clientWidth - px(rowStyle.paddingLeft) - px(rowStyle.paddingRight);
+    const controlsWidth = toolsWidth(leading) + toolsWidth(trailing), gap = px(rowStyle.columnGap);
+    // Include the native scrollbar gutter as well as the editor's padding and
+    // borders: the minimum applies to the space in which characters are drawn.
+    const editorInsets = px(editorStyle.paddingLeft) + px(editorStyle.paddingRight) +
+      editor.offsetWidth - editor.clientWidth;
+    const available = contentWidth - controlsWidth - 2 * gap - editorInsets;
+    const minimum = Math.max(200, 12 * px(editorStyle.fontSize));
+    composer.classList.toggle('is-stacked', available < minimum);
+    composer.classList.toggle('is-tools-wrapped', controlsWidth + gap > contentWidth);
+
+    const width = editor.clientWidth;
+    const font = [editorStyle.fontSize, editorStyle.lineHeight, editorStyle.fontFamily].join('/');
+    if (width !== lastEditorWidth || font !== lastFont) {
+      lastEditorWidth = width;
+      lastFont = font;
+      // app.js owns auto-height and its existing scroll/clearance behavior.
+      resizeComposer();
+    }
+  }
+
+  function schedule() {
+    if (!pending) pending = requestAnimationFrame(update);
+  }
+
+  const sizes = new ResizeObserver(schedule);
+  [row, leading, trailing, editor].forEach(element => sizes.observe(element));
+  // Hidden controls and accessibility font changes can alter the required
+  // inline space even when the browser's viewport has not changed.
+  const attributes = new MutationObserver(schedule);
+  attributes.observe(row, {subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style']});
+  for (const element of [document.documentElement, document.body]) {
+    attributes.observe(element, {attributes: true, attributeFilter: ['class', 'style']});
+  }
+  // A font transition may finish after the attribute observer measures its
+  // starting size, without changing this fixed-height editor's observed box.
+  editor.addEventListener('transitionend', schedule);
+  editor.addEventListener('transitioncancel', schedule);
+  window.addEventListener('resize', schedule);
+  document.fonts.ready.then(schedule);
+  document.fonts.addEventListener('loadingdone', schedule);
+  update();
+})();
