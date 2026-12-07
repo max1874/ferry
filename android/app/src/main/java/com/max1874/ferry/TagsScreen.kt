@@ -131,6 +131,7 @@ internal fun TagPills(tags: List<TagInfo>, modifier: Modifier = Modifier) {
 internal fun TagsMenuItem(state: FerryUiState, enabled: Boolean, open: () -> Unit) {
     if (!state.display.tags || state.tags.catalog == null && state.tags.error == null) return
     DropdownMenuItem({ Text("Tags") }, open, enabled = enabled && state.tags.canSet,
+        leadingIcon = { ActionMenuIcon(tagIconPaths) },
         trailingIcon = { Text("▸", Modifier.clearAndSetSemantics { }) },
         modifier = Modifier.semantics { stateDescription = "Submenu" })
 }
@@ -163,7 +164,7 @@ internal fun TagMenu(members: List<FerryMessage>, key: String, surface: PreviewS
         if (members.any { it.id in tags.pending }) Text("Updating tags…", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
-        DropdownMenuItem({ Text("Manage tags…") }, { close(); model.openTags() })
+        DropdownMenuItem({ Text("Manage tags…") }, { close(); model.openTags() }, leadingIcon = { ActionMenuIcon(tagIconPaths) })
     }
 }
 

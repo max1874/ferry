@@ -1760,6 +1760,27 @@ class FerryViewModelTest {
         val original = textMessage(1).copy(text = url)
         val service = FakeService().apply {
             sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(previewDismissal = true)) }
+            historyResult = { _, _ -> HistoryPage(SearchPage(listOf(original), 0), 1, 0, 0, 0) }
+            messagesWithEditsResult = { after, retraction, edit ->
+                MessagesPage(emptyList(), after, nextRetractionCursor = retraction, nextEditCursor = edit)
+            }
+            editPreviewResult = { _, text, version, dismissed -> original.copy(text = text, editSequence = version + 1, dismissedPreviews = dismissed) }
+        }
+        val model = connectedComposer(MemoryContentStore(), service)
+        model.beginEdit(original.id)
+        model.dismissEditPreview(url)
+        model.cancelEdit()
+        assertTrue(service.previewWrites.isEmpty())
+        model.beginEdit(original.id)
+        assertTrue(model.state.value.edit!!.dismissedPreviews.isEmpty())
+        model.dismissEditPreview(url)
+        model.saveEdit(); runCurrent()
+        assertEquals(listOf(setOf(url)), service.previewWrites)
+        assertEquals(url, (model.state.value.messages.single() as FerryMessage.Text).text)
+        assertEquals(setOf(url), (model.state.value.messages.single() as FerryMessage.Text).dismissedPreviews)
+        model.disconnect()
+    }
+
     @Test fun restoringHistoryOnlyFillsTheCurrentDraftUntilSave() = runTest {
         val original = textMessage(1).copy(text = "Current saved text", editSequence = 9)
         val service = FakeService().apply {
@@ -1796,20 +1817,6 @@ class FerryViewModelTest {
             messagesWithEditsResult = { after, retraction, edit ->
                 MessagesPage(emptyList(), after, nextRetractionCursor = retraction, nextEditCursor = edit)
             }
-            editPreviewResult = { _, text, version, dismissed -> original.copy(text = text, editSequence = version + 1, dismissedPreviews = dismissed) }
-        }
-        val model = connectedComposer(MemoryContentStore(), service)
-        model.beginEdit(original.id)
-        model.dismissEditPreview(url)
-        model.cancelEdit()
-        assertTrue(service.previewWrites.isEmpty())
-        model.beginEdit(original.id)
-        assertTrue(model.state.value.edit!!.dismissedPreviews.isEmpty())
-        model.dismissEditPreview(url)
-        model.saveEdit(); runCurrent()
-        assertEquals(listOf(setOf(url)), service.previewWrites)
-        assertEquals(url, (model.state.value.messages.single() as FerryMessage.Text).text)
-        assertEquals(setOf(url), (model.state.value.messages.single() as FerryMessage.Text).dismissedPreviews)
             textHistoryResult = { _, _ -> suspendCoroutine { historyReply = it } }
             editTextResult = { _, _, _ -> saveReply.await() }
         }

@@ -61,17 +61,18 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
                 menu?.let { point -> Box(Modifier.absoluteOffset { point.round() }) {
                     if (tagMenu) TagMenu(row.members, row.key, tagSurface, state, model, back = { tagMenu = false }, close = { tagMenu = false; menu = null })
                     else DropdownMenu(true, { menu = null }) {
-                        if (model.canReplyGroup(row.members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(row.members) })
-                        DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null)
+                        if (model.canReplyGroup(row.members)) DropdownMenuItem({ Text("Reply") }, { menu = null; model.beginGroupReply(row.members) }, leadingIcon = { ActionMenuIcon(replyIconPaths) })
+                        DropdownMenuItem({ Text("Save group") }, { menu = null; model.groupSaveRequest(row.members)?.let(groupSave) }, enabled = state.downloadingMessageId == null, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                         if (state.display.favorites && state.favorites.pollCursor != null) {
                             val all = row.members.all { state.favorites.starred(it.id) }
                             DropdownMenuItem({ Text(if (all) "Unfavorite group" else "Favorite group") },
                                 { menu = null; model.startGroupAction(if (all) GroupMode.Unfavorite else GroupMode.Favorite, row.members) },
-                                enabled = row.members.none { it.id in state.favorites.pending })
+                                enabled = row.members.none { it.id in state.favorites.pending }, leadingIcon = { ActionMenuIcon(starIconPaths) })
                         }
                         TagsMenuItem(state, row.members.none { it.id in state.recalling }) { tagMenu = true }
                         DropdownMenuItem({ Text("Delete group", color = MaterialTheme.colorScheme.error) },
-                            { menu = null; model.startGroupAction(GroupMode.Delete, row.members) })
+                            { menu = null; model.startGroupAction(GroupMode.Delete, row.members) },
+                            leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })
                     }
                 } }
             }

@@ -161,7 +161,7 @@ class FerryClient(
         val body = jsonRequest(endpoint.route("/api/v1/session"), "GET", token, responseHeaders = { connection ->
             features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1",
                 connection.getHeaderField("X-Ferry-Replies") == "1", connection.getHeaderField("X-Ferry-Reply-Groups") == "1",
-                connection.getHeaderField("X-Ferry-Preview-Dismissal") == "1")
+                connection.getHeaderField("X-Ferry-Preview-Dismissal") == "1",
                 connection.getHeaderField("X-Ferry-Text-History") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body))
@@ -464,6 +464,8 @@ class FerryClient(
             message.editSequence <= expectedEditSequence || !message.dismissedPreviews.containsAll(dismissedPreviews))
             throw FerryProtocolException("The server did not confirm this edit. Compare the current version before retrying.")
         return message
+    }
+
     override suspend fun textHistory(endpoint: ServerEndpoint, token: String, id: String, before: Long): TextHistoryPage {
         FerryJson.requireId(id)
         require(before >= 0)
