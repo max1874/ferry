@@ -62,6 +62,8 @@ android {
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        // The pinned CommonMark core/extensions each include the same BSD notice.
+        resources.merges += "/META-INF/LICENSE.txt"
     }
 }
 
@@ -90,6 +92,14 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // CommonMark/GFM parsing feeds our native Compose renderer; no HTML engine or remote image loader.
+    val commonmark = "0.33.0"
+    implementation("org.commonmark:commonmark:$commonmark")
+    implementation("org.commonmark:commonmark-ext-autolink:$commonmark")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:$commonmark")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:$commonmark")
+    implementation("org.commonmark:commonmark-ext-task-list-items:$commonmark")
 
     testImplementation("junit:junit:4.13.2")
     // Exercise real Bitmap behavior; android.jar unit-test stubs cannot supply decoded pixels.

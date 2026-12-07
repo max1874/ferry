@@ -73,8 +73,14 @@ async function startFixture(t, onExternal, onPreview, {independentPeer = false, 
 
 async function sendText(page, value) {
   await page.locator('#text').fill(value);
+  const acknowledgement = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname.endsWith('/messages/text') && response.request().postDataJSON()?.text === value);
   await page.locator('#send').click();
-  await page.waitForFunction(raw => [...document.querySelectorAll('#messages .message-text')].some(p => p.textContent === raw), value);
+  const response = await acknowledgement;
+  assert.equal(response.status(), 201);
+  const message = await response.json();
+  assert.equal(message.text, value); // The stored source is independent of Markdown presentation.
+  await page.locator('#messages article[data-message-id="' + message.id + '"]').waitFor();
 }
 
 // Independent ZIP reader; verify the actual downloaded entries rather than the UI handoff.

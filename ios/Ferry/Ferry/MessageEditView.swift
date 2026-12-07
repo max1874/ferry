@@ -95,17 +95,19 @@ struct MessageEditView: View {
 
     @ViewBuilder private var editablePreviews: some View {
         let linked = model.previewMemory.linked(text, previews: true, videos: prefs.autoYouTubeThumbnails, dismissed: allDismissals)
+        let posted = model.previewMemory.linked(original.text ?? "", previews: true, videos: prefs.autoYouTubeThumbnails, dismissed: allDismissals)
+        let resources = PreviewResourcePolicy(linked, posted: posted)
         if !linked.cards.isEmpty {
             Section("Previews") {
                 LinkedChatText(linked: linked, mine: false, message: original, memory: model.previewMemory,
                                active: model.isActive && !model.localLock.locked && exists,
                                loadPreview: { token in
                     // A newly typed link has no server-side source yet. Show its address until Save.
-                    guard LinkedMessageText(original.text ?? "", videos: prefs.autoYouTubeThumbnails).cards.contains(where: { $0.token == token }) else {
+                    guard resources.allows(token) else {
                         throw TransferIssue("Save this link before loading its preview.")
                     }
                     return try await model.linkPreview(for: original, url: token, session: session)
-                }, showSource: false, removePreview: { token in
+                }, resourcePolicy: resources, showSource: false, removePreview: { token in
                     guard operation == nil else { return }
                     let next = DismissedPreviews.adding([token], to: allDismissals)
                     guard DismissedPreviews.valid(next) else {

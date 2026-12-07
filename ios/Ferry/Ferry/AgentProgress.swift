@@ -152,7 +152,7 @@ private struct AgentBlockRow: View {
     var body: some View {
         switch block {
         case .text(let text):
-            Text(verbatim: text).font(.callout).textSelection(.enabled)
+            MessageMarkdownView(content: MessageMarkdown(text)).font(.callout).textSelection(.enabled)
         case .thinking(let text):
             DisclosureGroup(isExpanded: expanded) {
                 Text(verbatim: text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
