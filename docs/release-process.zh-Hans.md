@@ -91,6 +91,13 @@
 - **实测（2026-12-02）**：`v1.0.6` 指向 `2d1a488d527a77fb1335431a03b94a152545a82d`，由 agent 在 Max 明确授权（“发吧”）后发布。[CI 46801171090](https://github.com/max1874/ferry/actions/runs/46801171090) 五个任务全部通过；[release 46803568484](https://github.com/max1874/ferry/actions/runs/46803568484) 发布了该候选。CI 之外，镜像仓库为 `ghcr.io/max1874/ferry:1.0.6` 列出 `linux/amd64` 和 `linux/arm64`，Compose 下载和 APK 下载都可匿名访问；下载的部署包指向 `ghcr.io/max1874/ferry:1.0.6`。上一个 head `da33ea7` 的 CI 在 iOS 任务上失败两次，原因是托管 runner 上列不出任何 iOS 模拟器（与一小时前通过的那次是同一个 runner 镜像）；下一次运行未做改动即通过。
 - **实测（2026-12-02）**：`FerryDrop-1.0.2-4.apk`（SHA-256 `f4be641bf5598311776a48d32aa59af94681a6f810b60b918c6f2a3f8501c581`，证书 SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`，与 1.0.1 (3) 相同）已在真实 Android 手机上覆盖 1.0.1 (3) 安装，并连接用发布代码起的局域网服务端实际操作：Delete 及其确认、一次删除 3 条、向上翻看时和在底部时发送。真机检查发现在底部时图片加载完成会让时间线不再跟随之后的新消息；已在 `da33ea7` 修复并在发布前于手机上复查。下载的 APK 与实际操作的文件逐字节一致。
 
+## 1.0.7 记录
+
+- **实测（2026-12-07）**：`v1.0.7` 指向 `fc1e934a17528d79cd410169977610906c96a8aa`，由 agent 在 Max 明确授权（“发 所有 platform 的 release”）后发布。[CI 47840219435](https://github.com/max1874/ferry/actions/runs/47840219435) 六个 job 全部通过；[release 47843578382](https://github.com/max1874/ferry/actions/runs/47843578382) 以 `sha256:7e58355832433dade365448f7c660bc30e716ca7c0c477a3aed0aed5cc1b835c` 发布候选镜像。Compose 部署包和 APK 均可匿名下载，部署包指向 `ghcr.io/max1874/ferry:1.0.7`。`main` 上的 CI 自 #93 起一直失败：它让 `sdkmanager` 安装 `platforms;android-37`，正确的包名是 `platforms;android-37.0`（#95）。
+- **实测（2026-12-07）**：用发版分支构建的 Server 打开 v1.0.6 Server 写入的数据目录：32 条消息都在，1.0.6 上删除的消息仍不存在，文件下载逐字节一致。用 v1.0.6 构建的 FerryDrop iOS（即 App Store 1.0.2）在 iOS 模拟器中加入并收发文字；在其上覆盖安装 1.0.3 (4) 后保持连接，显示 Markdown 和发送者名字，并与 agent Chrome 中的 Web 互发文字和文件。
+- **实测（2026-12-07）**：`FerryDrop-1.0.3-5.apk`（SHA-256 `7d6a67333ac84091cbde05508df130f25b526856efc4aafa5385c64c83bf416f`，证书 SHA-256 `e4d615cd77de880201c044034090bb9340a5af11c887b03d006310a00d2786ff`，与 1.0.2 (4) 相同）在真机 Android 上覆盖安装到 1.0.2 (4) 之上，保留了数据，连接发版分支的局域网 Server，收发文字，并把 Web 发来的文件逐字节一致地保存到 Downloads/Ferry。从手机拉回的 APK 和发布的下载与它逐字节一致。
+- **实测（2026-12-07）**：维护者自己的部署在 `scripts/ferry-data.sh` 备份后，从本地构建的 `36703f0` 换到 `ghcr.io/max1874/ferry:1.0.7`，沿用同一个数据卷；容器报告 revision `fc1e934a`，升级前后都是 34 条消息、13 台设备、23 个文件，现在位于 Default 时间线。App Review 演示服务器以同样方式从 1.0.6 升到 1.0.7。
+
 ## 1.0.0 之后
 
 三位新用户会各自按 README 独立部署 Ferry。记录每次部署的耗时和每个人卡住的具体位置。Ferry 不为此收集任何遥测。
