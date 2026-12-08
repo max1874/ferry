@@ -22,6 +22,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -137,7 +141,10 @@ private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, m
             Box(contentAlignment = Alignment.Center) { DeviceIcon(device.kind, MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Column(Modifier.weight(1f)) {
-            Text(device.displayName?.let { "$it · ${device.name}" } ?: device.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(device.name) }
+                device.displayName?.let { append(" · $it") }
+            }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val presence = presenceText(device.lastSeen, elapsed)
             Text(if (mine) "This device" else "Connected ${joinedDate(device.createdAt)}" + (presence?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

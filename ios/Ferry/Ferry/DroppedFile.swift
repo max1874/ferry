@@ -49,18 +49,18 @@ enum DropIntake {
     }
 
     /// Copies one dropped item into the queue's private storage.
-    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit) async throws -> SelectedFile {
-        let name = provider.suggestedName, job = DropLoad()
+    static func load(_ provider: NSItemProvider, limit: Int64 = TransferIO.fileLimit, preferredType: UTType? = nil) async throws -> SelectedFile {
+        let name = provider.suggestedName ?? preferredType.flatMap { $0.preferredFilenameExtension }.map { "image." + $0 }, job = DropLoad()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 guard job.install(continuation) else { return }
-                if let type = fileType(of: provider) {
+                if let type = preferredType ?? fileType(of: provider) {
                     job.watch(provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { @Sendable url, error in
                         job.complete(Result {
                             try job.check()
                             if let error { throw error }
                             guard let url else { throw DropIssue("The dropped file could not be read.") }
-                            return try queued(DroppedFile(copying: url, name: name, limit: limit, check: job.check))
+                            return try queued(DroppedFile(copying: url, name: name, limit: limit, check: job.check), mediaType: preferredType?.preferredMIMEType)
                         })
                     })
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
@@ -81,9 +81,9 @@ enum DropIntake {
         } onCancel: { job.cancel() }
     }
 
-    nonisolated static func queued(_ copy: DroppedFile) throws -> SelectedFile {
+    nonisolated static func queued(_ copy: DroppedFile, mediaType: String? = nil) throws -> SelectedFile {
         let size = try copy.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        return SelectedFile(dropped: copy, size: Int64(size))
+        return SelectedFile(dropped: copy, size: Int64(size), mediaType: mediaType)
     }
 }
 

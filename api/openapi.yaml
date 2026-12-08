@@ -59,6 +59,7 @@ paths:
             X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends and Agent prompts also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
+            X-Ferry-Image-Limit: { schema: { const: "1" }, description: The server-wide maximum image size at /api/v1/settings/image-limit and file.presentation are supported. Without it keep the legacy 8 MiB preview rule and offer no image setting. }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccessClaim" }
@@ -87,14 +88,16 @@ paths:
             X-Ferry-Reply-Groups: { schema: { const: "1" }, description: Text sends and Agent prompts also accept reply_to_group. Without it offer Reply only on individual messages. }
             X-Ferry-Sender-Names: { schema: { const: "1" }, description: Shared profile names are supported in the modern feed. }
             X-Ferry-Sender-Photos: { schema: { const: "1" }, description: Device photos are supported in the modern feed. }
+            X-Ferry-Image-Limit: { schema: { const: "1" }, description: The server-wide maximum image size at /api/v1/settings/image-limit and file.presentation are supported. Without it keep the legacy 8 MiB preview rule and offer no image setting. }
           content:
             application/json:
               schema:
                 type: object
-                required: [device, max_file_bytes, link_previews]
+                required: [device, max_file_bytes, max_image_bytes, link_previews]
                 properties:
                   device: { $ref: "#/components/schemas/Device" }
                   max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
+                  max_image_bytes: { $ref: "#/components/schemas/ImageLimitBytes" }
                   link_previews: { type: boolean, description: The server-wide link preview switch; see /api/v1/settings/link-previews. }
                 additionalProperties: false
         "401": { $ref: "#/components/responses/Error" }
@@ -176,6 +179,39 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "409": { description: The current maximum differs from expected_max_file_bytes (file_limit_changed). }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+  /api/v1/settings/image-limit:
+    get:
+      responses:
+        "200":
+          description: Server-wide maximum image size.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageLimitSetting" }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      description: Any connected device can change the maximum. It decides, when each new image file is published, whether that message is presented as an image or as a file; existing messages keep their presentation. The expected value prevents overwriting a newer setting. Maximum file size still governs upload admission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [max_image_bytes, expected_max_image_bytes]
+              properties:
+                max_image_bytes: { $ref: "#/components/schemas/ImageLimitBytes" }
+                expected_max_image_bytes: { $ref: "#/components/schemas/ImageLimitBytes" }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Updated maximum image size.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageLimitSetting" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { description: The current maximum differs from expected_max_image_bytes (image_limit_changed). }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
   /api/v1/settings/link-previews:
@@ -2424,6 +2460,22 @@ components:
       properties:
         max_file_bytes: { $ref: "#/components/schemas/FileLimitBytes" }
       additionalProperties: false
+    ImageLimitBytes:
+      type: integer
+      format: int64
+      minimum: 1048576
+      maximum: 67108864
+      default: 16777216
+    ImageLimitSetting:
+      type: object
+      required: [max_image_bytes]
+      properties:
+        max_image_bytes: { $ref: "#/components/schemas/ImageLimitBytes" }
+      additionalProperties: false
+    FilePresentation:
+      type: string
+      enum: [image, file]
+      description: Fixed when an image file is published. image may be previewed inline; file stays a download card. Absent on non-images and on images published before the setting existed, which keep the legacy 8 MiB preview rule. Treat an unknown value as absent.
     LinkPreviewSetting:
       type: object
       required: [enabled]
@@ -2482,6 +2534,7 @@ components:
         media_type: { type: string }
         size: { type: integer, minimum: 0, maximum: 60129542144 }
         download_url: { type: string }
+        presentation: { $ref: "#/components/schemas/FilePresentation" }
       additionalProperties: false
     ModernFileMessage:
       type: object
@@ -2675,6 +2728,7 @@ components:
             path: { type: string, description: Collision-safe files/ID-sanitized-basename path. }
             size: { type: integer, minimum: 0, maximum: 60129542144 }
             download_url: { type: string }
+            presentation: { $ref: "#/components/schemas/FilePresentation" }
           additionalProperties: false
       additionalProperties: false
     Error:

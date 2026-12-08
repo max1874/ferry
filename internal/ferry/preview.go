@@ -19,6 +19,10 @@ import (
 // still serve the original.
 var renderedTypes = map[string]bool{"image/heic": true, "image/heif": true}
 
+// The clients' own decode bound. Larger HEIC originals stay download-only rather
+// than costing the server gigabytes of RAM for a preview.
+const maxRenderedPixels = 64_000_000
+
 // The files a message owns in the blobs directory, keyed by its id: the
 // original and the rendering, finished or interrupted.
 var blobSuffixes = []string{".blob", ".preview.jpg", ".preview.part"}
@@ -41,7 +45,7 @@ func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, e
 		return "", nil, err
 	}
 	mediaType := message.File.MediaType
-	if !strings.HasPrefix(mediaType, "image/") {
+	if !strings.HasPrefix(mediaType, "image/") || message.File.Presentation == ImagePresentationFile {
 		original.Close()
 		return "", nil, ErrNotFound
 	}
@@ -53,7 +57,7 @@ func (s *Store) OpenPreview(ctx context.Context, id string) (string, *os.File, e
 	return "image/jpeg", rendering, err
 }
 
-func (s *Store) render(ctx context.Context, id string, original io.Reader) (*os.File, error) {
+func (s *Store) render(ctx context.Context, id string, original io.ReadSeeker) (*os.File, error) {
 	path := filepath.Join(s.blobsDir, id+".preview.jpg")
 	if file, err := os.Open(path); err == nil {
 		return file, nil
@@ -68,6 +72,16 @@ func (s *Store) render(ctx context.Context, id string, original io.Reader) (*os.
 	}
 	if file, err := os.Open(path); err == nil {
 		return file, nil
+	}
+	config, err := heic.DecodeConfig(original)
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", id, err)
+	}
+	if int64(config.Width)*int64(config.Height) > maxRenderedPixels {
+		return nil, ErrNotFound
+	}
+	if _, err := original.Seek(0, io.SeekStart); err != nil {
+		return nil, err
 	}
 	img, err := heic.Decode(original, heic.Options{AutoRotate: true})
 	if err != nil {

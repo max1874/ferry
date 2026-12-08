@@ -5,13 +5,14 @@ struct TimelineContentPreview: View {
     let groupFiles: Bool
     let linkCards: Bool
     let videoPreviews: Bool
+    var imageLimit: Int64 = Int64(FileInfo.previewLimit)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Example · Two photos, one send").font(.caption).foregroundStyle(.secondary)
             if groupFiles {
                 bubble {
-                    if automaticImages {
+                    if automaticImages && imageLimit >= 24 * ImageLimitFormat.mebibyte {
                         HStack(spacing: 3) { photo(.pier); photo(.cove) }
                     } else {
                         VStack(alignment: .leading) { photo(.pier); photo(.cove) }
@@ -43,8 +44,12 @@ struct TimelineContentPreview: View {
     }
 
     @ViewBuilder private func photo(_ scene: HarborTile.Scene) -> some View {
-        if automaticImages { HarborTile(scene: scene).frame(width: 64, height: 36) }
-        else { Text(scene == .pier ? "Pier.jpg · Preview on tap" : "Cove.jpg · Preview on tap") }
+        let name = scene == .pier ? "Pier.jpg" : "Cove.jpg"
+        let size: Int64 = (scene == .pier ? 2 : 24) * ImageLimitFormat.mebibyte
+        if size > imageLimit {
+            Label("\(name) · \(ImageLimitFormat.label(size)) · File", systemImage: "doc")
+        } else if automaticImages { HarborTile(scene: scene).frame(width: 64, height: 36) }
+        else { Text("\(name) · Preview on tap") }
     }
 }
 

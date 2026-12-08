@@ -70,7 +70,7 @@ internal fun LocalPasswordSettings(state: FerryUiState, model: FerryViewModel) {
     LifecycleResumeEffect(Unit) { onPauseOrDispose { clear() } }
     BackHandler(enabled = proof != null) { clear() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Local app lock", style = MaterialTheme.typography.titleSmall)
+        SettingsSectionTitle("Local app lock", "This device")
         Text("${if (state.lockConfigured) "On" else "Off"} · Locks this app on each opening. This is not disk encryption or a server password.")
         Text("With this lock set, creating, regenerating or revoking tokens requires the local password again. Notification previews stay hidden when notifications are available.",
             style = MaterialTheme.typography.bodySmall)

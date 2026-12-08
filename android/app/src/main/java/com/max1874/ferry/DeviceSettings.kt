@@ -41,8 +41,11 @@ import androidx.compose.ui.unit.sp
 fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit) {
     val display = state.display
     var alias by remember(display.alias) { mutableStateOf(display.alias) }
-    SettingsGroup("Profile & appearance", "This device") {
-        SettingsSectionTitle("Local profile")
+    var imageLimitDraft by remember(state.serverAddress, state.currentDevice?.id, state.maxImageBytes, state.imageLimit.loaded) {
+        mutableStateOf<Long?>(null)
+    }
+    SettingsGroup("Profile & appearance") {
+        SettingsSectionTitle("Local profile", "This device")
         Text("The name and photo are shown to the other devices on this server. Device names stay as they are.", style = MaterialTheme.typography.bodySmall)
         if (state.currentDevice != null && !state.features.senderNames && !state.features.senderPhotos) {
             Text("Profile sharing is unavailable on this server. Your name and photo are saved only on this device.", style = MaterialTheme.typography.bodySmall)
@@ -70,7 +73,7 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             TextButton(onClick = model::retryProfile) { Text("Retry profile") }
         }
         HorizontalDivider()
-        SettingsSectionTitle("Appearance")
+        SettingsSectionTitle("Appearance", "This device")
         SettingsChoice("Theme", display.theme, ThemeChoice.entries) { model.updateDisplay(display.copy(theme = it)) }
         SettingsChoice("Message text size", display.size, MessageSize.entries) { model.updateDisplay(display.copy(size = it)) }
         SettingsChoice("Timeline spacing", display.spacing, Spacing.entries) { model.updateDisplay(display.copy(spacing = it)) }
@@ -81,8 +84,8 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         Text("Interface language: English", style = MaterialTheme.typography.bodySmall)
         AppearancePreview(display)
     }
-    SettingsGroup("Timeline & sending", "This device · All timelines") {
-        SettingsSectionTitle("Timeline content")
+    SettingsGroup("Timeline & sending") {
+        SettingsSectionTitle("Timeline content", "This device · All timelines")
         CheckOption("Group files sent together", display.groupFiles) { model.updateDisplay(display.copy(groupFiles = it)) }
         SettingsChoice("Inline images", display.automaticImages, listOf(true, false),
             labelFor = { if (it) "Preview automatically" else "Tap to preview" }) {
@@ -90,7 +93,7 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         }
         var previewLimits by remember { mutableStateOf(false) }
         TextButton({ previewLimits = !previewLimits }) { Text("Preview limits & privacy") }
-        if (previewLimits) Text("Images over 8 MiB remain downloads. With link previews on for this server, it fetches website previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s network address and video ID.",
+        if (previewLimits) Text("Photos sent as images can preview up to 64 MiB; older photos keep the 8 MiB preview limit. Photos sent as files remain downloads. With link previews on for this server, it fetches website previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s network address and video ID.",
             style = MaterialTheme.typography.bodySmall)
         // Link previews themselves are a server setting (LinkPreviewSettings); thumbnails are this device's own request.
         if (display.linkCards) {
@@ -99,9 +102,10 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
             }
             Text("Thumbnails load from i.ytimg.com, which receives this device's network address and the video ID.", style = MaterialTheme.typography.bodySmall)
         }
-        TimelineContentPreview(display)
+        TimelineContentPreview(display, imageLimitDraft ?: if (state.features.imageLimit) state.maxImageBytes else FerryFile.LEGACY_INLINE_IMAGE_BYTES)
+        Text("The example uses 2 MiB and 24 MiB photos. Change Maximum image size below to preview future sends.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
-        SettingsSectionTitle("Timeline features")
+        SettingsSectionTitle("Timeline features", "This device · All timelines")
         Text("Off hides a feature on this device only. Nothing changes on the server.", style = MaterialTheme.typography.bodySmall)
         CheckOption("Favorites", display.favorites) { model.updateDisplay(display.copy(favorites = it)) }
         Text("Off hides stars and the Favorites screen here. Other devices still see your stars.", style = MaterialTheme.typography.bodySmall)
@@ -118,16 +122,22 @@ fun DeviceSettings(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
         CheckOption("Auto-cleanup", display.autoCleanup) { model.updateDisplay(display.copy(autoCleanup = it)); if (!it) model.closeAutoCleanup() }
         Text("Off hides Auto-cleanup in ⋮ and beside the timeline name. Auto-cleanup set on the server keeps running.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
-        SettingsSectionTitle("Notifications")
+        SettingsSectionTitle("Notifications", "This device")
         NotificationSettings(state, model)
         HorizontalDivider()
-        SettingsSectionTitle("Writing and sending")
+        SettingsSectionTitle("Writing and sending", "This device · All timelines")
         CheckOption("Offer .txt for long pasted text", display.offerTextFile) { model.updateDisplay(display.copy(offerTextFile = it)) }
         if (display.offerTextFile) SettingsChoice("Pasted text over 64 KiB", display.paste, PasteChoice.entries,
             labelFor = { if (it == PasteChoice.Ask) "Ask before queuing a .txt" else "Queue a .txt directly" }) {
             model.updateDisplay(display.copy(paste = it))
         }
         Text("Pasting never sends. Choosing a file keeps the existing draft.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        FileLimitSettings(state, model)
+        HorizontalDivider()
+        ImageLimitSettings(state, model, imageLimitDraft) { imageLimitDraft = it }
+        HorizontalDivider()
+        LinkPreviewSettings(state, model)
     }
 }
 
@@ -147,7 +157,7 @@ fun LinkPreviewSettings(state: FerryUiState, model: FerryViewModel) {
         confirmButton = { TextButton({ confirming = false; model.linkPreviews(true) }) { Text("Turn on for every device") } },
         dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } })
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Link previews", style = MaterialTheme.typography.titleSmall)
+        SettingsSectionTitle("Link previews", "Server")
         Text("Applies to every device on this server. Off (the default) shows link addresses only.")
         if (state.currentDevice == null) Text("Connect to a server to manage link previews.")
         else {

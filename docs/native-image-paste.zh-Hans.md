@@ -7,6 +7,7 @@
 - **Observed（Max，2026-10-11，FerryDrop build 4）**：在 iPhone 上复制的截图粘贴不进 FerryDrop 的消息框。图片粘贴此前只有 Web 端做了（2026-09-01，`web-attachment-picker.md`），那次任务的范围排除了原生应用；这是一次任务的边界，不是产品决定。
 - **Decided（Max，2026-10-11）**：粘贴图片是基本能力，iOS、Android、Web 都要支持。
 - 完成的标准：系统剪贴板里只有一张图片时，在消息框里用系统的「粘贴」，它会成为输入区唯一的附件；发送后得到一条各端都能预览的图片消息；粘贴文字仍然是文字。
+- **Decided（Max，2026-12-08）**：超过 [Maximum image size](image-size.zh-Hans.md) 的粘贴照片和其他照片一样，以文件卡片送达，保留原始字节。
 
 ## 旧输入框为什么做不到
 
@@ -14,12 +15,15 @@
 - Android：Compose 的 `contentReceiver` 只对 `TextFieldState` 版输入框生效，按值绑定的 `OutlinedTextField` 收不到非文本内容。
 - iOS 上传一律写 `Content-Type: application/octet-stream`。Server 把这一段的 Content-Type 原样存为消息的媒体类型，各端只预览 `image/*`，所以连 iOS 选取的照片到了别的设备上也只是文件卡片。现在选取的文件按文件扩展名发送对应类型。
 
-## 机制
+## 当前机制
 
-- iOS：消息框改为 `UITextView`（`MessageInput.swift`）。`paste(_:)` 从剪贴板取第一张图片；PNG、JPEG、GIF、WebP 保留原字节，其他格式（HEIC、TIFF）有透明通道时重新编码为 PNG，否则为 JPEG。字节放在选择项里（`SelectedFile.Contents.pasted`），因为没有文件承载它们。只在用户自己的「粘贴」命令里读取剪贴板，因此 iOS 不会弹出粘贴提示，Ferry 也仍然不会主动读取剪贴板。
-- Android：输入框改为带 `contentReceiver` 的 `TextFieldState` 版 `OutlinedTextField`。图片剪贴内容的第一个 content URI 交给 `FerryViewModel.pasteContent`，它立刻读出字节（`ContentStore.snapshot`）：只要再复制任何东西，系统就会收回应用对剪贴板 URI 的读取授权，所以字节不能等到发送时再读。和图片一起到来的文字会被丢弃，与 Web 一致。输入框拥有自己的文字并把编辑同步给 model；model 只在发送成功或会话重置后写回，用来清空它。
-- 两个平台都沿用现有的单附件位、64 MB 上限、移除按钮和文件上传。
-- **Observed（当前源码）**：这个附件位后来变成了文件队列；粘贴的图片会像选中的文件一样加入队列。在 iOS 上，**+** 菜单通过 **Photos**（多张照片和多个视频）或 **Files**（多个文件）加入同一个队列。见[产品核心](product-core.zh-Hans.md#产品原则)。
+- iOS 使用 UITextView（MessageInput.swift），只在用户明确执行「粘贴」时读取图片内容。优先请求图片项目提供者的文件表示，在提供者回调结束前复制到自己持有的私有磁盘文件。PNG、JPEG、GIF、WebP、HEIC 和 HEIF 保留所提供的字节和 MIME（与「照片」一样，HEIC 和 HEIF 由 Server 为浏览器渲染）；如果只提供这类编码数据，就暂存到磁盘。TIFF 或应用私有类型等其他格式重新编码，有透明通道用 PNG，否则用 JPEG，保证各端都能预览。若来源只有 UIImage，则不存在可保留的原编码文件，继续使用一次 PNG/JPEG 编码回退。
+- Android 使用带 contentReceiver 的 TextFieldState OutlinedTextField。第一个图片 content URI 交给 FerryViewModel.pasteContent，在临时读取授权有效期间立即创建 diskSnapshot。之后替换剪贴板不会使已排队的副本失效。与图片一起到来的文字会被丢弃，与 Web 一致。原来的 16 MiB 内存剪贴板上限不再拒绝本来可以上传的图片。
+- 粘贴图片加入现有的有序文件队列；粘贴不发送，也不清空文字草稿。普通 Maximum file size 决定是否可以接收；独立的 [Maximum image size](image-size.zh-Hans.md) 按每个已确认的新上传分类为照片或普通文件，并保留字节/名称/MIME。只有超过图片阈值的照片计入批次结束提示。部分重试不会重复计算已经确认的原始选择项。
+- 移除或丢弃队列项时释放私有副本；取消会废弃待完成的提供者回调及部分副本。原生传输仍仅在前台运行。iOS Photos 菜单请求系统当前表示形式；Photos 和剪贴板提供者都不保证可以读取图库的原始资产，因此 Ferry 保留实际收到的表示，而不承诺无法做到的原始字节相同。
+- iOS 的 **+** 菜单通过 **Photos**（多张照片和视频）或 **Files**（多个文件）填充同一队列。见[产品核心](product-core.zh-Hans.md#产品原则)和[大文件边界](large-files.zh-Hans.md)。
+
+下面带日期的验收记录描述最初的粘贴功能，不代表已验证这些后续图片策略或磁盘快照改动。
 
 ## 验证中遇到的坑
 

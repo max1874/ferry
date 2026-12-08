@@ -3,6 +3,7 @@ package com.max1874.ferry
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,10 +74,10 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                 state.settingsMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                     DeviceSettings(state, model, onPickPhoto)
-                    SettingsGroup("Access & integrations", null) {
-                        SettingsSectionTitle("Authentication")
+                    SettingsGroup("Access & integrations") {
                         LocalPasswordSettings(state, model)
                         HorizontalDivider()
+                        SettingsSectionTitle("Authentication", "Server")
                         Text("Shared access password", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                         Text(state.serverAddress, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("New devices use this password to join the server. Devices already connected stay connected.")
@@ -119,11 +120,7 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
                         }
 
                         HorizontalDivider()
-                        FileLimitSettings(state, model)
-                        HorizontalDivider()
-                        LinkPreviewSettings(state, model)
-                        HorizontalDivider()
-                        SettingsSectionTitle("Integrations")
+                        SettingsSectionTitle("Integrations", "Server")
                         IntegrationsSettings(state, model)
                     }
                 }
@@ -143,12 +140,9 @@ fun SettingsScreen(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -
 
 /** A task group and its scope, shared by the supported Settings sections. */
 @Composable
-internal fun SettingsGroup(title: String, scope: String?, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            scope?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
         }
@@ -156,4 +150,12 @@ internal fun SettingsGroup(title: String, scope: String?, content: @Composable C
 }
 
 @Composable
-internal fun SettingsSectionTitle(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+internal fun SettingsSectionTitle(text: String, scope: String? = null) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+        scope?.let {
+            Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

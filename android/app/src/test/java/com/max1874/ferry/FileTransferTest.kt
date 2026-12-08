@@ -21,6 +21,22 @@ class FileTransferTest {
         }
     }
 
+    @Test fun theTimelineImageCeilingDoesNotIncreaseTheProfilePhotoReadLimit() {
+        val input = object : java.io.InputStream() {
+            var remaining = (8L shl 20) + 1
+            override fun read(): Int = if (remaining-- > 0) 0 else -1
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                if (remaining <= 0) return -1
+                val count = minOf(remaining, length.toLong()).toInt()
+                java.util.Arrays.fill(buffer, offset, offset + count, 0)
+                remaining -= count
+                return count
+            }
+        }
+        val error = assertThrows(IllegalArgumentException::class.java) { headerPhotoSource(input) }
+        assertTrue(error.message!!.contains("8 MiB"))
+    }
+
     @Test fun fileLimitUsesExactBytesAndPreviewDimensionsAreBounded() {
         for (bytes in listOf(1L, 1536L, 536870913L, FerryFileLimit.MAX_BYTES)) {
             val (text, unit) = FileLimitFormat.editable(bytes)

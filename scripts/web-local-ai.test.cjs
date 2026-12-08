@@ -350,17 +350,22 @@ test('media: legacy connector explicitly refuses; no covert upload, bare caption
 });
 
 test('media: definite partial rejection resumes only on Send; lost interaction ACK checks the same receipt without replay', async t => {
-  const {page,root,claim,errors} = await enable(t,true), log = writes(page);
+  const {page,root,origin,device,claim,errors} = await enable(t,true), log = writes(page);
+  const limit = ok(await call(origin,device,'/api/v1/settings/image-limit'),200);
+  ok(await call(origin,device,'/api/v1/settings/image-limit','PUT',{max_image_bytes:1024 ** 2,expected_max_image_bytes:limit.max_image_bytes}),200);
   let attempts = 0, receipt;
   await page.route('**'+root+'/messages/file',route => ++attempts===2 ? route.fulfill({status:400,json:{error:{code:'invalid_request',message:'Fixture upload rejected'}}}) : route.continue());
   await page.route('**'+root+'/interactions',async route => {
     const response = await route.fetch({maxRedirects:0}); assert.ok(response.ok()); receipt = await response.json(); await route.abort();
   });
-  const files = [selected('one.bin',[1]),selected('two.bin',[2]),selected('three.bin',[3])];
+  const largePhoto = name => ({name,mimeType:'image/png',buffer:Buffer.alloc(1024 ** 2 + 1)});
+  const files = [largePhoto('one.png'),largePhoto('two.png'),selected('three.bin',[3])];
   await page.locator('#file').setInputFiles(files); await page.locator('#text').fill('keep until receipt'); await page.locator('#send').click();
   await feedback(page,'1 of 3 uploads confirmed'); assert.deepEqual(await names(page),files.map(f=>f.name));
+  assert.match(await page.locator('#status').innerText(),/1 photo sent as a file/);
   assert.equal((await claim()).job,null); assert.deepEqual(log,Array(2).fill(root+'/messages/file'));
   await page.locator('#send').click(); await feedback(page,'Outcome unknown'); assert.ok(await page.locator('#send').isDisabled());
+  assert.match(await page.locator('#status').innerText(),/2 photos sent as files/);
   await drop(page,'do-not-add.txt'); await page.locator('#composer').evaluate(form=>form.requestSubmit());
   assert.deepEqual(await names(page),files.map(f=>f.name)); assert.equal(await page.locator('#text').inputValue(),'keep until receipt');
   await page.locator('#text').fill('a different draft'); const job = (await claim()).job; assert.equal(job.id,receipt.id);

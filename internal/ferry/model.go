@@ -49,10 +49,11 @@ const (
 )
 
 type FileInfo struct {
-	Name        string `json:"name"`
-	MediaType   string `json:"media_type"`
-	Size        int64  `json:"size"`
-	DownloadURL string `json:"download_url"`
+	Name         string `json:"name"`
+	MediaType    string `json:"media_type"`
+	Size         int64  `json:"size"`
+	DownloadURL  string `json:"download_url"`
+	Presentation string `json:"presentation,omitempty"`
 }
 
 type Message struct {

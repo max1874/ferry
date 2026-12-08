@@ -14,7 +14,7 @@
 [data-theme="dark"] :is(#recall-result.error, .recall-failure) { color: #ff7167; }
 [data-theme="dark"] :is(.form-error, .footnote.error, .connect-copy .connect-note.error) { color: #ff7167 !important; }
 .file-title { font-size: 15px; }
-.device-connection-name { color: var(--muted); font-weight: 400; }
+.device-profile-name { color: var(--muted); font-weight: 400; }
 :root[data-text-size="small"] :is(.message-text, .file-title, .edit-text) { font-size: 13px; }
 :root[data-text-size="large"] :is(.message-text, .file-title, .edit-text) { font-size: 19px; }
 :root[data-density="compact"] .messages { gap: 6px; }
