@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,17 @@ func TestHTTPMessageForwardAttachmentsRemainAfterSourceRecall(t *testing.T) {
 			}
 			if copied.SenderID != forwarder.Device.ID || !copied.IsCurrentDevice {
 				t.Fatalf("copy is not attributed to the forwarding device: %+v", copied)
+			}
+			originalBlob, err := os.Stat(filepath.Join(store.blobsDir, original.ID+".blob"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			copiedBlob, err := os.Stat(filepath.Join(store.blobsDir, copied.ID+".blob"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(originalBlob, copiedBlob) {
+				t.Fatal("the copy does not link to the original blob")
 			}
 			for _, phase := range []string{"before recall", "after recall"} {
 				if phase == "after recall" {

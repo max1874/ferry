@@ -240,7 +240,11 @@ struct MessageForwardView: View {
         submittedTarget = target
         issue = nil
         operation = Task {
-            defer { operation = nil }
+            defer {
+                operation = nil
+                // Nothing reached the destination: the user may pick another one.
+                if batch.confirmed == 0 && batch.unknown == 0 { submittedTarget = nil }
+            }
             await batch.run(isCurrent: { session == model.sessionID }) { members in
                 let message = members[0]
                 guard model.isActive, !model.localLock.locked else {

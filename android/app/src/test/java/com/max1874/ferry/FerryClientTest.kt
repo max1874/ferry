@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,8 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -149,6 +152,94 @@ class FerryClientTest {
         for (invalid in listOf("{}", """{"password_required":"false"}""")) {
             assertTrue(runCatching { FerryJson.accessRequired(invalid.toByteArray()) }.exceptionOrNull() is FerryProtocolException)
         }
+    }
+
+    @Test fun imageLimitUsesAnUnscopedCompareAndSetAndChecksTheAcknowledgment() = runBlocking {
+        val endpoint = ServerEndpoint.parse("http://10.0.0.2:42817").scoped("b".repeat(32))
+        for (write in listOf(false, true)) {
+            val stored = 24L shl 20
+            val response = """{"max_image_bytes":$stored}"""
+            val connection = FakeConnection(200, response.toByteArray(), "application/json")
+            val client = FerryClient(MemoryContentStore(), openConnection = { url ->
+                assertEquals("/api/v1/settings/image-limit", url.path)
+                connection
+            })
+            val result = if (write) client.setImageLimit(endpoint, "token", stored, FerryImageLimit.DEFAULT_BYTES)
+                else client.imageLimit(endpoint, "token")
+            assertEquals(stored, result)
+            assertEquals(if (write) "PUT" else "GET", connection.requestMethod)
+            assertEquals("Bearer token", connection.getRequestProperty("Authorization"))
+            if (write) {
+                val body = JSONObject(connection.sent.toString(Charsets.UTF_8))
+                assertEquals(setOf("max_image_bytes", "expected_max_image_bytes"), body.keys().asSequence().toSet())
+                assertEquals(stored, body.getLong("max_image_bytes"))
+                assertEquals(FerryImageLimit.DEFAULT_BYTES, body.getLong("expected_max_image_bytes"))
+            } else assertEquals(0, connection.sent.size())
+        }
+        val wrong = FakeConnection(200, """{"max_image_bytes":${FerryImageLimit.DEFAULT_BYTES}}""".toByteArray(), "application/json")
+        assertTrue(runCatching {
+            FerryClient(MemoryContentStore(), openConnection = { wrong })
+                .setImageLimit(endpoint, "token", 24L shl 20, FerryImageLimit.DEFAULT_BYTES)
+        }.exceptionOrNull() is FerryProtocolException)
+        val conflict = FakeConnection(409, """{"error":{"code":"image_limit_changed","message":"changed"}}""".toByteArray(), "application/json")
+        val error = runCatching {
+            FerryClient(MemoryContentStore(), openConnection = { conflict })
+                .setImageLimit(endpoint, "token", 24L shl 20, FerryImageLimit.DEFAULT_BYTES)
+        }.exceptionOrNull() as FerryApiException
+        assertEquals(409, error.status)
+        assertEquals("image_limit_changed", error.code)
+    }
+
+    @Test fun imageLimitCapabilityRequiresAValidSessionValueAndPreservesLegacyServers() = runBlocking {
+        val base = JSONObject().put("device", JSONObject().put("id", id).put("name", "Pixel").put("kind", "android")
+            .put("created_at", "2026-08-30T10:00:00Z"))
+        for (supported in listOf(false, true)) {
+            val body = JSONObject(base.toString())
+            if (supported) body.put("max_image_bytes", 21L * FerryImageLimit.MIB + 7)
+            val connection = object : FakeConnection(200, body.toString().toByteArray(), "application/json") {
+                override fun getHeaderField(name: String?) = if (name == "X-Ferry-Image-Limit" && supported) "1" else null
+            }
+            val result = FerryClient(MemoryContentStore(), openConnection = { connection })
+                .sessionInfo(ServerEndpoint.parse("http://ferry.local"), "token")
+            assertEquals(supported, result.features.imageLimit)
+            assertEquals(if (supported) 21L * FerryImageLimit.MIB + 7 else FerryImageLimit.DEFAULT_BYTES, result.maxImageBytes)
+        }
+        assertTrue(runCatching { FerryJson.sessionImageLimit(base.toString().toByteArray(), true) }.exceptionOrNull() is FerryProtocolException)
+        for (value in listOf<Any>(0, FerryImageLimit.MIN_BYTES - 1, FerryImageLimit.MAX_BYTES + 1, 1.5, "16777216", JSONObject.NULL)) {
+            val body = JSONObject().put("max_image_bytes", value).toString().toByteArray()
+            assertTrue("reject $value", runCatching { FerryJson.imageLimit(body) }.exceptionOrNull() is FerryProtocolException)
+        }
+        for (value in listOf(FerryImageLimit.MIN_BYTES, FerryImageLimit.MAX_BYTES))
+            assertEquals(value, FerryJson.imageLimit("""{"max_image_bytes":$value}""".toByteArray()))
+    }
+
+    @Test fun filePresentationControlsPreviewsWithoutChangingOriginalMetadata() {
+        fun body(size: Long, presentation: Any?, mediaType: String = "image/png"): ByteArray {
+            val file = JSONObject().put("name", "original.png").put("media_type", mediaType).put("size", size)
+                .put("download_url", "/api/v1/files/$id")
+            if (presentation != null) file.put("presentation", presentation)
+            return JSONObject().put("id", id).put("sequence", 1).put("kind", "file").put("sender_name", "Pixel")
+                .put("sender_kind", "android").put("created_at", "2026-08-30T10:00:00Z").put("file", file).toString().toByteArray()
+        }
+        fun file(size: Long, presentation: Any?) = (FerryJson.message(body(size, presentation)) as FerryMessage.File).file
+        assertTrue(file(8L shl 20, null).canPreviewInline)
+        assertFalse(file((8L shl 20) + 1, null).canPreviewInline)
+        val modern = file(64L shl 20, "image")
+        assertTrue(modern.canPreviewInline)
+        assertEquals(FilePresentation.Image, modern.presentation)
+        val original = file(40L shl 20, "file")
+        assertFalse(original.canPreviewInline)
+        assertEquals("original.png", original.name)
+        assertEquals("image/png", original.mediaType)
+        assertEquals(40L shl 20, original.size)
+        assertEquals("/api/v1/files/$id", original.downloadUrl)
+        assertFalse(file(1, "file").canPreviewInline) // Later settings changes cannot undo a stored file presentation.
+        // A value from a newer server keeps the legacy 8 MiB rule instead of failing the page.
+        assertNull(file((8L shl 20) + 1, "unknown").presentation)
+        assertFalse(file((8L shl 20) + 1, "unknown").canPreviewInline)
+        for (invalid in listOf(body(1, "file", "application/pdf"),
+            body((64L shl 20) + 1, "image")))
+            assertTrue(runCatching { FerryJson.message(invalid) }.exceptionOrNull() is FerryProtocolException)
     }
 
     @Test fun modernFeedKeepsLargeMetadataAndFileLimitWritesUseCompareAndSet() = runBlocking {
@@ -341,22 +432,54 @@ class FerryClientTest {
         val store = ClipboardContentStore { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }
         val client = FerryClient(store, openConnection = { connection })
 
-        val pasted = runBlocking { store.snapshot("content://clipboard/1") }
-        runBlocking { client.sendFile(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", pasted) }
-
-        assertEquals(3L, pasted.size)
-        val body = connection.sent.toByteArray()
-        val header = "filename=\"shot.png\"\r\nContent-Type: image/png\r\n\r\n".toByteArray()
-        val start = (0..body.size - header.size).first { body.copyOfRange(it, it + header.size).contentEquals(header) } + header.size
-        assertTrue(body.copyOfRange(start, start + 3).contentEquals(byteArrayOf(1, 2, 3)))
+        val cache = Files.createTempDirectory("ferry-paste-test").toFile()
+        val pasted = runBlocking { store.snapshot("content://clipboard/1", cache, 1024) }
+        try {
+            runBlocking { client.sendFile(ServerEndpoint.parse("http://10.0.0.2:42817"), "token", pasted) }
+            assertEquals(3L, pasted.size)
+            assertNull(pasted.bytes)
+            assertTrue(cache.listFiles()!!.isEmpty()) // Snapshot is private and unlinked before user bytes are written.
+            val body = connection.sent.toByteArray()
+            val header = "filename=\"shot.png\"\r\nContent-Type: image/png\r\n\r\n".toByteArray()
+            val start = (0..body.size - header.size).first { body.copyOfRange(it, it + header.size).contentEquals(header) } + header.size
+            assertTrue(body.copyOfRange(start, start + 3).contentEquals(byteArrayOf(1, 2, 3)))
+        } finally { pasted.droppedFile!!.close(); cache.delete() }
     }
 
-    @Test fun oversizedPasteIsRejectedWhenItIsRead() {
-        val store = ClipboardContentStore { OversizedContentStore().open(it) }
+    @Test fun pasteAboveTheServerFileLimitIsRejectedAndLeavesNoSnapshot() {
+        val store = ClipboardContentStore { OversizedContentStore(1025).open(it) }
+        val cache = Files.createTempDirectory("ferry-paste-limit-test").toFile()
+        try {
+            val error = runCatching { runBlocking { store.snapshot("content://clipboard/1", cache, 1024) } }.exceptionOrNull()
+            assertEquals(413, (error as FerryApiException).status)
+            assertTrue(cache.listFiles()!!.isEmpty())
+        } finally { cache.delete() }
+    }
 
-        val error = runCatching { runBlocking { store.snapshot("content://clipboard/1") } }.exceptionOrNull()
-
-        assertEquals(413, (error as FerryApiException).status)
+    @Test fun aLargePastedPhotoIsStagedToDiskAndCanBeRetriedAfterItsGrantExpires() {
+        val size = (16L shl 20) + 1
+        val store = ClipboardContentStore { OversizedContentStore(size).open(it) }
+        val cache = Files.createTempDirectory("ferry-large-paste-test").toFile()
+        val pasted = runBlocking { store.snapshot("content://clipboard/large", cache, 32L shl 20) }
+        try {
+            assertEquals(size, pasted.size)
+            assertEquals("shot.png", pasted.name)
+            assertEquals("image/png", pasted.mediaType)
+            assertNull(pasted.bytes)
+            assertTrue(cache.listFiles()!!.isEmpty())
+            repeat(2) {
+                var total = 0L
+                pasted.open(store).use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                    }
+                }
+                assertEquals(size, total)
+            }
+        } finally { pasted.droppedFile!!.close(); cache.delete() }
     }
 
     @Test fun boundsFullCreationAndEditPagesOfMaximallyEscapedText() {
@@ -451,7 +574,7 @@ class FerryClientTest {
         override fun delete(uri: String) = true
     }
 
-    private class OversizedContentStore(private val length: Long = MAX_PASTED_IMAGE_BYTES + 1) : ContentStore {
+    private class OversizedContentStore(private val length: Long = FerryFileLimit.DEFAULT_BYTES + 1) : ContentStore {
         override suspend fun describe(uri: String) = error("unexpected")
         override fun open(uri: String) = object : java.io.InputStream() {
             var remaining = length

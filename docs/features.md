@@ -40,7 +40,9 @@ Open the group header or background menu for a group action; open a file's own m
 
 Use a file's download/save action to keep its original bytes and filename. On Web, the browser handles the download; on iOS, use the system save flow to choose where the original goes. An image preview and its Save action have different purposes: saving always uses the original, including HEIC/HEIF, rather than the displayed JPEG rendering.
 
-**Inline images** can preview automatically or wait for **Tap to preview**. Previewing is limited to eligible images up to 8 MiB; larger or unsupported images stay available as downloads. The Web app uses a server-rendered JPEG to display HEIC/HEIF, while the uploaded file remains unchanged. Native image support depends on the device. Loading and failure are visible; use Retry or download the original if a preview cannot be shown.
+**Inline images** can preview automatically or wait for **Tap to preview**. **Maximum image size** under **Settings → Timeline & sending** decides whether each new photo is sent as an image or as a file: 16 MiB by default, adjustable from 1 to 64 MiB. Photos sent as files never enter previews or the gallery; their original bytes remain downloadable. A later setting change does not reclassify them. Eligible new images can preview up to 64 MiB, while legacy messages without stored presentation keep the 8 MiB bound. Format and decoding limits still apply; the image setting does not increase the server’s maximum file size or avatar limits. The Web app uses a server-rendered JPEG to display HEIC/HEIF, while the uploaded file remains unchanged. Native image support depends on the device. Loading and failure are visible; use Retry or download the original if a preview cannot be shown.
+
+A completed or partial photo batch reports only confirmed photos sent as files, for example **2 photos sent as files**, and points to **Settings → Timeline & sending → Maximum image size**. A retry retains the batch count without recounting files already confirmed. A lost or malformed receipt does not invent a downgrade count. See [Image size](image-size.md) for compatibility and acceptance.
 
 A browser download starting does not prove it reached disk. Check the browser or system download result. Keep the page or app open while a foreground save is being prepared; cancelling or a session change must not turn a partial transfer into a reported success.
 
@@ -50,7 +52,7 @@ Open an eligible image to browse the images already listed in the current view. 
 
 Use the arrows or, on touch devices, swipe between images. Web also supports the left/right arrow keys and a nearby thumbnail strip. Navigation wraps from the last image to the first and back; with only one image, there is no previous or next. The viewer loads the selected image and a bounded set of nearby thumbnails, not every original at once.
 
-In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. A failed image offers Retry. Close the viewer to return to the same place; on Web, **Escape** closes it. Gallery images follow the same 8 MiB preview limit.
+In tap-to-preview mode, selecting an image authorizes that image to load, not unseen neighbors. **Save** keeps the current original. A failed image offers Retry. Close the viewer to return to the same place; on Web, **Escape** closes it. Gallery images follow the same stored presentation, size and decoding boundaries as inline previews.
 
 ## Search the full history
 
@@ -117,7 +119,7 @@ The Web individual-download list shows 25 attachments per page, with Previous/Ne
 **Decided (Xalalau, 2026-12-05)**: a preview title opens its original message URL on Web, Android and iOS. The destination keeps the query and fragment, including YouTube timestamps; provider metadata lookup does not replace the navigation destination. A title click is an explicit browser/app action, while YouTube thumbnail playback remains separate.
 
 
-Link previews are **one switch for the whole server**, and it starts **off**, in **Address only** mode. The original address remains usable. Any connected device can turn it on under Settings › This server, after a disclosure: while it is on, visible links **sent from any device** cause **your Ferry server to contact the linked site**, and every device on the server shows cards. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
+Link previews are **one switch for the whole server**, and it starts **off**, in **Address only** mode. The original address remains usable. Any connected device can turn it on under Settings › Timeline & sending, after a disclosure: while it is on, visible links **sent from any device** cause **your Ferry server to contact the linked site**, and every device on the server shows cards. The publisher can see the server's IP address and the requested URL path and query. Opening, sending or searching a message while previews are off does not request a card.
 
 Cards use published titles, descriptions and, where eligible, a small same-site image. Unsupported pages, redirects, unavailable sites or unhelpful metadata can leave only the original address. Ferry does not invent a title to make a failed preview look complete.
 
@@ -161,6 +163,8 @@ Capture is foreground-only. Leaving its flow, locking, changing session or movin
 
 A file Send locks the selected queue and shows the filename, item count and total byte progress. **Cancel** stops the active upload and leaves that file and the unsent tail queued for another explicit Send. Files already acknowledged remain sent and are refreshed immediately. If all bytes left the device before cancellation, the server may already have accepted the file: check the timeline before sending it again. Losing the session also cancels the active request. Native clients display the queue separately; keep the app in the foreground while sending.
 
+On desktop Web, queued attachments and active upload progress have a contrasting background and a visible border in both themes. Long queues scroll inside their bounded panel; scrolling at the queue edge does not move the timeline. The composer and Cancel remain outside that scrolling area.
+
 ## Message bubbles and metadata
 
 Chat, Search and Favorites use the same message bubble, with clickable addresses and source-device and edit details. Hover the source icon or time for its full value; assistive technology can read the source name. An edited message keeps its original time and exposes the editor's name. Checkboxes appear only during explicit selection, without reserving an empty checkbox gutter in ordinary browsing.
@@ -187,7 +191,7 @@ The server checks for stale connections on startup and at most once per month. I
 
 ## Settings by task and scope
 
-Open Settings from the profile avatar or the navigation button. **Profile & appearance** contains the shared profile and this device's appearance choices, with a live text sample. **Timeline & sending** groups content display, feature visibility and deliberate sending; its local photo/link sample changes immediately with the available controls and makes no network requests. **Access & integrations** contains the local lock, shared server settings and API tokens. The labels distinguish device preferences from changes for everyone on this server. The server's link-preview switch stays off by default; the sample cannot turn it on.
+Open Settings from the profile avatar or the navigation button. **Profile & appearance** contains the shared profile and this device's appearance choices, with a live text sample. **Timeline & sending** groups content display, feature visibility, deliberate sending, Maximum file size, Maximum image size and Link previews; its local photo/link sample changes immediately with the available controls and makes no network requests. **Access & integrations** contains the local lock, shared access password and API tokens. Smaller, muted scope labels sit beside the section subtitles and shared controls, while task headings stay scope-free. Local profile and Appearance say **This browser** on Web; Timeline content says **This browser · All timelines**; server controls say **Server**, and the local lock retains its own browser scope. The server's link-preview switch stays off by default; the sample cannot turn it on.
 
 ## Chat bar navigation
 

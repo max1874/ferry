@@ -16,11 +16,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.DialogProperties
 
 /** A reviewed copy. No composer draft, source message or current timeline is modified. */
-data class MessageForward(val source: FerryMessage, val sourceTimeline: String, val targetId: String? = null,
+data class MessageForward(val sources: List<FerryMessage>, val sourceTimeline: String, val targetId: String? = null,
                           val busy: Boolean = false, val submitted: Boolean = false, val complete: Boolean = false,
                           val unknown: Boolean = false, val receipt: String? = null, val receiptTarget: TimelineInfo? = null,
-                          val message: String? = null,
-                          val sources: List<FerryMessage> = listOf(source), val completedCount: Int = 0,
+                          val message: String? = null, val completedCount: Int = 0,
                           val stopping: Boolean = false, val id: String = java.util.UUID.randomUUID().toString())
 
 internal val MessageForward.allText: Boolean get() = sources.all { it is FerryMessage.Text }

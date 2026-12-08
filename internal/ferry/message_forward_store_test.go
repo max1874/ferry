@@ -3,9 +3,9 @@ package ferry
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,31 +52,27 @@ func assertForwardDestinationEmpty(t *testing.T, fixture forwardStoreFixture) {
 	}
 }
 
-type forwardReadAction struct {
-	source io.Reader
-	action func()
-	done   bool
+func (fixture forwardStoreFixture) linkThen(ctx context.Context, afterLink func()) error {
+	link := fixture.store.linkForwardBlob(fixture.original)
+	_, err := fixture.store.createFileForDevice(fixture.context(ctx), fixture.device,
+		fixture.original.File.Name, fixture.original.File.MediaType, DefaultMaxFileBytes,
+		func(path string) (int64, bool, error) {
+			size, created, err := link(path)
+			if err == nil {
+				afterLink()
+			}
+			return size, created, err
+		})
+	return err
 }
 
-func (reader *forwardReadAction) Read(buffer []byte) (int, error) {
-	n, err := reader.source.Read(buffer)
-	if !reader.done {
-		reader.done = true
-		reader.action()
-	}
-	return n, err
-}
-
-func TestForwardMessageStoreRecallDuringCopyRollsBackBlob(t *testing.T) {
+func TestForwardMessageStoreRecallAfterLinkRollsBackBlob(t *testing.T) {
 	fixture := newForwardStoreFixture(t, false)
-	input := &forwardReadAction{source: strings.NewReader("source bytes"), action: func() {
+	err := fixture.linkThen(t.Context(), func() {
 		if err := fixture.store.RetractMessage(t.Context(), fixture.device.ID, fixture.original.ID); err != nil {
 			t.Fatal(err)
 		}
-	}}
-	reader := &forwardFileReader{ctx: t.Context(), source: input, expected: fixture.original.File.Size}
-	_, err := fixture.store.createFileForDevice(fixture.context(t.Context()), fixture.device,
-		fixture.original.File.Name, fixture.original.File.MediaType, DefaultMaxFileBytes, reader)
+	})
 	if !errors.Is(err, errForwardSourceChanged) {
 		t.Fatalf("copy after source recall: %v", err)
 	}
@@ -99,17 +95,14 @@ func TestForwardMessageStoreEditBetweenReadAndInsertIsRejected(t *testing.T) {
 	assertForwardDestinationEmpty(t, fixture)
 }
 
-func TestForwardMessageStoreDestinationDeletionDuringCopyCleansBlob(t *testing.T) {
+func TestForwardMessageStoreDestinationDeletionAfterLinkCleansBlob(t *testing.T) {
 	fixture := newForwardStoreFixture(t, false)
 	detail := catalogGet(t, fixture.handler, fixture.token, fixture.target.ID)
-	input := &forwardReadAction{source: strings.NewReader("source bytes"), action: func() {
+	err := fixture.linkThen(t.Context(), func() {
 		response := authenticatedRequest(t, fixture.handler, http.MethodDelete, catalogPath+"/"+fixture.target.ID,
 			catalogPhrase("Delete timeline", detail.Revision), fixture.token)
 		assertStatus(t, response, http.StatusOK)
-	}}
-	reader := &forwardFileReader{ctx: t.Context(), source: input, expected: fixture.original.File.Size}
-	_, err := fixture.store.createFileForDevice(fixture.context(t.Context()), fixture.device,
-		fixture.original.File.Name, fixture.original.File.MediaType, DefaultMaxFileBytes, reader)
+	})
 	if !errors.Is(err, ErrTimelineNotFound) {
 		t.Fatalf("copy into removed timeline: %v", err)
 	}
@@ -123,38 +116,51 @@ func TestForwardMessageStoreDestinationDeletionDuringCopyCleansBlob(t *testing.T
 	}
 }
 
-func TestForwardMessageStoreShortLongAndCancelledStreamsNeverPublish(t *testing.T) {
+func TestForwardMessageStoreChangedBlobNeverPublishes(t *testing.T) {
 	for _, test := range []struct {
-		name, bytes string
-		cancel      bool
+		name string
+		size int64
 	}{
-		{"short", "source", false},
-		{"long", "source bytes extra", false},
-		{"cancelled", "source bytes", true},
+		{"short", 1},
+		{"long", 100},
+		{"missing", -1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newForwardStoreFixture(t, false)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var input io.Reader = strings.NewReader(test.bytes)
-			if test.cancel {
-				input = &forwardReadAction{source: input, action: cancel}
+			blob := fixture.original.ID + ".blob"
+			path := filepath.Join(fixture.store.blobsDir, blob)
+			wantBlobs := 1
+			if test.size < 0 {
+				wantBlobs = 0
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Truncate(path, test.size); err != nil {
+				t.Fatal(err)
 			}
-			reader := &forwardFileReader{ctx: ctx, source: input, expected: fixture.original.File.Size}
-			_, err := fixture.store.createFileForDevice(fixture.context(ctx), fixture.device,
-				fixture.original.File.Name, fixture.original.File.MediaType, DefaultMaxFileBytes, reader)
-			expected := errForwardSourceChanged
-			if test.cancel {
-				expected = context.Canceled
-			}
-			if !errors.Is(err, expected) {
-				t.Fatalf("copy returned %v, want %v", err, expected)
+			_, err := fixture.store.forwardMessage(withTimeline(t.Context(), fixture.target.ID), fixture.device, fixture.source, DefaultMaxFileBytes)
+			if !errors.Is(err, errForwardSourceChanged) {
+				t.Fatalf("copy returned %v, want %v", err, errForwardSourceChanged)
 			}
 			assertForwardDestinationEmpty(t, fixture)
 			blobs, err := os.ReadDir(fixture.store.blobsDir)
-			if err != nil || len(blobs) != 1 || blobs[0].Name() != fixture.original.ID+".blob" {
+			if err != nil || len(blobs) != wantBlobs || wantBlobs == 1 && blobs[0].Name() != blob {
 				t.Fatalf("unfinished copy survived: %v, %v", blobs, err)
 			}
 		})
+	}
+}
+
+func TestForwardMessageStoreCancelledAfterLinkCleansBlob(t *testing.T) {
+	fixture := newForwardStoreFixture(t, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := fixture.linkThen(ctx, cancel); !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy returned %v, want %v", err, context.Canceled)
+	}
+	assertForwardDestinationEmpty(t, fixture)
+	blobs, err := os.ReadDir(fixture.store.blobsDir)
+	if err != nil || len(blobs) != 1 || blobs[0].Name() != fixture.original.ID+".blob" {
+		t.Fatalf("unfinished copy survived: %v, %v", blobs, err)
 	}
 }

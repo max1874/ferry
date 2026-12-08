@@ -55,12 +55,15 @@ const connectQR = document.querySelector("#connect-qr");
 const sidebarLayout = createSidebar();
 
 const messageImages = new Map();
+const imagePreviewMemory = new Map();
+const queueImagePreview = createImagePreviewQueue();
 const pendingImages = new WeakMap();
 const imageRequests = new Map();
 const coveredFigures = new Set();
 const galleryFiles = new WeakMap();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
+const IMAGE_NEAR_VIEWPORT_PX = 400;
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting || !entry.target.isConnected || entry.target.closest('[hidden], details:not([open])')) continue;
@@ -68,7 +71,7 @@ const imageObserver = new IntersectionObserver((entries) => {
     if (imageGallery || document.hidden) coveredFigures.add(entry.target);
     else loadMessageImage(entry.target);
   }
-}, { rootMargin: "400px" });
+}, { rootMargin: `${IMAGE_NEAR_VIEWPORT_PX}px` });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
 
 let cursor = 0;
@@ -105,6 +108,7 @@ const queuedFiles = new WeakMap();
 const voiceFiles = new WeakSet();
 const voicePreview = document.querySelector('#voice-preview');
 const queuedBatchIDs = new WeakMap();
+const queuedImageResults = new WeakMap(); // A partial batch keeps only its confirmed downgrade IDs.
 const queuedExpiry = new WeakMap(); // Freeze the expiry with each queued send, including its retry.
 const EXPIRY_IGNORED = 'This Ferry server did not apply the expiry, so the last message was sent without one. Update the server to send expiring messages.';
 let previewChip = null;
@@ -118,6 +122,7 @@ const sendCancelButton = document.querySelector('#send-cancel');
 let sendProgress = "";
 let sendingText = false;
 let sendResult = "";
+let imageSendNotice = "";
 let activeView = "timeline";
 let confirmationVisit = 0;
 let selectingMessages = false;
@@ -380,8 +385,9 @@ const interactions = createTimelineInteractions({
   recheck() { localAI.invalidate(); void localAI.refresh(); },
   upload:uploadMediaFile, fileError:fileSizeError, recalled:id => retracted.has(id),
   captureFiles() {
-    const chips = Array.from(attachmentQueue.children);
+    const chips = Array.from(attachmentQueue.children), images = captureImageSendResults(chips);
     return {files:chips.map(chip => queuedFiles.get(chip)), clear:() => chips.forEach(chip => chip.remove()),
+      confirmed:(ack, index) => images.confirm(chips[index], ack), report:images.show,
       current:() => attachmentQueue.childElementCount === chips.length && chips.every((chip,i) => attachmentQueue.children[i] === chip)};
   },
   prefill(text) { textInput.value = text; composerDraft.edited(); resizeComposer(); updateComposer(); },
@@ -460,7 +466,7 @@ const selectionActions = createSelectionActions({
   selectedRows: () => Array.from(checkedMessages(), choice => rendered.get(choice.closest('.message').dataset.messageId)).filter(Boolean),
   live: row => !!row && rendered.get(row.message.id) === row && row.article.isConnected && !retracted.has(row.message.id),
   favorites, tags:messageTags, forwarding, copy:copyToClipboard,
-  changed:renderRecallToolbar, report:setRecallResult,
+  selectionChanged, changed:renderRecallToolbar, report:setRecallResult,
 });
 
 const localDeviceKind = defaultDeviceKind();
@@ -534,7 +540,7 @@ function resetRoomContent() {
   activeWrites.clear(); interactions.reset(); localAI.invalidate();
   imageGallery?.close(); FerryLinkPreview.reset(); favorites.reset(); messageTags.reset(); messageSearch.reset(); exportManager.reset();
   resetTimeline(); setAttachmentMenuOpen(false); expiryComposer.reset(); autoCleanup.close(false);
-  sendProgress = sendResult = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
+  sendProgress = sendResult = imageSendNotice = activityStatus = connectionError = sendError = attachmentError = ''; sendingText = false;
   updateComposer(); renderStatus();
 }
 
@@ -600,7 +606,7 @@ function resetTimeline() {
   rendered.clear();
   messageData.clear(); senderProfiles.clear();
   for (const objectURL of messageImages.values()) URL.revokeObjectURL(objectURL);
-  messageImages.clear();
+  messageImages.clear(); imagePreviewMemory.clear();
   imageObserver.disconnect();
   for (const request of imageRequests.values()) request.abort();
   imageRequests.clear(); coveredFigures.clear();
@@ -615,14 +621,15 @@ function resetTimeline() {
 let serverFileLimit = FerryFileLimit.defaultBytes;
 // The Server's link preview switch, read with the session and from Settings.
 let serverLinkPreviews = false;
-const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024;
+let supportsImageLimit = false;
+let serverImageLimit = FerryImageLimit.defaultBytes;
 
 function fileSizeError(file) {
   return file.size > serverFileLimit ? `“${file.name}” is too large. The limit on this server is ${FileLimitFormat.format(serverFileLimit)} per file.` : "";
 }
 
 function setAttachmentError(message) {
-  sendResult = "";
+  sendResult = imageSendNotice = "";
   attachmentError = message;
   renderStatus();
 }
@@ -782,11 +789,13 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   invalidateConfirmation();
   accessSettings.close();
   fileLimitSettings.disconnect();
+  imageLimitSettings.disconnect();
   linkPreviewSettings.clear();
   photoCrop.discard();
   profiles.reset();
   supportsProfiles = false;
   serverFileLimit = FerryFileLimit.defaultBytes;
+  supportsImageLimit = false; serverImageLimit = FerryImageLimit.defaultBytes;
   serverLinkPreviews = false;
   FerryLinkPreview.reset();
   exportManager.reset(); exportPage.hidden=true;
@@ -795,7 +804,7 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
   authGeneration += 1;
   sendPlace = lastScroll = null;
   currentDevice = null; localAI.reset(false);
-  sendProgress = sendResult = "";
+  sendProgress = sendResult = imageSendNotice = "";
   sendingText = false;
   resetMessageSelection();
   setAttachmentMenuOpen(false);
@@ -835,7 +844,10 @@ function showAccess(message = "", clearCredential = true, passwordRequired = fal
 function selectView(view) {
   if (view === 'tags' && !preferences['show-tags']) view = 'timeline';
   if (view !== 'settings') integrations.close();
-  if (view !== activeView) imageGallery?.close();
+  if (view !== activeView) {
+    imageGallery?.close();
+    for (const request of imageRequests.values()) request.abort();
+  }
   if (!localGate.open) return;
   if (view !== activeView) { invalidateConfirmation(); batches.clearActions(); }
   if (view !== "timeline") { closeEditor(); pager.leave(); resetTimelineFilter(); restoreChatPosition = null; }
@@ -878,6 +890,7 @@ function selectView(view) {
     settingsButton.setAttribute("aria-current", "page");
     void accessSettings.open();
     void fileLimitSettings.load();
+    void imageLimitSettings.load();
     void linkPreviewSettings.load();
     void profiles.open();
     void localAI.refresh();
@@ -886,6 +899,7 @@ function selectView(view) {
     settingsButton.removeAttribute("aria-current");
     accessSettings.close();
     fileLimitSettings.clear();
+    imageLimitSettings.clear();
     linkPreviewSettings.clear();
     photoCrop.discard();
     profiles.close();
@@ -900,7 +914,7 @@ function selectView(view) {
   updateJumpToBottom();
 }
 
-async function showApp(device, maxFileBytes, headers, linkPreviews) {
+async function showApp(device, maxFileBytes, headers, linkPreviews, maxImageBytes) {
   if (!localGate.open || document.hidden || !storageError && deviceToken !== readStoredToken()) return;
   stopDeviceReads();
   sidebarLayout.footer.clear();
@@ -925,12 +939,15 @@ async function showApp(device, maxFileBytes, headers, linkPreviews) {
   pager.reset(supportsHistory);
   void profiles.connect();
   serverFileLimit = FileLimitFormat.valid(maxFileBytes) ? maxFileBytes : 64 * 1024 * 1024;
+  supportsImageLimit = headers?.get("X-Ferry-Image-Limit") === "1";
+  serverImageLimit = FerryImageLimit.valid(maxImageBytes) ? maxImageBytes : FerryImageLimit.defaultBytes;
+  renderImageLimitHint();
   serverLinkPreviews = linkPreviews === true;
   supportsPreviewDismissal = headers?.get('X-Ferry-Preview-Dismissal') === '1';
   supportsTextHistory = headers?.get('X-Ferry-Text-History') === '1';
   document.querySelector("#auto-youtube-thumbnails").disabled = !serverLinkPreviews;
   renderYouTubeAvailability(serverLinkPreviews);
-  sendProgress = sendResult = "";
+  sendProgress = sendResult = imageSendNotice = "";
   sendingText = false;
   activityStatus = "";
   connectionError = "";
@@ -987,8 +1004,26 @@ function setStatus(message, error = false) {
 // what is happening now, and stays empty otherwise.
 function renderStatus() {
   const error = attachmentError || sendError || storageError || connectionError;
-  setStatus(uploadState ? '' : sendProgress || error || activityStatus || sendResult, !sendProgress && Boolean(error));
+  const result = [error || activityStatus || sendResult, imageSendNotice].filter(Boolean).join(' ');
+  setStatus(uploadState ? '' : sendProgress || result, !sendProgress && Boolean(error));
   renderUpload();
+}
+
+// Every queue entry belongs to one report, retained by the unsent tail on retry.
+// Counting validated IDs avoids turning an uncertain or repeated receipt into a success.
+function captureImageSendResults(chips) {
+  const fresh = new Set();
+  for (const chip of chips) if (!queuedImageResults.has(chip)) queuedImageResults.set(chip, fresh);
+  const groups = new Set(chips.map(chip => queuedImageResults.get(chip)));
+  return {
+    confirm(chip, message) {
+      if (chip && FerryImageLimit.sentAsFile(queuedFiles.get(chip), message)) queuedImageResults.get(chip).add(message.id);
+    },
+    show() {
+      imageSendNotice = FerryImageLimit.notice([...groups].reduce((count, ids) => count + ids.size, 0));
+      renderStatus();
+    },
+  };
 }
 
 // Progress is the bytes of the whole queue this Send locked, not of one file.
@@ -1722,12 +1757,16 @@ messagesElement.addEventListener("click", (event) => {
 }, true);
 messagesElement.addEventListener("change", (event) => {
   if (!event.target.matches(".recall-choice")) return;
-  event.target.closest(".message").querySelector(".recall-failure")?.remove();
-  event.target.closest(".message").querySelector(".selection-failure")?.remove();
+  selectionChanged(event.target.closest(".message"));
+});
+
+function selectionChanged(row) {
+  row.querySelector(".recall-failure")?.remove();
+  row.querySelector(".selection-failure")?.remove();
   recallAttempt = null;
   setRecallResult();
   renderRecallToolbar();
-});
+}
 
 recallSelectedButton.addEventListener("click", async () => {
   if (!selectingMessages || recallingSelection || selectionActions.busy || forwarding.opened) return;
@@ -1793,9 +1832,9 @@ recallSelectedButton.addEventListener("click", async () => {
   }
 });
 
-function canPreviewImage(type, size) {
-  return typeof type === "string" && type.startsWith("image/") &&
-    Number.isSafeInteger(size) && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES;
+function canPreviewImage(type, size, presentation) {
+  return typeof type === "string" && type.toLowerCase().startsWith("image/") &&
+    Number.isSafeInteger(size) && size > 0 && size <= FerryImageLimit.previewBytes(presentation);
 }
 
 function messageFilePath(message) {
@@ -1837,6 +1876,7 @@ function fileCard(message, mediaKind = null) {
 // The bytes need the device token, so an <img src> pointing at the download URL
 // would come back 401. Release the fetch, viewer and URL with their owning figure.
 function disposeFigure(figure) {
+  imagePreviewMemory.delete(figure);
   coveredFigures.delete(figure);
   pendingImages.delete(figure);
   imageObserver.unobserve(figure);
@@ -1846,6 +1886,40 @@ function disposeFigure(figure) {
     imageGallery?.removed(figure.closest('.message-body'));
     URL.revokeObjectURL(url);
     messageImages.delete(figure);
+  }
+}
+
+// Retain a bounded set of decoded previews. Releasing one keeps its footprint
+// and a deliberate Preview control, so memory pressure does not shift the feed.
+function deferMessageImage(figure) {
+  const image = figure.querySelector('img'), url = messageImages.get(figure);
+  if (!image || !url) return;
+  const box = figure.getBoundingClientRect();
+  if (!figure.closest('.file-batch') && box.width && box.height) {
+    figure.style.width = box.width + 'px'; figure.style.aspectRatio = box.width + ' / ' + box.height;
+  }
+  image.removeAttribute('src'); image.hidden = true;
+  URL.revokeObjectURL(url); messageImages.delete(figure); imagePreviewMemory.delete(figure);
+  figure.classList.remove('is-loading'); figure.classList.add('is-deferred');
+  figure.removeAttribute('aria-busy');
+  if (preferences.images === 'auto') return retryMessageImage(figure);
+  const tap = document.createElement('button');
+  tap.className = 'secondary preview-image'; tap.type = 'button'; tap.textContent = 'Preview image';
+  tap.onclick = () => void loadMessageImage(figure);
+  figure.append(tap);
+}
+function nearViewport(figure) {
+  const box = figure.getBoundingClientRect();
+  return box.bottom > -IMAGE_NEAR_VIEWPORT_PX && box.top < innerHeight + IMAGE_NEAR_VIEWPORT_PX;
+}
+// Previews on or near the screen are kept even over budget: the screen bounds them.
+function trimMessageImages(keep, incomingBytes = 0, incomingPixels = 0) {
+  let bytes = incomingBytes, pixels = incomingPixels, count = incomingBytes ? 1 : 0;
+  for (const [figure, size] of imagePreviewMemory) if (figure !== keep) { bytes += size.bytes; pixels += size.pixels; count++; }
+  for (const [figure, size] of imagePreviewMemory) {
+    if (bytes <= FerryImageLimit.maxBytes && pixels <= FerryImageLimit.previewPixels && count <= FerryImageLimit.previewObjects) break;
+    if (figure === keep || nearViewport(figure)) continue;
+    bytes -= size.bytes; pixels -= size.pixels; count--; deferMessageImage(figure);
   }
 }
 
@@ -1861,8 +1935,9 @@ function displayFile(body, message) {
     if (manual) void loadMessageImage(figure);
     else imageObserver.observe(figure);
   }
-  const eligible = canPreviewImage(message.file.media_type, message.file.size);
+  const eligible = canPreviewImage(message.file.media_type, message.file.size, message.file.presentation);
   if (eligible) galleryFiles.set(body, message);
+  else galleryFiles.delete(body);
   if (eligible && preferences.images === 'auto') return preview(false);
   const kind = FerryMedia.kind(message.file);
   body.append(fileCard(message, kind));
@@ -1897,41 +1972,56 @@ async function loadMessageImage(figure) {
   const authSignal = authController.signal;
   const request = new AbortController();
   imageRequests.set(figure, request);
+  figure.querySelector('.preview-image')?.remove();
+  figure.classList.remove('is-deferred'); figure.classList.add('is-loading');
+  figure.setAttribute('aria-busy', 'true');
   const abortRequest = () => request.abort();
   authSignal.addEventListener("abort", abortRequest, { once: true });
   // A request to a laptop that went to sleep or a dropped Wi-Fi link can hang
   // with no error at all; give up and offer the file card instead.
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    request.abort();
-  }, IMAGE_LOAD_TIMEOUT_MS);
+  let timedOut = false, timer;
   try {
-    const blob = await readImagePreview(message, request.signal);
-    if (generation !== authGeneration) return retryMessageImage(figure);
-    request.signal.throwIfAborted();
-    if (retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
-    const objectURL = URL.createObjectURL(blob);
-    messageImages.set(figure, objectURL);
-    const image = figure.querySelector("img");
-    image.addEventListener("load", () => {
-      figure.classList.remove("is-loading");
-      figure.removeAttribute("aria-busy");
-    }, { once: true });
-    image.addEventListener("error", () => fallBackToFileCard(figure, message), { once: true });
-    image.tabIndex = 0;
-    image.setAttribute('role', 'button');
-    image.setAttribute('aria-label', `View or save ${message.file.name}`);
-    image.addEventListener('keydown', event => {
-      if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
+    await queueImagePreview(request.signal, async () => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        request.abort();
+      }, IMAGE_LOAD_TIMEOUT_MS);
+      if (generation !== authGeneration || !figure.isConnected || !pendingImages.has(figure)) return;
+      if (document.hidden || imageGallery || figure.closest('[hidden], details:not([open])')) return retryMessageImage(figure);
+      trimMessageImages(figure, message.file.size);
+      const blob = await readImagePreview(message, request.signal);
+      request.signal.throwIfAborted();
+      if (generation !== authGeneration || retracted.has(message.id) || !figure.isConnected || !pendingImages.has(figure)) return;
+      const objectURL = URL.createObjectURL(blob);
+      messageImages.set(figure, objectURL);
+      const image = figure.querySelector("img");
+      image.tabIndex = 0;
+      image.setAttribute('role', 'button');
+      image.setAttribute('aria-label', `View or save ${message.file.name}`);
+      image.onkeydown = event => {
+        if ((!selectingMessages || !messagesElement.contains(image)) && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); image.click(); }
+      };
+      image.setAttribute('aria-haspopup', 'dialog');
+      image.onclick = () => openMessageGallery(image);
+      image.src = objectURL;
+      await image.decode();
+      request.signal.throwIfAborted();
+      if (generation !== authGeneration || !figure.isConnected || !pendingImages.has(figure)) return;
+      const pixels = imagePreviewPixels(image);
+      trimMessageImages(figure, blob.size, pixels);
+      imagePreviewMemory.set(figure, {bytes:blob.size, pixels});
+      image.hidden = false;
+      figure.style.removeProperty('width'); figure.style.removeProperty('aspect-ratio');
+      figure.classList.remove("is-loading"); figure.removeAttribute("aria-busy");
     });
-    image.setAttribute('aria-haspopup', 'dialog');
-    image.addEventListener('click', () => openMessageGallery(image));
-    image.src = objectURL;
   } catch (error) {
     // A reconnect aborts every request in flight; the image loads again once
     // it is on screen under the new connection.
-    if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) return retryMessageImage(figure);
+    if (!timedOut && (generation !== authGeneration || request.signal.aborted || error.name === "AbortError")) {
+      const url = messageImages.get(figure);
+      if (url) { figure.querySelector('img')?.removeAttribute('src'); URL.revokeObjectURL(url); messageImages.delete(figure); imagePreviewMemory.delete(figure); }
+      return retryMessageImage(figure);
+    }
     fallBackToFileCard(figure, message);
   } finally {
     clearTimeout(timer);
@@ -1959,8 +2049,8 @@ function fallBackToFileCard(figure, message) {
 }
 
 async function readImagePreview(message, signal) {
-  const {size, media_type} = message.file;
-  if (!canPreviewImage(media_type, size)) throw new Error('Not an eligible image.');
+  const {size, media_type, presentation} = message.file;
+  if (!canPreviewImage(media_type, size, presentation)) throw new Error('Not an eligible image.');
   // Other formats remain exact original reads. HEIC/HEIF need the Server's
   // browser-readable rendering; downloading still uses the original route.
   const rendering = ['image/heic', 'image/heif'].includes(media_type.toLowerCase());
@@ -1972,9 +2062,14 @@ async function readImagePreview(message, signal) {
     await response.body?.cancel();
     throw new Error(response.status === 200 ? 'Not an image response.' : `Request failed (${response.status}).`);
   }
-  const blob = await boundedPreviewBlob(response, rendering ? MAX_IMAGE_PREVIEW_BYTES : size);
+  const blob = await boundedPreviewBlob(response, rendering ? FerryImageLimit.previewBytes(presentation) : size);
   signal.throwIfAborted();
   if (!rendering && blob.size !== size) throw new Error('Incomplete image file.');
+  // PNG/JPEG headers expose dimensions before decode; other supported formats
+  // are checked again after the browser decodes them in the same serial slot.
+  const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
+  signal.throwIfAborted();
+  if (header) imagePreviewPixels(header);
   return blob;
 }
 
@@ -1992,7 +2087,7 @@ function openMessageGallery(trigger) {
   if (initial < 0) return;
   // The modal covers the feed. Don't race the gallery with background figure reads.
   for (const request of imageRequests.values()) request.abort();
-  imageGallery = showImageGallery({origin: root, entries, initial, trigger, automatic: preferences.images === 'auto',
+  imageGallery = showImageGallery({origin: root, entries, initial, trigger, automatic: preferences.images === 'auto', schedule:queueImagePreview,
     cached: ({body}) => messageImages.get(body.querySelector('.message-image')),
     download: downloadMessageFile,
     async read(message, controller) {
@@ -2349,7 +2444,7 @@ async function loadSession() {
     if (!response.ok) throw new Error(await readError(response));
     const payload = await response.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews);
+    await showApp(payload.device, payload.max_file_bytes, response.headers, payload.link_previews, payload.max_image_bytes);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2420,7 +2515,7 @@ async function joinAccess(password) {
     if (!session.ok) throw new Error(await readError(session));
     const joined = await session.json();
     if (generation !== authGeneration || token !== deviceToken) return;
-    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews);
+    await showApp(joined.device, joined.max_file_bytes, session.headers, joined.link_previews, joined.max_image_bytes);
     await loadMessages();
   } catch (error) {
     if (generation !== authGeneration || token !== deviceToken || error.name === "AbortError") return;
@@ -2578,15 +2673,14 @@ function renderDevices(devices, serverTime) {
       }
       deviceList.append(row);
     }
-    const name = row.querySelector(".device-name"), label = `${device.display_name ?? ""}\n${device.name}`;
+    const name = row.querySelector(".device-name"), label = `${device.name}\n${device.display_name ?? ""}`;
     // The list sits in a live region: rewrite a name only when it changed.
     if (name.dataset.label !== label) {
       name.dataset.label = label;
       if (device.display_name) {
-        const person = document.createElement("span"), connection = document.createElement("span");
-        person.className = "device-display-name"; person.textContent = device.display_name;
-        connection.className = "device-connection-name"; connection.textContent = device.name;
-        name.replaceChildren(person, " ", connection);
+        const profile = document.createElement("span");
+        profile.className = "device-profile-name"; profile.textContent = device.display_name;
+        name.replaceChildren(device.name, " ", profile);
       } else name.textContent = device.name;
     }
     deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
@@ -2608,6 +2702,12 @@ const fileLimitSettings = createFileLimitSettings({
   session: () => authGeneration, writeSignal: () => authController.signal,
   lostSession: () => connectionLost(),
   applied: bytes => { serverFileLimit = bytes; },
+});
+const imageLimitSettings = createImageLimitSettings({
+  form: document.querySelector("#image-limit-settings"), request: authenticatedFetch,
+  active: () => currentDevice && localGate.open && activeView === "settings" && !settingsPage.hidden,
+  session: () => authGeneration, capable: () => supportsImageLimit, writeSignal: () => authController.signal,
+  lostSession: () => connectionLost(), applied: bytes => { serverImageLimit = bytes; renderImageLimitHint(); }, changed: renderSettingsExample,
 });
 const linkPreviewSettings = createLinkPreviewSettings({
   toggle: document.querySelector("#link-previews"), status: document.querySelector("#link-previews-status"), request: authenticatedFetch,
@@ -2634,8 +2734,15 @@ const profiles = createProfileSettings({
 const photoCrop = createPhotoCrop({readBase: () => profiles.cropBase(), save: value => profiles.savePhoto(value), notice: profiles.notice});
 // Devices stops its reads while hidden; coming back resumes them.
 document.addEventListener("visibilitychange", () => { if (document.hidden) photoCrop.discard(); else void loadDevices(true); });
+function renderImageLimitHint() {
+  document.querySelector('#images-hint').textContent = (supportsImageLimit ?
+    `New photos up to ${FerryImageLimit.format(serverImageLimit)} are sent as images; larger photos are sent as files. ` :
+    'Update the Ferry server to choose how large new photos can be. ') +
+    'Photos sent as files stay download-only. Older messages without an image setting keep their 8 MiB preview limit.';
+}
 function renderSettingsExample() {
-  renderTimelineExample({...preferences, links: serverLinkPreviews ? 'card' : 'address'});
+  renderTimelineExample({...preferences, links: serverLinkPreviews ? 'card' : 'address',
+    imageLimit:imageLimitSettings.draftBytes ?? (supportsImageLimit ? serverImageLimit : FerryImageLimit.legacyPreviewBytes)});
 }
 browserSettings.bind(id => {
   renderSettingsExample();
@@ -2786,6 +2893,7 @@ composer.addEventListener("submit", async (event) => {
   };
   sendPlace = place;
   lastScroll = scrollPlace();
+  imageSendNotice = "";
   try {
     if (localAI.ordinary) await sendOrdinary(total, text, place);
     else {
@@ -2817,6 +2925,7 @@ async function sendOrdinary(total, text, place) {
   updateComposer();
   renderStatus();
   let confirmed = 0;
+  const images = total ? captureImageSendResults([...attachmentQueue.children]) : null;
   try {
     if (total) {
       // Lock this Send to the queue as it was when Send was pressed. Each file is
@@ -2839,6 +2948,7 @@ async function sendOrdinary(total, text, place) {
         if (!message || generation !== authGeneration) return;
         rememberSent(place, message);
         sent += file.size;
+        images.confirm(chip, message);
         chip.remove();
         confirmed++;
         // Stop the tail if an older server did not honor this send's requested expiry.
@@ -2883,6 +2993,7 @@ async function sendOrdinary(total, text, place) {
       sendProgress = "";
       if (sendingText) activityStatus = "";
       sendingText = false;
+      images?.show();
       updateComposer();
       renderStatus();
       if (cancelFocused) composer.focus({preventScroll: true});
@@ -3018,6 +3129,7 @@ window.addEventListener("storage", (event) => {
     sidebarLayout.footer.clear();
     accessSettings.close();
     fileLimitSettings.clear();
+    imageLimitSettings.clear();
     photoCrop.discard();
     profiles.close();
     linkPreviewSettings.clear();
@@ -3156,7 +3268,10 @@ function focusTimelineMessage(id) {
   row.classList.add('message-located'); setTimeout(() => row.classList.remove('message-located'), 1800);
 }
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeUncoveredFigures(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) for (const request of imageRequests.values()) request.abort();
+  else resumeUncoveredFigures();
+});
 
 async function readSearchJSON(path, signal) {
   const response = await authenticatedFetch(path, {cache: "no-store", signal});

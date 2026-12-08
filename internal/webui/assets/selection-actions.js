@@ -5,7 +5,7 @@ function selectedText(rows) {
     ? rows.map(row => row.message.text).join('\n\n') : null;
 }
 
-function createSelectionActions({context, selectedRows, live, favorites, tags, forwarding, copy, changed, report}) {
+function createSelectionActions({context, selectedRows, live, favorites, tags, forwarding, copy, selectionChanged, changed, report}) {
   const button = document.getElementById('selection-actions');
   const menu = document.getElementById('selection-actions-menu');
   let opened = null, tagOwner = null, operation = null, retry = null, lastSelection = '', copyDialog = null;
@@ -70,8 +70,9 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
       selected:true, isCurrent:() => current(owner),
       confirmed(id) {
         const row = owner.rows.find(row => row.message.id === id);
-        if (live(row)) row.article.querySelector('.recall-choice').checked = false;
-        changed();
+        if (!live(row)) return changed();
+        row.article.querySelector('.recall-choice').checked = false;
+        selectionChanged(row.article);
       },
     });
   });
@@ -132,13 +133,18 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
     retry = null;
     for (const item of items) item.row.article.querySelector('.selection-failure')?.remove();
     const remaining = new Set(items.map(item => item.id));
-    let confirmed = 0, failed = 0;
+    let confirmed = 0, failed = '';
     report('Updating favorites…'); changed();
     try {
       for (const item of items) {
         if (!current(owner) || operation !== attempt) return;
         if (attempt.stopping || document.hidden) break;
         if (!live(item.row)) { remaining.delete(item.id); continue; }
+        if (favorites.version(item.id) !== item.before) {
+          failed = '1 changed before sending.';
+          failure(item.row, 'Favorite changed. No update was sent. Review before retrying.');
+          break;
+        }
         try {
           await FerryTransfer.bounded(attempt.controller.signal,
             signal => favorites.set(item.id, desired, item.before, owner.session, signal));
@@ -148,17 +154,21 @@ function createSelectionActions({context, selectedRows, live, favorites, tags, f
           remaining.delete(item.id); confirmed++;
         } catch (error) {
           if (!current(owner) || operation !== attempt) return;
-          if (!live(item.row)) { remaining.delete(item.id); continue; }
-          failed++; failure(item.row, 'Favorite not confirmed: ' + error.message + ' The change may already have been applied. Review before retrying.');
+          if (live(item.row)) {
+            failed = '1 not confirmed.';
+            failure(item.row, 'Favorite not confirmed: ' + error.message + ' The change may already have been applied. Review before retrying.');
+          }
+          break;
         }
       }
       if (!current(owner) || operation !== attempt) return;
       for (const item of items) if (!live(item.row)) remaining.delete(item.id);
       if (remaining.size) retry = {favorite:desired, ids:remaining};
+      const unsent = remaining.size - (failed ? 1 : 0);
       report('Updated favorites for ' + confirmed + ' of ' + items.length + ' messages.' +
-        (failed ? ' ' + failed + ' not confirmed.' : '') +
-        (remaining.size > failed ? ' ' + (remaining.size - failed) + ' not sent.' : '') +
-        (remaining.size ? ' Choose Retry favorites for the remaining messages.' : ''), failed > 0);
+        (failed ? ' ' + failed : '') +
+        (unsent > 0 ? ' ' + unsent + ' not sent.' : '') +
+        (remaining.size ? ' Choose Retry favorites for the remaining messages.' : ''), !!failed);
     } finally {
       if (operation === attempt) { operation = null; changed(); }
     }

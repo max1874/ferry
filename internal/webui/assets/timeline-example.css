@@ -6,3 +6,7 @@
 #timeline-example .example-link { justify-self: end; gap: 7px; border-radius: 11px 11px 4px; }
 #timeline-example .example-link svg { width: 48px; }
 #timeline-example .example-link > span { color: var(--muted); font-size: 12px; }
+
+#timeline-example .example-photo { margin: 0; min-width: 0; }
+#timeline-example .example-photo figcaption { margin: 3px 0 0; color: var(--muted); font-size: 10px; }
+#timeline-example .example-file { padding: 4px; color: var(--muted); }

@@ -13,8 +13,8 @@ function createMessageForwarding({session, room, rooms, aiSupported, copySupport
     left.name === right.name && left.media_type === right.media_type && left.size === right.size;
   const targets = (items = visit?.items || []) => rooms().filter(r => r.id !== room() && (!hasFiles(items) || !r.protected));
   const available = messages => {
-    const items = messages === undefined ? [] : Array.isArray(messages) ? messages : [messages];
-    return (messages === undefined || items.length > 0 && items.every(validMessage) && (!hasFiles(items) || copySupported())) && targets(items).length > 0;
+    const items = Array.isArray(messages) ? messages : [messages];
+    return items.length > 0 && items.every(validMessage) && (!hasFiles(items) || copySupported()) && targets(items).length > 0;
   };
   function current(v) {
     return visit === v && !v.owner.signal.aborted && session() === v.identity && !v.identity.aborted && (!v.isCurrent || v.isCurrent());

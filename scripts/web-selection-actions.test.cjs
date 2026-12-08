@@ -153,7 +153,7 @@ test('a mixed selection forwards text, a file and a photo in order, keeping inde
   assert.deepEqual(errors,[]);
 });
 
-test('favorite retry retains its removal direction and sends only the failed original', async t => {
+test('favorite retry retains its removal direction and resends only unconfirmed originals', async t => {
   const {page, errors} = await startFixture(t,null,null,{contextOptions:{viewport:{width:320,height:640},hasTouch:true,isMobile:true}});
   const ids = [];
   for (const text of ['Favorite one','Favorite two','Favorite three']) ids.push(await post(page,text));
@@ -171,15 +171,16 @@ test('favorite retry retains its removal direction and sends only the failed ori
   });
   await choose(page,'Remove from favorites');
   assert.match(await decideConfirmation(page), /3 selected messages/);
-  await result(page,/1 not confirmed/);
+  await result(page,/1 not confirmed\. 1 not sent\./);
   await readableFeedback(page);
   if(process.env.FERRY_SCREENSHOTS) await page.screenshot({path:path.join(process.env.FERRY_SCREENSHOTS,'selection-feedback-mobile.png')});
-  assert.deepEqual(writes,ids.map(id => [id,false]));
+  // A failed write stops the batch: the third message is never sent.
+  assert.deepEqual(writes,ids.slice(0,2).map(id => [id,false]));
   assert.deepEqual(await checked(page),ids);
   await choose(page,'Retry favorites');
-  assert.match(await decideConfirmation(page), /1 selected message/);
-  await result(page,/Updated favorites for 1 of 1 messages/);
-  assert.deepEqual(writes,[...ids.map(id => [id,false]),[ids[1],false]]);
+  assert.match(await decideConfirmation(page), /2 selected messages/);
+  await result(page,/Updated favorites for 2 of 2 messages/);
+  assert.deepEqual(writes,[...ids.slice(0,2).map(id => [id,false]),[ids[1],false],[ids[2],false]]);
   for (const id of ids) assert.equal(await page.evaluate(id => !!favorites.version(id)?.favorite,id), false);
   assert.deepEqual(errors, []);
 });

@@ -3,8 +3,10 @@ package com.max1874.ferry
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +42,11 @@ internal val FerryUiState.selectedTexts: List<FerryMessage.Text>?
             it.all { row -> row is FerryMessage.Text } }?.filterIsInstance<FerryMessage.Text>()
     }
 
+internal val FerryUiState.canChangeSelection: Boolean
+    get() = bulkRecall?.phase == BulkRecallPhase.SELECTING && !locked && forward?.busy != true
+
 internal val FerryUiState.selectionActionsReady: Boolean
-    get() = bulkRecall?.phase == BulkRecallPhase.SELECTING && !locked && currentDevice != null &&
+    get() = canChangeSelection && currentDevice != null &&
         edit == null && forward == null && !isSending && !preparingFile && selectedMessages.none {
             it.id in favorites.pending || it.id in tags.pending || it.id in recalling
         }
@@ -64,6 +69,24 @@ data class SelectionTagAttempt(
     val failures: Map<String, String> = emptyMap(), val id: String = java.util.UUID.randomUUID().toString(),
 ) {
     val completed: Int get() = ids.size - remaining.size
+}
+
+@Composable
+internal fun RowScope.SelectionToolbar(state: FerryUiState, model: FerryViewModel) {
+    val batch = state.bulkRecall ?: return
+    val count = batch.selectedIds.size
+    val stopping = batch.phase == BulkRecallPhase.STOPPING
+    TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
+        Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
+    }
+    Text("$count selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!batch.busy) {
+        SelectionActionsMenu(state, model)
+        Button(onClick = model::requestBulkRecall, enabled = state.canChangeSelection && count > 0) {
+            Text(if (batch.attemptSize == 0) "Delete $count" else "Retry $count")
+        }
+    }
 }
 
 /** One touch-friendly menu keeps the selection bar within narrow phone widths. */
@@ -118,9 +141,6 @@ internal fun SelectionActionsMenu(state: FerryUiState, model: FerryViewModel) {
                             enabled = ready, leadingIcon = { ActionMenuIcon(starIconPaths) })
                 }
                 TagsMenuItem(state, ready) { tags = true }
-                DropdownMenuItem({ Text(if (batch.attemptSize > 0) "Retry delete" else "Delete", color = MaterialTheme.colorScheme.error) },
-                    { open = false; model.requestBulkRecall() }, enabled = ready,
-                    leadingIcon = { ActionMenuIcon(recallIconPaths, MaterialTheme.colorScheme.error) })
             }
         }
     }

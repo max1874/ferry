@@ -1,5 +1,5 @@
 // A settings illustration, not message data. Nothing resolves a URL or handles a click.
-function renderTimelineExample({images, links, 'group-files': grouped, 'auto-youtube-thumbnails': automatic}) {
+function renderTimelineExample({images, links, imageLimit = FerryImageLimit.legacyPreviewBytes, 'group-files': grouped, 'auto-youtube-thumbnails': automatic}) {
   const element = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -21,10 +21,17 @@ function renderTimelineExample({images, links, 'group-files': grouped, 'auto-you
     box.append(...children);
     return box;
   };
-  const photos = images === 'auto' ? [
-    tile('#f4bd9c', 49, 'M0 22h36v3H0z M8 25h3v9H8z M29 25h3v6h-3z', 'Pier.jpg: a pier at sunrise'),
-    tile('#b6ddcc', 16, 'M0 24Q12 13 23 20T43 23Q25 29 0 28Z', 'Cove.jpg: a sheltered cove'),
-  ] : ['Pier.jpg', 'Cove.jpg'].map(name => element('span', '', `${name} · Preview on tap`));
+  const photos = [
+    {name:'Pier.jpg', size:2, sky:'#f4bd9c', sun:49, shape:'M0 22h36v3H0z M8 25h3v9H8z M29 25h3v6h-3z', scene:'a pier at sunrise'},
+    {name:'Cove.jpg', size:24, sky:'#b6ddcc', sun:16, shape:'M0 24Q12 13 23 20T43 23Q25 29 0 28Z', scene:'a sheltered cove'},
+  ].map(photo => {
+    const name = `${photo.name} · ${photo.size} MiB`;
+    if (photo.size * FerryImageLimit.MiB > imageLimit) return element('span', 'example-file', name + ' · File');
+    if (images !== 'auto') return element('span', '', name + ' · Preview on tap');
+    const figure = element('figure', 'example-photo');
+    figure.append(tile(photo.sky, photo.sun, photo.shape, photo.name + ': ' + photo.scene), element('figcaption', '', name));
+    return figure;
+  });
 
   const send = grouped ? [bubble(...photos)] : photos.map(photo => bubble(photo));
   if (grouped) {

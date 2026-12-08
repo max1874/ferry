@@ -27,6 +27,8 @@
     <script src="/preview-bytes.js" defer></script>
     <script src="/file-limit.js" defer></script>
     <script src="/file-limit-settings.js" defer></script>
+    <script src="/image-limit.js" defer></script>
+    <script src="/image-limit-settings.js" defer></script>
     <script src="/link-preview-settings.js" defer></script>
     <script src="/access-settings.js" defer></script>
     <script src="/raster-header.js" defer></script>
@@ -704,10 +706,10 @@
           </nav>
         </header>
         <section class="settings-group" aria-labelledby="settings-personal">
-          <header class="settings-group-head"><h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2><span>This browser</span></header>
+          <header class="settings-group-head"><h2 id="settings-personal" tabindex="-1">Profile &amp; appearance</h2></header>
           <form class="access-settings settings-split" id="profile-settings" aria-labelledby="profile-title">
             <div class="panel-copy">
-              <h3 id="profile-title" tabindex="-1">Local profile</h3>
+              <div class="settings-section-head"><h3 id="profile-title" tabindex="-1">Local profile</h3><span class="settings-scope">This browser</span></div>
               <p>The name and photo are shown to the other devices on this server. Device names stay as they are.</p>
               <button id="expand-profile-photo" type="button" aria-label="Expand local profile photo" aria-haspopup="dialog" disabled>
                 <img id="profile-preview" src="/ferry-icon-256.png" alt="Default Ferry icon" width="96" height="96">
@@ -728,7 +730,7 @@
             </div>
           </form>
           <section class="access-settings settings-split settings-with-preview" id="device-preferences" aria-labelledby="appearance-title">
-            <h3 id="appearance-title">Appearance</h3>
+            <div class="settings-section-head"><h3 id="appearance-title">Appearance</h3><span class="settings-scope">This browser</span></div>
             <div class="settings-fields">
               <label class="settings-choice">Theme<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
               <label class="settings-choice">Message text size<select id="text-size"><option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option></select></label>
@@ -744,20 +746,20 @@
           </section>
         </section>
         <section class="settings-group" aria-labelledby="settings-timeline">
-          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2><span>This browser · All timelines</span></header>
+          <header class="settings-group-head"><h2 id="settings-timeline" tabindex="-1">Timeline &amp; sending</h2></header>
           <section class="access-settings settings-split settings-with-preview" aria-labelledby="display-title">
-            <h3 id="display-title">Timeline content</h3>
+            <div class="settings-section-head"><h3 id="display-title">Timeline content</h3><span class="settings-scope">This browser · All timelines</span></div>
             <div class="settings-fields">
               <div class="settings-checks"><label><input type="checkbox" id="group-files" checked>Group files from the same send</label></div>
               <label class="settings-choice">Inline images<select id="images" aria-describedby="images-hint"><option value="auto">Preview automatically</option><option value="tap">Tap to preview</option></select></label>
               <div class="settings-checks"><label><input type="checkbox" id="auto-youtube-thumbnails" aria-describedby="youtube-preview-status youtube-preview-note" disabled>Show YouTube video previews</label></div>
               <output id="youtube-preview-status" role="status"></output>
               <div class="panel-copy">
-                <p id="youtube-preview-note">Link previews use the shared switch under This server. Turning them on lets the server contact linked sites. YouTube video previews remain this browser’s separate choice.</p>
+                <p id="youtube-preview-note">Link previews use the shared switch in Timeline &amp; sending. Turning them on lets the server contact linked sites. YouTube video previews remain this browser’s separate choice.</p>
                 <details class="settings-detail">
                   <summary>Preview limits &amp; privacy</summary>
-                  <p id="images-hint">Images over 8 MiB are download-only.</p>
-                  <p>When the server switch is on, a visible link can make the server contact its site, including links sent from another device. The site sees your server’s IP address and the requested path and query. A preview may use up a one-time sign-in or password-reset link. Turn link previews off under This server to stop requests from every device.</p>
+                  <p id="images-hint">Maximum image size controls how new photos are sent. Photos sent as files stay download-only. Older messages without an image setting keep their 8 MiB preview limit.</p>
+                  <p>When the server switch is on, a visible link can make the server contact its site, including links sent from another device. The site sees your server’s IP address and the requested path and query. A preview may use up a one-time sign-in or password-reset link. Turn link previews off in Timeline &amp; sending to stop requests from every device.</p>
                   <p>Ferry asks YouTube for video details. Your browser loads thumbnails from i.ytimg.com; the player loads only when you play a video. YouTube sees your IP address and the video ID. The referrer can identify your Ferry origin, not the page path or query.</p>
                 </details>
               </div>
@@ -767,9 +769,50 @@
               <div id="timeline-example"></div>
             </figure>
           </section>
+          <form class="access-settings settings-split" id="file-limit-settings" aria-labelledby="file-limit-title" novalidate>
+            <div class="panel-copy">
+              <div class="settings-section-head"><h3 id="file-limit-title">Maximum file size</h3><span class="settings-scope">Server</span></div>
+              <p>Applies to every device on this server. Larger files are refused before they upload.</p>
+            </div>
+            <div class="settings-fields">
+              <p id="file-limit-current"></p>
+              <input id="file-limit-slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Maximum file size" disabled>
+              <div class="password-row">
+                <label>Size<input id="file-limit-value" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="24" disabled></label>
+                <label class="file-limit-unit">Unit<select id="file-limit-unit" aria-label="Unit" disabled><option>B</option><option>KB</option><option>MB</option><option>GB</option></select></label>
+              </div>
+              <button class="secondary" id="file-limit-save" type="submit" disabled>Save maximum file size</button>
+              <output id="file-limit-status" role="status"></output>
+              <button class="secondary" id="file-limit-retry" type="button" hidden>Retry</button>
+            </div>
+          </form>
+          <form class="access-settings settings-split" id="image-limit-settings" aria-labelledby="image-limit-title">
+            <div class="panel-copy">
+              <div class="settings-section-head"><h3 id="image-limit-title">Maximum image size</h3><span class="settings-scope">Server</span></div>
+              <p id="image-limit-hint">New photos above this size are sent as files. Their original bytes and filenames stay intact. Applies to every device on this server; existing messages stay as they are.</p>
+            </div>
+            <div class="settings-fields">
+              <p id="image-limit-current"></p>
+              <div class="image-limit-range"><input id="image-limit-slider" type="range" min="1" max="64" step="1" value="16" aria-label="Maximum image size" aria-describedby="image-limit-hint image-limit-current" disabled><output id="image-limit-value" for="image-limit-slider">—</output></div>
+              <p>1–64 MiB · Default: 16 MiB. Maximum file size still applies to every upload.</p>
+              <button class="secondary" id="image-limit-save" type="submit" disabled>Save maximum image size</button>
+              <output id="image-limit-status" role="status"></output>
+              <button class="secondary" id="image-limit-retry" type="button" hidden>Read current value</button>
+            </div>
+          </form>
+          <div class="access-settings settings-split" id="link-preview-settings" aria-labelledby="link-previews-title">
+            <div class="panel-copy">
+              <div class="settings-section-head"><h3 id="link-previews-title">Link previews</h3><span class="settings-scope">Server</span></div>
+              <p id="preview-note">Applies to every device on this server. Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links point to, for links sent from any device. Those sites receive your server’s IP address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.</p>
+            </div>
+            <div class="settings-fields">
+              <div class="settings-checks"><label><input type="checkbox" id="link-previews" aria-describedby="preview-note" disabled>Show link previews</label></div>
+              <output id="link-previews-status" role="status"></output>
+            </div>
+          </div>
           <section class="access-settings settings-split" aria-labelledby="features-title">
             <div class="panel-copy">
-              <h3 id="features-title">Timeline features</h3>
+              <div class="settings-section-head"><h3 id="features-title">Timeline features</h3><span class="settings-scope">This browser</span></div>
               <p>Off hides a feature in this browser only. Nothing changes on the server.</p>
             </div>
             <div class="settings-fields feature-switches">
@@ -803,7 +846,7 @@
             </div>
           </section>
           <section class="access-settings settings-split" aria-labelledby="composer-title">
-            <h3 id="composer-title">Writing and sending</h3>
+            <div class="settings-section-head"><h3 id="composer-title">Writing and sending</h3><span class="settings-scope">This browser</span></div>
             <div class="settings-fields">
               <div class="settings-checks"><label><input type="checkbox" id="offer-long-paste" checked>Offer .txt for long pasted text</label></div>
               <div class="panel-copy">
@@ -819,7 +862,7 @@
 
           <section class="access-settings settings-split" id="notification-settings" aria-labelledby="notifications-title">
             <div class="panel-copy">
-              <h3 id="notifications-title">Notifications</h3>
+              <div class="settings-section-head"><h3 id="notifications-title">Notifications</h3><span class="settings-scope">This browser</span></div>
               <p id="notify-platform">Works while a Ferry tab is open in this browser, including in the background, where the browser may delay checks.</p>
             </div>
             <div class="settings-fields">
@@ -848,10 +891,10 @@
         <section class="settings-group" aria-labelledby="settings-access">
           <header class="settings-group-head"><h2 id="settings-access" tabindex="-1">Access &amp; integrations</h2></header>
           <section class="access-settings" id="authentication-settings" aria-labelledby="authentication-title">
-            <h3 id="authentication-title">Authentication</h3>
+            <div class="settings-section-head"><h3 id="authentication-title">Authentication</h3><span class="settings-scope">Server</span></div>
             <form class="settings-split" id="lock-settings" aria-labelledby="local-lock-title">
               <div class="panel-copy">
-                <h4 id="local-lock-title">Local app lock</h4>
+                <div class="settings-section-head"><h4 id="local-lock-title">Local app lock</h4><span class="settings-scope">This browser</span></div>
                 <p>Locks this browser only, without encryption. Clearing site data removes the lock. You must enter the local password again to create, regenerate or revoke API tokens.</p>
               </div>
               <div class="settings-fields">
@@ -870,7 +913,7 @@
             </form>
             <form class="settings-split" id="shared-access-settings" aria-labelledby="access-password-title">
               <div class="panel-copy">
-                <h4 id="access-password-title">Shared access password</h4>
+                <div class="settings-section-head"><h4 id="access-password-title">Shared access password</h4><span class="settings-scope">Server</span></div>
                 <p>If set, new devices need it to join this server.</p>
               </div>
               <div class="settings-fields">
@@ -884,37 +927,7 @@
               </div>
             </form>
           </section>
-          <section class="access-settings" id="server-settings" aria-labelledby="server-settings-title">
-            <h3 id="server-settings-title">This server</h3>
-            <form class="settings-split" id="file-limit-settings" aria-labelledby="file-limit-title" novalidate>
-              <div class="panel-copy">
-                <h4 id="file-limit-title">Maximum file size</h4>
-                <p>Applies to every device on this server. Larger files are refused before they upload.</p>
-              </div>
-              <div class="settings-fields">
-                <p id="file-limit-current"></p>
-                <input id="file-limit-slider" type="range" min="0" max="1000" step="1" value="0" aria-label="Maximum file size" disabled>
-                <div class="password-row">
-                  <label>Size<input id="file-limit-value" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="24" disabled></label>
-                  <label class="file-limit-unit">Unit<select id="file-limit-unit" aria-label="Unit" disabled><option>B</option><option>KB</option><option>MB</option><option>GB</option></select></label>
-                </div>
-                <button class="secondary" id="file-limit-save" type="submit" disabled>Save maximum file size</button>
-                <output id="file-limit-status" role="status"></output>
-                <button class="secondary" id="file-limit-retry" type="button" hidden>Retry</button>
-                <p>Android keyboard image paste has a separate 16 MiB limit. Choose Files or Photos for larger images.</p>
-              </div>
-            </form>
-            <div class="settings-split" id="link-preview-settings" aria-labelledby="link-previews-title">
-              <div class="panel-copy">
-                <h4 id="link-previews-title">Link previews</h4>
-                <p id="preview-note">Applies to every device on this server. Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links point to, for links sent from any device. Those sites receive your server’s IP address and the requested path and query, and a one-time link, such as a sign-in or password-reset link, may be used up by the preview request.</p>
-              </div>
-              <div class="settings-fields">
-                <div class="settings-checks"><label><input type="checkbox" id="link-previews" aria-describedby="preview-note" disabled>Show link previews</label></div>
-                <output id="link-previews-status" role="status"></output>
-              </div>
-            </div>
-          </section>
+
                   <section class="access-settings" aria-labelledby="integrations-title">
             <h3 id="integrations-title">Integrations</h3>
             <div class="settings-split">

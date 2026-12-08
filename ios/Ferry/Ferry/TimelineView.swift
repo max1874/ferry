@@ -121,6 +121,9 @@ struct TimelineView: View {
             }
         }
         ToolbarItem(placement: .topBarLeading) { leadingNavigationAction }
+        if model.recallSelection?.isBusy == false {
+            ToolbarItem(placement: .topBarTrailing) { SelectionActionsMenu(model: model) }
+        }
         ToolbarItem(placement: .topBarTrailing) { trailingNavigationAction }
     }
 
@@ -141,7 +144,10 @@ struct TimelineView: View {
             if selection.isBusy {
                 ProgressView()
             } else {
-                SelectionActionsMenu(model: model, delete: { confirmingRecall = true })
+                let count = selection.ids.count
+                let title: LocalizedStringKey = selection.attempted == 0 ? "Delete \(count)" : "Retry \(count)"
+                Button(title, role: .destructive) { confirmingRecall = true }
+                    .disabled(count == 0).accessibilityIdentifier("recall-selected")
             }
         } else if query.isEmpty {
             timelineMoreMenu
@@ -607,6 +613,10 @@ struct TimelineView: View {
                 Label(error, systemImage: "arrow.up.circle")
                     .foregroundStyle(.red).composerNotice()
             }
+            if let notice = model.imageSendNotice {
+                Label(notice, systemImage: "photo.on.rectangle.angled")
+                    .foregroundStyle(.secondary).composerNotice().accessibilityIdentifier("image-send-notice")
+            }
             if let selection = model.recallSelection, selection.attempted > 0 {
                 recallSummary(selection)
             }
@@ -649,7 +659,8 @@ struct TimelineView: View {
                     }
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 onPasteImageProvider: { model.pasteImageProvider($0) })
                     HStack(alignment: .bottom, spacing: 10) {
                         microphoneButton
                         Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }

@@ -3,8 +3,6 @@ package com.max1874.ferry
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -46,17 +44,17 @@ class SelectionActionsUiTest {
         compose.setContent {
             MaterialTheme {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({}) { Text("Cancel") }
-                    Text("1 selected", Modifier.weight(1f))
-                    SelectionActionsMenu(state, model)
+                    SelectionToolbar(state, model)
                 }
             }
         }
         compose.onNodeWithText("Cancel").assertIsDisplayed()
         compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onNodeWithText("Delete 1").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("Selected message actions").assertIsEnabled().performClick()
-        val labels = listOf("Copy", "Forward", "Add to favorites", "Tags", "Delete")
+        val labels = listOf("Copy", "Forward", "Add to favorites", "Tags")
         compose.onNodeWithText("Edit").assertDoesNotExist()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
         val bounds = labels.map { compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.top < b.top })
         val menu = compose.onNode(isPopup()).fetchSemanticsNode().boundsInRoot
@@ -68,11 +66,18 @@ class SelectionActionsUiTest {
         compose.onNodeWithText("Remove from all selected").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithContentDescription("Back to tags").performClick()
         compose.onNodeWithContentDescription("Back to actions").performClick()
-        compose.onNodeWithText("Delete").assertIsDisplayed()
+        compose.onNodeWithText("Copy").assertIsDisplayed()
     }
 
     @Test fun anEmptySelectionCannotOpenActions() {
         compose.setContent { MaterialTheme { SelectionActionsMenu(state.copy(bulkRecall = BulkRecall()), model) } }
+        compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
+    }
+
+    @Test fun anUploadKeepsDeleteRetryAvailableWhileMenuActionsAreDisabled() {
+        val retry = state.copy(isSending = true, bulkRecall = state.bulkRecall?.copy(attemptSize = 2))
+        compose.setContent { MaterialTheme { Row { SelectionToolbar(retry, model) } } }
+        compose.onNodeWithText("Retry 1").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("Selected message actions").assertIsNotEnabled()
     }
 
@@ -86,6 +91,6 @@ class SelectionActionsUiTest {
         compose.onNodeWithText("Forward").assertIsDisplayed()
         compose.onNodeWithText("Edit").assertDoesNotExist()
         compose.onNodeWithText("Add to favorites").assertIsEnabled()
-        compose.onNodeWithText("Delete").assertIsEnabled()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
     }
 }

@@ -4,13 +4,12 @@ import UIKit
 /// One compact, named menu fits an iPhone toolbar at large text sizes.
 struct SelectionActionsMenu: View {
     let model: AppModel
-    let delete: () -> Void
     private var prefs = LocalPreferences()
     @State private var review: SelectionActionReview?
     @State private var copied = false
 
-    init(model: AppModel, delete: @escaping () -> Void) {
-        self.model = model; self.delete = delete
+    init(model: AppModel) {
+        self.model = model
     }
 
     private var selected: [MessagePayload] {
@@ -47,12 +46,9 @@ struct SelectionActionsMenu: View {
                 Button("Tags", systemImage: "tag") { present(.tags) }
                     .accessibilityIdentifier("tag-selected")
             }
-            Button(model.recallSelection?.attempted == 0 ? "Delete" : "Retry delete", systemImage: "trash", role: .destructive,
-                   action: delete)
-                .accessibilityIdentifier("recall-selected")
         } label: {
-            Label(copied ? "Copied \(messages.count)" : "Actions \(messages.count)", systemImage: copied ? "checkmark" : "ellipsis.circle")
-                .labelStyle(.titleAndIcon)
+            Label("Selected message actions", systemImage: copied ? "checkmark" : "ellipsis.circle")
+                .labelStyle(.iconOnly)
         }
         .disabled(!valid)
         .accessibilityLabel(copied ? "Copied \(messages.count) messages. Selected message actions" : "Actions for \(messages.count) selected messages")

@@ -176,6 +176,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		"PRAGMA journal_mode = WAL",
 		schema,
 		fileLimitSchema,
+		imageLimitSchema,
 		linkPreviewSettingSchema,
 		deviceNamesSchema,
 		devicePhotosSchema,
@@ -209,6 +210,7 @@ func (s *Store) migrateSchemaColumns(ctx context.Context) error {
 	columns := []struct {
 		table, name, statement string
 	}{
+		{"messages", "file_presentation", "ALTER TABLE messages ADD COLUMN file_presentation TEXT CHECK(file_presentation IS NULL OR (kind = 'file' AND file_presentation IN ('image', 'file')))"},
 		{"messages", "expires_at", "ALTER TABLE messages ADD COLUMN expires_at TEXT CHECK(expires_at IS NULL OR length(expires_at) = 20)"},
 		{"messages", "timeline_id", "ALTER TABLE messages ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
 		{"retractions", "timeline_id", "ALTER TABLE retractions ADD COLUMN timeline_id TEXT NOT NULL DEFAULT 'default'"},
@@ -573,7 +575,7 @@ func (s *Store) createText(ctx context.Context, requesterID, senderName string, 
 	sequence, err := s.insertMessage(ctx, `
 		INSERT INTO messages (timeline_id, id, kind, sender_name, sender_kind, sender_device_id, text_body, created_at, expires_at, reply_to_id, reply_to_group)
 		SELECT t.id, ?, 'text', ?, ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?`,
-		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt, reply.ID, reply.Group}, requesterID, senderName, senderKind, reply)
+		[]any{id, senderName, senderKind, requesterID, text, createdAt, expiresAt, reply.ID, reply.Group}, requesterID, senderName, senderKind, reply, nil)
 	if err != nil {
 		if errors.Is(err, errReplyUnavailable) {
 			return Message{}, err
@@ -601,7 +603,7 @@ func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType 
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, limit, source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, limit, uploadBlob(source, limit))
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
@@ -609,15 +611,14 @@ func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFileForDevice(ctx, device, fileName, mediaType, limit, source)
+	return s.createFileForDevice(ctx, device, fileName, mediaType, limit, uploadBlob(source, limit))
 }
 
-// limit is captured before the upload begins, including its multipart envelope.
-func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName, mediaType string, limit int64, source io.Reader) (Message, error) {
+func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName, mediaType string, limit int64, materialize blobMaterializer) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", 0, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", 0, limit, materialize)
 }
 
 func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, limit int64, source io.Reader) (Message, error) {
@@ -632,10 +633,39 @@ func (s *Store) createExpiringBatchFile(ctx context.Context, device Device, file
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, limit, uploadBlob(source, limit))
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, expiresIn, limit int64, source io.Reader) (Message, error) {
+// created identifies a path this call owns even if materializing it failed.
+type blobMaterializer func(path string) (size int64, created bool, err error)
+
+func uploadBlob(source io.Reader, limit int64) blobMaterializer {
+	return func(path string) (int64, bool, error) {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return 0, false, fmt.Errorf("create blob: %w", err)
+		}
+		written, copyErr := io.Copy(file, io.LimitReader(source, limit+1))
+		if copyErr != nil {
+			file.Close()
+			return 0, true, fmt.Errorf("write blob: %w", copyErr)
+		}
+		if written > limit {
+			file.Close()
+			return 0, true, fileTooLarge(limit)
+		}
+		if err := file.Sync(); err != nil {
+			file.Close()
+			return 0, true, fmt.Errorf("sync blob: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return 0, true, fmt.Errorf("close blob: %w", err)
+		}
+		return written, true, nil
+	}
+}
+
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, expiresIn, limit int64, materialize blobMaterializer) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -661,41 +691,25 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	}
 	blobName := id + ".blob"
 	finalPath := filepath.Join(s.blobsDir, blobName)
-	file, err := os.OpenFile(finalPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return Message{}, fmt.Errorf("create blob: %w", err)
-	}
+	written, created, err := materialize(finalPath)
 	keepFile := false
 	defer func() {
-		if !keepFile {
+		if created && !keepFile {
 			os.Remove(finalPath)
 		}
 	}()
-
-	written, copyErr := io.Copy(file, io.LimitReader(source, limit+1))
-	if copyErr != nil {
-		file.Close()
-		return Message{}, fmt.Errorf("write blob: %w", copyErr)
-	}
-	if written > limit {
-		file.Close()
-		return Message{}, fileTooLarge(limit)
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return Message{}, fmt.Errorf("sync blob: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return Message{}, fmt.Errorf("close blob: %w", err)
+	if err != nil {
+		return Message{}, err
 	}
 
 	now := time.Now().UTC()
 	createdAt := now.Format(time.RFC3339Nano)
 	expiresAt := expiresAtFor(now, expiresIn)
+	var presentation string
 	sequence, err := s.insertMessage(ctx, `
-  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,file_name,media_type,file_size,blob_name,created_at,batch_id,expires_at)
-  SELECT t.id,?,'file',?,?,NULLIF(?,''),?,?,?,?,?,NULLIF(?,''),NULLIF(?,'')`,
-		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, expiresAt}, requesterID, senderName, senderKind, replyTarget{})
+  INSERT INTO messages (timeline_id,id,kind,sender_name,sender_kind,sender_device_id,file_name,media_type,file_size,blob_name,created_at,batch_id,expires_at,file_presentation)
+  SELECT t.id,?,'file',?,?,NULLIF(?,''),?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),`+newImagePresentationSQL,
+		[]any{id, senderName, senderKind, requesterID, fileName, mediaType, written, blobName, createdAt, batchID, expiresAt, mediaType, written}, requesterID, senderName, senderKind, replyTarget{}, &presentation)
 	if err != nil {
 		return Message{}, fmt.Errorf("insert file message: %w", err)
 	}
@@ -711,16 +725,17 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 		CreatedAt:      createdAt,
 		ExpiresAt:      expiresAt,
 		File: &FileInfo{
-			Name:        fileName,
-			MediaType:   mediaType,
-			Size:        written,
-			DownloadURL: "/api/v1/files/" + id,
+			Name:         fileName,
+			MediaType:    mediaType,
+			Size:         written,
+			DownloadURL:  "/api/v1/files/" + id,
+			Presentation: presentation,
 		},
 	}, nil
 }
 
 // messageColumns is the column order scanMessage reads.
-const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at`
+const messageColumns = `sequence, id, kind, sender_name, sender_kind, sender_device_id, text_body, file_name, media_type, file_size, blob_name, created_at, file_presentation`
 
 func (s *Store) ListMessages(ctx context.Context, after int64, limit int) ([]Message, int64, error) {
 	return s.listMessagesAfter(ctx, after, limit, false)
@@ -881,6 +896,7 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		mediaType      sql.NullString
 		fileSize       sql.NullInt64
 		blobName       sql.NullString
+		presentation   sql.NullString
 	)
 	if err := row.Scan(
 		&message.Sequence,
@@ -895,6 +911,7 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		&fileSize,
 		&blobName,
 		&message.CreatedAt,
+		&presentation,
 	); err != nil {
 		return Message{}, "", err
 	}
@@ -912,7 +929,7 @@ func scanMessage(row rowScanner) (Message, string, error) {
 
 	switch Kind(kind) {
 	case KindText:
-		if !text.Valid || fileName.Valid || mediaType.Valid || fileSize.Valid || blobName.Valid {
+		if !text.Valid || fileName.Valid || mediaType.Valid || fileSize.Valid || blobName.Valid || presentation.Valid {
 			return Message{}, "", fmt.Errorf("stored text metadata is inconsistent")
 		}
 		message.Kind = KindText
@@ -923,10 +940,11 @@ func scanMessage(row rowScanner) (Message, string, error) {
 		}
 		message.Kind = KindFile
 		message.File = &FileInfo{
-			Name:        fileName.String,
-			MediaType:   mediaType.String,
-			Size:        fileSize.Int64,
-			DownloadURL: "/api/v1/files/" + message.ID,
+			Name:         fileName.String,
+			MediaType:    mediaType.String,
+			Size:         fileSize.Int64,
+			DownloadURL:  "/api/v1/files/" + message.ID,
+			Presentation: presentation.String,
 		}
 	default:
 		return Message{}, "", fmt.Errorf("unknown stored message kind %q", kind)
@@ -961,6 +979,9 @@ func validateStoredMessage(message Message, blobName string) error {
 		if message.Text != nil || message.File == nil || message.File.Size < 0 || message.File.Size > MaxFileBytes {
 			return fmt.Errorf("stored file message is invalid")
 		}
+		if !validFilePresentation(*message.File) {
+			return fmt.Errorf("stored file presentation is invalid")
+		}
 		fileName, err := normalizeFileName(message.File.Name)
 		if err != nil || fileName != message.File.Name || normalizeMediaType(message.File.MediaType) != message.File.MediaType || blobName != message.ID+".blob" {
 			return fmt.Errorf("stored file message is invalid")
@@ -971,7 +992,7 @@ func validateStoredMessage(message Message, blobName string) error {
 	return nil
 }
 
-func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind, reply replyTarget) (int64, error) {
+func (s *Store) insertMessage(ctx context.Context, insert string, args []any, requesterID, sender string, kind DeviceKind, reply replyTarget, presentation *string) (int64, error) {
 	// Scan can fail (e.g. on cancellation) after SQLite has inserted the
 	// row. Do not commit until we have its sequence: a failed upload unlinks
 	// its blob as soon as this function returns.
@@ -984,11 +1005,12 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 		return 0, err
 	}
 	var sequence int64
+	var storedPresentation string
 	scope := timelineID(ctx)
 	err = tx.QueryRowContext(ctx, insert+` FROM timelines t WHERE t.id = ? AND (? = '' OR EXISTS (
 		SELECT 1 FROM devices WHERE id = ? AND name = ? AND (kind = ? OR (kind IS NULL AND ? = ?))
 	)) AND (? = '' OR `+replyOriginalAdmissible+`)
-	RETURNING sequence`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply.ID, reply.ID, scope, reply.Group)...).Scan(&sequence)
+	RETURNING sequence, COALESCE(file_presentation, '')`, append(args, scope, requesterID, requesterID, sender, kind, kind, inferDeviceKind(sender), reply.ID, reply.ID, scope, reply.Group)...).Scan(&sequence, &storedPresentation)
 	if errors.Is(err, sql.ErrNoRows) {
 		var available, authorized, original bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM timelines WHERE id = ?),
@@ -1013,6 +1035,9 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if presentation != nil {
+		*presentation = storedPresentation
 	}
 	return sequence, nil
 }

@@ -414,7 +414,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
           } else notice = text;
         }
         for (const open of menus) updateMenu(open);
-        menu.report(failure ? 'Could not change tags: ' + failure : 'Updated tags for ' + ids.length + ' selected messages.', !!failure);
+        menu.report(failure ? 'Could not change tags: ' + failure : 'Updated tags for ' + ids.length + ' selected ' + (ids.length === 1 ? 'message.' : 'messages.'), !!failure);
         busyChanged();
         renderPage();
       }

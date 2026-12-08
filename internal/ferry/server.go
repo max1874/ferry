@@ -96,6 +96,8 @@ func (s *server) routes(boundary boundaryPolicy) http.Handler {
 	api.HandleFunc("PUT /api/v1/settings/access", s.updateAccessSettings)
 	api.HandleFunc("GET /api/v1/settings/file-limit", s.fileLimitSettings)
 	api.HandleFunc("PUT /api/v1/settings/file-limit", s.updateFileLimitSettings)
+	api.HandleFunc("GET /api/v1/settings/image-limit", s.imageLimitSettings)
+	api.HandleFunc("PUT /api/v1/settings/image-limit", s.updateImageLimitSettings)
 	api.HandleFunc("GET /api/v1/settings/link-previews", s.linkPreviewSettings)
 	api.HandleFunc("PUT /api/v1/settings/link-previews", s.updateLinkPreviewSettings)
 
@@ -342,6 +344,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Preview-Dismissal", "1")
 	w.Header().Set("X-Ferry-Text-History", "1")
 	w.Header().Set("X-Ferry-Message-Forward", "1")
+	w.Header().Set("X-Ferry-Image-Limit", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
 	w.Header().Set("X-Ferry-Reply-Groups", "1")
@@ -360,7 +363,12 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit, "link_previews": previews})
+	imageLimit, err := s.store.maxImageBytes(r.Context())
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"device": currentDevice(r), "max_file_bytes": limit, "max_image_bytes": imageLimit, "link_previews": previews})
 }
 
 type accessJoinRequest struct {
@@ -385,6 +393,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Ferry-Preview-Dismissal", "1")
 	w.Header().Set("X-Ferry-Text-History", "1")
 	w.Header().Set("X-Ferry-Message-Forward", "1")
+	w.Header().Set("X-Ferry-Image-Limit", "1")
 	w.Header().Set("X-Ferry-Local-AI", "1")
 	w.Header().Set("X-Ferry-Replies", "1")
 	w.Header().Set("X-Ferry-Reply-Groups", "1")

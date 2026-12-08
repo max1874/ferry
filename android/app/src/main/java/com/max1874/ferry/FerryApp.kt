@@ -415,15 +415,7 @@ private fun TimelineScreen(
                     }
                 }
             } else {
-                val stopping = batch.phase == BulkRecallPhase.STOPPING
-                TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
-                    Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
-                }
-                Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!batch.busy) {
-                    SelectionActionsMenu(state, model)
-                }
+                SelectionToolbar(state, model)
             }
         }
         if (filtered != null) {
@@ -583,7 +575,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
                 Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (selection != null) SelectionSlot(selected, enabled = state.selectionActionsReady)
+                if (selection != null) SelectionSlot(selected, enabled = state.canChangeSelection)
             }
             MessageBubble(mine, padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 widthFraction = if (grouped) 1f else .9f, fill = message is FerryMessage.File) {
@@ -654,7 +646,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 is FerryMessage.File -> message.file.name
             }
             Box(Modifier.matchParentSize()
-                .toggleable(value = selected, enabled = state.selectionActionsReady, role = Role.Checkbox,
+                .toggleable(value = selected, enabled = state.canChangeSelection, role = Role.Checkbox,
                     onValueChange = { onToggleSelection() })
                 .semantics {
                     contentDescription = "Select message from ${message.senderName}: $description" +
@@ -871,6 +863,10 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
+        state.photosAsFilesNotice?.let {
+            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (state.preparingFile) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Preparing attachment…", Modifier.weight(1f))
@@ -891,8 +887,6 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
                                 DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
-                                Text("Pasted images: up to 16 MiB. Use Files for larger images.",
-                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         if (state.showsExpiry) ExpiryButton(state, model)

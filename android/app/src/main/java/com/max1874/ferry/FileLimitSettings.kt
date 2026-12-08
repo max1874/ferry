@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -39,8 +38,8 @@ fun FileLimitSettings(state: FerryUiState, model: FerryViewModel) {
     val panel = state.fileLimit
     val current = state.maxFileBytes
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Maximum file size", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-        Text("Applies to every device on this server. Existing files remain available after lowering the limit.")
+        SettingsSectionTitle("Maximum file size", "Server")
+        Text("Existing files remain available after lowering the limit.")
         if (state.currentDevice == null) {
             Text("Connect to a server to manage the maximum file size.")
             return@Column

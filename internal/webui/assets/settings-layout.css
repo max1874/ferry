@@ -11,7 +11,11 @@
 .settings-group { margin-block-start: 2rem; background: var(--soft); border: 1px solid var(--border); border-radius: 16px; }
 .settings-group-head, .settings-group > .access-settings { padding: 1rem clamp(.75rem, 3cqi, 1.5rem); }
 .settings-group-head h2 { margin: 0; scroll-margin-block-start: 1rem; font-size: 1.25rem; letter-spacing: -.025em; }
-.settings-group-head span { color: var(--muted); font-size: .8125rem; }
+.settings-section-head { display: flex; flex-wrap: wrap; align-items: baseline; align-content: start; gap: .25rem .75rem; }
+.settings-scope { color: var(--muted); font-size: .8125rem; font-weight: 400; line-height: 1.5; }
+.image-limit-range { display: flex; align-items: center; gap: .75rem; }
+#image-limit-slider { flex: 1; min-width: 0; padding: 0; accent-color: var(--contrast); }
+#image-limit-value { flex: none; min-width: 5.5ch; text-align: end; font-size: .875rem; font-variant-numeric: tabular-nums; }
 .settings-group > .access-settings { gap: 1rem; margin: 0; padding-block: 1.25rem; background: var(--base); border: 0; border-block-start: 1px solid var(--border); border-radius: 0; }
 .settings-group > .access-settings:last-child { border-radius: 0 0 15px 15px; }
 .settings-group h3, .settings-group h4 { margin: 0; font-size: 1.0625rem; line-height: 1.35; }
@@ -38,7 +42,9 @@
 @container settings (min-width: 35rem) {
   .settings-group .settings-split { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 2rem; }
   .settings-group .settings-with-preview { grid-template-rows: auto 1fr; row-gap: .75rem; }
-  .settings-with-preview > .settings-fields { grid-area: 1 / 2 / span 2; }
+  .settings-with-preview > .settings-section-head { grid-area: 1 / 1 / auto / span 2; }
+  .settings-with-preview > .settings-fields { grid-area: 2 / 2; }
+  .settings-with-preview > .appearance-preview { grid-area: 2 / 1; }
 }
 @media (pointer: coarse) {
   .settings-index a, .settings-detail summary, .settings-group .settings-split :is(.secondary, select, input:not([type=checkbox]), .settings-checks label) { min-height: 44px; }

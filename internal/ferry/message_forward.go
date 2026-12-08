@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -68,11 +70,6 @@ func (s *server) forwardMessage(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	// The JSON body is small, but its stored original may need a large disk copy.
-	if err := setFileDeadlines(w, false, limit); err != nil {
-		s.internalError(w, err)
-		return
-	}
 	message, err := s.store.forwardMessage(r.Context(), currentDevice(r), source, limit)
 	switch {
 	case errors.Is(err, ErrUnauthorized):
@@ -106,7 +103,7 @@ func readForwardSource(ctx context.Context, db rowQuerier, source forwardMessage
 		WHERE m.timeline_id=? AND m.id=?
 		AND NOT EXISTS(SELECT 1 FROM retractions WHERE message_id=m.id)
 		AND (m.expires_at IS NULL OR m.expires_at>?)`,
-		source.TimelineID, source.MessageID, time.Now().UTC().Format(time.RFC3339)))
+		source.TimelineID, source.MessageID, time.Now().UTC().Format(expiresAtLayout)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, errForwardSourceChanged
 	}
@@ -152,25 +149,33 @@ func (s *Store) forwardMessage(ctx context.Context, device Device, source forwar
 	if message.File.Size > limit {
 		return Message{}, fileTooLarge(limit)
 	}
-	opened, original, err := s.OpenFile(withTimeline(ctx, source.TimelineID), source.MessageID)
-	if errors.Is(err, ErrNotFound) {
-		return Message{}, errForwardSourceChanged
-	}
-	if err != nil {
-		return Message{}, err
-	}
-	defer original.Close()
-	if !sameForwardSource(message, opened) {
-		return Message{}, errForwardSourceChanged
-	}
-	// createFileForDevice allocates a fresh ID/blob and removes an unfinished
-	// copy on every failure. It never reuses the original blob's lifetime.
-	reader := &forwardFileReader{ctx: ctx, source: original, expected: message.File.Size}
-	return s.createFileForDevice(copyContext, device, message.File.Name, message.File.MediaType, limit, reader)
+	return s.createFileForDevice(copyContext, device, message.File.Name, message.File.MediaType, limit, s.linkForwardBlob(message))
 }
 
-// insertMessage calls this inside its content-write reservation, after all file
-// bytes have been copied but before publication. Source recall/edit, target
+func (s *Store) linkForwardBlob(message Message) blobMaterializer {
+	return func(path string) (int64, bool, error) {
+		if err := os.Link(filepath.Join(s.blobsDir, message.ID+".blob"), path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return 0, false, errForwardSourceChanged
+			}
+			return 0, false, fmt.Errorf("link blob: %w", err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return 0, true, fmt.Errorf("inspect linked blob: %w", err)
+		}
+		if !info.Mode().IsRegular() || info.Size() != message.File.Size {
+			return 0, true, errForwardSourceChanged
+		}
+		if err := syncArtifactDir(s.blobsDir); err != nil {
+			return 0, true, fmt.Errorf("sync blob directory: %w", err)
+		}
+		return info.Size(), true, nil
+	}
+}
+
+// insertMessage calls this inside its content-write reservation, after the blob
+// link is created but before publication. Source recall/edit, target
 // retirement/protection and credential revocation must win before commit.
 func checkForwardMessage(ctx context.Context, tx *sql.Tx) error {
 	guard, ok := ctx.Value(forwardMessageContextKey{}).(forwardMessageGuard)
@@ -199,24 +204,4 @@ func checkForwardMessage(ctx context.Context, tx *sql.Tx) error {
 		return errForwardTargetProtected
 	}
 	return nil
-}
-
-// A disconnected request stops the local stream too. An original truncated or
-// enlarged after OpenFile must not become a different, apparently valid copy.
-type forwardFileReader struct {
-	ctx            context.Context
-	source         io.Reader
-	expected, read int64
-}
-
-func (reader *forwardFileReader) Read(buffer []byte) (int, error) {
-	if err := reader.ctx.Err(); err != nil {
-		return 0, err
-	}
-	n, err := reader.source.Read(buffer)
-	reader.read += int64(n)
-	if reader.read > reader.expected || errors.Is(err, io.EOF) && reader.read != reader.expected {
-		return n, errForwardSourceChanged
-	}
-	return n, err
 }
