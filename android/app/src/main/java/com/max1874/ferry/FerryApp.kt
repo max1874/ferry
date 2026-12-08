@@ -884,8 +884,6 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(text = { Text("Photos") }, onClick = { menuOpen = false; onPickPhoto() }, leadingIcon = { ActionMenuIcon(photoIconPaths) })
                                 DropdownMenuItem(text = { Text("Files") }, onClick = { menuOpen = false; onPickFile() }, leadingIcon = { ActionMenuIcon(folderIconPaths) })
-                                Text("Pasted images: up to 16 MiB. Use Files for larger images.",
-                                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         if (state.showsExpiry) ExpiryButton(state, model)
