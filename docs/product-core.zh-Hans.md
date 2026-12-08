@@ -164,6 +164,9 @@
 - **Decided (Xalalau, 2026-12-05)**：Web、Android 和 iOS 的消息操作菜单按 Reply → Copy → Forward → Favorite → Tags → Edit → Delete 的相对顺序排列。各场景省略不可用的操作；文本选择紧邻 Copy，文件或文件组保存位于对应的文件操作位置，破坏性操作始终放在最后。
 - **Decided (Xalalau, 2026-12-05)**：未发送的编辑框文本按服务器、已认证设备和时间线保存在本地，跨应用重启及时间线切换保留。恢复不会发送内容；成功发送仅清理已提交的草稿版本，失败及后续输入保留文本。明确退役连接及本地存储错误的边界见[持久化文本草稿](composer-drafts.zh-Hans.md)。
 
+- **Decided（Max，2026-12-08，Xalalau 提出）**：**Settings → Timeline & sending** 中的 **Maximum image size** 是服务器共享设置：默认 16 MiB，可按 1 MiB 步长调至 1–64 MiB。每张超过该大小的新照片都按文件发送，原始字节与名称不变；同批其他照片仍按图片发送。客户端只统计已确认的降级，以一条批次提示说明数量和设置入口，部分失败重试时保留计数。移动滑块不会改变已存消息的图片/文件呈现方式；旧消息继续使用 8 MiB 预览边界，头像限制仍独立。粘贴的图片改为遵循服务器单文件上限，取代 2026-11-30 大文件决定中 Android 键盘粘贴的单独上限（[图片大小](image-size.zh-Hans.md)）。
+- **Decided（Max，2026-12-08，Xalalau 提出）**：Settings 保留按任务划分的组。Maximum file size 和 Link previews 移至 **Timeline & sending**，与 Maximum image size 放在一起。范围标签使用较小、较淡的文字，放在各节副标题或服务器控件旁；顶层任务标题不再包含范围标签（[设置](settings.zh-Hans.md)）。
+
 ## 当前明确不做
 
 - 好友、联系人、群管理、实时在线指示、已读回执和“正在输入”。

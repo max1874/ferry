@@ -281,6 +281,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
         if (p.ids.includes(ack.id) || (p.ids.length && p.serverBatch !== ack.batch_id)) throw new Error('Inconsistent upload receipt.');
         p.serverBatch = ack.batch_id;
         p.ids.push(ack.id); // Keep even if the view or grant changed while awaiting this ACK.
+        p.media.confirmed?.(ack, p.ids.length - 1);
         inFlight = false;
       }
       if (!eligible()) throw new Error('Send interrupted. Review the draft before sending.');
@@ -295,7 +296,7 @@ function createTimelineInteractions({quote: suppliedQuote, context, input, send,
         changed();
       }
       return;
-    } finally { p.uploading = null; }
+    } finally { p.uploading = null; if (current(p)) p.media.report?.(); }
     p.id = newID(); feedback = 'Submitting…'; changed();
     return exchange(p, {id:p.id, revision:p.revision, kind:'prompt', text:draft, file_ids:p.ids});
   }

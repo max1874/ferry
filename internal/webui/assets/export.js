@@ -338,7 +338,7 @@ const FerryExport = (() => {
         else parts = null; // Keep attachments available without a partial transcript.
       }
       for (const {id, file} of page.items) {
-        if (file) files.push({id, name: file.name, size: file.size});
+        if (file) files.push({id, name: file.name, size: file.size, ...(file.presentation === undefined ? {} : {presentation:file.presentation})});
       }
       if (!page.has_more) break;
     }
@@ -452,7 +452,7 @@ const FerryExport = (() => {
       copy.className = 'export-item-copy'; copy.append(label, details);
       button.append(createIcon([path], 'action-icon'), copy);
       const type = /\.png$/i.test(name) ? 'image/png' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : '';
-      const thumbnail = id && canPreviewImage(type, size);
+      const thumbnail = id && canPreviewImage(type, size, file.presentation);
       button.classList.toggle('has-thumbnail', !!thumbnail);
       async function show() {
         if (!thumbnail || !currentButton(button) || preview?.button === button) return;

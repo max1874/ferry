@@ -596,6 +596,10 @@ struct TimelineView: View {
                 Label(error, systemImage: "arrow.up.circle")
                     .foregroundStyle(.red).composerNotice()
             }
+            if let notice = model.imageSendNotice {
+                Label(notice, systemImage: "photo.on.rectangle.angled")
+                    .foregroundStyle(.secondary).composerNotice().accessibilityIdentifier("image-send-notice")
+            }
             if let selection = model.recallSelection, selection.attempted > 0 {
                 recallSummary(selection)
             }
@@ -638,7 +642,8 @@ struct TimelineView: View {
                     }
                     MessageInput(hint: model.replyDraft == nil ? model.agentHint : "Write your reply", text: $model.draft, isFocused: $composerFocused,
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
-                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler)
+                                 onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
+                                 onPasteImageProvider: { model.pasteImageProvider($0) })
                     HStack(alignment: .bottom, spacing: 10) {
                         microphoneButton
                         Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }

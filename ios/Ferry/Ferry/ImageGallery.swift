@@ -24,7 +24,7 @@ nonisolated enum GalleryIndex {
 }
 
 extension GalleryIndex {
-    /// Only previewable images (8 MiB or smaller) already listed in the view, in its order,
+    /// Only images allowed by their persisted presentation (or the legacy limit), in the view's order,
     /// minus failed previews. The caller removes collapsed groups.
     @MainActor static func eligible(_ rows: [MessagePayload], images: [String: UIImage?]) -> [MessagePayload] {
         rows.filter { row in
@@ -73,7 +73,8 @@ struct ImageGallery: View {
 
     @ViewBuilder private func page(_ message: MessagePayload, index: Int) -> some View {
         let name = message.file?.name ?? "image"
-        let window = GalleryIndex.window(count: entries.count, index: index, automatic: prefs.autoImages).map { entries[$0] }
+        let window = GalleryIndex.window(count: entries.count, index: index, automatic: prefs.autoImages)
+            .map { entries[$0] }.filter { $0.id == message.id || ($0.file?.size ?? 0) <= FileInfo.previewLimit }
         Group {
             switch model.images[message.id] {
             case .some(.some(let decoded)):
@@ -84,6 +85,9 @@ struct ImageGallery: View {
                 ProgressView().tint(.white).accessibilityLabel("Loading image")
             }
         }
+        .id(message.id)
+        .onAppear { model.showImage(message.id) }
+        .onDisappear { model.hideImage(message.id) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(.rect)
         .onTapGesture { current = nil }

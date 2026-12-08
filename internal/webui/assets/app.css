@@ -205,6 +205,8 @@ body.compact-sidebar { --content-left: 56px; }
 .message-image { width: fit-content; max-width: 100%; margin: 0; overflow: hidden; border-radius: 20px; }
 /* Until the bytes arrive the <img> has no src, and the browser draws its
    broken-image icon and alt text: a loading image looked like a failed one. */
+.message-image.is-deferred { display: grid; place-items: center; min-height: 118px; background: var(--hover); }
+.message-image.is-deferred .preview-image { margin: 0; }
 .message-image.is-loading { min-width: 176px; min-height: 118px; display: grid; place-items: center; background: var(--hover); }
 .message-image.is-loading img { display: none; }
 .message-image.is-loading::after { width: 22px; height: 22px; content: ""; border: 2px solid var(--border); border-top-color: var(--muted); border-radius: 50%; animation: image-spin .8s linear infinite; }

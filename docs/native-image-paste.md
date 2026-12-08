@@ -7,6 +7,7 @@
 - **Observed (Max, 2026-10-11, FerryDrop build 4)**: a screenshot copied on the iPhone could not be pasted into the FerryDrop message field. Image paste existed only in the Web app (2026-09-01, `web-attachment-picker.md`), whose scope excluded the native apps; that was the boundary of one task, not a product decision.
 - **Decided (Max, 2026-10-11)**: pasting an image is basic behaviour; iOS, Android and the Web must all support it.
 - Done means: with only an image on the system clipboard, the system Paste command in the message field turns it into the composer's single attachment, sending it produces an image message that every client previews, and pasted text still pastes as text.
+- **Decided (Max, 2026-12-08)**: a pasted photo larger than [Maximum image size](image-size.md) arrives as a file card with its original bytes, like any other photo.
 
 ## Why the old fields could not do it
 
@@ -14,12 +15,15 @@
 - Android: Compose `contentReceiver` only works on the `TextFieldState` text field; the value-based `OutlinedTextField` cannot receive non-text content.
 - iOS uploads always said `Content-Type: application/octet-stream`. The Server stores the part's Content-Type as the message's media type and every client previews only `image/*`, so even a picked photo from iOS arrived as a file card. Picked files now send the type of their filename extension.
 
-## Mechanism
+## Current mechanism
 
-- iOS: the message field is a `UITextView` (`MessageInput.swift`). `paste(_:)` takes the first image off the pasteboard; PNG, JPEG, GIF and WebP keep their bytes, anything else (HEIC, TIFF) is re-encoded as PNG when it has alpha and JPEG otherwise. The bytes live in the selection (`SelectedFile.Contents.pasted`) because no file owns them. The pasteboard is read only inside the user's own Paste command, so iOS shows no paste prompt and Ferry still never reads the clipboard on its own.
-- Android: the field is the `TextFieldState` `OutlinedTextField` with `contentReceiver`. The first content URI of an image clip goes to `FerryViewModel.pasteContent`, which reads its bytes at once (`ContentStore.snapshot`): the system revokes the app's read grant on a clipboard URI as soon as anything else is copied, so the bytes cannot wait for Send. Text that arrives together with an image is dropped, as on the Web. The field owns its text and reports edits to the model; the model writes back only to empty it after a send or a session reset.
-- Both platforms reuse the existing single attachment slot, size limit (64 MB), remove control and file upload.
-- **Observed (current source)**: that slot has since become a queue of files; a pasted image joins it like a picked file. On iOS the **+** menu fills the same queue from **Photos** (several photos and videos) or **Files** (several files). See the [product core](product-core.md#product-principles).
+- iOS uses a UITextView (MessageInput.swift). Only the user's explicit Paste command reads image content. It first asks an image item provider for a file representation and copies that file into owned private disk storage before the provider callback ends. PNG, JPEG, GIF, WebP, HEIC and HEIF keep their supplied bytes and MIME type (the Server renders HEIC and HEIF for browsers, as for Photos); if only that encoded data is offered, Ferry stages it to disk. Other formats, such as TIFF or an app's private type, are re-encoded as PNG when they have alpha and JPEG otherwise, so every client can preview the result. A UIImage-only source has no original encoded file to preserve, so the existing PNG/JPEG fallback encodes once.
+- Android uses the TextFieldState OutlinedTextField with contentReceiver. The first image content URI goes to FerryViewModel.pasteContent, which immediately creates a diskSnapshot while the temporary read grant is valid. Clipboard replacement cannot invalidate the queued copy. Text delivered together with an image is dropped, as on Web. The previous 16 MiB in-memory clipboard ceiling no longer rejects an otherwise admissible image.
+- A pasted image joins the existing ordered file queue. Paste never sends and does not erase the text draft. The ordinary Maximum file size governs admission; the separate [Maximum image size](image-size.md) classifies each confirmed new upload as a photo or an ordinary file, preserving bytes/name/MIME. Only photos above that threshold contribute to the aggregate completion notice. A partial retry does not count already confirmed originals again.
+- Removing or discarding a queued file releases its private copy; cancellation retires pending provider callbacks and partial copies. Native transfers remain foreground-only. The iOS Photos menu requests the system's current representation; neither Photos nor a clipboard provider guarantees access to the original library asset, so Ferry preserves the representation it actually receives rather than claiming impossible original-byte identity.
+- On iOS the **+** menu fills the same queue from **Photos** (several photos and videos) or **Files** (several files). See the [product core](product-core.md#product-principles) and [large-file boundaries](large-files.md).
+
+The dated acceptance results below describe the original paste feature, not validation of these newer image-policy or disk-snapshot changes.
 
 ## Pitfalls met during verification
 

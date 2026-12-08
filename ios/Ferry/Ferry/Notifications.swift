@@ -387,7 +387,7 @@ struct NotificationSettingsSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
-            Text("Notifications")
+            SettingsSectionHeader(title: "Notifications", scope: "This device")
         } footer: {
             Text("iOS decides when Ferry can check in the background; notifications may be late.")
         }

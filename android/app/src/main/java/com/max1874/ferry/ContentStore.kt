@@ -5,7 +5,7 @@ import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -14,9 +14,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 
 /**
- * A picked file is read from [uri] when it is sent. A pasted image carries its
- * [bytes] instead, because its read grant does not last that long, and a
- * dropped file its private disk copy, [droppedFile], for the same reason.
+ * A picked file is read from [uri] when sent. Clipboard and dropped files keep
+ * a private disk snapshot, [droppedFile], because their grants are temporary.
+ * [bytes] is reserved for generated in-memory attachments such as pasted text.
  */
 data class SelectedContent(
     val uri: String,
@@ -29,9 +29,6 @@ data class SelectedContent(
     fun open(store: ContentStore): InputStream = droppedFile?.open() ?: bytes?.inputStream() ?: store.open(uri)
 }
 
-// Clipboard snapshots remain bounded even when the server admits large streamed files.
-internal const val MAX_PASTED_IMAGE_BYTES = 16L shl 20
-
 interface ContentStore {
     suspend fun describe(uri: String): SelectedContent
     fun open(uri: String): InputStream
@@ -40,31 +37,11 @@ interface ContentStore {
     fun delete(uri: String): Boolean
 
     /**
-     * Reads a selection into memory now. The system revokes an app's read
-     * grant on a clipboard item as soon as anything else is copied, so a pasted
-     * image cannot wait until it is sent.
+     * Preserve a clipboard URI before its grant expires. The unlinked disk snapshot
+     * uses the server's transfer bound and never buffers a large photo in memory.
      */
-    suspend fun snapshot(uri: String): SelectedContent {
-        val described = describe(uri)
-        fun tooLarge(): Nothing = throw FerryApiException(413, "payload_too_large",
-            "Images above 16 MiB cannot be pasted. Attach the image from Files instead.")
-        if (described.size != null && described.size > MAX_PASTED_IMAGE_BYTES) tooLarge()
-        val bytes = try { open(uri).use { input ->
-            val buffer = ByteArrayOutputStream()
-            val chunk = ByteArray(256 * 1024)
-            while (true) {
-                val count = input.read(chunk)
-                if (count < 0) break
-                currentCoroutineContext().ensureActive()
-                if (buffer.size().toLong() + count > MAX_PASTED_IMAGE_BYTES) tooLarge()
-                buffer.write(chunk, 0, count)
-            }
-            buffer.toByteArray()
-        } } catch (_: OutOfMemoryError) {
-            throw FerryApiException(413, "payload_too_large", "This image is too large to paste. Attach it from Files instead.")
-        }
-        return described.copy(size = bytes.size.toLong(), bytes = bytes)
-    }
+    suspend fun snapshot(uri: String, cacheDir: File, limit: Long): SelectedContent =
+        stageDrop(uri, cacheDir, limit)
 }
 
 // Completion is too late: the job cannot finish while a provider call or pipe read is stuck.

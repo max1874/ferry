@@ -80,6 +80,8 @@ final class AppModel {
     private var catalogTicket: UUID?
     private(set) var currentDevice: Device?
     private(set) var maxFileBytes: Int64 = SelectedFile.maximumBytes
+    private(set) var maxImageBytes: Int64 = ImageLimitFormat.defaultBytes
+    private(set) var supportsImageLimit = false
     /// The server-wide link preview switch: off until the server says otherwise.
     private(set) var linkPreviews = false
     private(set) var supportsSenderNames = false
@@ -99,6 +101,8 @@ final class AppModel {
     var preparingFiles: Bool { prepareTask != nil }
     private(set) var statusMessage: String?
     private(set) var sendError: String?
+    private var imageSendReport = ImageSendReport()
+    var imageSendNotice: String? { isSending ? nil : imageSendReport.summary }
     private(set) var credentialWarning: String?
     private(set) var isSending = false
     private(set) var upload: UploadProgress?
@@ -108,6 +112,11 @@ final class AppModel {
     /// or the decode failed and the row should stay on its file card instead of
     /// retrying on every redraw.
     private(set) var images: [String: UIImage?] = [:]
+    private var imageCacheOrder: [String] = []
+    static let imageCacheBytes = 32 << 20
+    /// Images on screen, counted per view. Eviction skips them: a visible row that lost its image
+    /// would show its placeholder, load again and evict the next one, without end.
+    private var shownImages: [String: Int] = [:]
     /// `nil` outside selection mode.
     private(set) var recallSelection: RecallSelection?
 
@@ -116,6 +125,7 @@ final class AppModel {
     var exporting: Bool { exportTask != nil || exportZIPTask != nil }
     private(set) var previewMemory = LinkPreviewMemory()
     private let previewReads = PreviewReadLane()
+    private let imagePreviewReads = PreviewReadLane()
     let playback = AttachmentPlayback()
     let voice: VoiceRecording
     let camera: CameraCapture
@@ -159,9 +169,15 @@ final class AppModel {
     private var messageStates: [String: MessageState] = [:]
     private(set) var retracting: Set<String> = []
     private var fileLimitWrite: (id: UUID, task: Task<Int64, Error>)?
+    private var imageLimitWrite: (id: UUID, task: Task<Int64, Error>)?
+    private var imageLimitRevision: UInt64 = 0
     private var accessWrite: (id: UUID, task: Task<AccessPolicy, Error>)?
     private var generation = UUID() {
-        didSet { accessWrite?.task.cancel(); accessWrite = nil; fileLimitWrite?.task.cancel(); fileLimitWrite = nil }
+        didSet {
+            accessWrite?.task.cancel(); accessWrite = nil
+            fileLimitWrite?.task.cancel(); fileLimitWrite = nil
+            imageLimitWrite?.task.cancel(); imageLimitWrite = nil
+        }
     }
     var sessionID: UUID { generation }
     private var loadingImages: Set<String> = []
@@ -380,6 +396,7 @@ final class AppModel {
         }
         let current = generation
         if let preview = playback.owner, files.contains(where: { $0.id.uuidString == preview.messageID }) { playback.stop() }
+        if !files.contains(where: { $0.assignedToSend }) { imageSendReport = ImageSendReport() }
         let expiry = expiryChoice
         let newCount = files.filter { !$0.assignedToSend }.count
         let batch = newCount > 1 ? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() : nil
@@ -434,6 +451,7 @@ final class AppModel {
                     let message = try await task.value
                     guard current == generation else { return }
                     append([ownReceipt(message)])
+                    imageSendReport.record(original: file, receipt: message)
                     files.removeAll { $0.id == id }
                     confirmed += file.size
                     resetExpiry()
@@ -704,16 +722,29 @@ final class AppModel {
         } catch { sendError = error.localizedDescription }
     }
 
-    /// An image pasted into the message field joins the same queue as a picked
-    /// file, so sending, removing and the size limit stay one path.
+    /// A file representation is copied while the provider owns it; no encoded image is held for Send.
+    func pasteImageProvider(_ provider: NSItemProvider) {
+        guard let type = ImagePasteIntake.type(of: provider) else { return }
+        let limit = maxFileBytes
+        _ = prepareFiles(count: 1) { _ in
+            try await DropIntake.load(provider, limit: limit, preferredType: type)
+        }
+    }
+
+    /// Fallback for a pasteboard that offers only in-memory image data.
     func pasteImage(_ image: PastedImage) {
         guard canQueue(1) else { return }
-        guard Int64(image.data.count) <= min(maxFileBytes, TransferIO.pasteLimit) else {
-            sendError = TransferIO.overLimit("Pasted image", limit: min(maxFileBytes, TransferIO.pasteLimit)).localizedDescription
+        guard Int64(image.data.count) <= maxFileBytes else {
+            sendError = TransferIO.overLimit("Pasted image", limit: maxFileBytes).localizedDescription
             return
         }
-        files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
-        sendError = nil
+        if Int64(image.data.count) > TransferIO.pasteLimit {
+            let limit = maxFileBytes
+            _ = prepareFiles(count: 1) { _ in try await ImagePasteIntake.snapshot(image, limit: limit) }
+        } else {
+            files.append(SelectedFile(pasted: image.data, name: "image.\(image.filenameExtension)", mediaType: image.mediaType))
+            sendError = nil
+        }
     }
 
     /// A paste only queues an opaque UTF-8 file; Send still owns publication and the text draft is unchanged.
@@ -1613,7 +1644,7 @@ final class AppModel {
         downloadTasks.values.forEach { $0.cancel() }
         previewTasks.values.forEach { $0.cancel() }
         senderPhotoTasks.values.forEach { $0.cancel() }
-        images = [:]; senderPhotos = [:]; accessPassword = ""
+        images = [:]; imageCacheOrder = []; senderPhotos = [:]; accessPassword = ""
         if recallSelection?.isBusy == true { cancelRecallSelection() }
         else { recallSelection = nil }
     }
@@ -1624,10 +1655,8 @@ final class AppModel {
         else { await start() }
     }
 
-    /// Fetches an image attachment once. The row asks on appear; a message that
-    /// already has an entry -- decoded or failed -- is never fetched again, and
-    /// a response that outlives its session is discarded rather than written
-    /// into the timeline that replaced it.
+    /// Fetches an image once while its bounded cache entry is present. A failed decode stays a file card.
+    /// Late reads cannot enter a new session; compressed reads and thumbnail decoding share one lane.
     func loadImage(for message: MessagePayload) async {
         guard let file = message.file, file.canPreview, isActive, !localLock.locked else { return }
         guard images[message.id] == nil, !loadingImages.contains(message.id) else { return }
@@ -1636,17 +1665,47 @@ final class AppModel {
         loadingImages.insert(message.id)
         defer { if current == generation { loadingImages.remove(message.id); previewTasks[message.id] = nil } }
         do {
-            let task = Task { [client] in try await client.attachment(endpoint: endpoint, token: token, path: file.downloadURL) }
-            previewTasks[message.id] = task
-            let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-            guard data.count <= FileInfo.previewLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
-            let decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600)
-            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
-            images[message.id] = decoded.map { UIImage(cgImage: $0) }
+            // One compressed image and one bounded decode at a time, including gallery/favorites reads.
+            try await imagePreviewReads.read {
+                guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
+                      messageStates[message.id] != .retracted else { throw CancellationError() }
+                let task = Task { [client] in try await client.attachment(endpoint: endpoint, token: token, file: file) }
+                previewTasks[message.id] = task
+                defer { if current == generation { previewTasks[message.id] = nil } }
+                let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                guard data.count <= file.previewByteLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
+                let decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600)
+                guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
+                      messageStates[message.id] != .retracted else { return }
+                rememberImage(decoded.map { UIImage(cgImage: $0) }, for: message.id)
+            }
         } catch {
-            guard current == generation, isActive, !localLock.locked, !Task.isCancelled, messageStates[message.id] != .retracted else { return }
-            images[message.id] = UIImage?.none
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
+                  messageStates[message.id] != .retracted else { return }
+            rememberImage(nil, for: message.id)
         }
+    }
+
+    func showImage(_ id: String) { shownImages[id, default: 0] += 1 }
+    func hideImage(_ id: String) {
+        guard let count = shownImages[id] else { return }
+        shownImages[id] = count > 1 ? count - 1 : nil
+    }
+
+    /// Off-screen images go oldest first; images on screen stay even over budget, which the screen bounds.
+    private func rememberImage(_ image: UIImage?, for id: String) {
+        images[id] = .some(image)
+        imageCacheOrder.removeAll { $0 == id }; imageCacheOrder.append(id)
+        func cost(_ key: String) -> Int {
+            guard let value = images[key] ?? nil, let pixels = value.cgImage else { return 0 }
+            return pixels.bytesPerRow * pixels.height
+        }
+        var bytes = imageCacheOrder.reduce(0) { $0 + cost($1) }, evicted = Set<String>()
+        for key in imageCacheOrder where key != id && shownImages[key] == nil {
+            guard bytes > Self.imageCacheBytes || imageCacheOrder.count - evicted.count > 64 else { break }
+            bytes -= cost(key); images.removeValue(forKey: key); evicted.insert(key)
+        }
+        imageCacheOrder.removeAll(where: evicted.contains)
     }
 
     /// A disk-backed download remains alive only while the native exporter owns it.
@@ -1801,6 +1860,40 @@ final class AppModel {
         return value
     }
 
+    func readImageLimit() async throws -> Int64 {
+        guard supportsImageLimit else { throw TransferIssue("Update the Ferry server to change maximum image size.") }
+        let current = generation
+        if let pending = imageLimitWrite {
+            _ = await pending.task.result
+            guard current == generation else { throw CancellationError() }
+            if imageLimitWrite?.id == pending.id { imageLimitWrite = nil }
+        }
+        imageLimitRevision &+= 1
+        let revision = imageLimitRevision
+        let value = try await foreground { try await $0.imageLimit(endpoint: $1, token: $2) }
+        guard revision == imageLimitRevision else { throw CancellationError() }
+        guard ImageLimitFormat.valid(value) else { throw FerryClient.ClientError.invalidResponse }
+        maxImageBytes = value
+        return value
+    }
+
+    func saveImageLimit(_ bytes: Int64) async throws -> Int64 {
+        try Task.checkCancellation()
+        guard supportsImageLimit, ImageLimitFormat.valid(bytes) else { throw TransferIssue(ImageLimitFormat.rangeMessage) }
+        guard imageLimitWrite == nil else { throw TransferIssue("Wait for the maximum image size change to finish.") }
+        let current = generation, expected = maxImageBytes, id = UUID()
+        imageLimitRevision &+= 1
+        let task = Task { try await self.foreground { try await $0.setImageLimit(endpoint: $1, token: $2, bytes: bytes, expected: expected) } }
+        imageLimitWrite = (id, task)
+        defer { if imageLimitWrite?.id == id { imageLimitWrite = nil } }
+        let value = try await task.value
+        guard current == generation else { throw CancellationError() }
+        guard value == bytes else { throw FerryClient.ClientError.invalidResponse }
+        maxImageBytes = value
+        try Task.checkCancellation()
+        return value
+    }
+
     /// Reads or sets the server-wide link preview switch; the server's answer is the new state.
     func refreshLinkPreviews(set enabled: Bool? = nil) async throws {
         let current = generation
@@ -1869,6 +1962,8 @@ final class AppModel {
         downloadTasks.values.forEach { $0.cancel() }; downloadTasks = [:]
         previewTasks.values.forEach { $0.cancel() }; previewTasks = [:]
         maxFileBytes = SelectedFile.maximumBytes
+        maxImageBytes = ImageLimitFormat.defaultBytes; supportsImageLimit = false
+        imageSendReport = ImageSendReport()
         linkPreviews = false
         supportsSenderNames = false; supportsSenderPhotos = false
         profileSyncTask?.cancel(); profileSyncTask = nil; profileNameDirty = false; profilePhotoDirty = false
@@ -1878,7 +1973,7 @@ final class AppModel {
         sessionConfirmed = false
         currentDevice = nil
         messages = []
-        images = [:]
+        images = [:]; imageCacheOrder = []
         loadingImages = []
         cursor = 0
         retractionCursor = 0
@@ -1904,6 +1999,7 @@ final class AppModel {
 
     private func authenticate(generation current: UUID) async {
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return }
+        let imageRevision = imageLimitRevision
         do {
             let info = try await client.sessionInfo(endpoint: endpoint, token: token)
             guard current == generation, isActive, !localLock.locked else { return }
@@ -1913,6 +2009,10 @@ final class AppModel {
             restoreComposerDraft()
             loadTimelines()
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
+            supportsImageLimit = info.supportsImageLimit
+            if imageRevision == imageLimitRevision {
+                maxImageBytes = info.max_image_bytes.flatMap { ImageLimitFormat.valid($0) ? $0 : nil } ?? ImageLimitFormat.defaultBytes
+            }
             linkPreviews = info.link_previews ?? false
             supportsSenderNames = info.senderNames; supportsSenderPhotos = info.senderPhotos
             supportsReplies = info.replies; supportsReplyGroups = info.replyGroups
@@ -2588,6 +2688,7 @@ final class AppModel {
                                            captionRevision: revision)
         media.total = total; media.captionRevision = revision
         let started = media
+        if existing == nil { imageSendReport = ImageSendReport() }
         agent.media = started
         agent.pending = AgentSubmission(id: "", draft: caption, draftRevision: revision, media: true)
         isSending = true; sendError = nil; uploadTicket = UUID()
@@ -2618,6 +2719,7 @@ final class AppModel {
                 guard live() else { return }
                 guard message.kind == .file, !ids.contains(message.id) else { throw TransferIssue("Inconsistent upload receipt.") }
                 append([ownReceipt(message)])
+                imageSendReport.record(original: entry, receipt: message)
                 ids.append(message.id); bytes += entry.size // Kept even if the view changes while awaiting this ACK.
                 agent.media?.ids = ids; agent.media?.bytes = bytes; agent.media?.inFlight = nil
                 removeFile(entry.id)

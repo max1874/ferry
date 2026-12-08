@@ -25,16 +25,24 @@ sealed interface LastSeen {
 }
 data class SenderProfile(val id: String, val photo: String? = null, val displayName: String? = null)
 class DevicePhoto(val bytes: ByteArray, val revision: String?)
-data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false, val previewDismissal: Boolean = false, val textHistory: Boolean = false)
+data class ServerFeatures(val senderNames: Boolean = false, val senderPhotos: Boolean = false, val search: Boolean = false, val replies: Boolean = false, val replyGroups: Boolean = false, val previewDismissal: Boolean = false, val textHistory: Boolean = false, val imageLimit: Boolean = false)
 
 data class FerryFile(
     val name: String,
     val mediaType: String,
     val size: Long,
     val downloadUrl: String,
+    val presentation: FilePresentation? = null,
 ) {
-    val canPreviewInline: Boolean get() = mediaType.startsWith("image/") && size in 1..MAX_INLINE_IMAGE_BYTES
-    companion object { const val MAX_INLINE_IMAGE_BYTES = 8L shl 20 }
+    val canPreviewInline: Boolean get() = mediaType.startsWith("image/") && when (presentation) {
+        FilePresentation.File -> false
+        FilePresentation.Image -> size in 1..MAX_INLINE_IMAGE_BYTES
+        null -> size in 1..LEGACY_INLINE_IMAGE_BYTES
+    }
+    companion object {
+        const val LEGACY_INLINE_IMAGE_BYTES = 8L shl 20
+        const val MAX_INLINE_IMAGE_BYTES = FerryImageLimit.MAX_BYTES
+    }
 }
 
 /** A reply's quoted original. When it was recalled, expired or cleaned up only [id] remains, with [available] false. */
@@ -131,7 +139,7 @@ sealed interface FerryMessage {
 
 data class AccessClaim(val device: FerryDevice, val token: String)
 data class SessionInfo(val device: FerryDevice, val maxFileBytes: Long = FerryJson.LEGACY_MAX_FILE_BYTES, val features: ServerFeatures = ServerFeatures(),
-                       val linkPreviews: Boolean = false)
+                       val linkPreviews: Boolean = false, val maxImageBytes: Long = FerryImageLimit.DEFAULT_BYTES)
 data class FavoriteChange(val id: String, val favorite: Boolean, val sequence: Long)
 data class MessagesPage(val messages: List<FerryMessage>, val nextCursor: Long,
                         val retractedIds: List<String> = emptyList(), val nextRetractionCursor: Long = 0,
@@ -179,6 +187,24 @@ object FerryJson {
     fun sessionFileLimit(bytes: ByteArray): Long = decode(bytes) {
         if (it.has("max_file_bytes")) fileLimit(it) else LEGACY_MAX_FILE_BYTES
     }
+
+    fun sessionImageLimit(bytes: ByteArray, supported: Boolean): Long = decode(bytes) {
+        if (supported || it.has("max_image_bytes")) imageLimit(it) else FerryImageLimit.DEFAULT_BYTES
+    }
+
+    fun imageLimit(bytes: ByteArray): Long = decode(bytes, ::imageLimit)
+
+    private fun imageLimit(root: JSONObject): Long {
+        val value = when (val raw = root.get("max_image_bytes")) {
+            is Long -> raw
+            is Int -> raw.toLong()
+            else -> throw FerryProtocolException("Invalid max_image_bytes")
+        }
+        return value.takeIf(FerryImageLimit::valid) ?: throw FerryProtocolException("Invalid max_image_bytes")
+    }
+
+    fun imageLimitBody(value: Long, expected: Long): ByteArray = JSONObject().put("max_image_bytes", value)
+        .put("expected_max_image_bytes", expected).toString().toByteArray(Charsets.UTF_8)
 
     /** Absent on servers without the switch, which have no link previews either. */
     fun sessionLinkPreviews(bytes: ByteArray): Boolean = decode(bytes) { it.optBoolean("link_previews", false) }
@@ -430,9 +456,18 @@ object FerryJson {
                 if (size < 0 || size > MAX_FILE_BYTES) throw FerryProtocolException("Invalid file size")
                 val downloadUrl = requiredString(file, "download_url")
                 if (downloadUrl != "/api/v1/files/$id") throw FerryProtocolException("Invalid file download URL")
+                val mediaType = requiredString(file, "media_type")
+                val presentation = if (!file.has("presentation")) null else when (file.get("presentation")) {
+                    "image" -> FilePresentation.Image
+                    "file" -> FilePresentation.File
+                    else -> null // A newer server's value keeps the legacy preview rule instead of failing the page.
+                }
+                if (presentation != null && (!mediaType.startsWith("image/") ||
+                        presentation == FilePresentation.Image && size > FerryImageLimit.MAX_BYTES))
+                    throw FerryProtocolException("Inconsistent file presentation")
                 FerryMessage.File(
                     id, sequence, sender, senderKind, createdAt,
-                    FerryFile(requiredString(file, "name"), requiredString(file, "media_type"), size, downloadUrl),
+                    FerryFile(requiredString(file, "name"), mediaType, size, downloadUrl, presentation),
                     mine, senderProfile(value),
                     (value.opt("batch_id") as? String)?.also(::requireId), expiresAt, TagJson.messageTags(value), agent = agent, replyMarkup = markup,
                     menuSequence = if (agent && value.has("edit_sequence")) integer(value, "edit_sequence").also { if (it < 0) throw FerryProtocolException("Invalid menu version") } else 0,

@@ -860,6 +860,10 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
             Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
         }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
+        state.photosAsFilesNotice?.let {
+            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (state.preparingFile) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Preparing attachment…", Modifier.weight(1f))

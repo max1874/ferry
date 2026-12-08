@@ -17,7 +17,7 @@ type ListedDevice struct {
 
 // Profile changes reach old rows when history is read again. The legacy
 // projection deliberately uses messageColumns and scanMessage instead.
-const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id, m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at,
+const modernMessageColumns = `m.sequence, m.id, m.kind, m.sender_name, m.sender_kind, m.sender_device_id, m.text_body, m.file_name, m.media_type, m.file_size, m.blob_name, m.created_at, m.file_presentation,
 	COALESCE((SELECT p.revision FROM device_photos p WHERE p.device_id = m.sender_device_id), ''),
 	COALESCE((SELECT n.name FROM device_names n WHERE n.device_id = m.sender_device_id), ''),
 	COALESCE(e.sequence, 0), COALESCE(e.edited_by, ''),

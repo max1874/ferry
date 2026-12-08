@@ -11,6 +11,33 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var photoError: String?
     @State private var previewLimits = false
+    @State private var imageLimitDraft: Int64?
+
+    private var serverSharingSettings: some View {
+        Group {
+            Section {
+                if model.currentDevice != nil { FileLimitControls(model: model, session: model.sessionID) }
+                else { Text("Connect to a server to manage the maximum file size.").font(.footnote) }
+                Text("Existing files remain available. Transfers run while Ferry is open.").font(.footnote)
+            } header: { SettingsSectionHeader(title: "Maximum file size", scope: "Server") }
+            Section {
+                if model.currentDevice == nil {
+                    Text("Connect to a server to manage the maximum image size.").font(.footnote)
+                } else if model.supportsImageLimit {
+                    ImageLimitControls(model: model, session: model.sessionID, draft: $imageLimitDraft)
+                } else {
+                    Text("Update the Ferry server to set maximum image size.").font(.footnote)
+                }
+                Text("Photos above this limit are sent as ordinary files, with the same bytes, name and type. Maximum file size still applies. Existing messages keep their presentation.").font(.footnote)
+                Text("Larger image previews use more memory and bandwidth. Supported formats and pixel limits still apply.").font(.footnote)
+            } header: { SettingsSectionHeader(title: "Maximum image size", scope: "Server") }
+            Section {
+                if model.currentDevice != nil { LinkPreviewControls(model: model).id(model.sessionID) }
+                else { Text("Connect to a server to manage link previews.").font(.footnote) }
+                Text("Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links from any device point to.").font(.footnote)
+            } header: { SettingsSectionHeader(title: "Link previews", scope: "Server") }
+        }
+    }
 
     var body: some View {
         Form {
@@ -36,7 +63,7 @@ struct SettingsView: View {
                 Text("Your display name and photo are shared beside this device’s messages when the server supports them. The original device name stays visible. Choose a PNG or JPEG up to 2 MiB and 4096 pixels per side.")
             }
             NotificationSettingsSection(model: model)
-            Section("Appearance") {
+            Section {
                 Picker("Theme", selection: prefs.$theme) {
                     Text("System").tag(LocalPreferences.Theme.system)
                     Text("Light").tag(LocalPreferences.Theme.light)
@@ -62,7 +89,7 @@ struct SettingsView: View {
                         ChatText(text: AttributedString("See you at the pier.")).messageBubble(mine: true)
                     }.font(prefs.textSize.font)
                 }.padding(.vertical, 6)
-            }
+            } header: { SettingsSectionHeader(title: "Appearance", scope: "This device") }
             Section {
                 Toggle("Group files sent together", isOn: prefs.$groupFiles)
                 Toggle("YouTube video previews", isOn: prefs.$autoYouTubeThumbnails).disabled(!model.linkPreviews)
@@ -71,13 +98,14 @@ struct SettingsView: View {
                     Text("Preview automatically").tag(true); Text("Tap to preview").tag(false)
                 }
                 DisclosureGroup("Preview limits & privacy", isExpanded: $previewLimits) {
-                    Text("Images over 8 MiB remain downloads. When link previews are on for this server, it fetches previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s IP address and video ID.").font(.footnote)
+                    Text("New photos use the maximum image size saved when they are sent. Older messages keep the legacy 8 MiB preview limit. Supported formats and pixel limits still apply. When link previews are on, the server fetches previews and video titles. Video thumbnails load from i.ytimg.com, sharing this device’s IP address and video ID.").font(.footnote)
                 }
                 TimelineContentPreview(automaticImages: prefs.autoImages, groupFiles: prefs.groupFiles,
-                    linkCards: model.linkPreviews, videoPreviews: prefs.autoYouTubeThumbnails)
+                    linkCards: model.linkPreviews, videoPreviews: prefs.autoYouTubeThumbnails,
+                    imageLimit: imageLimitDraft ?? (model.supportsImageLimit ? model.maxImageBytes : Int64(FileInfo.previewLimit)))
             } header: {
                 SettingsGroupHeader(group: "Timeline & sending", scope: "This device · All timelines", section: "Timeline content")
-            } footer: { Text("Images over 8 MiB remain downloads.") }
+            } footer: { Text("The example uses 2 MiB and 24 MiB photos. Change Maximum image size below to see how each new photo would be shown.") }
             Section {
                 Toggle("Favorites", isOn: prefs.$favorites)
                 Text("Off hides stars and the Favorites screen here. Other devices still see your stars.").font(.footnote)
@@ -93,7 +121,7 @@ struct SettingsView: View {
                 Text("Off hides the expiry timer, so new messages don’t expire. Badges stay on expiring messages: the server still deletes them.").font(.footnote)
                 Toggle("Auto-cleanup", isOn: prefs.$autoCleanup)
                 Text("Off hides Auto-cleanup in ⋯ and beside the timeline name. Auto-cleanup set on the server keeps running.").font(.footnote)
-            } header: { Text("Timeline features") } footer: {
+            } header: { SettingsSectionHeader(title: "Timeline features", scope: "This device · All timelines") } footer: {
                 Text("Off hides a feature on this device only. Nothing changes on the server.")
             }
             Section {
@@ -104,35 +132,28 @@ struct SettingsView: View {
                         Text("Queue a .txt directly").tag(false)
                     }
                 }
-            } header: { Text("Writing and sending") }
+            } header: { SettingsSectionHeader(title: "Writing and sending", scope: "This device · All timelines") }
             footer: { Text("Pasting never sends. Choosing a file keeps the existing draft.") }
+            serverSharingSettings
             Section {
-                AuthenticationGroup(title: "Local app lock", purpose: "Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.") {
-                    LocalLockControls(lock: model.localLock)
-                    Text("Creating, regenerating or revoking API or AI tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.")
-                        .font(.footnote)
-                    Text("On iOS, this lock activates whenever Ferry goes to the background and discards the reply draft.").font(.footnote)
-                }
+                Text("Ask for this password when opening FerryDrop on this device. This gate does not encrypt data or protect the server.").font(.footnote)
+                LocalLockControls(lock: model.localLock)
+                Text("Creating, regenerating or revoking API or AI tokens requires this password again. Notification previews will be hidden whenever the lock is enabled.").font(.footnote)
+                Text("On iOS, this lock activates whenever Ferry goes to the background and discards the reply draft.").font(.footnote)
+            } header: {
+                SettingsGroupHeader(group: "Access & integrations", scope: "This device", section: "Local app lock")
+            }
+            Section {
                 AuthenticationGroup(title: "Shared access password", purpose: "Server setting for new devices, separate from this device’s local lock.") {
                     if model.currentDevice != nil { SharedAccessControls(model: model, session: model.sessionID) }
                     else { Text("Connect to a server to manage access.").font(.footnote) }
                     Text("Changing this password does not disconnect devices already connected.").font(.footnote)
                 }
-                AuthenticationGroup(title: "Maximum file size", purpose: "Applies to every device on this server") {
-                    if model.currentDevice != nil { FileLimitControls(model: model, session: model.sessionID) }
-                    else { Text("Connect to a server to manage the maximum file size.").font(.footnote) }
-                    Text("Existing files remain available. Transfers run while Ferry is open.").font(.footnote)
-                }
-                AuthenticationGroup(title: "Link previews", purpose: "Applies to every device on this server") {
-                    if model.currentDevice != nil { LinkPreviewControls(model: model).id(model.sessionID) }
-                    else { Text("Connect to a server to manage link previews.").font(.footnote) }
-                    Text("Off (the default) shows link addresses only. On, your Ferry server contacts the sites that links from any device point to.").font(.footnote)
-                }
                 AuthenticationGroup(title: "Integrations", purpose: "API tokens on this server") {
                     IntegrationsSettings(model: model)
                 }
             } header: {
-                SettingsGroupHeader(group: "Access & integrations", scope: nil, section: "Authentication")
+                SettingsSectionHeader(title: "Authentication", scope: "Server")
             }
         }
         .id(model.sessionID) // Password drafts and approvals never cross sessions.
@@ -160,7 +181,7 @@ struct SettingsView: View {
     }
 }
 
-/// A task group's title and scope, above the first section it owns.
+/// Scope belongs beside the affected subsection, not the task group's title.
 private struct SettingsGroupHeader: View {
     let group: LocalizedStringKey
     let scope: LocalizedStringKey?
@@ -168,15 +189,22 @@ private struct SettingsGroupHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(group).font(.title3.bold()).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
-                Spacer()
-                if let scope { Text(scope).font(.caption) }
-            }
-            .textCase(nil)
-            .padding(.top, 18)
-            Text(section)
+            Text(group).font(.title3.bold()).foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+                .textCase(nil).padding(.top, 18)
+            SettingsSectionHeader(title: section, scope: scope)
         }
+    }
+}
+
+struct SettingsSectionHeader: View {
+    let title: LocalizedStringKey
+    let scope: LocalizedStringKey?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+            if let scope { Text(scope).font(.caption).foregroundStyle(.secondary) }
+        }.textCase(nil)
     }
 }
 
