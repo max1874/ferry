@@ -415,16 +415,7 @@ private fun TimelineScreen(
                     }
                 }
             } else {
-                val stopping = batch.phase == BulkRecallPhase.STOPPING
-                TextButton(onClick = model::cancelBulkRecall, enabled = !stopping) {
-                    Text(if (stopping) "Stopping…" else if (batch.busy) "Stop" else "Cancel")
-                }
-                Text("${batch.selectedIds.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (!batch.busy) {
-                    Button(onClick = model::requestBulkRecall, enabled = batch.selectedIds.isNotEmpty()) {
-                        Text(if (batch.attemptSize == 0) "Delete" else "Retry")
-                    }
-                }
+                SelectionToolbar(state, model)
             }
         }
         if (filtered != null) {
@@ -483,17 +474,28 @@ private fun TimelineScreen(
             Text("Drop files to queue them", Modifier.align(Alignment.CenterHorizontally), color = MaterialTheme.colorScheme.primary)
         }
         if (batch == null && filtered == null) Box(Modifier.onSizeChanged { composerHeight = it.height }) { Composer(state, model, onPickPhoto, onPickFile, onCamera) }
-        else if (batch != null) Column(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp)) {
-            if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
-            if (batch.attemptSize == 0) {
-                Text("Select messages to delete.")
-            } else {
-                val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
-                Text(if (batch.busy) "Deleting… $progress" else progress)
-                if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
-                val unattempted = batch.selectedIds.size - batch.failures.size
-                if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
-                else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
+        else if (batch != null) Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { composerHeight.toDp() }).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (state.phase == ConnectionPhase.OFFLINE) state.statusMessage?.let { ErrorText(it) }
+                if (batch.attemptSize == 0) {
+                    if (batch.favoriteAttempt == null && batch.tagAttempt == null) Text("Select messages, then choose an action.")
+                    SelectionActionFeedback(state)
+                } else {
+                    val progress = "${batch.attemptSize - batch.selectedIds.size} of ${batch.attemptSize} deleted."
+                    Text(if (batch.busy) "Deleting… $progress" else progress)
+                    if (batch.failures.isNotEmpty()) ErrorText("${messageCount(batch.failures.size)} could not be deleted.")
+                    val unattempted = batch.selectedIds.size - batch.failures.size
+                    if (batch.phase == BulkRecallPhase.STOPPING) Text("Stopping after the current request.")
+                    else if (!batch.busy && unattempted > 0) Text("${messageCount(unattempted)} not attempted.")
+                }
             }
         }
     }
@@ -573,7 +575,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 }
                 Text(formatTime(message.createdAt), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (selection != null) SelectionSlot(selected, enabled = selection.phase == BulkRecallPhase.SELECTING)
+                if (selection != null) SelectionSlot(selected, enabled = state.canChangeSelection)
             }
             MessageBubble(mine, padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 widthFraction = if (grouped) 1f else .9f, fill = message is FerryMessage.File) {
@@ -621,10 +623,10 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 if (message is FerryMessage.Text) {
                     DropdownMenuItem({ Text("Copy") }, { menu = null; clipboard.setText(AnnotatedString(message.text)); confirmCopy(context) }, leadingIcon = { ActionMenuIcon(copyIconPaths) })
                     if (state.offersSelectText(message)) DropdownMenuItem({ Text("Select text") }, { menu = null; model.beginSelectText(message.id) }, leadingIcon = { ActionMenuIcon(selectTextIconPaths) })
-                    if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 } else if (message is FerryMessage.File) {
                     DropdownMenuItem({ Text("Save file") }, { menu = null; onDownload(message.id, message.file) }, enabled = !downloadBusy, leadingIcon = { ActionMenuIcon(saveIconPaths) })
                 }
+                if (model.canForward(message)) DropdownMenuItem({ Text("Forward") }, { menu = null; model.beginForward(message) }, leadingIcon = { ActionMenuIcon(forwardIconPaths) })
                 if (!browseOnly && state.display.favorites && state.favorites.pollCursor != null) DropdownMenuItem({
                     Text(if (state.favorites.starred(message.id)) "Remove from favorites" else "Add to favorites")
                 }, {
@@ -644,11 +646,12 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
                 is FerryMessage.File -> message.file.name
             }
             Box(Modifier.matchParentSize()
-                .toggleable(value = selected, enabled = selection.phase == BulkRecallPhase.SELECTING, role = Role.Checkbox,
+                .toggleable(value = selected, enabled = state.canChangeSelection, role = Role.Checkbox,
                     onValueChange = { onToggleSelection() })
                 .semantics {
                     contentDescription = "Select message from ${message.senderName}: $description" +
-                        (failure?.let { ". Delete failed: $it" } ?: "")
+                        (failure?.let { ". Delete failed: $it" } ?: "") +
+                        (state.favorites.errors[message.id]?.let { ". $it" } ?: "")
                 })
         }
     }

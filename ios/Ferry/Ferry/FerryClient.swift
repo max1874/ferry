@@ -37,6 +37,7 @@ protocol FerryServicing {
     func setRetention(endpoint: ServerEndpoint, token: String, id: String, seconds: Int?, expected: Int?) async throws -> Int?
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?) async throws -> MessagePayload
     func forwardText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload
+    func forwardMessage(endpoint: ServerEndpoint, token: String, sourceTimeline: String, original: MessagePayload) async throws -> MessagePayload
     func sendText(endpoint: ServerEndpoint, token: String, text: String, expiresIn: Int?, replyTo: String, replyGroup: Bool) async throws -> MessagePayload
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo]
     func timelineDetail(endpoint: ServerEndpoint, token: String, id: String) async throws -> TimelineDetail
@@ -113,6 +114,7 @@ struct FerryClient: FerryServicing {
         payload.supportsHistory = headers?.value(forHTTPHeaderField: "X-Ferry-History") == "1"
         payload.supportsPreviewDismissal = headers?.value(forHTTPHeaderField: "X-Ferry-Preview-Dismissal") == "1"
         payload.supportsTextHistory = headers?.value(forHTTPHeaderField: "X-Ferry-Text-History") == "1"
+        payload.supportsMessageForward = headers?.value(forHTTPHeaderField: "X-Ferry-Message-Forward") == "1"
         payload.supportsImageLimit = headers?.value(forHTTPHeaderField: "X-Ferry-Image-Limit") == "1"
         guard payload.max_image_bytes.map(ImageLimitFormat.valid) ?? !payload.supportsImageLimit else { throw ClientError.invalidResponse }
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"

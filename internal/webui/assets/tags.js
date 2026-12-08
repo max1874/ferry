@@ -44,7 +44,7 @@ function attachTagPills(head, message) {
   messageTags.paint(pills);
 }
 
-function createTags({session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterChanged}) {
+function createTags({session, request, lostSession, room, refreshRooms, recalled, messagesElement, openPage, changed, filterChanged, busyChanged = () => {}}) {
   const $ = id => document.getElementById(id);
   const page = $('tags-page'), button = $('tags-button'), subtitle = $('tags-subtitle'), pageStatus = $('tags-status');
   const retry = $('tags-retry'), empty = $('tags-empty'), addButton = $('tag-add'), copyButton = $('tag-copy'), copyNote = $('tag-copy-note');
@@ -263,13 +263,13 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
   }
 
   // ---- Tags ▸ submenu (message and group menus) ----
-  function menuItem(targets, current) {
+  function menuItem(targets, current, report = () => {}, {explicit = false} = {}) {
     const trigger = actionButton('Tags', TAG_ICON_PATHS);
     trigger.classList.add('tags-action');
     trigger.dataset.keepOpen = '';
     trigger.setAttribute('aria-haspopup', 'true');
     trigger.setAttribute('aria-expanded', 'false');
-    const open = () => { if (current() && shown()) openMenu(trigger, targets, current); };
+    const open = () => { if (current() && shown()) openMenu(trigger, targets, current, report, explicit); };
     trigger.addEventListener('click', open);
     trigger.addEventListener('keydown', event => {
       if (event.key === 'ArrowRight' && !event.defaultPrevented) { event.preventDefault(); open(); }
@@ -277,7 +277,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     return trigger;
   }
   function liveTargets(menu) { return menu.targets().filter(target => !recalled.has(target.id) && target.article.isConnected); }
-  function openMenu(trigger, targets, current) {
+  function openMenu(trigger, targets, current, report, explicit) {
     const popup = trigger.closest('.message-actions');
     if (!popup) return;
     for (const menu of menus) if (menu.popup === popup) leave(menu, false);
@@ -293,7 +293,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     manage.classList.add('tag-manage');
     manage.addEventListener('click', () => { if (current()) openPage(); });
     panel.append(back, list, status, manage);
-    const menu = {popup, panel, trigger, targets, current, list, status, buttons: new Map(), error: ''};
+    const menu = {popup, panel, trigger, targets, current, report, explicit, list, status, buttons: new Map(), error: ''};
     menus.add(menu);
     back.addEventListener('click', () => leave(menu, true));
     panel.addEventListener('keydown', event => {
@@ -317,16 +317,31 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
   }
   function buildMenu(menu) {
     const focused = menu.list.contains(document.activeElement) ? document.activeElement.dataset.tagId : null;
+    const focusedAction = focused && document.activeElement.dataset.tagOperation;
     menu.buttons.clear();
     const tags = availableTags(), items = [];
     for (const tag of tags) {
-      const item = document.createElement('button');
-      item.type = 'button'; item.className = 'tag-menu-item'; item.dataset.keepOpen = ''; item.dataset.tagId = tag.id;
+      const item = document.createElement(menu.explicit ? 'div' : 'button');
+      if (!menu.explicit) item.type = 'button';
+      item.className = 'tag-menu-item' + (menu.explicit ? ' selection-tag-item' : '');
+      item.dataset.keepOpen = ''; item.dataset.tagId = tag.id;
+      if (menu.explicit) item.setAttribute('role', 'group');
       const check = document.createElement('span'); check.className = 'tag-check'; check.setAttribute('aria-hidden', 'true');
       const dot = document.createElement('span'); dot.className = `tag-dot tag-color-${tag.color}`; dot.setAttribute('aria-hidden', 'true');
       const name = document.createElement('span'); name.className = 'tag-menu-name'; name.textContent = tag.name;
       item.append(check, dot, name);
-      item.addEventListener('click', () => void toggle(menu, tag.id));
+      if (menu.explicit) {
+        const actions = document.createElement('div'); actions.className = 'selection-tag-buttons';
+        for (const [operation, label] of [['add', 'Apply'], ['remove', 'Remove']]) {
+          const action = document.createElement('button'); action.type = 'button';
+          action.className = 'tag-' + operation; action.dataset.keepOpen = '';
+          action.dataset.tagId = tag.id; action.dataset.tagOperation = operation;
+          action.textContent = label; action.setAttribute('aria-label', label + ' ' + tag.name);
+          action.addEventListener('click', () => void toggle(menu, tag.id, operation));
+          actions.append(action);
+        }
+        item.append(actions);
+      } else item.addEventListener('click', () => void toggle(menu, tag.id));
       menu.buttons.set(tag.id, item); items.push(item);
     }
     if (catalog && !tags.length) {
@@ -334,7 +349,10 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
       items.push(none);
     }
     menu.list.replaceChildren(...items);
-    if (focused && menu.buttons.has(focused)) menu.buttons.get(focused).focus({preventScroll: true});
+    if (focused && menu.buttons.has(focused)) {
+      const item = menu.buttons.get(focused);
+      (focusedAction ? item.querySelector('[data-tag-operation="' + focusedAction + '"]') : item)?.focus({preventScroll: true});
+    }
     else if (focused) menu.panel.querySelector('button').focus({preventScroll: true});
     updateMenu(menu);
     if (menu.popup.isConnected) menu.popup.dispatchEvent(new Event('ferry-menu-resized', {bubbles: true}));
@@ -344,7 +362,13 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     for (const [id, item] of menu.buttons) {
       const have = targets.filter(target => idsFor(target.article).includes(id)).length;
       const state = targets.length && have === targets.length ? 'true' : have ? 'mixed' : 'false';
-      item.setAttribute('aria-pressed', state);
+      if (menu.explicit) {
+        item.dataset.state = state;
+        item.setAttribute('aria-label', item.querySelector('.tag-menu-name').textContent + ': ' +
+          (state === 'true' ? 'all selected messages' : state === 'mixed' ? 'some selected messages' : 'no selected messages'));
+        item.querySelector('.tag-add').setAttribute('aria-disabled', String(locked || have === targets.length));
+        item.querySelector('.tag-remove').setAttribute('aria-disabled', String(locked || !have));
+      } else item.setAttribute('aria-pressed', state);
       item.firstElementChild.textContent = state === 'true' ? '✓' : state === 'mixed' ? '–' : '';
       item.setAttribute('aria-disabled', String(locked));
     }
@@ -352,16 +376,18 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
       (!catalog ? catalogError || 'Loading tags…' : !targets.length ? 'These messages are no longer available.' : '');
     if (menu.status.textContent !== text) menu.status.textContent = text;
   }
-  async function toggle(menu, tagID) {
+  async function toggle(menu, tagID, operation) {
     const owner = session(), tag = catalog?.byID.get(tagID);
     if (!owner || !menus.has(menu) || !menu.current() || !tag || !available(tag) || cursor === null) return;
     const targets = liveTargets(menu);
     if (!targets.length || targets.length > MAX_TAGGED_MESSAGES || targets.some(target => pending.has(target.id))) return;
-    const ids = targets.map(target => target.id), adding = !targets.every(target => idsFor(target.article).includes(tagID));
+    const ids = targets.map(target => target.id), adding = operation ? operation === 'add' : !targets.every(target => idsFor(target.article).includes(tagID));
+    if (operation && targets.every(target => idsFor(target.article).includes(tagID) === adding)) return;
     for (const target of targets) target.article.querySelector(':scope > .tag-error')?.remove();
     menu.error = '';
     for (const id of ids) pending.add(id);
     for (const open of menus) updateMenu(open);
+    busyChanged();
     let failure = '';
     try {
       const reply = await call('/api/v1/messages/tags', owner, {method: 'POST', body: {message_ids: ids, [adding ? 'add' : 'remove']: [tagID]}});
@@ -388,6 +414,8 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
           } else notice = text;
         }
         for (const open of menus) updateMenu(open);
+        menu.report(failure ? 'Could not change tags: ' + failure : 'Updated tags for ' + ids.length + ' selected ' + (ids.length === 1 ? 'message.' : 'messages.'), !!failure);
+        busyChanged();
         renderPage();
       }
     }
@@ -688,6 +716,7 @@ function createTags({session, request, lostSession, room, refreshRooms, recalled
     tagName: id => availableTags().find(tag => tag.id === id)?.name || '',
     timelinesChanged() { renderOptions(); renderPage(); if (copying) { renderCopyTargets(); syncCopy(); } },
     get supported() { return supported === true; },
+    get busy() { return pending.size > 0; },
     get shown() { return shown(); },
     // Off: close open Tags submenus, hide pills, menus, the page button and both tag pickers.
     preferenceChanged() {

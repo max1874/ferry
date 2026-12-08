@@ -12,5 +12,7 @@ class MessageForwardTest {
         assertEquals(listOf(work, agent), forwardDestinations(listOf(default, work, agent), default.id))
         assertEquals(listOf(default, work), forwardDestinations(listOf(default, work, agent), agent.id))
         assertTrue(forwardDestinations(listOf(default), default.id).isEmpty())
+        assertEquals(listOf(work), forwardDestinations(listOf(default, work, agent), default.id, allowAgent = false))
+        assertTrue(forwardDestinations(listOf(default, agent), default.id, allowAgent = false).isEmpty())
     }
 }

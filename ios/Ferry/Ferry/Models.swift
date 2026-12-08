@@ -173,6 +173,7 @@ struct SessionPayload: Decodable, Sendable {
     var supportsHistory = false
     var supportsPreviewDismissal = false
     var supportsTextHistory = false
+    var supportsMessageForward = false
     var senderNames = false
     var senderPhotos = false
     var replies = false

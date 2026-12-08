@@ -971,3 +971,37 @@ article.message.jump-highlight > .message-body, .file-batch.jump-highlight { out
 /* The Agent connector's state in Settings: a soft dot beside the text, which still says online or offline. */
 #ai-status[data-connector]::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; vertical-align: 1px; background: #6fcf97; }
 #ai-status[data-connector="offline"]::before { background: #f28b82; }
+
+/* Keep the selection bar in the existing fixed-height slot on narrow phones.
+   The action popup is a sibling of the bar, so it never shifts the timeline. */
+.recall-toolbar.is-selecting { flex-wrap: nowrap; }
+#selection-count { min-width: 0; margin-inline-end: auto; white-space: nowrap; }
+#selection-actions, #cancel-selection, #recall-selected { flex: none; }
+#selection-actions[aria-expanded="true"] { background: var(--soft); }
+#selection-actions-menu { z-index: 30; min-width: min(14rem, calc(100vw - 8px)); }
+#selection-actions-menu .message-action { min-height: 44px; }
+#selection-actions-menu :focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+.selection-failure { margin: 4px 9px; font-size: 12px; color: #b32a20; overflow-wrap: anywhere; }
+.selection-copy-dialog textarea { width: 100%; min-height: 10rem; max-height: 45vh; margin-block: 12px; resize: vertical; }
+@media (max-width: 400px) {
+  .recall-toolbar.is-selecting { gap: 3px; font-size: 12px; }
+  #cancel-selection, #recall-selected { padding-inline: 8px; }
+}
+
+@media (pointer: coarse) {
+  #selection-actions { width: 44px; height: 44px; }
+  #cancel-selection, #recall-selected { min-height: 44px; }
+}
+
+/* Selected tags keep Apply and Remove distinct, including after a failed write. */
+.tag-menu-item.selection-tag-item { display: grid; grid-template-columns: 1em 10px minmax(0, 1fr); cursor: default; }
+.selection-tag-item:hover { background: transparent; }
+.selection-tag-buttons { grid-column: 1 / -1; display: flex; gap: 6px; }
+.selection-tag-buttons button { flex: 1; min-width: 0; min-height: 44px; padding: 6px 8px; color: inherit; border: 1px solid var(--border); border-radius: 7px; background: transparent; cursor: pointer; }
+.selection-tag-buttons button[aria-disabled="true"] { opacity: .5; cursor: default; }
+.selection-tag-buttons button:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--hover); }
+
+/* Like group feedback, selection results occupy their own space above the
+   editor. The composer's existing observer reserves this height in the chat. */
+.selection-feedback { width: min(704px, 100%); margin: 0 auto 6px; padding: 8px 10px; color: var(--contrast); background: var(--hover); border: 1px solid var(--focus-border); border-inline-start: 3px solid var(--muted); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.selection-feedback #recall-result { display: block; margin: 0; max-height: min(25vh, 8rem); overflow: auto; }

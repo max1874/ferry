@@ -72,6 +72,7 @@
     <script src="/turn-activity.js" defer></script>
     <script src="/timeline-interactions.js" defer></script>
     <script src="/local-ai.js" defer></script>
+    <script src="/selection-actions.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/composer-layout.js" defer></script>
   </head>
@@ -225,7 +226,6 @@
     <dialog class="timeline-dialog" id="forward-dialog" aria-labelledby="forward-title">
       <form id="forward-form">
         <h2 id="forward-title">Forward message</h2>
-        <pre id="forward-text"></pre>
         <label for="forward-timeline">Destination timeline</label>
         <select id="forward-timeline" aria-describedby="forward-detail"></select>
         <p id="forward-detail"></p>
@@ -332,8 +332,12 @@
         </div>
         <span id="selection-count" role="status" hidden></span>
         <button class="secondary" id="cancel-selection" type="button" hidden>Cancel</button>
+        <button class="secondary chat-icon" id="selection-actions" type="button" aria-label="Selected message actions" title="Selected message actions" aria-haspopup="true" aria-expanded="false" aria-controls="selection-actions-menu" hidden>
+          <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 19a1 1 0 1 0 2 0 1 1 0 1 0-2 0"></path></svg>
+        </button>
         <button class="revoke" id="recall-selected" type="button" disabled hidden>Delete</button>
       </div>
+      <div id="selection-actions-menu" class="message-actions" role="group" aria-label="Selected message actions" hidden></div>
       <p class="sr-only" id="message-actions-hint">Right-click, hold, or press Enter or Shift+F10 for message actions. Use Select messages for multiple messages.</p>
       <section id="timeline-filter-panel" aria-label="Filtered timeline" hidden>
         <h2 id="timeline-filter-heading"></h2>
@@ -353,6 +357,7 @@
       <div class="messages" id="messages"></div>
       <div class="messages" id="agent-progress" hidden></div>
       <footer class="composer-shell" id="composer-shell" hidden>
+        <div class="selection-feedback" id="selection-feedback" hidden></div>
         <button id="jump-to-bottom" type="button" aria-label="Jump to bottom" title="Jump to bottom" aria-controls="messages" hidden>
           <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7"></path></svg>
         </button>

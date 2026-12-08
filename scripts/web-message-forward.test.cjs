@@ -23,6 +23,7 @@ test('Forward appears with another timeline, copies only to its chosen destinati
   await page.locator('#text').fill('Keep this unsent draft.');
   await clickMessageAction(row(page,original), 'Forward');
   assert.deepEqual(await page.locator('#forward-timeline option').evaluateAll(options => options.map(o=>o.value)), [created.body.id]);
+  assert.equal((await page.locator('#forward-dialog').innerText()).includes(original), false);
   await page.locator('#forward-send:enabled').click();
   await page.locator('#forward-dialog').waitFor({state:'hidden'});
   assert.equal(await page.locator('#text').inputValue(), 'Keep this unsent draft.');

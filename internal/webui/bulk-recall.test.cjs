@@ -10,7 +10,7 @@ const { chromium } = require(process.env.FERRY_BROWSER_DRIVER || 'playwright');
 const message = id => ({ id, sequence: id.charCodeAt(0) - 96, is_current_device: id === 'b', kind: 'text', text: `Text ${id}`, sender_name: 'Peer', created_at: '2026-11-01T12:00:00Z' });
 const row = (page, id) => page.locator(`article[data-message-id="${id}"]`);
 
-async function fixture(t, onDelete, {width = 1280} = {}) {
+async function fixture(t, onDelete, {width = 1280, onFavorite} = {}) {
   const browser = await chromium.launch({ executablePath: process.env.FERRY_CHROMIUM });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 840 } });
@@ -18,16 +18,23 @@ async function fixture(t, onDelete, {width = 1280} = {}) {
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
   const feed = { messages: ['a', 'b', 'c'].map(message), retracted_ids: [], next_cursor: 3 };
+  if (onFavorite) Object.assign(feed, {favorite_changes: [], next_favorite_cursor: 0});
   const requests = [];
   const connection = {status: 200};
   await page.route('http://localhost/**', async route => {
     const req = route.request();
-    const name = new URL(req.url()).pathname;
+    const url = new URL(req.url()), name = url.pathname;
     if (name === '/api/v1/access') return route.fulfill({json: { password_required: false }});
     if (name === '/api/v1/access/join') return route.fulfill({json: { token: 'test', device: { id: '1', name: 'PC' } }});
     // Join is followed by a session read for the file limit before the timeline shows.
     if (name === '/api/v1/session') return route.fulfill({json: { device: { id: '1', name: 'PC' }, max_file_bytes: 1 << 20 }});
-    if (name === '/api/v1/messages') return route.fulfill({status: connection.status, json: feed});
+    if (name === '/api/v1/messages') {
+      const favorite_changes = feed.favorite_changes?.filter(change => change.sequence > Number(url.searchParams.get('after_favorite')));
+      return route.fulfill({status: connection.status, json: {...feed, favorite_changes}});
+    }
+    if (onFavorite && req.method() === 'PUT' && name.endsWith('/favorite')) {
+      return route.fulfill(await onFavorite(name.split('/').at(-2), req.postDataJSON().favorite));
+    }
     if (req.method() === 'DELETE' && name.startsWith('/api/v1/messages/')) {
       const id = name.split('/').pop();
       requests.push(id);
@@ -126,7 +133,7 @@ for (const width of [1280, 320]) test(`selection adds the checkbox on the sender
   await select();
   await row(page, 'a').getByText('Text a').click();
   assert.equal(await page.locator('#selection-count').innerText(), '1 selected');
-  assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'recall-selected']);
+  assert.deepEqual(await page.locator('#recall-toolbar button:visible').evaluateAll(es => es.map(e => e.id)), ['cancel-selection', 'selection-actions', 'recall-selected']);
   assert.equal(await recall.innerText(), 'Delete');
   // A click on a row leaves focus on the page; Escape still leaves selection.
   await page.keyboard.press('Escape');
@@ -219,6 +226,44 @@ test('cancel sends nothing; partial failure retains just the failed selection fo
   assert.deepEqual(requests, ['a', 'b', 'a']);
   assert.equal(await row(page, 'a').count(), 0);
   assert.equal(await row(page, 'd').count(), 1);
+});
+
+for (const changed of [false, true]) test(`favorites stops after ${changed ? 'a version change' : 'a failed write'} and retries the remainder`, async t => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  t.after(release);
+  const writes = [];
+  let retry = false;
+  const {page, feed} = await fixture(t, undefined, {onFavorite: async (id, favorite) => {
+    writes.push([id, favorite]);
+    await held;
+    if (!changed && !retry && id === 'b') return {status: 500, json: {error: {message: 'Favorite unavailable'}}};
+    return {json: {id, favorite, sequence: writes.length + 1}};
+  }});
+  await clickChatAction(page, '#select-messages');
+  for (const id of ['a', 'b', 'c']) await row(page, id).getByRole('checkbox').check();
+  const choose = async name => {
+    await page.locator('#selection-actions').click();
+    await page.locator('#selection-actions-menu').getByRole('button', {name, exact: true}).click();
+  };
+  await choose('Add to favorites');
+  await page.getByText('Updating favorites…').waitFor();
+  if (changed) {
+    feed.favorite_changes = [{id: 'b', favorite: false, sequence: 1}];
+    feed.next_favorite_cursor = 1;
+    feed.messages = [message('d')];
+    feed.next_cursor = 4;
+    await row(page, 'd').waitFor();
+  }
+  release();
+  await page.getByText(/Updated favorites for 1 of 3 messages/).waitFor();
+  assert.deepEqual(writes, changed ? [['a', true]] : [['a', true], ['b', true]]);
+  const failure = await row(page, 'b').locator('.selection-failure').innerText();
+  assert.match(failure, changed ? /No update was sent/ : /may already have been applied/);
+  retry = true;
+  await choose('Retry favorites');
+  await page.getByText(/Updated favorites for 2 of 2 messages/).waitFor();
+  assert.deepEqual(writes.slice(changed ? 1 : 2), [['b', true], ['c', true]]);
 });
 
 for (const fail of [false, true]) test('Stop waits for the in-flight ' + (fail ? 'failure' : 'success') + ' and retries only the remainder', async t => {

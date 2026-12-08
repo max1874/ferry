@@ -82,6 +82,35 @@ const menu = p => p.locator('dialog#timeline-menu');
 const manage = p => p.locator('#timeline-chooser').getByRole('button', {name:'Manage timelines', exact:true});
 const focused = async loc => assert.ok(await loc.evaluate(el => el.matches(':focus')), `Expected focus on ${loc}`);
 
+test('a confirmed forward clears the Delete retry label when it changes the selection', async t => {
+  const f = await fixture(t), p = f.page;
+  await waitText(p, '#messages', 'Only Default');
+  f.intercept = c => {
+    if (c.method === 'DELETE' && c.p === api + 'messages/' + msg) {
+      return {status: 500, json: {error: {message: 'Delete unavailable'}}};
+    }
+    if (c.method === 'POST' && c.p === scope(A) + 'messages/text') {
+      return {status: 201, json: {...text(c.body.text), id: 'f'.repeat(32)}};
+    }
+    return null;
+  };
+  await clickChatAction(p, '#select-messages');
+  await p.locator('#messages').getByRole('checkbox').check();
+  const recall = p.locator('#recall-selected');
+  const confirmation = decideConfirmation(p);
+  await recall.click();
+  await confirmation;
+  await waitText(p, '#recall-result', '1 failed.');
+  assert.equal(await recall.innerText(), 'Retry');
+  await p.locator('#selection-actions').click();
+  await p.locator('#selection-actions-menu').getByRole('button', {name: 'Forward', exact: true}).click();
+  await p.locator('#forward-timeline').selectOption(A);
+  await p.locator('#forward-send').click();
+  await waitText(p, '#recall-result', 'Forwarded to Work.');
+  assert.equal(await p.locator('#messages').getByRole('checkbox').isChecked(), false);
+  assert.equal(await recall.innerText(), 'Delete');
+});
+
 test('clear reviews full server count, exact case and spacing, no Enter submission; cancel/late detail and conflict cannot authorize a write', async t => {
   const f = await fixture(t,{query:`?timeline=${A}`}), p = f.page; await waitText(p,'#messages','Only Work');
   const clear = () => clickChatAction(p, '#clear-history'), confirm = p.locator('#timeline-confirm');

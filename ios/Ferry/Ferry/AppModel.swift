@@ -152,6 +152,7 @@ final class AppModel {
     private(set) var supportsTextEdits = false
     private(set) var supportsPreviewDismissal = false
     private(set) var supportsTextHistory = false
+    private(set) var supportsMessageForward = false
     private var editCursor: Int64 = 0
     private var favoriteCursor: Int64 = 0
     private var usesPagedHistory = false
@@ -189,7 +190,7 @@ final class AppModel {
     private var lastStorage: ServerStorage?
     private static let storageInterval: Duration = .seconds(60)
     private var sendTask: Task<MessagePayload, Error>?
-    private var forwardingText = false
+    private var forwardingMessage = false
     private var prepareTask: Task<Void, Never>?
     private var draftRevision: UInt64 = 0
     let integrations = IntegrationsPanel()
@@ -1030,7 +1031,7 @@ final class AppModel {
 
     /// Work that must finish (or be stopped) before leaving the timeline.
     var timelineBusy: Bool {
-        agent.pending?.busy == true || forwardingText || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
+        agent.pending?.busy == true || forwardingMessage || isSending || exporting || isDownloading || !retracting.isEmpty || groups.busy || clear?.clearing == true
             || timelineEditor?.busy == true || autoCleanup?.working == .saving
     }
 
@@ -1108,8 +1109,9 @@ final class AppModel {
     func dismissTimelineNotice() { timelineNotice = nil; timelineError = nil }
 
     func canForward(_ message: MessagePayload) -> Bool {
-        message.kind == .text && !plainFeed && currentHistoryRow(message) != nil &&
-            timelines.contains { $0.id != timeline.id }
+        guard !plainFeed, currentHistoryRow(message) != nil,
+              message.kind == .text || (supportsMessageForward && message.file != nil) else { return false }
+        return timelines.contains { $0.id != timeline.id && (message.kind == .text || !$0.protected) }
     }
 
     func refreshForwardingDestinations() async throws {
@@ -1125,18 +1127,20 @@ final class AppModel {
     }
 
     /// Explicit forwarding has its own operation; it never borrows or clears either timeline's draft.
-    func forwardText(_ original: MessagePayload, to destination: TimelineInfo, requestID: String,
-                     expectedBinding: String?) async throws -> MessageForwardOutcome {
-        guard !forwardingText, canForward(original), let text = original.text,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 65_536,
-              destination.id != timeline.id else { throw TransferIssue("This message cannot be forwarded now.") }
+    func forwardMessage(_ original: MessagePayload, to destination: TimelineInfo, requestID: String,
+                        expectedBinding: String?) async throws -> MessageForwardOutcome {
+        guard !forwardingMessage, canForward(original), MessageForwardCopy.validSource(original),
+              destination.id != timeline.id, original.kind == .text || !destination.protected else {
+            throw TransferIssue("This message cannot be forwarded now.")
+        }
         let current = generation, source = timeline.id
-        forwardingText = true
-        defer { if current == generation { forwardingText = false } }
+        forwardingMessage = true
+        defer { if current == generation { forwardingMessage = false } }
         try await refreshForwardingDestinations()
         guard timelines.contains(where: { $0.id == source }),
               let target = timelines.first(where: { $0.id == destination.id }),
-              target.protected == destination.protected else {
+              target.protected == destination.protected,
+              original.kind == .text || !target.protected else {
             throw TransferIssue("The destination changed or is no longer active. Refresh the timelines.")
         }
         let status: LocalAIStatus?
@@ -1150,13 +1154,17 @@ final class AppModel {
             }
         }
         guard let live = try await foreground({ try await $0.message(endpoint: $1, token: $2, sequence: original.sequence, liveOnly: true) }),
-              live.id == original.id, live.kind == .text, live.text == text, live.editSequence == original.editSequence,
+              MessageForwardCopy.matchesSource(live, original: original),
               !isRecalled(original.id), current == generation else {
             throw TransferIssue("The original changed or was deleted. Close and review it again.")
         }
         let body = try status.map {
             // Forwarded text is always literal, including a leading slash. It cannot choose a connector command.
-            try IntegrationJSON.interactionBody(id: requestID, revision: $0.revision, kind: .prompt, text: text, callback: nil)
+            try IntegrationJSON.interactionBody(id: requestID, revision: $0.revision, kind: .prompt, text: original.text, callback: nil)
+        }
+        let copySupported = supportsMessageForward
+        guard copySupported || original.kind == .text else {
+            throw TransferIssue("Update the Ferry server to forward files between timelines.")
         }
         var dispatched = false
         do {
@@ -1168,9 +1176,13 @@ final class AppModel {
                                                                      body: body, id: requestID)
                     return .agent(receipt)
                 }
-                let receipt = try await client.forwardText(endpoint: scoped, token: token, text: text)
-                guard receipt.kind == .text, receipt.text == text, receipt.sequence > 0,
-                      receipt.id != original.id, TimelineJSON.hex(receipt.id) else {
+                let receipt: MessagePayload
+                if copySupported {
+                    receipt = try await client.forwardMessage(endpoint: scoped, token: token, sourceTimeline: source, original: original)
+                } else {
+                    receipt = try await client.forwardText(endpoint: scoped, token: token, text: original.text ?? "")
+                }
+                guard MessageForwardCopy.matchesReceipt(receipt, original: original) else {
                     throw FerryClient.ClientError.invalidResponse
                 }
                 return .shared
@@ -1984,12 +1996,13 @@ final class AppModel {
         editCursor = 0; pendingEdits = [:]; supportsTextEdits = false
         supportsPreviewDismissal = false
         supportsTextHistory = false
+        supportsMessageForward = false
         editTasks.values.forEach { $0.cancel() }; editTasks = [:]
         messageStates = [:]
         retracting = []
         recallSelection = nil
         integrations.reset()
-        isSending = false; forwardingText = false
+        isSending = false; forwardingMessage = false
         upload = nil; cancellingUpload = false; uploadTicket = UUID()
         files = []
         sendError = nil
@@ -2018,6 +2031,7 @@ final class AppModel {
             supportsReplies = info.replies; supportsReplyGroups = info.replyGroups
             supportsPreviewDismissal = info.supportsPreviewDismissal
             supportsTextHistory = info.supportsTextHistory
+            supportsMessageForward = info.supportsMessageForward
             shareProfile(photo: defaults.object(forKey: LocalPreferences.photoKey) != nil,
                          name: defaults.object(forKey: LocalPreferences.aliasKey) != nil)
             phase = .connected

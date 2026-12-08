@@ -603,7 +603,7 @@ func (s *Store) CreateFile(ctx context.Context, senderName, fileName, mediaType 
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, limit, source)
+	return s.createFile(ctx, "", senderName, inferDeviceKind(senderName), fileName, mediaType, "", 0, limit, uploadBlob(source, limit))
 }
 
 func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName, mediaType string, source io.Reader) (Message, error) {
@@ -611,15 +611,14 @@ func (s *Store) CreateFileForDevice(ctx context.Context, device Device, fileName
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFileForDevice(ctx, device, fileName, mediaType, limit, source)
+	return s.createFileForDevice(ctx, device, fileName, mediaType, limit, uploadBlob(source, limit))
 }
 
-// limit is captured before the upload begins, including its multipart envelope.
-func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName, mediaType string, limit int64, source io.Reader) (Message, error) {
+func (s *Store) createFileForDevice(ctx context.Context, device Device, fileName, mediaType string, limit int64, materialize blobMaterializer) (Message, error) {
 	if !validID(device.ID) || !validDeviceKind(device.Kind) {
 		return Message{}, ErrUnauthorized
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", 0, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, "", 0, limit, materialize)
 }
 
 func (s *Store) createBatchFileForDevice(ctx context.Context, device Device, fileName, mediaType, clientBatch string, limit int64, source io.Reader) (Message, error) {
@@ -634,10 +633,39 @@ func (s *Store) createExpiringBatchFile(ctx context.Context, device Device, file
 	if err != nil {
 		return Message{}, err
 	}
-	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, limit, source)
+	return s.createFile(ctx, device.ID, device.Name, device.Kind, fileName, mediaType, batch, expiresIn, limit, uploadBlob(source, limit))
 }
 
-func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, expiresIn, limit int64, source io.Reader) (Message, error) {
+// created identifies a path this call owns even if materializing it failed.
+type blobMaterializer func(path string) (size int64, created bool, err error)
+
+func uploadBlob(source io.Reader, limit int64) blobMaterializer {
+	return func(path string) (int64, bool, error) {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return 0, false, fmt.Errorf("create blob: %w", err)
+		}
+		written, copyErr := io.Copy(file, io.LimitReader(source, limit+1))
+		if copyErr != nil {
+			file.Close()
+			return 0, true, fmt.Errorf("write blob: %w", copyErr)
+		}
+		if written > limit {
+			file.Close()
+			return 0, true, fileTooLarge(limit)
+		}
+		if err := file.Sync(); err != nil {
+			file.Close()
+			return 0, true, fmt.Errorf("sync blob: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return 0, true, fmt.Errorf("close blob: %w", err)
+		}
+		return written, true, nil
+	}
+}
+
+func (s *Store) createFile(ctx context.Context, requesterID, senderName string, senderKind DeviceKind, fileName, mediaType, batchID string, expiresIn, limit int64, materialize blobMaterializer) (Message, error) {
 	senderName, err := normalizeSenderName(senderName)
 	if err != nil {
 		return Message{}, err
@@ -663,32 +691,15 @@ func (s *Store) createFile(ctx context.Context, requesterID, senderName string, 
 	}
 	blobName := id + ".blob"
 	finalPath := filepath.Join(s.blobsDir, blobName)
-	file, err := os.OpenFile(finalPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return Message{}, fmt.Errorf("create blob: %w", err)
-	}
+	written, created, err := materialize(finalPath)
 	keepFile := false
 	defer func() {
-		if !keepFile {
+		if created && !keepFile {
 			os.Remove(finalPath)
 		}
 	}()
-
-	written, copyErr := io.Copy(file, io.LimitReader(source, limit+1))
-	if copyErr != nil {
-		file.Close()
-		return Message{}, fmt.Errorf("write blob: %w", copyErr)
-	}
-	if written > limit {
-		file.Close()
-		return Message{}, fileTooLarge(limit)
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return Message{}, fmt.Errorf("sync blob: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return Message{}, fmt.Errorf("close blob: %w", err)
+	if err != nil {
+		return Message{}, err
 	}
 
 	now := time.Now().UTC()
@@ -990,6 +1001,9 @@ func (s *Store) insertMessage(ctx context.Context, insert string, args []any, re
 		return 0, err
 	}
 	defer tx.Rollback()
+	if err := checkForwardMessage(ctx, tx); err != nil {
+		return 0, err
+	}
 	var sequence int64
 	var storedPresentation string
 	scope := timelineID(ctx)
