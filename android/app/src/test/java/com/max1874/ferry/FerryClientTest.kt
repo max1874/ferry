@@ -158,7 +158,10 @@ class FerryClientTest {
         assertEquals(40L shl 20, original.size)
         assertEquals("/api/v1/files/$id", original.downloadUrl)
         assertFalse(file(1, "file").canPreviewInline) // Later settings changes cannot undo a stored file presentation.
-        for (invalid in listOf(body(1, "unknown"), body(1, JSONObject.NULL), body(1, "file", "application/pdf"),
+        // A value from a newer server keeps the legacy 8 MiB rule instead of failing the page.
+        assertNull(file((8L shl 20) + 1, "unknown").presentation)
+        assertFalse(file((8L shl 20) + 1, "unknown").canPreviewInline)
+        for (invalid in listOf(body(1, "file", "application/pdf"),
             body((64L shl 20) + 1, "image")))
             assertTrue(runCatching { FerryJson.message(invalid) }.exceptionOrNull() is FerryProtocolException)
     }

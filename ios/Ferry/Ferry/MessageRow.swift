@@ -86,7 +86,7 @@ struct MessageRow: View {
                     if !prefs.autoImages && !previewRequested {
                         FileCard(file: file, load: loadFile, preview: { previewRequested = true })
                     } else {
-                    switch image {
+                    Group { switch image {
                     case .some(.some(let decoded)):
                         Group {
                             if inBatch {
@@ -105,7 +105,9 @@ struct MessageRow: View {
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
                             .task(id: scenePhase) { if scenePhase == .active { await loadImage() } }
-                    }
+                    } }
+                    .onAppear { model.showImage(message.id) }
+                    .onDisappear { model.hideImage(message.id) }
                     }
                 } else if let file = message.file {
                     if let kind = file.playbackKind, prefs.inlineMedia, !model.plainFeed {

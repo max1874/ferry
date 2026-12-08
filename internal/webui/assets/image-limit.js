@@ -9,7 +9,7 @@
     format: bytes => `${Number((bytes / MiB).toFixed(2))} MiB`,
     previewBytes: presentation => presentation === undefined ? 8 * MiB : presentation === 'image' ? maxBytes : 0,
     sentAsFile: (file, message) => message?.kind === 'file' && /^[a-f0-9]{32}$/.test(message.id) &&
-      message.file?.presentation === 'file' && message.file.size === file.size && message.file.name === file.name &&
+      message.file?.presentation === 'file' && message.file.size === file.size &&
       message.file.download_url === `/api/v1/files/${message.id}` &&
       typeof message.file.media_type === 'string' && message.file.media_type.toLowerCase().startsWith('image/'),
     notice: count => count ? `${count} ${count === 1 ? 'photo sent as a file' : 'photos sent as files'}. To send larger photos as images, increase Maximum image size in Settings → Timeline & sending.` : '',

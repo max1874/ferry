@@ -11,7 +11,10 @@ import UniformTypeIdentifiers
         XCTAssertTrue(photo.file!.canPreview)
         XCTAssertEqual(photo.file!.previewByteLimit, 64 << 20)
         XCTAssertFalse(try ImagePolicyFixture.message(size: 1, presentation: "file").file!.canPreview)
-        XCTAssertThrowsError(try ImagePolicyFixture.message(size: large, presentation: "unknown"))
+        // A value from a newer server keeps the legacy 8 MiB rule instead of failing the page.
+        let future = try ImagePolicyFixture.message(size: large, presentation: "unknown").file!
+        XCTAssertNil(future.presentation)
+        XCTAssertFalse(future.canPreview)
         XCTAssertThrowsError(try ImagePolicyFixture.message(size: large, type: "application/pdf", presentation: "image"))
         XCTAssertThrowsError(try ImagePolicyFixture.message(size: (64 << 20) + 1, presentation: "image"))
         XCTAssertEqual(try JSONDecoder().decode(MessagePayload.self, from: JSONEncoder().encode(photo)), photo)
@@ -143,6 +146,11 @@ import UniformTypeIdentifiers
         XCTAssertNotEqual(copy, source.url)
         queued = nil
         XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    func testPasteKeepsOnlyFormatsEveryClientPreviews() {
+        for type in [UTType.png, .jpeg, .gif, .webP, .heic, .heif] { XCTAssertTrue(PastedImage.keeps(type), type.identifier) }
+        for type in [UTType.tiff, .bmp, .rawImage] { XCTAssertFalse(PastedImage.keeps(type), type.identifier) }
     }
 
     func testDataOnlyClipboardFallbackStagesEncodedBytesWithoutRecoding() async throws {

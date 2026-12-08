@@ -85,6 +85,9 @@ struct ImageGallery: View {
                 ProgressView().tint(.white).accessibilityLabel("Loading image")
             }
         }
+        .id(message.id)
+        .onAppear { model.showImage(message.id) }
+        .onDisappear { model.hideImage(message.id) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(.rect)
         .onTapGesture { current = nil }

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 nonisolated enum ImagePasteIntake {
     @MainActor static func type(of provider: NSItemProvider) -> UTType? {
         provider.registeredTypeIdentifiers.compactMap { UTType($0) }.first {
-            $0.conforms(to: .image) && $0.preferredMIMEType != nil && $0.preferredFilenameExtension != nil
+            PastedImage.keeps($0) && $0.preferredMIMEType != nil && $0.preferredFilenameExtension != nil
         }
     }
 

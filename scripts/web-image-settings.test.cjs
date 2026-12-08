@@ -198,8 +198,8 @@ test('older servers leave the new setting unavailable and do not receive an imag
   assert.deepEqual(errors, []);
 });
 
-test('image reads are serial and old previews release their URLs without moving the timeline', async t => {
-  const {page, errors} = await startFixture(t, null, null, {contextOptions:{viewport:{width:1280,height:1200}}});
+test('image reads are serial; on-screen previews stay and released ones reload in place', async t => {
+  const {page, errors} = await startFixture(t, null, null, {contextOptions:{viewport:{width:1280,height:900}}});
   let active = 0, peak = 0;
   await page.route(url => /^\/api\/v1\/files\/[a-f0-9]{32}$/.test(url.pathname), async route => {
     active++; peak = Math.max(peak, active);
@@ -207,17 +207,27 @@ test('image reads are serial and old previews release their URLs without moving 
     finally { active--; }
   });
   await queueAndSend(page, Array.from({length:13}, (_, i) => photo('preview-' + i + '.png')));
-  await page.waitForFunction(() => imagePreviewMemory.size === 12 && document.querySelector('#messages .is-deferred'));
+  await page.waitForFunction(() => imagePreviewMemory.size === 13);
+  assert.equal(await page.locator('#messages .is-deferred').count(), 0, 'previews on screen are kept over the object budget');
   assert.equal(peak, 1, 'timeline fetches use the shared read/decode slot');
+  // Move the batch far above the viewport; the next preview releases the oldest off-screen ones.
+  await page.evaluate(async () => {
+    const headers = {Authorization:'Bearer ' + localStorage.getItem('ferry_device_token'), 'Content-Type':'application/json'};
+    for (let i = 0; i < 40; i++) await fetch('/api/v1/messages/text', {method:'POST', headers, body:JSON.stringify({text:'Filler ' + i})});
+  });
+  await refresh(page);
+  await page.locator('#messages').getByText('Filler 39', {exact:true}).waitFor();
+  await queueAndSend(page, [photo('latest.png')]);
+  await page.waitForFunction(() => document.querySelector('#messages .is-deferred') && imagePreviewMemory.size <= 12);
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#messages .is-deferred')].every(figure => !nearViewport(figure))),
+    'only previews away from the screen are released');
   const deferred = page.locator('#messages .is-deferred').first(), id = await deferred.locator('..').locator('..').getAttribute('data-message-id');
+  assert.equal(await deferred.getByRole('button', {name:'Preview image'}).count(), 0, 'automatic previews reload without a button');
   const before = await deferred.boundingBox();
-  await deferred.getByRole('button', {name:'Preview image'}).evaluate(button => button.click());
+  await deferred.scrollIntoViewIfNeeded();
   const restored = page.locator(`#messages article[data-message-id="${id}"] .message-image:not(.is-deferred):not(.is-loading)`);
   await restored.waitFor(); const after = await restored.boundingBox();
-  assert.ok(Math.abs(before.height - after.height) <= 1 && Math.abs(before.y - after.y) <= 1, JSON.stringify({before,after}));
-  const retained = await page.evaluate(() => ({count:imagePreviewMemory.size,
-    bytes:[...imagePreviewMemory.values()].reduce((n, value) => n + value.bytes, 0),
-    pixels:[...imagePreviewMemory.values()].reduce((n, value) => n + value.pixels, 0)}));
-  assert.ok(retained.count <= 12 && retained.bytes <= 64 * MiB && retained.pixels <= 64_000_000);
+  assert.ok(Math.abs(before.height - after.height) <= 1 && Math.abs(before.width - after.width) <= 1, JSON.stringify({before,after}));
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#messages .is-deferred')].every(figure => !nearViewport(figure))));
   assert.deepEqual(errors, []);
 });

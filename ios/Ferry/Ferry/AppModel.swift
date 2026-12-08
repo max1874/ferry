@@ -114,6 +114,9 @@ final class AppModel {
     private(set) var images: [String: UIImage?] = [:]
     private var imageCacheOrder: [String] = []
     static let imageCacheBytes = 32 << 20
+    /// Images on screen, counted per view. Eviction skips them: a visible row that lost its image
+    /// would show its placeholder, load again and evict the next one, without end.
+    private var shownImages: [String: Int] = [:]
     /// `nil` outside selection mode.
     private(set) var recallSelection: RecallSelection?
 
@@ -1683,6 +1686,13 @@ final class AppModel {
         }
     }
 
+    func showImage(_ id: String) { shownImages[id, default: 0] += 1 }
+    func hideImage(_ id: String) {
+        guard let count = shownImages[id] else { return }
+        shownImages[id] = count > 1 ? count - 1 : nil
+    }
+
+    /// Off-screen images go oldest first; images on screen stay even over budget, which the screen bounds.
     private func rememberImage(_ image: UIImage?, for id: String) {
         images[id] = .some(image)
         imageCacheOrder.removeAll { $0 == id }; imageCacheOrder.append(id)
@@ -1690,11 +1700,12 @@ final class AppModel {
             guard let value = images[key] ?? nil, let pixels = value.cgImage else { return 0 }
             return pixels.bytesPerRow * pixels.height
         }
-        var bytes = imageCacheOrder.reduce(0) { $0 + cost($1) }
-        while imageCacheOrder.count > 1 && (bytes > Self.imageCacheBytes || imageCacheOrder.count > 64) {
-            let oldest = imageCacheOrder.removeFirst()
-            bytes -= cost(oldest); images.removeValue(forKey: oldest)
+        var bytes = imageCacheOrder.reduce(0) { $0 + cost($1) }, evicted = Set<String>()
+        for key in imageCacheOrder where key != id && shownImages[key] == nil {
+            guard bytes > Self.imageCacheBytes || imageCacheOrder.count - evicted.count > 64 else { break }
+            bytes -= cost(key); images.removeValue(forKey: key); evicted.insert(key)
         }
+        imageCacheOrder.removeAll(where: evicted.contains)
     }
 
     /// A disk-backed download remains alive only while the native exporter owns it.

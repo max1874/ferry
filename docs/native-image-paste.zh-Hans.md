@@ -6,7 +6,8 @@
 
 - **Observed（Max，2026-10-11，FerryDrop build 4）**：在 iPhone 上复制的截图粘贴不进 FerryDrop 的消息框。图片粘贴此前只有 Web 端做了（2026-09-01，`web-attachment-picker.md`），那次任务的范围排除了原生应用；这是一次任务的边界，不是产品决定。
 - **Decided（Max，2026-10-11）**：粘贴图片是基本能力，iOS、Android、Web 都要支持。
-- 最初的验收标准：系统剪贴板里只有图片时，消息框的「粘贴」将它加入可发送、可预览的附件，文字粘贴仍是文字。下面的现行队列与大小策略进一步规定大照片的显示方式。
+- 完成的标准：系统剪贴板里只有一张图片时，在消息框里用系统的「粘贴」，它会成为输入区唯一的附件；发送后得到一条各端都能预览的图片消息；粘贴文字仍然是文字。
+- **Decided（Max，2026-12-08）**：超过 [Maximum image size](image-size.zh-Hans.md) 的粘贴照片和其他照片一样，以文件卡片送达，保留原始字节。
 
 ## 旧输入框为什么做不到
 
@@ -16,7 +17,7 @@
 
 ## 当前机制
 
-- iOS 使用 UITextView（MessageInput.swift），只在用户明确执行「粘贴」时读取图片内容。优先请求图片项目提供者的文件表示，在提供者回调结束前复制到自己持有的私有磁盘文件。包括 HEIC、TIFF 在内的已知编码格式保留所提供的字节和 MIME；如果只提供编码数据，就保留数据，较大缓冲区暂存到磁盘。若来源只有 UIImage，则不存在可保留的原编码文件，继续使用一次 PNG/JPEG 编码回退。
+- iOS 使用 UITextView（MessageInput.swift），只在用户明确执行「粘贴」时读取图片内容。优先请求图片项目提供者的文件表示，在提供者回调结束前复制到自己持有的私有磁盘文件。PNG、JPEG、GIF、WebP、HEIC 和 HEIF 保留所提供的字节和 MIME（与「照片」一样，HEIC 和 HEIF 由 Server 为浏览器渲染）；如果只提供这类编码数据，就暂存到磁盘。TIFF 或应用私有类型等其他格式重新编码，有透明通道用 PNG，否则用 JPEG，保证各端都能预览。若来源只有 UIImage，则不存在可保留的原编码文件，继续使用一次 PNG/JPEG 编码回退。
 - Android 使用带 contentReceiver 的 TextFieldState OutlinedTextField。第一个图片 content URI 交给 FerryViewModel.pasteContent，在临时读取授权有效期间立即创建 diskSnapshot。之后替换剪贴板不会使已排队的副本失效。与图片一起到来的文字会被丢弃，与 Web 一致。原来的 16 MiB 内存剪贴板上限不再拒绝本来可以上传的图片。
 - 粘贴图片加入现有的有序文件队列；粘贴不发送，也不清空文字草稿。普通 Maximum file size 决定是否可以接收；独立的 [Maximum image size](image-size.zh-Hans.md) 按每个已确认的新上传分类为照片或普通文件，并保留字节/名称/MIME。只有超过图片阈值的照片计入批次结束提示。部分重试不会重复计算已经确认的原始选择项。
 - 移除或丢弃队列项时释放私有副本；取消会废弃待完成的提供者回调及部分副本。原生传输仍仅在前台运行。iOS Photos 菜单请求系统当前表示形式；Photos 和剪贴板提供者都不保证可以读取图库的原始资产，因此 Ferry 保留实际收到的表示，而不承诺无法做到的原始字节相同。

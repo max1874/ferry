@@ -62,6 +62,7 @@ const coveredFigures = new Set();
 const galleryFiles = new WeakMap();
 // Loading every image the moment it renders would fetch a whole backlog at
 // once; the margin still starts the fetch before the image is on screen.
+const IMAGE_NEAR_VIEWPORT_PX = 400;
 const imageObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting || !entry.target.isConnected || entry.target.closest('[hidden], details:not([open])')) continue;
@@ -69,7 +70,7 @@ const imageObserver = new IntersectionObserver((entries) => {
     if (imageGallery || document.hidden) coveredFigures.add(entry.target);
     else loadMessageImage(entry.target);
   }
-}, { rootMargin: "400px" });
+}, { rootMargin: `${IMAGE_NEAR_VIEWPORT_PX}px` });
 const IMAGE_LOAD_TIMEOUT_MS = 60000;
 
 let cursor = 0;
@@ -1866,17 +1867,23 @@ function deferMessageImage(figure) {
   URL.revokeObjectURL(url); messageImages.delete(figure); imagePreviewMemory.delete(figure);
   figure.classList.remove('is-loading'); figure.classList.add('is-deferred');
   figure.removeAttribute('aria-busy');
+  if (preferences.images === 'auto') return retryMessageImage(figure);
   const tap = document.createElement('button');
   tap.className = 'secondary preview-image'; tap.type = 'button'; tap.textContent = 'Preview image';
   tap.onclick = () => void loadMessageImage(figure);
   figure.append(tap);
 }
+function nearViewport(figure) {
+  const box = figure.getBoundingClientRect();
+  return box.bottom > -IMAGE_NEAR_VIEWPORT_PX && box.top < innerHeight + IMAGE_NEAR_VIEWPORT_PX;
+}
+// Previews on or near the screen are kept even over budget: the screen bounds them.
 function trimMessageImages(keep, incomingBytes = 0, incomingPixels = 0) {
   let bytes = incomingBytes, pixels = incomingPixels, count = incomingBytes ? 1 : 0;
   for (const [figure, size] of imagePreviewMemory) if (figure !== keep) { bytes += size.bytes; pixels += size.pixels; count++; }
   for (const [figure, size] of imagePreviewMemory) {
     if (bytes <= FerryImageLimit.maxBytes && pixels <= FerryImageLimit.previewPixels && count <= FerryImageLimit.previewObjects) break;
-    if (figure === keep) continue;
+    if (figure === keep || nearViewport(figure)) continue;
     bytes -= size.bytes; pixels -= size.pixels; count--; deferMessageImage(figure);
   }
 }
@@ -1937,13 +1944,13 @@ async function loadMessageImage(figure) {
   authSignal.addEventListener("abort", abortRequest, { once: true });
   // A request to a laptop that went to sleep or a dropped Wi-Fi link can hang
   // with no error at all; give up and offer the file card instead.
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    request.abort();
-  }, IMAGE_LOAD_TIMEOUT_MS);
+  let timedOut = false, timer;
   try {
     await queueImagePreview(request.signal, async () => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        request.abort();
+      }, IMAGE_LOAD_TIMEOUT_MS);
       if (generation !== authGeneration || !figure.isConnected || !pendingImages.has(figure)) return;
       if (document.hidden || imageGallery || figure.closest('[hidden], details:not([open])')) return retryMessageImage(figure);
       trimMessageImages(figure, message.file.size);
@@ -2631,15 +2638,14 @@ function renderDevices(devices, serverTime) {
       }
       deviceList.append(row);
     }
-    const name = row.querySelector(".device-name"), label = `${device.display_name ?? ""}\n${device.name}`;
+    const name = row.querySelector(".device-name"), label = `${device.name}\n${device.display_name ?? ""}`;
     // The list sits in a live region: rewrite a name only when it changed.
     if (name.dataset.label !== label) {
       name.dataset.label = label;
       if (device.display_name) {
-        const person = document.createElement("span"), connection = document.createElement("span");
-        person.className = "device-display-name"; person.textContent = device.display_name;
-        connection.className = "device-connection-name"; connection.textContent = device.name;
-        name.replaceChildren(person, " ", connection);
+        const profile = document.createElement("span");
+        profile.className = "device-profile-name"; profile.textContent = device.display_name;
+        name.replaceChildren(device.name, " ", profile);
       } else name.textContent = device.name;
     }
     deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
@@ -3228,10 +3234,8 @@ function focusTimelineMessage(id) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    imageGallery?.close();
-    for (const request of imageRequests.values()) request.abort();
-  } else resumeUncoveredFigures();
+  if (document.hidden) for (const request of imageRequests.values()) request.abort();
+  else resumeUncoveredFigures();
 });
 
 async function readSearchJSON(path, signal) {

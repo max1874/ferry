@@ -460,7 +460,7 @@ object FerryJson {
                 val presentation = if (!file.has("presentation")) null else when (file.get("presentation")) {
                     "image" -> FilePresentation.Image
                     "file" -> FilePresentation.File
-                    else -> throw FerryProtocolException("Invalid file presentation")
+                    else -> null // A newer server's value keeps the legacy preview rule instead of failing the page.
                 }
                 if (presentation != null && (!mediaType.startsWith("image/") ||
                         presentation == FilePresentation.Image && size > FerryImageLimit.MAX_BYTES))

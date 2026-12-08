@@ -8,15 +8,18 @@ nonisolated struct PastedImage: Equatable, Sendable {
     let mediaType: String
     let filenameExtension: String
 
-    /// Encoded representations stay byte for byte, including formats a particular client cannot preview.
-    /// A UIImage-only provider has no original encoding to preserve, so that fallback must encode once.
+    /// Formats every Ferry client previews keep their bytes; HEIC and HEIF too, as from Photos, since the
+    /// Server renders them for browsers. Anything else (TIFF, an app's private type) is decoded and re-encoded.
+    static let kept: [UTType] = [.png, .jpeg, .gif, .webP, .heic, .heif]
+    static func keeps(_ type: UTType) -> Bool { kept.contains { type.conforms(to: $0) } }
+
     /// Reads the first pasteboard item. Called only from the user's own Paste
     /// command, which is why iOS shows no paste prompt and why Ferry still
     /// never reads the pasteboard on its own.
     @MainActor static func read(from pasteboard: UIPasteboard) -> PastedImage? {
         guard pasteboard.hasImages else { return nil }
         let types = pasteboard.types.compactMap { UTType($0) }
-        if let type = types.first(where: { $0.conforms(to: .image) && $0.preferredMIMEType != nil && $0.preferredFilenameExtension != nil }),
+        if let type = types.first(where: { keeps($0) && $0.preferredMIMEType != nil && $0.preferredFilenameExtension != nil }),
            let data = pasteboard.data(forPasteboardType: type.identifier),
            let mediaType = type.preferredMIMEType, let ext = type.preferredFilenameExtension {
             return PastedImage(data: data, mediaType: mediaType, filenameExtension: ext)

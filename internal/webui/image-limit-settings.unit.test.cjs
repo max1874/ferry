@@ -109,7 +109,8 @@ test('stored presentation is authoritative and only confirmed image downgrades p
   assert.equal(p.sentAsFile({name:'photo.png', size:MiB}, ack), false);
   assert.equal(p.sentAsFile({name:'photo.png', size:2 * MiB}, {...ack, id:''}), false);
   assert.equal(p.sentAsFile({name:'photo.png', size:2 * MiB}, {...ack, file:{...ack.file, media_type:'application/pdf'}}), false);
-  assert.equal(p.sentAsFile({name:'another.png', size:2 * MiB}, ack), false);
+  // The server may normalize the stored name; the acknowledgement for this upload still counts.
+  assert.equal(p.sentAsFile({name:'dir\\photo.png', size:2 * MiB}, ack), true);
   assert.equal(p.sentAsFile({name:'photo.png', size:2 * MiB}, {...ack, file:{...ack.file, download_url:'/wrong-file'}}), false);
   assert.equal(p.notice(0), '');
   assert.match(p.notice(2), /^2 photos sent as files\./);

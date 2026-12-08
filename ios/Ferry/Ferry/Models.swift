@@ -25,6 +25,14 @@ nonisolated struct FileInfo: Codable, Equatable, Sendable {
         case mediaType = "media_type"
         case downloadURL = "download_url"
     }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(name: values.decode(String.self, forKey: .name), mediaType: values.decode(String.self, forKey: .mediaType),
+                      size: values.decode(Int64.self, forKey: .size), downloadURL: values.decode(String.self, forKey: .downloadURL),
+                      // A value from a newer server is treated as absent: the legacy preview rule, not a failed page.
+                      presentation: (try? values.decodeIfPresent(String.self, forKey: .presentation)).flatMap(ImagePresentation.init(rawValue:)))
+    }
 }
 
 nonisolated struct ReplyChoice: Equatable, Hashable, Sendable {
