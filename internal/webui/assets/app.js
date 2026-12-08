@@ -2547,15 +2547,14 @@ function renderDevices(devices, serverTime) {
       }
       deviceList.append(row);
     }
-    const name = row.querySelector(".device-name"), label = `${device.display_name ?? ""}\n${device.name}`;
+    const name = row.querySelector(".device-name"), label = `${device.name}\n${device.display_name ?? ""}`;
     // The list sits in a live region: rewrite a name only when it changed.
     if (name.dataset.label !== label) {
       name.dataset.label = label;
       if (device.display_name) {
-        const person = document.createElement("span"), connection = document.createElement("span");
-        person.className = "device-display-name"; person.textContent = device.display_name;
-        connection.className = "device-connection-name"; connection.textContent = device.name;
-        name.replaceChildren(person, " ", connection);
+        const profile = document.createElement("span");
+        profile.className = "device-profile-name"; profile.textContent = device.display_name;
+        name.replaceChildren(device.name, " ", profile);
       } else name.textContent = device.name;
     }
     deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
