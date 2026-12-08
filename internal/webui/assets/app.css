@@ -697,6 +697,11 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 #send-progress-percent { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
 #send-cancel { min-height: 32px; padding: 4px 12px; }
 
+@media (min-width: 641px) {
+  #attachment-queue { margin-bottom: 8px; padding: 8px 4px 0; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; background: var(--hover); border: 1px solid var(--focus-border); border-radius: 16px; }
+  .send-progress { padding: 10px 12px; color: var(--contrast); background: var(--hover); border: 1px solid var(--focus-border); border-radius: 12px; }
+}
+
 .danger-quiet { color: #9c3e36; border-color: #dfbfb9; background: var(--base); }
 [data-theme="dark"] :is(.danger-quiet, #timeline-confirm) { color: #ffa69d; border-color: #825752; }
 

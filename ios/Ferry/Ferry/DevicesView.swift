@@ -51,9 +51,6 @@ nonisolated struct ConnectedDevice: Decodable, Equatable, Identifiable, Sendable
         }
     }
 
-    /// The stable device name stays first; the optional profile name follows it.
-    var title: String { displayName.map { "\(name) · \($0)" } ?? name }
-
     /// The same symbols as a message's sender kind.
     var symbol: String {
         switch kind {

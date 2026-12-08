@@ -160,6 +160,8 @@ Capture is foreground-only. Leaving its flow, locking, changing session or movin
 
 A file Send locks the selected queue and shows the filename, item count and total byte progress. **Cancel** stops the active upload and leaves that file and the unsent tail queued for another explicit Send. Files already acknowledged remain sent and are refreshed immediately. If all bytes left the device before cancellation, the server may already have accepted the file: check the timeline before sending it again. Losing the session also cancels the active request. Native clients display the queue separately; keep the app in the foreground while sending.
 
+On desktop Web, queued attachments and active upload progress have a contrasting background and a visible border in both themes. Long queues scroll inside their bounded panel; scrolling at the queue edge does not move the timeline. The composer and Cancel remain outside that scrolling area.
+
 ## Message bubbles and metadata
 
 Chat, Search and Favorites use the same message bubble, with clickable addresses and source-device and edit details. Hover the source icon or time for its full value; assistive technology can read the source name. An edited message keeps its original time and exposes the editor's name. Checkboxes appear only during explicit selection, without reserving an empty checkbox gutter in ordinary browsing.

@@ -2552,10 +2552,9 @@ function renderDevices(devices, serverTime) {
     if (name.dataset.label !== label) {
       name.dataset.label = label;
       if (device.display_name) {
-        const connection = document.createElement("span"), person = document.createElement("span");
-        connection.className = "device-display-name"; connection.textContent = device.name;
-        person.className = "device-connection-name"; person.textContent = device.display_name;
-        name.replaceChildren(connection, " ", person);
+        const profile = document.createElement("span");
+        profile.className = "device-profile-name"; profile.textContent = device.display_name;
+        name.replaceChildren(device.name, " ", profile);
       } else name.textContent = device.name;
     }
     deviceListing.rows.push({device, meta: row.querySelector(".device-meta"), age: FerryPresence.ageAt(device, serverTime)});
