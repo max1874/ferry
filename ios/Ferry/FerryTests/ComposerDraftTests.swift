@@ -321,6 +321,54 @@ import XCTest
         XCTAssertFalse(model.requiresServerChangeConfirmation(), "No new confirmation is needed once every saved draft is empty")
     }
 
+    func testLastTimelineSurvivesRestartAndRestoresOnlyItsOwnDraft() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let first = fixture.model()
+        await first.connect()
+        await loadTimelineCatalog(first)
+        first.draft = "Default stays here"
+        first.requestTimeline(DraftFixture.work)
+        await waitUntil { first.phase == .connected && first.timeline.id == DraftFixture.work.id }
+        first.draft = "Work stays here"
+        first.setActive(false)
+        let restarted = fixture.model()
+        await restarted.start()
+        XCTAssertEqual(restarted.timeline.id, DraftFixture.work.id)
+        XCTAssertEqual(restarted.draft, "Work stays here")
+        XCTAssertEqual(try fixture.store.load(fixture.scope()), "Default stays here")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testRemovedLastTimelineFallsBackWithoutRestoringItsDraftElsewhere() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let first = fixture.model()
+        await first.connect()
+        await loadTimelineCatalog(first)
+        first.requestTimeline(DraftFixture.work)
+        await waitUntil { first.phase == .connected && first.timeline.id == DraftFixture.work.id }
+        first.draft = "Must not move"
+        first.setActive(false)
+        fixture.service.timelineRows = [.defaultTimeline]
+        let restarted = fixture.model()
+        await restarted.start()
+        XCTAssertTrue(restarted.timeline.isDefault)
+        XCTAssertEqual(restarted.draft, "")
+        XCTAssertEqual(try fixture.store.load(fixture.scope(timeline: DraftFixture.work.id)), "Must not move")
+        XCTAssertEqual(TimelineSelection.read(fixture.defaults, origin: DraftFixture.origin,
+                                              device: fixture.service.device.id), "default")
+    }
+
+    func testLastTimelinePreferenceSeparatesServersAndDevices() throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        let device = fixture.service.device.id
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin, device: device)
+        XCTAssertNil(TimelineSelection.read(fixture.defaults, origin: "http://127.0.0.1:9090", device: device))
+        XCTAssertNil(TimelineSelection.read(fixture.defaults, origin: DraftFixture.origin, device: String(repeating: "f", count: 32)))
+    }
+
     private func loadTimelineCatalog(_ model: AppModel) async {
         model.loadTimelines()
         await waitUntil { model.timelines == [.defaultTimeline, DraftFixture.work, DraftFixture.agent] }
@@ -389,6 +437,7 @@ import XCTest
     var holdSend = false
     var sentTexts: [String] = []
     var interactions = 0
+    var timelineRows: [TimelineInfo] = [.defaultTimeline, DraftFixture.work, DraftFixture.agent]
     private var heldSend: CheckedContinuation<MessagePayload, Error>?
     private var sendStarted: CheckedContinuation<Void, Never>?
 
@@ -409,7 +458,7 @@ import XCTest
         return info
     }
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] {
-        [.defaultTimeline, DraftFixture.work, DraftFixture.agent]
+        timelineRows
     }
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         try JSONDecoder().decode(HistorySnapshot.self, from: Data("""

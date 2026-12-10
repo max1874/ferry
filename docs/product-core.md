@@ -168,6 +168,8 @@ Current-source user behavior and feature boundaries are recorded in the [history
 - **Decided (Max, 2026-12-08; proposed by Xalalau)**: Settings keeps its task groups. Maximum file size and Link previews move to **Timeline & sending**, alongside Maximum image size. Scope labels sit in smaller, muted text beside section subtitles or server-wide controls; top-level task headings do not contain scope labels ([Settings](settings.md)).
 - **Decided (Max, 2026-12-08; proposed by Xalalau)**: Web, Android and iOS Select messages exposes eligible Copy, Forward, Favorites and Tags actions alongside Delete. Edit remains in the individual message context menu. The Forward picker shows destination timelines without a message preview. Copy preserves literal text; Forward copies text, files, photos and mixed selections in conversation order, retains the current draft, and never automatically replays confirmed or ambiguous writes. File copies remain available after deleting the source and require the server forwarding capability; Agent destinations accept only all-text selections. Selection actions remain reachable on phones, and feedback has a distinct surface that leaves the composer visible ([Selected message actions](message-selection.md)).
 
+- **Decided (Xalalau, 2026-12-10)**: Web, Android and iOS restore the last locally selected timeline after authentication, scoped to this server and device. A fresh catalog admits the saved target; an unavailable saved target falls back to Default. Explicit links and running views keep their own destination, and no draft is moved or sent ([Last timeline](last-timeline.md)).
+
 ## Explicitly not doing now
 
 - Friends, contacts, group management, live online indicators, read receipts and "typing" indicators.

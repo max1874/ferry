@@ -147,6 +147,7 @@ final class AppModel {
     private var endpoint: ServerEndpoint?
     private var token: String?
     private var sessionConfirmed = false
+    private var restoreTimelineAtStart = true
     private var cursor: Int64 = 0
     private var retractionCursor: Int64 = 0
     private(set) var supportsTextEdits = false
@@ -1102,6 +1103,7 @@ final class AppModel {
         let catalog = timelines
         let current = resetSession(endpoint: scoped, token: token)
         timeline = target; timelines = catalog
+        restoreTimelineAtStart = false
         phase = .connecting
         Task { await authenticate(generation: current) }
     }
@@ -1983,6 +1985,7 @@ final class AppModel {
         self.endpoint = endpoint
         self.token = token
         sessionConfirmed = false
+        restoreTimelineAtStart = true
         currentDevice = nil
         messages = []
         images = [:]; imageCacheOrder = []
@@ -2010,14 +2013,38 @@ final class AppModel {
         return generation
     }
 
+    /// Only an authenticated cold start may restore the local navigation preference.
+    /// A missing room falls back to Default; transport failures keep the preference for retry.
+    private func restoreLastTimeline(device: Device, endpoint: ServerEndpoint, token: String, supportsHistory: Bool,
+                                     generation current: UUID) async throws {
+        guard restoreTimelineAtStart else { return }
+        let saved = TimelineSelection.read(defaults, origin: endpoint.origin, device: device.id)
+        if supportsHistory, notificationRoute == nil, !unboundDraftChanged, let saved, saved != "default" {
+            let list: [TimelineInfo]
+            do { list = try await client.timelines(endpoint: endpoint, token: token) }
+            catch let error as FerryAPIError where error.status == 404 { list = [] }
+            guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
+            timeline = list.first(where: { $0.id == saved }) ?? .defaultTimeline
+            timelines = list
+            self.endpoint = try endpoint.scoped(timeline.id)
+        }
+        restoreTimelineAtStart = false
+    }
+
     private func authenticate(generation current: UUID) async {
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return }
         let imageRevision = imageLimitRevision
         do {
             let info = try await client.sessionInfo(endpoint: endpoint, token: token)
             guard current == generation, isActive, !localLock.locked else { return }
-            if !sessionConfirmed { usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory }
+            if !sessionConfirmed {
+                try await restoreLastTimeline(device: info.device, endpoint: endpoint, token: token,
+                                              supportsHistory: info.supportsHistory, generation: current)
+                guard current == generation, isActive, !localLock.locked else { return }
+                usesPagedHistory = info.supportsHistory; plainFeed = !info.supportsHistory
+            }
             sessionConfirmed = true
+            TimelineSelection.save(timeline.id, in: defaults, origin: endpoint.origin, device: info.device.id)
             currentDevice = info.device
             restoreComposerDraft()
             loadTimelines()
