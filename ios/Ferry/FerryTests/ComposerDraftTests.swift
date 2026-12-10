@@ -363,13 +363,14 @@ import XCTest
     func testLaunchNotificationTakesPrecedenceBeforeAuthenticationStarts() async throws {
         let fixture = try DraftFixture()
         defer { fixture.close() }
-        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        try fixture.saveConnection()
         TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
                                device: fixture.service.device.id)
         try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
         let model = fixture.model()
         model.openNotification(origin: DraftFixture.origin, timeline: "default")
         await model.start()
+        XCTAssertEqual(model.phase, .connected)
         XCTAssertTrue(model.timeline.isDefault)
         XCTAssertEqual(model.draft, "")
         XCTAssertTrue(fixture.service.sentTexts.isEmpty)
@@ -378,7 +379,7 @@ import XCTest
     func testTypingWhileTheStartupCatalogIsPendingKeepsTheDraftInDefault() async throws {
         let fixture = try DraftFixture()
         defer { fixture.close() }
-        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        try fixture.saveConnection()
         TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
                                device: fixture.service.device.id)
         let named = fixture.scope(timeline: DraftFixture.work.id)
@@ -390,6 +391,7 @@ import XCTest
         model.draft = "Typed while connecting"
         fixture.service.finishCatalog()
         await startup.value
+        XCTAssertEqual(model.phase, .connected)
         XCTAssertTrue(model.timeline.isDefault)
         XCTAssertEqual(model.draft, "Typed while connecting")
         XCTAssertEqual(try fixture.store.load(fixture.scope()), "Typed while connecting")
@@ -400,7 +402,7 @@ import XCTest
     func testNotificationDuringStartupCatalogDoesNotOpenTheRememberedRoom() async throws {
         let fixture = try DraftFixture()
         defer { fixture.close() }
-        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        try fixture.saveConnection()
         TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
                                device: fixture.service.device.id)
         try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
@@ -411,6 +413,7 @@ import XCTest
         model.openNotification(origin: DraftFixture.origin, timeline: "default")
         fixture.service.finishCatalog()
         await startup.value
+        XCTAssertEqual(model.phase, .connected)
         XCTAssertTrue(model.timeline.isDefault)
         XCTAssertEqual(model.draft, "")
         model.resolveNotificationRoute()
@@ -462,6 +465,12 @@ import XCTest
 
     func scope(origin: String = DraftFixture.origin, device: String? = nil, timeline: String = "default") -> ComposerDraftScope {
         ComposerDraftScope(origin: origin, device: device ?? service.device.id, timeline: timeline)
+    }
+
+    /// A cold restart has both a saved origin and a credential; a fresh install deliberately retires orphaned tokens.
+    func saveConnection() throws {
+        defaults.set(Self.origin, forKey: "ferry.server.origin")
+        try credentials.save(token: "test-token", for: Self.origin)
     }
 
     func model() -> AppModel {
