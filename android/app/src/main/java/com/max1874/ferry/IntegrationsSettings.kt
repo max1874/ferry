@@ -3,7 +3,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,10 +23,8 @@ internal fun IntegrationsSettings(state: FerryUiState, model: FerryViewModel) {
     Text("Allow a connector on the shared Agent timeline. Enabling this won’t issue a token or send a prompt.")
     val ai = panel.ai
     if (!panel.aiSupported) Text("AI compatibility is not available on this server.") else {
-        Row(Modifier.fillMaxWidth().toggleable(ai?.enabled == true, enabled = ai?.canOperate == true && !panel.aiBusy, role = Role.Checkbox) {
+        CheckOption("AI compatibility", ai?.enabled == true, enabled = ai?.canOperate == true && !panel.aiBusy) {
             model.refreshAi(enabled = it)
-        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Checkbox(ai?.enabled == true, onCheckedChange = null, enabled = ai?.canOperate == true && !panel.aiBusy); Text("AI compatibility")
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!panel.aiBusy && ai?.enabled == true) Box(Modifier.size(8.dp).background(

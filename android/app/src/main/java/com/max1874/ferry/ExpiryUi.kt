@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +29,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
@@ -213,15 +211,6 @@ private fun DurationOptions(offLabel: String, choice: DurationChoice, enabled: B
 }
 
 @Composable
-private fun RadioOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, onClick = null, enabled = enabled)
-        Text(label, Modifier.padding(start = 12.dp))
-    }
-}
-
-@Composable
 private fun CustomDurationFields(choice: DurationChoice, enabled: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(choice.amount, { choice.amount = it.filter { c -> c in '0'..'9' }.take(9) }, enabled = enabled, singleLine = true,
@@ -243,7 +232,7 @@ private fun CustomDurationFields(choice: DurationChoice, enabled: Boolean) {
 internal fun AutoCleanupMenuItem(state: FerryUiState, onClick: () -> Unit) {
     val on = state.timeline.retentionSeconds
     DropdownMenuItem({ Text(if (on == null) "Auto-cleanup" else "Auto-cleanup: ${Durations.compact(on)}") }, onClick,
-        leadingIcon = { StrokeIcon(timerIconPaths, LocalContentColor.current, size = 18.dp) },
+        leadingIcon = { ActionMenuIcon(timerIconPaths) },
         enabled = state.phase == ConnectionPhase.CONNECTED && state.timelines.isNotEmpty() && state.autoCleanup == null)
 }
 

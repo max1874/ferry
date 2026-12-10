@@ -57,8 +57,6 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
@@ -90,7 +88,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -120,10 +117,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private val ferryBlue = Color(0xFF0A84FF)
-private val darkScheme = darkColorScheme(primary = ferryBlue, background = Color(0xFF202020), surface = Color(0xFF2B2B2B))
-private val lightScheme = lightColorScheme(primary = Color(0xFF0066CC), background = Color(0xFFFAFAFA), surface = Color.White)
-
 @Composable
 internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers: FerryPickers, state: FerryUiState, onCamera: (CameraKind) -> Unit) {
     val dark = when (state.display.theme) {
@@ -142,9 +135,9 @@ internal fun FerryApp(model: FerryViewModel, dropTargetVisible: Boolean, pickers
         }
     }
     PlaybackHost(bar = state.display.playBar, inline = state.display.inlineMedia) { CompositionLocalProvider(LocalGroupSave provides pickers::launchGroup, LocalNow provides rememberExpiryClock()) {
-    MaterialTheme(colorScheme = if (dark) darkScheme else lightScheme) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    FerryTheme(darkTheme = dark) {
+        Surface(Modifier.fillMaxSize(), color = LocalFerryColors.current.navigation, contentColor = MaterialTheme.colorScheme.onBackground) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().background(MaterialTheme.colorScheme.background)) {
             NowPlayingBar(model)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.locked) {
@@ -377,7 +370,7 @@ private fun TimelineScreen(
     Column(Modifier.fillMaxSize().imePadding()) {
         // One minimum height for both bars, so the list does not move when selection starts.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp).heightIn(min = 48.dp),
+            Modifier.fillMaxWidth().background(LocalFerryColors.current.navigation).padding(horizontal = 4.dp, vertical = 10.dp).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (batch == null) {
@@ -558,7 +551,7 @@ internal fun MessageRow(message: FerryMessage, state: FerryUiState, model: Ferry
     val selected = selection != null && message.id in selection.selectedIds
     val failure = selection?.failures?.get(message.id)
     Box(Modifier.fillMaxWidth().bringIntoViewRequester(bring).onGloballyPositioned { placed = true }
-        .then(if (reveal != null) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = .15f), RoundedCornerShape(12.dp)) else Modifier)
+        .then(if (reveal != null) Modifier.background(LocalFerryColors.current.selected, RoundedCornerShape(12.dp)) else Modifier)
         .then(if (interactive) Modifier.messageContext { menu = it } else Modifier)) {
         // While selecting, the overlay below speaks for the row, so its own content and controls leave the
         // accessibility tree and stay out of reach.
@@ -785,8 +778,8 @@ private fun CopyButton(value: String, enabled: Boolean = true) {
 private fun SendQueue(state: FerryUiState, model: FerryViewModel) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth().padding(bottom = 6.dp), shape = RoundedCornerShape(16.dp),
-        color = colors.primary.copy(alpha = .10f).compositeOver(colors.background), contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = .75f))) {
+        color = LocalFerryColors.current.queue, contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, LocalFerryColors.current.queueOutline)) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
             val upload = state.upload
             if (upload != null) UploadBar(upload, state.stoppingUploads, model::cancelUploads)
@@ -847,6 +840,7 @@ private fun messageCount(count: Int) = if (count == 1) "1 message" else "$count 
 @Composable
 internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: () -> Unit, onPickFile: () -> Unit, onCamera: (CameraKind) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    var editorFocused by remember { mutableStateOf(false) }
     val minimumTextWidth = with(LocalDensity.current) { 200.dp.toPx() }
     // Start stacked until the native editor reports its actual scaled font and insets.
     var minimumEditorWidth by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
@@ -856,11 +850,11 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         confirmButton = { TextButton(onClick = { model.finishPaste(true) }) { Text("Queue .txt") } },
         dismissButton = { TextButton(onClick = { model.finishPaste(false) }) { Text("Keep as text") } },
     )
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().background(LocalFerryColors.current.navigation).padding(horizontal = 10.dp, vertical = 8.dp)) {
         state.credentialWarning?.let { ErrorText(it) }
         state.draftError?.let { ErrorText(it) }
         state.statusMessage?.let {
-            Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary)
+            Text(it, color = if (state.phase == ConnectionPhase.OFFLINE) LocalFerryColors.current.warning else MaterialTheme.colorScheme.primary)
         }
         state.sendError?.let { Box(Modifier.heightIn(max = 88.dp).verticalScroll(rememberScrollState())) { ErrorText(it) } }
         state.photosAsFilesNotice?.let {
@@ -876,7 +870,9 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
         if (state.timelineProtected) AgentBar(state, model)
         if (state.reply != null) ReplyPreview(state, model)
         if (state.files.isNotEmpty()) SendQueue(state, model)
-        Surface(shape = RoundedCornerShape(28.dp), tonalElevation = 4.dp) {
+        Surface(shape = RoundedCornerShape(28.dp), color = LocalFerryColors.current.input,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, if (editorFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
             AdaptiveComposerLayout(
                 minimumInlineEditorWidth = { minimumEditorWidth },
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -895,7 +891,7 @@ internal fun Composer(state: FerryUiState, model: FerryViewModel, onPickPhoto: (
                 editor = {
                     MessageInput(state, model, Modifier.fillMaxWidth(), onTextMetrics = { textSize, padding ->
                         minimumEditorWidth = maxOf(minimumTextWidth, 12 * textSize) + padding
-                    })
+                    }, onFocus = { editorFocused = it })
                 },
                 trailingActions = {
                     Row(verticalAlignment = Alignment.Bottom) {

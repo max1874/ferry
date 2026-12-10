@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -90,15 +91,24 @@ internal fun TagDot(color: TagColor, size: Dp = 10.dp) {
     Box(Modifier.size(size).background(tagBaseColor(color), CircleShape))
 }
 
-@Composable
-private fun Pill(text: String, color: TagColor?) {
-    val scheme = MaterialTheme.colorScheme
+internal data class TagPillColors(val background: Color, val content: Color)
+
+/** Keep tag hues while making small labels readable over canvas, grouped bubbles and selection. */
+internal fun tagPillColors(color: TagColor?, scheme: ColorScheme): TagPillColors {
     val dark = scheme.background.luminance() < 0.5f
     val colors = color?.let(palette::getValue)
-    val background = colors?.base?.copy(alpha = if (dark) 0.30f else 0.16f) ?: scheme.surfaceVariant
+    // An opaque composite prevents a parent's own tint from reducing contrast a second time.
+    val background = colors?.base?.copy(alpha = if (dark) 0.20f else 0.16f)?.compositeOver(scheme.surface)
+        ?: scheme.surfaceVariant
     val content = colors?.let { if (dark) it.dark else it.light } ?: scheme.onSurfaceVariant
-    Text(text, Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
-        color = content, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+    return TagPillColors(background, content)
+}
+
+@Composable
+private fun Pill(text: String, color: TagColor?) {
+    val colors = tagPillColors(color, MaterialTheme.colorScheme)
+    Text(text, Modifier.background(colors.background, RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 1.dp),
+        color = colors.content, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
 }
 
 /** Compact tag pills for a metadata line: two at most, then `+N`. One accessible label lists every name. */
@@ -274,7 +284,7 @@ private fun TagSection(title: String) {
 
 @Composable
 private fun TagRow(tag: TagInfo, panel: TagsPanel, model: FerryViewModel) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    ManagementRow {
         TagDot(tag.color, 14.dp)
         Column(Modifier.weight(1f)) {
             Text(tag.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -1,19 +1,13 @@
 package com.max1874.ferry
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -175,15 +168,6 @@ fun LinkPreviewSettings(state: FerryUiState, model: FerryViewModel) {
 }
 
 @Composable
-private fun CheckOption(label: String, selected: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = set),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Checkbox(selected, onCheckedChange = null, enabled = enabled)
-        Text(label)
-    }
-}
-
-@Composable
 private fun AppearancePreview(display: DisplayOptions) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -191,24 +175,10 @@ private fun AppearancePreview(display: DisplayOptions) {
             Spacer(Modifier.height(8.dp))
             Text("The ferry leaves at noon.", fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
             Spacer(Modifier.height(display.spacing.gap.dp))
-            Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+            Surface(Modifier.align(Alignment.End), shape = bubbleShape(mine = true), color = bubbleColor(mine = true),
+                contentColor = MaterialTheme.colorScheme.onSurface) {
                 Text("I’ll bring the map.", Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     fontSize = display.size.sp.sp, lineHeight = (display.size.sp + 7).sp)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun <T> SettingsChoice(label: String, selected: T, choices: List<T>, enabled: Boolean = true,
-    labelFor: (T) -> String = { it.toString() }, choose: (T) -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Box {
-            OutlinedButton(onClick = { menu = true }, enabled = enabled) { Text(labelFor(selected)) }
-            DropdownMenu(menu && enabled, { menu = false }) {
-                choices.forEach { value -> DropdownMenuItem({ Text(labelFor(value)) }, { menu = false; choose(value) }) }
             }
         }
     }

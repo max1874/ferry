@@ -23,6 +23,7 @@ internal fun MessageBubble(mine: Boolean, modifier: Modifier = Modifier, padding
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
     Surface(modifier.then(bounded), shape = bubbleShape(mine), color = bubbleColor(mine),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))) {
         Box(Modifier.padding(padding)) { content() }
     }
@@ -33,7 +34,7 @@ internal fun bubbleShape(mine: Boolean) = RoundedCornerShape(topStart = 20.dp, t
 
 @Composable
 internal fun bubbleColor(mine: Boolean): Color =
-    if (mine) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+    if (mine) LocalFerryColors.current.outgoing else LocalFerryColors.current.panel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

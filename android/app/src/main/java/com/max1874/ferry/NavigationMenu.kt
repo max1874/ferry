@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Text
@@ -25,7 +26,8 @@ private val serverIconPaths = listOf("M4 5h16v6H4z", "M4 13h16v6H4z", "M8 8h.01"
 /** The source navigation container with the destinations available in this feature series. */
 @Composable
 internal fun NavigationMenu(state: FerryUiState, model: FerryViewModel, open: Boolean, close: () -> Unit) {
-    ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) {
+    ModalDrawerSheet(Modifier.widthIn(max = 320.dp), drawerContainerColor = LocalFerryColors.current.navigation,
+        drawerContentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             ServerProfileHeader(state, model, visible = open) { close(); model.openSettings() }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

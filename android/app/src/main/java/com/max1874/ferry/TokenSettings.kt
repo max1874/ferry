@@ -22,20 +22,6 @@ import java.time.format.FormatStyle
 private val usedFormat = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 
 @Composable
-private fun Choice(label: String, selected: String, options: List<String>, enabled: Boolean = true, choose: (Int) -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Box {
-            OutlinedButton({ menu = true }, enabled = enabled) { Text(selected) }
-            DropdownMenu(menu && enabled, { menu = false }) { options.forEachIndexed { i, name ->
-                DropdownMenuItem({ Text(name) }, { menu = false; choose(i) })
-            } }
-        }
-    }
-}
-
-@Composable
 internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: FerryViewModel) {
     // Inputs live only while this dialog shows; pausing the app closes the manager and drops any secret.
     var name by remember(manager.action) { mutableStateOf("") }
@@ -46,7 +32,7 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
     val ai = manager.aiTimeline != null
     var shown by remember(manager.issued) { mutableStateOf(!ai) }
     Dialog(onDismissRequest = { if (!manager.busy) model.closeTokens() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(0.94f), shape = MaterialTheme.shapes.large) {
+        FerryDialogSurface(Modifier.fillMaxWidth(0.94f)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(manager.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -73,9 +59,8 @@ internal fun TokenDialog(manager: TokenManager, state: FerryUiState, model: Ferr
                             ScopeHelp()
                             OutlinedTextField(name, { if (it.length <= 64) name = it }, label = { Text("Token name") }, singleLine = true,
                                 placeholder = { Text("e.g. Reading list") }, enabled = !manager.busy, modifier = Modifier.fillMaxWidth())
-                            Choice("Access scope", scope.label, listOf(TokenScope.Read.label, TokenScope.ReadWrite.label), enabled = !manager.busy) {
-                                scope = if (it == 0) TokenScope.Read else TokenScope.ReadWrite
-                            }
+                            SettingsChoice("Access scope", scope, listOf(TokenScope.Read, TokenScope.ReadWrite),
+                                enabled = !manager.busy, labelFor = { it.label }) { scope = it }
                         }
                         Text(when (manager.action) {
                             TokenAction.Create -> if (ai) "Use this token in your AI connector to receive turns and reply in Agent." else "Choose the least access your integration needs."

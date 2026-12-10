@@ -41,7 +41,8 @@ internal fun BatchBubble(row: TimelineEntry.Batch, state: FerryUiState, model: F
     val sender = if (first.isCurrentDevice && state.display.aliasConfigured) state.display.alias.ifBlank { first.senderName }
         else first.profile?.displayName?.let { "$it · ${first.senderName}" } ?: first.senderName
     Box(Modifier.fillMaxWidth(), contentAlignment = if (first.isCurrentDevice) Alignment.CenterEnd else Alignment.CenterStart) {
-    Surface(Modifier.fillMaxWidth(.94f).then(if (quotedGroup) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = .15f)) else Modifier), shape = bubbleShape(mine), color = bubbleColor(mine)) {
+    Surface(Modifier.fillMaxWidth(.94f).then(if (quotedGroup) Modifier.background(LocalFerryColors.current.selected) else Modifier),
+        shape = bubbleShape(mine), color = bubbleColor(mine), contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 Row(Modifier.fillMaxWidth().then(if (state.bulkRecall == null) Modifier.messageContext("Group actions") { menu = it } else Modifier)

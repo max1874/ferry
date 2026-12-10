@@ -96,28 +96,26 @@ private fun DevicesContent(state: FerryUiState, model: FerryViewModel) {
             Text("Current device: ${it.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Connect another device", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                    Text("Open this address in a browser on your phone or another computer. That device must be on the same private network; no app is needed.")
-                    OutlinedTextField(panel.address, {}, readOnly = true, singleLine = true, label = { Text("Ferry server address") },
-                        modifier = Modifier.fillMaxWidth())
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({
-                            connectNote = if (copyAddress(context, panel.address)) "Address copied." to false
-                                else "Copy failed. Select the address and copy it yourself." to true
-                        }) { Text("Copy") }
-                        OutlinedButton({
-                            connectNote = if (shareAddress(context, panel.address)) null else "No app can share the address." to true
-                        }) { Text("Share") }
-                    }
-                    connectNote?.let { (note, failed) ->
-                        Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
-                            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (isLocalOnlyAddress(panel.address)) Text("This app uses an address only this device can reach. Connect to Ferry through the server’s " +
-                        "LAN IP, such as http://192.168.1.20:42817, then connect other devices from there.", style = MaterialTheme.typography.bodySmall)
+            SectionCard {
+                Text("Connect another device", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text("Open this address in a browser on your phone or another computer. That device must be on the same private network; no app is needed.")
+                OutlinedTextField(panel.address, {}, readOnly = true, singleLine = true, label = { Text("Ferry server address") },
+                    modifier = Modifier.fillMaxWidth())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({
+                        connectNote = if (copyAddress(context, panel.address)) "Address copied." to false
+                            else "Copy failed. Select the address and copy it yourself." to true
+                    }) { Text("Copy") }
+                    OutlinedButton({
+                        connectNote = if (shareAddress(context, panel.address)) null else "No app can share the address." to true
+                    }) { Text("Share") }
                 }
+                connectNote?.let { (note, failed) ->
+                    Text(note, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall,
+                        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isLocalOnlyAddress(panel.address)) Text("This app uses an address only this device can reach. Connect to Ferry through the server’s " +
+                    "LAN IP, such as http://192.168.1.20:42817, then connect other devices from there.", style = MaterialTheme.typography.bodySmall)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +134,7 @@ private fun DevicesContent(state: FerryUiState, model: FerryViewModel) {
 
 @Composable
 private fun DeviceRow(device: FerryDevice, mine: Boolean, panel: DevicesPanel, model: FerryViewModel, elapsed: Long) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    ManagementRow {
         Surface(Modifier.size(40.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
             Box(contentAlignment = Alignment.Center) { DeviceIcon(device.kind, MaterialTheme.colorScheme.onSurfaceVariant) }
         }
