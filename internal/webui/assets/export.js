@@ -517,7 +517,7 @@ const FerryExport = (() => {
             const image = visit.image = document.createElement('img');
             image.alt = ''; // The named download remains its own control.
             image.src = visit.url = URL.createObjectURL(blob);
-            await image.decode();
+            await decodeImagePreview(image, visit.controller.signal);
             visit.controller.signal.throwIfAborted();
             imagePreviewPixels(image);
             if (preview === visit && currentButton(button)) {
