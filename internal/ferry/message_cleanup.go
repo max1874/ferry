@@ -137,6 +137,7 @@ func (s *Store) runSweeper(ctx context.Context, logger *log.Logger, now func() t
 	if logger == nil {
 		logger = log.Default()
 	}
+	var nextPreviewSweep time.Time
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -146,6 +147,12 @@ func (s *Store) runSweeper(ctx context.Context, logger *log.Logger, now func() t
 		case <-timer.C:
 		}
 		at := now()
+		if !at.Before(nextPreviewSweep) {
+			if err := s.pruneImagePreviews(ctx, at); err != nil && ctx.Err() == nil {
+				logger.Printf("image preview cleanup failed: %v", err)
+			}
+			nextPreviewSweep = at.Add(time.Hour)
+		}
 		if _, err := s.sweep(ctx, at); err != nil && ctx.Err() == nil {
 			logger.Printf("message cleanup failed: %v", err)
 		}

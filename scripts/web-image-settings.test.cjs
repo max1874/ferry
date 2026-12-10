@@ -150,10 +150,11 @@ test('new images beyond the legacy limit preview; legacy or file presentation ne
   await row(page, 'wide-photo.png').locator('.message-image:not(.is-loading) img').waitFor();
   await row(page, 'wide-photo.png').locator('img').click();
   await page.waitForFunction(() => document.querySelector('.gallery-image')?.naturalWidth === 3);
-  assert.equal(await page.locator('.gallery-strip img:not([hidden])').count(), 1, 'large neighbors are not decoded as automatic thumbnails');
+  await page.waitForFunction(() => document.querySelectorAll('.gallery-strip img:not([hidden])').length === 2);
+  assert.ok(await page.locator('.gallery-strip img').evaluateAll(images => images.every(image => image.naturalWidth <= 512 && image.naturalHeight <= 512)), 'large originals have small server thumbnails');
   await page.locator('.gallery-next').click();
   await page.waitForFunction(() => document.querySelector('.gallery-image')?.alt === 'next-photo.png' && document.querySelector('.gallery-image').naturalWidth === 3);
-  assert.equal(await page.locator('.gallery-strip img:not([hidden])').count(), 1);
+  assert.equal(await page.locator('.gallery-strip img:not([hidden])').count(), 2);
   await page.locator('.gallery-close').click();
   // An older server's stored message lacks presentation. The same 9 MiB bytes
   // must retain the legacy download-only behavior even on this updated client.
@@ -198,10 +199,10 @@ test('older servers leave the new setting unavailable and do not receive an imag
   assert.deepEqual(errors, []);
 });
 
-test('image reads are serial; on-screen previews stay and released ones reload in place', async t => {
+test('image reads are serial and mounted thumbnails stay when more images load', async t => {
   const {page, errors} = await startFixture(t, null, null, {contextOptions:{viewport:{width:1280,height:900}}});
   let active = 0, peak = 0;
-  await page.route(url => /^\/api\/v1\/files\/[a-f0-9]{32}$/.test(url.pathname), async route => {
+  await page.route(url => /^\/api\/v1\/files\/[a-f0-9]{32}(?:\/thumbnail)?$/.test(url.pathname), async route => {
     active++; peak = Math.max(peak, active);
     try { const response = await route.fetch(); await route.fulfill({response}); }
     finally { active--; }
@@ -210,7 +211,12 @@ test('image reads are serial; on-screen previews stay and released ones reload i
   await page.waitForFunction(() => imagePreviewMemory.size === 13);
   assert.equal(await page.locator('#messages .is-deferred').count(), 0, 'previews on screen are kept over the object budget');
   assert.equal(peak, 1, 'timeline fetches use the shared read/decode slot');
-  // Move the batch far above the viewport; the next preview releases the oldest off-screen ones.
+  const retained = row(page, 'preview-0.png').locator('.message-image');
+  const before = await retained.boundingBox(), source = await retained.locator('img').getAttribute('src');
+  const firstID = await row(page, 'preview-0.png').getAttribute('data-message-id');
+  let transferred = 0;
+  page.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/thumbnail'))transferred++;});
+  // A large scroll may unload the message itself, keeping its persistent thumbnail.
   await page.evaluate(async () => {
     const headers = {Authorization:'Bearer ' + localStorage.getItem('ferry_device_token'), 'Content-Type':'application/json'};
     for (let i = 0; i < 40; i++) await fetch('/api/v1/messages/text', {method:'POST', headers, body:JSON.stringify({text:'Filler ' + i})});
@@ -218,16 +224,15 @@ test('image reads are serial; on-screen previews stay and released ones reload i
   await refresh(page);
   await page.locator('#messages').getByText('Filler 39', {exact:true}).waitFor();
   await queueAndSend(page, [photo('latest.png')]);
-  await page.waitForFunction(() => document.querySelector('#messages .is-deferred') && imagePreviewMemory.size <= 12);
-  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#messages .is-deferred')].every(figure => !nearViewport(figure))),
-    'only previews away from the screen are released');
-  const deferred = page.locator('#messages .is-deferred').first(), id = await deferred.locator('..').locator('..').getAttribute('data-message-id');
-  assert.equal(await deferred.getByRole('button', {name:'Preview image'}).count(), 0, 'automatic previews reload without a button');
-  const before = await deferred.boundingBox();
-  await deferred.scrollIntoViewIfNeeded();
-  const restored = page.locator(`#messages article[data-message-id="${id}"] .message-image:not(.is-deferred):not(.is-loading)`);
-  await restored.waitFor(); const after = await restored.boundingBox();
+  await row(page,'latest.png').locator('.message-image:not(.is-loading) img').waitFor();
+  await page.waitForFunction(id=>!rendered.get(id).article.isConnected,firstID);
+  assert.equal(await page.locator('#messages .is-deferred').count(), 0, 'only detached message views release their thumbnails');
+  await page.evaluate(id=>focusTimelineMessage(id),firstID);
+  await retained.locator('img[src]').waitFor();
+  await page.waitForFunction(id=>!rendered.get(id).body.querySelector('.message-image').classList.contains('is-loading'),firstID);
+  const after = await retained.boundingBox();
+  assert.notEqual(await retained.locator('img').getAttribute('src'), source, 'remount creates its own object URL');
+  assert.equal(transferred,1,'only the newly sent image transfers; remounted views use disk bytes');
   assert.ok(Math.abs(before.height - after.height) <= 1 && Math.abs(before.width - after.width) <= 1, JSON.stringify({before,after}));
-  assert.ok(await page.evaluate(() => [...document.querySelectorAll('#messages .is-deferred')].every(figure => !nearViewport(figure))));
   assert.deepEqual(errors, []);
 });
