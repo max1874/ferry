@@ -41,7 +41,8 @@ jobs:
   # The Web's own tests: the lock worker against Node's PBKDF2, and browser journeys through
   # Playwright's Chromium against the shipped page and a real Server built from this commit.
   web:
-    runs-on: ubuntu-latest
+    # Keep Playwright's native dependency installation on a fixed runner image.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
