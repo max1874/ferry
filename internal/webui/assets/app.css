@@ -573,6 +573,9 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .export-item small { display: block; color: var(--muted); }
 .export-item.has-thumbnail { min-height: 60px; padding-inline-end: 76px; }
 .export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
+#export-files .export-preview { justify-self: end; min-height: 44px; padding-inline: 12px; font-size: 13px; }
+#export-files .export-preview[aria-pressed="true"] { background: var(--soft); border-color: var(--focus-border); }
+@media (min-width: 641px) { #export-files li.has-preview-control { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
 #export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 #export-individual legend { max-width: 100%; margin-bottom: 6px; padding: 0; }
 #export-pager { display: grid; grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; align-items: center; gap: 6px; font-size: 14px; }

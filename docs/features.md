@@ -112,7 +112,7 @@ A ZIP is streamed as it is downloaded; Ferry does not keep an archive on the ser
 
 Keep the native app in the foreground. If you stop a save, shared history changes, or the connection fails, treat the partial output as incomplete and request a fresh export. A browser handing a download to its download manager cannot tell Ferry whether the file reached disk. Check the browser/system result before relying on the archive.
 
-The Web individual-download list shows 25 attachments per page, with Previous/Next and the transcript listed separately. Paging does not limit a full export. Hovering an eligible small PNG/JPEG may show a bounded thumbnail; saving still returns the original. The separately prepared browser transcript is limited to 32 MiB. Full ZIP supports up to 100,000 attachments and the server's 40-minute transfer limit; use incremental folder export or the CLI for larger work.
+The Web individual-download list shows 25 attachments per page, with Previous/Next and the transcript listed separately. Paging does not limit a full export. Hover an eligible raster image or choose its separate **Preview** button to show a bounded thumbnail. Stored MIME metadata also identifies renamed images; WebP and server-rendered HEIC are supported when decodable. Preparing the list and passive focus read no image bytes, and saving still returns the original ([Preview contract](individual-export-previews.md)). The separately prepared browser transcript is limited to 32 MiB. Full ZIP supports up to 100,000 attachments and the server's 40-minute transfer limit; use incremental folder export or the CLI for larger work.
 
 ## Optional link previews
 

@@ -26,6 +26,7 @@ type exportItem struct {
 }
 
 type exportFile struct {
+	MediaType    string `json:"media_type,omitempty"`
 	Name         string `json:"name"`
 	Path         string `json:"path"`
 	Size         int64  `json:"size"`
@@ -130,7 +131,7 @@ func transcriptItem(m Message, favorite bool) exportItem {
 		item.Entry = header + "\n" + *m.Text + "\n\n"
 	} else {
 		f := m.File
-		item.File = &exportFile{Name: f.Name, Path: "files/" + m.ID + "-" + exportBasename(f.Name), Size: f.Size, DownloadURL: f.DownloadURL, Presentation: f.Presentation}
+		item.File = &exportFile{Name: f.Name, Path: "files/" + m.ID + "-" + exportBasename(f.Name), Size: f.Size, DownloadURL: f.DownloadURL, Presentation: f.Presentation, MediaType: f.MediaType}
 		item.Entry = header + "\nFile: " + f.Name + "\n" + item.File.Path + "\n\n"
 	}
 	return item

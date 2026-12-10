@@ -32,7 +32,7 @@ func TestExportManifestRevisionAndOriginalPaths(t *testing.T) {
 		t.Fatal(first)
 	}
 	next := get(fmt.Sprintf("after=%d&limit=1&revision=%s", first.NextCursor, url.QueryEscape(first.Revision)))
-	if len(next.Items) != 1 || next.Items[0].ID != file.ID || next.Items[0].File.Path != "files/"+file.ID+"-CON__.txt" || next.Items[0].File.Size != int64(len("original bytes")) || next.HasMore {
+	if len(next.Items) != 1 || next.Items[0].ID != file.ID || next.Items[0].File.Path != "files/"+file.ID+"-CON__.txt" || next.Items[0].File.Size != int64(len("original bytes")) || next.Items[0].File.MediaType != "text/plain" || next.HasMore {
 		t.Fatal(next)
 	}
 	if _, err = s.setFavorite(ctx, d.Device.ID, text.ID, true); err != nil {
