@@ -1,5 +1,6 @@
 package com.max1874.ferry
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -58,6 +59,78 @@ class LastTimelineTest {
         model.start(); runCurrent()
         assertTrue(model.state.value.timeline.isDefault)
         assertEquals(work.id, settings.lastTimeline(origin, "a".repeat(32)))
+        model.setActive(false)
+    }
+
+    @Test fun launchNotificationTakesPrecedenceBeforeAuthenticationStarts() = runTest {
+        val settings = RememberingSettings(origin)
+        val credentials = FerryViewModelTest.MemoryCredentials().apply { save(origin, "token") }
+        settings.rememberTimeline(origin, device, work.id)
+        val service = FerryViewModelTest.FakeService().apply {
+            timelinesResult = { listOf(TimelineInfo("default", "Default"), work) }
+        }
+        val drafts = MemoryComposerDraftStore()
+        drafts.write(ComposerDraftScope(origin, device, work.id), "Saved Work draft")
+        val model = FerryViewModel(service, credentials, settings, FerryViewModelTest.MemoryContentStore(), "Android",
+            this, StandardTestDispatcher(testScheduler), draftStore = drafts)
+        model.openFromNotification(origin, "default")
+        model.start(); runCurrent()
+        assertTrue(model.state.value.timeline.isDefault)
+        assertEquals("default", settings.lastTimeline(origin, device))
+        assertTrue(model.state.value.draft.isEmpty())
+        assertTrue(service.sentTexts.isEmpty())
+        model.setActive(false)
+    }
+
+    @Test fun typingWhileTheStartupCatalogIsPendingKeepsTheDraftInDefault() = runTest {
+        val settings = RememberingSettings(origin)
+        val credentials = FerryViewModelTest.MemoryCredentials().apply { save(origin, "token") }
+        settings.rememberTimeline(origin, device, work.id)
+        val catalog = CompletableDeferred<List<TimelineInfo>>()
+        val service = FerryViewModelTest.FakeService().apply { timelinesResult = { catalog.await() } }
+        val drafts = MemoryComposerDraftStore()
+        val named = ComposerDraftScope(origin, device, work.id)
+        val normal = ComposerDraftScope(origin, device, "default")
+        drafts.write(named, "Saved Work draft")
+        val model = FerryViewModel(service, credentials, settings, FerryViewModelTest.MemoryContentStore(), "Android",
+            this, StandardTestDispatcher(testScheduler), draftStore = drafts)
+        model.start(); runCurrent()
+        assertNull(model.state.value.currentDevice)
+        model.updateDraft("Typed while connecting")
+        catalog.complete(listOf(TimelineInfo("default", "Default"), work)); runCurrent()
+        assertTrue(model.state.value.timeline.isDefault)
+        assertEquals("Typed while connecting", model.state.value.draft)
+        assertEquals("Typed while connecting", drafts.read(normal))
+        assertEquals("Saved Work draft", drafts.read(named))
+        assertEquals("default", settings.lastTimeline(origin, device))
+        assertTrue(service.sentTexts.isEmpty())
+        model.setActive(false)
+    }
+
+    @Test fun notificationDuringStartupCatalogDoesNotAdmitTheRememberedRoomsDraft() = runTest {
+        val settings = RememberingSettings(origin)
+        val credentials = FerryViewModelTest.MemoryCredentials().apply { save(origin, "token") }
+        settings.rememberTimeline(origin, device, work.id)
+        val catalog = CompletableDeferred<List<TimelineInfo>>()
+        val service = FerryViewModelTest.FakeService().apply { timelinesResult = { catalog.await() } }
+        val stored = MemoryComposerDraftStore()
+        val reads = mutableListOf<String>()
+        val drafts = object : ComposerDraftStore by stored {
+            override fun read(scope: ComposerDraftScope): String? {
+                reads += scope.timeline
+                return stored.read(scope)
+            }
+        }
+        stored.write(ComposerDraftScope(origin, device, work.id), "Saved Work draft")
+        val model = FerryViewModel(service, credentials, settings, FerryViewModelTest.MemoryContentStore(), "Android",
+            this, StandardTestDispatcher(testScheduler), draftStore = drafts)
+        model.start(); runCurrent()
+        model.openFromNotification(origin, "default"); runCurrent()
+        catalog.complete(listOf(TimelineInfo("default", "Default"), work)); runCurrent()
+        assertTrue(model.state.value.timeline.isDefault)
+        assertEquals(listOf("default"), reads)
+        assertTrue(model.state.value.draft.isEmpty())
+        assertTrue(service.sentTexts.isEmpty())
         model.setActive(false)
     }
 

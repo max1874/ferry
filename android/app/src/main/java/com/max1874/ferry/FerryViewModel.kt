@@ -314,7 +314,11 @@ class FerryViewModel(
             mutableState.update { it.copy(statusMessage = readable(error), phase = ConnectionPhase.SETUP) }
             return
         } ?: return
+        // onCreate can deliver a notification before start(). Its origin was
+        // checked against the saved connection; only this cold start preserves it.
+        val notification = noticeTarget
         resetSession(parsed, storedToken)
+        if (notification != null) openFromNotification(parsed.origin, notification)
         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTING, statusMessage = null) }
         startRestoring()
     }
@@ -2055,11 +2059,13 @@ class FerryViewModel(
         val rows = try { service.timelines(server, credential) }
             catch (error: FerryApiException) { if (error.status == 404) emptyList() else throw error }
         if (current != generation || !active || state.value.locked) throw CancellationException()
+        // Typing or a notification received while the catalog was loading owns
+        // the next destination; do not move that newer work to a remembered room.
+        if (draftDirty || noticeTarget != null) return
         val selected = rows.firstOrNull { it.id == saved }
             ?: rows.firstOrNull { it.isDefault } ?: TimelineInfo(ServerEndpoint.DEFAULT_TIMELINE, "Default")
         endpoint = server.scoped(selected.id)
         mutableState.update { it.copy(timeline = selected, timelines = rows) }
-        rememberTimeline(server.origin, device, selected.id)
     }
 
     fun openClearHistory() {
@@ -4102,6 +4108,7 @@ class FerryViewModel(
                         if (current != generation) return@launch
                         restoreLastTimeline(parsed, credential, session.device.id, current)
                         if (current != generation) return@launch
+                        rememberTimeline(parsed.origin, session.device.id, state.value.timelineId)
                         mutableState.update { it.copy(phase = ConnectionPhase.CONNECTED, currentDevice = session.device,
                             sessionInfoLoaded = true, maxFileBytes = session.maxFileBytes, maxImageBytes = session.maxImageBytes,
                             features = session.features, statusMessage = null) }

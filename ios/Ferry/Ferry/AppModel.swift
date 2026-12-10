@@ -351,7 +351,13 @@ final class AppModel {
         guard isActive, !localLock.locked, phase == .setup, let endpoint = try? ServerEndpoint(serverAddress) else { return }
         do {
             guard let stored = try credentials.token(for: endpoint.origin) else { return }
+            // A launch notification may precede the first view and session.
+            // Preserve only a route for this saved connection, never a server change.
+            let notification = notificationRoute
             let current = resetSession(endpoint: endpoint, token: stored)
+            if let notification, notification.origin == endpoint.origin {
+                openNotification(origin: notification.origin, timeline: notification.timeline)
+            }
             phase = .connecting
             await authenticate(generation: current)
         } catch {
@@ -2024,9 +2030,13 @@ final class AppModel {
             do { list = try await client.timelines(endpoint: endpoint, token: token) }
             catch let error as FerryAPIError where error.status == 404 { list = [] }
             guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
-            timeline = list.first(where: { $0.id == saved }) ?? .defaultTimeline
-            timelines = list
-            self.endpoint = try endpoint.scoped(timeline.id)
+            // A draft or notification created while the catalog was loading is
+            // newer than the navigation hint and must keep its own destination.
+            if notificationRoute == nil, !unboundDraftChanged {
+                timeline = list.first(where: { $0.id == saved }) ?? .defaultTimeline
+                timelines = list
+                self.endpoint = try endpoint.scoped(timeline.id)
+            }
         }
         restoreTimelineAtStart = false
     }

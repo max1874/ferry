@@ -10,7 +10,7 @@ On a cold start, authentication identifies the owner before the preference is us
 
 Explicit Web timeline URLs take precedence, including an explicit Default URL. A missing or malformed explicit link retains the existing unavailable screen and asks for a new destination; it never substitutes another room. Saving a preference in one tab does not change an already-open tab. Local storage restrictions leave navigation usable.
 
-Native notification navigation and typing before authentication retain their existing ownership rules. Restoration does not send anything, transfer queued files or move a saved draft between timelines. Ordinary switching still waits for busy work and asks before discarding transient work.
+Native notification navigation and typing before authentication retain their existing ownership rules, including input or notification taps received while the startup catalog is loading. Restoration does not send anything, transfer queued files or move a saved draft between timelines. Ordinary switching still waits for busy work and asks before discarding transient work.
 
 ## Acceptance
 
@@ -21,3 +21,5 @@ Native notification navigation and typing before authentication retain their exi
 5. Open an explicit Web link and keep another tab open; the preference does not reroute either document.
 6. Cancel or fail catalog/authentication reads; stale replies cannot select a room and transport errors cannot erase a valid remembered choice.
 7. Keep switching, busy-work guards, confirmations and unsent draft recovery working.
+8. Delay the native startup catalog, then type or open a notification. The late catalog must not move that draft or first open the remembered room.
+9. Launch a closed native client from a notification for its saved server. That explicit destination survives the initial session reset and takes precedence over the remembered room.

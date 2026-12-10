@@ -360,6 +360,64 @@ import XCTest
                                               device: fixture.service.device.id), "default")
     }
 
+    func testLaunchNotificationTakesPrecedenceBeforeAuthenticationStarts() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
+        let model = fixture.model()
+        model.openNotification(origin: DraftFixture.origin, timeline: "default")
+        await model.start()
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testTypingWhileTheStartupCatalogIsPendingKeepsTheDraftInDefault() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        let named = fixture.scope(timeline: DraftFixture.work.id)
+        try fixture.store.save("Saved Work draft", for: named)
+        fixture.service.holdNextCatalog = true
+        let model = fixture.model()
+        let startup = Task { await model.start() }
+        await waitUntil { fixture.service.catalogWaiting }
+        model.draft = "Typed while connecting"
+        fixture.service.finishCatalog()
+        await startup.value
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "Typed while connecting")
+        XCTAssertEqual(try fixture.store.load(fixture.scope()), "Typed while connecting")
+        XCTAssertEqual(try fixture.store.load(named), "Saved Work draft")
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
+    func testNotificationDuringStartupCatalogDoesNotOpenTheRememberedRoom() async throws {
+        let fixture = try DraftFixture()
+        defer { fixture.close() }
+        try fixture.credentials.save(token: "test-token", for: DraftFixture.origin)
+        TimelineSelection.save(DraftFixture.work.id, in: fixture.defaults, origin: DraftFixture.origin,
+                               device: fixture.service.device.id)
+        try fixture.store.save("Saved Work draft", for: fixture.scope(timeline: DraftFixture.work.id))
+        fixture.service.holdNextCatalog = true
+        let model = fixture.model()
+        let startup = Task { await model.start() }
+        await waitUntil { fixture.service.catalogWaiting }
+        model.openNotification(origin: DraftFixture.origin, timeline: "default")
+        fixture.service.finishCatalog()
+        await startup.value
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertEqual(model.draft, "")
+        model.resolveNotificationRoute()
+        XCTAssertTrue(model.timeline.isDefault)
+        XCTAssertTrue(fixture.service.sentTexts.isEmpty)
+    }
+
     func testLastTimelinePreferenceSeparatesServersAndDevices() throws {
         let fixture = try DraftFixture()
         defer { fixture.close() }
@@ -416,6 +474,7 @@ import XCTest
     func close() {
         for model in models where model.isActive { model.setActive(false) }
         service.cancelHeldSend()
+        service.cancelHeldCatalog()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
@@ -438,6 +497,9 @@ import XCTest
     var sentTexts: [String] = []
     var interactions = 0
     var timelineRows: [TimelineInfo] = [.defaultTimeline, DraftFixture.work, DraftFixture.agent]
+    var holdNextCatalog = false
+    var catalogWaiting: Bool { heldCatalog != nil }
+    private var heldCatalog: CheckedContinuation<[TimelineInfo], Error>?
     private var heldSend: CheckedContinuation<MessagePayload, Error>?
     private var sendStarted: CheckedContinuation<Void, Never>?
 
@@ -458,7 +520,17 @@ import XCTest
         return info
     }
     func timelines(endpoint: ServerEndpoint, token: String) async throws -> [TimelineInfo] {
-        timelineRows
+        if holdNextCatalog {
+            holdNextCatalog = false
+            return try await withCheckedThrowingContinuation { heldCatalog = $0 }
+        }
+        return timelineRows
+    }
+    func finishCatalog() {
+        heldCatalog?.resume(returning: timelineRows); heldCatalog = nil
+    }
+    func cancelHeldCatalog() {
+        heldCatalog?.resume(throwing: CancellationError()); heldCatalog = nil
     }
     func history(endpoint: ServerEndpoint, token: String, favorites: Bool, before: Int64) async throws -> HistorySnapshot {
         try JSONDecoder().decode(HistorySnapshot.self, from: Data("""
