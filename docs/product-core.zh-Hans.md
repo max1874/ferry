@@ -168,7 +168,7 @@
 - **Decided（Max，2026-12-08，Xalalau 提出）**：Settings 保留按任务划分的组。Maximum file size 和 Link previews 移至 **Timeline & sending**，与 Maximum image size 放在一起。范围标签使用较小、较淡的文字，放在各节副标题或服务器控件旁；顶层任务标题不再包含范围标签（[设置](settings.zh-Hans.md)）。
 - **Decided（Max，2026-12-08，Xalalau 提出）**：Web、Android 和 iOS 的选择消息模式除删除外，还提供适用的复制、转发、收藏和标签操作。编辑保留在单条消息的上下文菜单中。转发选择器显示目标时间线，不预览消息内容。复制保留原始文本；转发按会话顺序复制文本、文件、照片及混合选择，保留当前草稿，不自动重放已确认或结果不明确的写入。文件副本在删除源消息后仍然可用，并要求服务器提供转发能力；Agent 目标只接受纯文本选择。手机上也能访问这些操作，反馈区域使用独立的视觉样式并保持输入框可见（[已选消息操作](message-selection.zh-Hans.md)）。
 
-- **Decided（Xalalau，2026-12-10）**：Web 单独导出根据已存 MIME 信息识别图片预览，并为触屏和键盘提供明确的 Preview 操作。预览保留已存图片/文件策略与解码边界，下载始终返回原件（[单独导出预览](individual-export-previews.zh-Hans.md)）。
+- **Decided（Xalalau，2026-12-10，修订）**：Web 单独导出直接显示符合条件的图片缩略图，不设 Preview 按钮，复用时间线的共享持久化图片缓存。本地缓存未命中时获取服务器缩略图；预览路径绝不自动下载原件。已存图片/文件呈现方式与旧消息边界保持权威，明确下载仍返回原件（[单独导出预览](individual-export-previews.zh-Hans.md)）。
 
 ## 当前明确不做
 

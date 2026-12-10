@@ -234,16 +234,16 @@ async function serverThumbnails(page) {
   });
 }
 
-test('individual export previews only the hovered image; Enter downloads exactly the chosen original', {timeout:60000}, async t => {
-
+test('individual export shows cached thumbnails directly; Enter downloads exactly the chosen original', {timeout:60000}, async t => {
   const {page, peer, errors} = await startFixture(t);
   const thumbnails = await serverThumbnails(page);
-  await page.setViewportSize({width: 1280, height: 1280}); // Keep the list in view during hover and capture.
+  if (process.env.FERRY_REQUIRE_IMAGE_PREVIEWS === '1') assert.ok(thumbnails, 'This integrated gate requires the image-cache dependency (#102).');
+  await page.setViewportSize({width: 1280, height: 1280});
   await page.locator('#export-button').click(); // No visible timeline image on this client.
   const transfers = [], downloads = [];
   page.on('request', req => {
-    const path = new URL(req.url()).pathname;
-    if (/^\/api\/v1\/(?:files|downloads)\/|^\/api\/v1\/export\//.test(path)) transfers.push([req.method(), path]);
+    const pathname = new URL(req.url()).pathname;
+    if (/^\/api\/v1\/(?:files|downloads)\/|^\/api\/v1\/export\//.test(pathname)) transfers.push([req.method(), pathname]);
   });
   page.on('download', d => downloads.push(d));
   const png = await peer.evaluate(() => {
@@ -258,31 +258,41 @@ test('individual export previews only the hovered image; Enter downloads exactly
   await peer.locator('#file').setInputFiles([{name: 'pier.png', mimeType: 'image/png', buffer: bytes},
     {name: 'README', mimeType: 'text/plain', buffer: Buffer.from('notes')}]);
   await peer.locator('#send').click(); await row(peer, 'README').waitFor();
+  const originalPath = await peer.evaluate(async () => {
+    const response = await fetch('/api/v1/export', {headers: {Authorization: 'Bearer ' + localStorage.getItem('ferry_device_token')}});
+    const manifest = await response.json();
+    return manifest.items.find(item => item.file?.name === 'pier.png').file.download_url;
+  });
   await page.bringToFront(); await page.locator('#export-prepare').click();
   const image = page.getByRole('button', {name: 'Download pier.png', exact: true});
   const notes = page.getByRole('button', {name: 'Download README', exact: true});
   await notes.getByText('File · 5 B').waitFor();
-  await image.getByText(`Image · ${bytes.length} B`).waitFor();
-  if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-individual').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-sizes.png')});
-  assert.deepEqual(transfers, []); assert.deepEqual(downloads, []);
+  const thumb = image.locator('img'), thumbnailPath = originalPath + '/thumbnail';
+  if (thumbnails) {
+    await thumb.waitFor(); // Automatic on mount: no pointer or Preview action.
+    assert.deepEqual(await thumb.evaluate(i => [i.naturalWidth, i.naturalHeight, i.src.startsWith('blob:')]), [23, 11, true]);
+    await image.getByText('Image · ' + bytes.length + ' B', {exact: true}).waitFor();
+    const source = await thumb.getAttribute('src');
+    await notes.hover(); await image.focus();
+    assert.equal(await thumb.getAttribute('src'), source, 'mounted inline previews survive pointer and focus changes');
+  } else {
+    await image.locator('small').filter({hasText: 'Preview unavailable'}).waitFor();
+    assert.equal(await thumb.count(), 0, 'without the cache dependency, retain the original download without fetching it');
+  }
+  assert.equal(await page.getByRole('button', {name: /^Preview /}).count(), 0);
   assert.notEqual(await notes.locator('svg path').getAttribute('d'), await image.locator('svg path').getAttribute('d'));
-  await image.hover(); const thumb = image.locator('img'); await thumb.waitFor();
-  assert.deepEqual(await thumb.evaluate(i => [i.naturalWidth, i.naturalHeight, i.src.startsWith('blob:')]), [23, 11, true]);
-  if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-browser').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-preview.png')});
-  await notes.hover(); await thumb.waitFor({state: 'detached'});
-  assert.equal(transfers.length, 1); const [[method, previewPath]] = transfers;
-  assert.equal(method, 'GET');
-  assert.match(previewPath, thumbnails ? /^\/api\/v1\/files\/[a-f0-9]{32}\/thumbnail$/ : /^\/api\/v1\/files\/[a-f0-9]{32}$/);
-  const originalPath = thumbnails ? previewPath.slice(0,-'/thumbnail'.length) : previewPath;
+  assert.deepEqual(transfers, thumbnails ? [['GET', thumbnailPath]] : []);
   assert.deepEqual(downloads, []);
-  await image.focus(); assert.equal(await thumb.count(), 0);
+  if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-browser').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-preview.png')});
+
+  await image.focus();
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   assert.equal(download.suggestedFilename(), 'pier.png'); assert.deepEqual(await readFile(await download.path()), bytes);
-  assert.deepEqual(transfers.filter(([, p]) => p === previewPath), [['GET', previewPath]], 'Keyboard focus and Enter must not fetch a second preview');
-  assert.deepEqual(transfers.filter(([m]) => m === 'POST'), [['POST', originalPath + '/link']]);
+  assert.deepEqual(transfers.filter(([, p]) => p === thumbnailPath), thumbnails ? [['GET', thumbnailPath]] : [],
+    'focus and Enter do not fetch another preview');
+  assert.deepEqual(transfers.filter(([method]) => method === 'POST'), [['POST', originalPath + '/link']]);
   assert.deepEqual(transfers.filter(([, p]) => p.startsWith('/api/v1/files/')),
-    [['GET', previewPath], ['POST', originalPath + '/link']],
-    'a thumbnail preview must not cause an extra authenticated original transfer');
-
+    [...(thumbnails ? [['GET', thumbnailPath]] : []), ['POST', originalPath + '/link']],
+    'automatic previews never transfer an authenticated original');
   assert.equal(downloads.length, 1); assert.deepEqual(errors, []);
 });

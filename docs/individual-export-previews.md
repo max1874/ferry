@@ -6,19 +6,20 @@
 
 **Observed (2026-12-10)**: [PR #36](https://github.com/max1874/ferry/pull/36) introduced the Web individual-download list with a preview only after a real pointer movement over a PNG/JPEG filename. The preview required a recognizable encoded header and a maximum edge of 4096 pixels. [PR #101](https://github.com/max1874/ferry/pull/101) subsequently preserved each file's image/file presentation in this list. It did not remove ordinary small PNG/JPEG previews.
 
-The export manifest carried the original name and byte count but no MIME type. An image renamed without a PNG/JPEG extension, a WebP/HEIC photo, or a camera image with one edge above 4096 pixels could therefore have an Image glyph without a thumbnail, even while the timeline could preview it. Touch and keyboard users had no preview gesture: Enter and click deliberately downloaded the original.
+The export manifest carried the original name and byte count but no MIME type. An image renamed without a PNG/JPEG extension, a WebP/HEIC photo, or a camera image with one edge above 4096 pixels could therefore have an Image glyph without a thumbnail, even while the timeline could preview it.
 
-**Decided (Xalalau, 2026-12-10)**: identify eligible raster images from their stored MIME type, retain a conservative extension fallback for old manifests, and use the existing image policy and 64-million-pixel limit. Keep real hover and add a separate **Preview** action for touch and keyboard. Preparing the list, laying it out, and moving focus do not request image bytes. Download and Enter on the named download still return the original.
+**Decided (Xalalau, 2026-12-10, revised)**: show eligible image thumbnails directly in the individual-download list, without hover or a separate **Preview** button. Identify raster images from stored MIME metadata, retaining the conservative extension fallback for older manifests. Reuse the timeline's shared image cache from [PR #102](https://github.com/max1874/ferry/pull/102); this feature depends on that cache integration. Clicking or pressing Enter on the named download still explicitly requests the original.
 
 ## Boundaries
 
 - Stored `presentation: file` never becomes previewable, including after a settings change. A new `image` follows the 64 MiB ceiling; a legacy item without presentation keeps its 8 MiB ceiling. The server's original bytes, name and MIME type are unchanged.
-- PNG/JPEG dimensions are checked before decoding when their header is available; supported raster formats are checked again after browser decoding. A 5000-pixel-wide panorama can fit the pixel budget. Unsupported or corrupt data reports **Preview unavailable**, while its original remains downloadable.
-- HEIC/HEIF use the existing server JPEG rendering on older servers. Other compatible-server reads remain bounded by the stored byte count. No generic fallback can make an SVG or another document into an image preview.
-- An optional shared thumbnail loader lets the image-cache implementation supply its persistent JPEG preview. It accepts only a JPEG up to 384 KiB with an encoded maximum edge of 512 pixels. A loader failure, including a thumbnail 404, never triggers an automatic original read and never removes the export item. Only a missing loader or an explicit null result selects the older-server compatibility path.
-- Only one export preview is decoded at a time. Leaving a hovered row, changing list page, closing Export, hiding/locking the app or changing identity cancels the request and releases the object URL. A preview selected explicitly remains until replaced, closed with Preview/Esc, or the list is left. Releasing that rendered image does not invalidate persistent thumbnail storage. An authoritative deletion can also invalidate the active or pending preview for that exact message; another message's invalidation leaves it alone.
-- Browser decode waits are cancellable and limited to 60 seconds. A decoder left pending after source removal cannot retain the serial preview slot or publish a late image.
-- The additive manifest MIME field is optional. Existing Web, Android, iOS and CLI export parsers continue reading the fields they know; original download URLs and transcript content do not change.
+- Manifest preparation collects metadata and the transcript first. Once the current page is mounted, its eligible rows automatically request shared cached thumbnails. On a local cache miss, the same loader fetches the server thumbnail and persists it under the timeline's validation, expiry and identity rules. Opening Export never downloads originals as an image-preview fallback.
+- The shared loader is required. A missing capability, null result, invalid thumbnail or failed read displays **Preview unavailable** without removing the download item. Only an explicit original download uses the original endpoint. There is no older-server original-image preview path.
+- The server supplies a static JPEG thumbnail; formats such as WebP and HEIC follow its existing preview support and source limits. Export accepts at most 384 KiB and a maximum edge of 512 pixels, checking both the encoded header and the decoded image. Unsupported, corrupt or over-budget source images remain downloadable.
+- A page contains at most 25 attachment rows. Reads and decodes run one at a time, while every successful thumbnail stays rendered for the lifetime of its row. At the maximum thumbnail dimensions this bounds page-owned decoded pixels to 25 MiB of RGBA data. Moving the pointer or keyboard focus, or requesting another download, does not discard these images.
+- Changing page, closing Export, hiding/locking the app or changing identity cancels queued and active work and releases all row-owned object URLs. Releasing display ownership leaves the shared persistent cache intact. Browser decode waits are cancellable and limited to 60 seconds; a stalled or late decoder cannot retain the serial lane or publish a retired image.
+- Every queued, loading and displayed thumbnail is included in the cache's resident inventory, even after its persistent entry is evicted. Authoritative deletion or expiry invalidates only that message's row, cancels its pending work and releases its URL. Another row remains rendered. Offline deletion is reconciled by the shared cache before reuse when the client reconnects.
+- The additive manifest MIME field is optional. Existing Web, Android, iOS and CLI export parsers continue reading the fields they know; original download URLs, ZIP/folder exports and transcript content do not change.
 
 ## Other platforms
 
@@ -26,10 +27,12 @@ The export manifest carried the original name and byte count but no MIME type. A
 
 ## Finite acceptance
 
-1. Prepare a list containing renamed PNG, wide PNG, WebP and HEIC images; preparation and passive focus fetch no image bytes.
-2. Preview each through keyboard or touch without starting a download; moving to another preview releases the first image.
-3. Download the HEIC entry and compare its exact original bytes, not the JPEG rendering.
-4. Keep a policy-classified file unavailable to preview, preserve the legacy byte ceiling and reject an image over 64 million pixels.
-5. Close the list during a delayed read; no late image or stale status may reappear.
-6. Exercise the optional thumbnail loader: no original read on success, failure or thumbnail 404; the item remains available.
-7. Retain original ZIP, folder receipts, manifest revision checks, paging, cancellation and original-download behavior.
+1. Prepare a list containing renamed PNG, wide PNG, WebP and HEIC images. Current-page thumbnails appear without hover, touch or keyboard activation, with no Preview button or original GET.
+2. A cold cache fetches server thumbnails; closing/reopening the list reuses them. Timeline and Export share the same persistent entries.
+3. Keep every loaded row visible across pointer/focus changes. Paging cancels old work, releases old URLs and loads only the new page.
+4. Download the HEIC entry and compare its exact original bytes, not the JPEG thumbnail.
+5. Keep a policy-classified file unavailable to preview, preserve the legacy byte ceiling, and reject invalid or oversized thumbnail data.
+6. Close or change page during a delayed read or decode; queued old-page reads never start and stale results never reappear.
+7. Evict persistent entries while two export thumbnails remain rendered, delete the second image and reconcile. Only the deleted row loses its thumbnail, proving the resident inventory includes more than the first row.
+8. A missing loader, null result, failure or thumbnail 404 never reads the original; its download row remains available.
+9. Retain original ZIP, folder receipts, manifest revision checks, paging, cancellation and explicit original-download behavior.

@@ -566,16 +566,13 @@ article.message:focus-visible .message-body { outline: 2px solid var(--muted); o
 .export-band, #export-individual, #export-files, #export-files li { display: grid; grid-template-columns: minmax(0, 1fr); }
 .export-band { gap: 12px; padding: 20px 22px; }
 #export-downloads > .export-band, #export-footer { border-top: 1px solid var(--focus-border); }
-/* Reserve thumbnail space so hovering never moves another download under the pointer. */
+/* Reserve thumbnail space so arriving images never move the download controls. */
 #export-individual .export-item { position: relative; width: 100%; min-width: 0; border-radius: 12px; }
 .export-item .action-icon { flex: none; }
 .export-item-copy { min-width: 0; }
 .export-item small { display: block; color: var(--muted); }
 .export-item.has-thumbnail { min-height: 60px; padding-inline-end: 76px; }
 .export-item img { position: absolute; inset-inline-end: 8px; width: 60px; height: 48px; object-fit: contain; }
-#export-files .export-preview { justify-self: end; min-height: 44px; padding-inline: 12px; font-size: 13px; }
-#export-files .export-preview[aria-pressed="true"] { background: var(--soft); border-color: var(--focus-border); }
-@media (min-width: 641px) { #export-files li.has-preview-control { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
 #export-individual { gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 #export-individual legend { max-width: 100%; margin-bottom: 6px; padding: 0; }
 #export-pager { display: grid; grid-template-columns: auto minmax(0, max-content) auto; justify-content: start; align-items: center; gap: 6px; font-size: 14px; }

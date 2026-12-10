@@ -441,48 +441,69 @@ const FerryExport = (() => {
       webp:'image/webp', avif:'image/avif', bmp:'image/bmp', heic:'image/heic', heif:'image/heif'})[extension] || '';
   }
 
-  async function readExportPreview(file, type, request, previewThumbnail, signal) {
-    const path = `/api/v1/files/${file.id}`;
-    // A capable client can share its persistent thumbnail store. A failure
-    // there is final for this attempt: it must not trigger an original read.
-    const cached = await previewThumbnail?.({id:file.id, file:{name:file.name, media_type:type,
-      size:file.size, presentation:file.presentation, download_url:path}}, signal);
+  async function readExportPreview(file, type, previewThumbnail, signal) {
+    // Export shares the timeline's validated persistent thumbnail cache. A
+    // missing capability, cache miss failure or thumbnail 404 must never turn
+    // an automatically rendered row into an original attachment download.
+    if (typeof previewThumbnail !== 'function') throw new Error('Image previews are unavailable.');
+    const blob = await previewThumbnail({id:file.id, file:{name:file.name, media_type:type,
+      size:file.size, presentation:file.presentation, download_url:`/api/v1/files/${file.id}`}}, signal);
     signal.throwIfAborted();
-    if (cached != null) {
-      if (!(cached instanceof Blob) || !cached.size || cached.size > 384 * 1024 ||
-          cached.type !== 'image/jpeg') throw new Error('Invalid thumbnail.');
-      const header = rasterHeader(new Uint8Array(await cached.slice(0, 65536).arrayBuffer()));
-      signal.throwIfAborted();
-      if (header?.type !== 'image/jpeg' || !(header.width > 0 && header.height > 0) ||
-          Math.max(header.width, header.height) > 512) throw new Error('Invalid thumbnail dimensions.');
-      return cached;
-    }
-    const rendering = type === 'image/heic' || type === 'image/heif';
-    const response = await request(path + (rendering ? '/preview' : ''), signal);
-    const responseType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
-    if (!response.ok || !rasterTypes.has(responseType) || rendering && responseType !== 'image/jpeg') {
-      await response.body?.cancel(); throw new Error('Not an image preview.');
-    }
-    const blob = await boundedPreviewBlob(response, rendering ? FerryImageLimit.previewBytes(file.presentation) : file.size);
+    if (!(blob instanceof Blob) || !blob.size || blob.size > 384 * 1024 ||
+        blob.type !== 'image/jpeg') throw new Error('Invalid thumbnail.');
+    const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
     signal.throwIfAborted();
-    if (!rendering && blob.size !== file.size) throw new Error('Incomplete image file.');
-    return blob.slice(0, blob.size, responseType);
+    if (header?.type !== 'image/jpeg' || !(header.width > 0 && header.height > 0) ||
+        Math.max(header.width, header.height) > 512) throw new Error('Invalid thumbnail dimensions.');
+    return blob;
   }
 
-  function downloadButtons(job, request, currentButton, downloadOne, previewThumbnail) {
-    let preview;
-    const controls = new WeakMap(), schedule = createImagePreviewQueue();
-    function release() {
-      if (!preview) return;
-      const {button, controller, image, url} = preview;
-      preview = null;
-      controller.abort();
-      button.removeAttribute('aria-busy');
-      controls.get(button)?.setAttribute('aria-pressed', 'false');
-      if (image) { image.removeAttribute('src'); image.remove(); }
-      if (url) URL.revokeObjectURL(url);
+  function downloadButtons(job, currentButton, downloadOne, previewThumbnail) {
+    // The visible page owns at most 25 small decoded images. A serial lane
+    // bounds read/decode work without evicting another still-rendered row.
+    const previews = new Map(), schedule = createImagePreviewQueue();
+    function release(visit, unavailable = false) {
+      if (previews.get(visit.id) !== visit) return;
+      previews.delete(visit.id);
+      visit.controller.abort();
+      visit.button.removeAttribute('aria-busy');
+      if (visit.image) { visit.image.removeAttribute('src'); visit.image.remove(); visit.image = null; }
+      if (visit.url) { URL.revokeObjectURL(visit.url); visit.url = null; }
+      if (unavailable && currentButton(visit.button)) visit.details.textContent = visit.description + ' · Preview unavailable';
     }
-    job.signal.addEventListener('abort', release, {once: true});
+    const releasePreviews = () => { for (const visit of previews.values()) release(visit); };
+    job.signal.addEventListener('abort', releasePreviews, {once: true});
+
+    async function show(visit) {
+      if (visit.state !== 'queued' || !currentButton(visit.button)) return;
+      visit.state = 'loading';
+      const {button, controller, file, type} = visit;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await schedule(controller.signal, async () => {
+          const blob = await bounded(controller.signal,
+            signal => readExportPreview(file, type, previewThumbnail, signal));
+          controller.signal.throwIfAborted();
+          if (previews.get(visit.id) !== visit || !currentButton(button)) return;
+          const image = visit.image = document.createElement('img');
+          image.alt = ''; // The named download remains its own control.
+          image.src = visit.url = URL.createObjectURL(blob);
+          await decodeImagePreview(image, controller.signal);
+          controller.signal.throwIfAborted();
+          imagePreviewPixels(image);
+          if (image.naturalWidth > 512 || image.naturalHeight > 512) throw new Error('Invalid thumbnail dimensions.');
+          if (previews.get(visit.id) === visit && currentButton(button)) {
+            button.append(image);
+            visit.state = 'displayed';
+          }
+        });
+      } catch {
+        release(visit, !controller.signal.aborted);
+      } finally {
+        button.removeAttribute('aria-busy');
+      }
+    }
+
     function makeButton(file) {
       const {id, name, size} = file, type = previewType(file);
       const [, kind, path] = type ? fileKinds[0] : fileKinds.find(([pattern]) => pattern.test(name)) || otherFile;
@@ -499,76 +520,20 @@ const FerryExport = (() => {
       button.append(createIcon([path], 'action-icon'), copy);
       const thumbnail = id && type && canPreviewImage(type, size, file.presentation);
       button.classList.toggle('has-thumbnail', !!thumbnail);
-      async function show(pinned = false) {
-        if (!thumbnail || !currentButton(button) || preview?.button === button) return;
-        release();
-        const visit = preview = {id, button, pinned, controller: new AbortController()};
-        button.setAttribute('aria-busy', 'true');
-        details.textContent = description;
-        try {
-          await schedule(visit.controller.signal, async () => {
-            const blob = await bounded(visit.controller.signal,
-              s => readExportPreview(file, type, request, previewThumbnail, s));
-            visit.controller.signal.throwIfAborted();
-            const header = rasterHeader(new Uint8Array(await blob.slice(0, 65536).arrayBuffer()));
-            visit.controller.signal.throwIfAborted();
-            if (header) imagePreviewPixels(header);
-            if (preview !== visit || !currentButton(button)) return;
-            const image = visit.image = document.createElement('img');
-            image.alt = ''; // The named download remains its own control.
-            image.src = visit.url = URL.createObjectURL(blob);
-            await decodeImagePreview(image, visit.controller.signal);
-            visit.controller.signal.throwIfAborted();
-            imagePreviewPixels(image);
-            if (preview === visit && currentButton(button)) {
-              button.append(image);
-              controls.get(button)?.setAttribute('aria-pressed', 'true');
-            }
-          });
-        } catch {
-          if (preview === visit) {
-            if (!visit.controller.signal.aborted && currentButton(button)) details.textContent = description + ' · Preview unavailable';
-            if (visit.image) { visit.image.removeAttribute('src'); visit.image.remove(); }
-            if (visit.url) { URL.revokeObjectURL(visit.url); visit.url = null; }
-          }
-        } finally {
-          if (preview === visit) button.removeAttribute('aria-busy');
-        }
-      }
-      function leave() { if (preview?.button === button && !preview.pinned) release(); }
-      function close() { if (preview?.button === button) release(); }
-      // Layout and passive focus still fetch no bytes. A separate explicit
-      // Preview action makes the same preview available to touch and keyboard.
-      button.onpointermove = e => { if (e.pointerType !== 'touch' && !e.buttons && (e.movementX || e.movementY)) void show(); };
-      button.onpointerleave = button.onpointercancel = leave;
-      button.onkeydown = e => {
-        if (e.key === 'Escape') close();
-        if (e.repeat && e.key === 'Enter') e.preventDefault();
-      };
-      button.onclick = e => { if (e.detail <= 1) downloadOne(button, id ? file : null); };
-      if (thumbnail) {
-        const control = document.createElement('button');
-        control.type = 'button'; control.className = 'secondary export-preview';
-        control.textContent = 'Preview'; control.setAttribute('aria-label', 'Preview ' + name);
-        control.setAttribute('aria-pressed', 'false');
-        control.setAttribute('aria-describedby', details.id);
-        control.onclick = e => {
-          if (e.detail > 1 || !currentButton(button)) return;
-          const visible = preview?.button === button && preview.image?.isConnected;
-          if (preview?.button === button) release();
-          if (!visible) void show(true);
-        };
-        control.onkeydown = e => {
-          if (e.key === 'Escape') close();
-          if (e.repeat && ['Enter', ' '].includes(e.key)) e.preventDefault();
-        };
-        controls.set(button, control);
-      }
+      if (thumbnail) previews.set(id, {id, file, type, button, details, description,
+        controller:new AbortController(), state:'queued'});
+      button.onkeydown = event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); };
+      button.onclick = event => { if (event.detail <= 1) downloadOne(button, id ? file : null); };
       return button;
     }
-    return {makeButton, previewControl: button => controls.get(button), releasePreview: release,
-      invalidatePreview(id) { if (preview?.id === id) release(); },
-      get activePreviewID() { return preview && (preview.button.hasAttribute('aria-busy') || preview.image?.isConnected) ? preview.id : null; }};
+    return {makeButton, releasePreviews,
+      // Called after the new page's rows join the DOM, without a pointer or
+      // focus gesture. Queued rows belong to the reconciliation inventory too.
+      startPreviews() { for (const visit of previews.values()) void show(visit); },
+      invalidatePreview(id) { const visit = previews.get(id); if (visit) release(visit, true); },
+      get activePreviewIDs() { return [...previews.keys()]; },
+      // Compatibility with the cache branch before its multi-row inventory hook.
+      get activePreviewID() { return previews.keys().next().value ?? null; }};
   }
 
   function manager({session, request, previewThumbnail}) {
@@ -762,8 +727,8 @@ const FerryExport = (() => {
         const list = await prepareDownloads(pages, signal);
         if (!current()) return;
         if (list.transcript) job.url = URL.createObjectURL(list.transcript);
-        const previewState = job.previews = downloadButtons(job, request, currentButton, downloadOne, previewThumbnail);
-        const {makeButton, previewControl, releasePreview} = previewState;
+        const previewState = job.previews = downloadButtons(job, currentButton, downloadOne, previewThumbnail);
+        const {makeButton, startPreviews, releasePreviews} = previewState;
         const transcript = job.url ? makeButton({name: 'conversation.txt', size: list.transcript.size}) : document.createElement('button');
         transcript.id = 'export-transcript';
         if (!job.url) {
@@ -776,7 +741,7 @@ const FerryExport = (() => {
         let page = 1;
         function showPage(number, control) {
           if (!current() || individual.hasAttribute('aria-disabled') || number < 1 || number > pageCount) return;
-          releasePreview(); // A removed row needn't receive pointerleave.
+          releasePreviews(); // Page teardown releases display ownership, not persistent cache entries.
           if (individual.contains(status)) {
             status.textContent = summary; // Discard the previous choice's manual link.
             prepare.after(status);
@@ -786,11 +751,10 @@ const FerryExport = (() => {
           files.start = offset + 1;
           files.replaceChildren(...list.files.slice(offset, offset + pageSize).map(file => {
             const li = document.createElement('li');
-            const button = makeButton(file), control = previewControl(button);
-            li.append(button);
-            if (control) { li.className = 'has-preview-control'; li.append(control); }
+            li.append(makeButton(file));
             return li;
           }));
+          startPreviews();
           previous.disabled = page === 1;
           next.disabled = page === pageCount;
           pageNumber.textContent = `Page ${page} of ${pageCount}`;
@@ -808,6 +772,7 @@ const FerryExport = (() => {
       } catch (error) { discard(error); }
     });
     return {stop, reset, invalidatePreview: id => active?.previews?.invalidatePreview(id),
+      get activePreviewIDs() { return active?.previews?.activePreviewIDs ?? []; },
       get activePreviewID() { return active?.previews?.activePreviewID ?? null; }, get busy() {
       return !!active && (active.method !== 'separate' || downloads.hidden || individual.hasAttribute('aria-disabled'));
     }};
