@@ -6,7 +6,7 @@ Ferry is a public repository; its Server, Web app and signed Android APK are pub
 
 ## Before changing code
 
-1. Read `AGENTS.md` and `docs/product-core.md`.
+1. Read `AGENTS.md` and `docs/product-core.md`. For UI changes, also read the canonical [design system](docs/design-system.md).
 2. Keep the change tied to Ferry's core LAN clipboard/file journey.
 3. Do not add TLS, Internet exposure, automatic clipboard capture, background transfer, accounts or store-release behavior without an explicit product decision.
 4. Never commit device tokens, passwords, signing files, local Server data or build artifacts.

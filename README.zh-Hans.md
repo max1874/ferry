@@ -119,7 +119,7 @@ docker compose logs --tail=50 ferry
 
 ## 开发
 
-[贡献指南](CONTRIBUTING.zh-Hans.md) · [产品边界](docs/product-core.zh-Hans.md) · [发布流程](docs/release-process.zh-Hans.md)。[CI](.github/workflows/ci.yml) 手动启动。
+[贡献指南](CONTRIBUTING.zh-Hans.md) · [产品边界](docs/product-core.zh-Hans.md) · [设计系统](docs/design-system.zh-Hans.md) · [发布流程](docs/release-process.zh-Hans.md)。[CI](.github/workflows/ci.yml) 手动启动。
 
 ## 安全
 

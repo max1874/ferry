@@ -119,7 +119,7 @@ New source features may need a newer client. To build [Android](android/) or [iO
 
 ## Development
 
-[Contributing](CONTRIBUTING.md) · [Product boundaries](docs/product-core.md) · [Release process](docs/release-process.md). [CI](.github/workflows/ci.yml) is started manually.
+[Contributing](CONTRIBUTING.md) · [Product boundaries](docs/product-core.md) · [Design system](docs/design-system.md) · [Release process](docs/release-process.md). [CI](.github/workflows/ci.yml) is started manually.
 
 ## Security
 

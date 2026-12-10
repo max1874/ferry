@@ -33,6 +33,13 @@ This file is Ferry's repository-level collaboration contract and the single auth
 - For a complex feature, freeze a finite, verifiable ship checklist first; when a new problem appears during implementation, decide whether it belongs to the original goal before acting, and never let an investigation replace the goal.
 - Fix bugs by finding the root cause and then changing the mechanism; never hide an unknown state behind retries, delays, swallowed errors or UI cover-ups.
 
+## UI design and themes
+
+- Read [the canonical design system](docs/design-system.md) before changing UI. It owns the palette roles, hierarchy, component conventions and intentional platform differences; Settings retains the local-preference behavior contract.
+- Reuse the production theme tokens and shared components. Do not copy app-surface hexadecimal values into consumers or duplicate a style block to repair it with later overrides. Keep native controls, accessibility semantics, touch targets, text scaling and editor identity.
+- When a palette or shared primitive changes, update the reference and its Simplified Chinese sibling in the same commit. Refresh generated color tables with `node scripts/check-theme-palette.cjs --write`, review them, and run `node scripts/check-theme-palette.cjs` plus the relevant theme/component gates. Keep token-definition comments and contribution links pointing to that reference.
+- Review the affected states in both Light and Dark, including focus, selection, disabled/error and responsive layouts. Measure actual composites; source-level contrast or simulator screenshots do not establish full accessibility or physical-device acceptance.
+
 ## iOS engineering principles
 
 - Prefer Apple native frameworks and SwiftUI by default; the minimum version is decided as iOS 26, and any change to the dependency policy must be recorded explicitly.
