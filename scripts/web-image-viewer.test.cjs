@@ -120,3 +120,42 @@ test('wheel and real touch pinch retain the viewer, clamp zoom and pan, reset on
   await cdp.detach();
   assert.deepEqual(errors, []);
 });
+
+test('recalling a neighboring gallery image preserves the selected image zoom and pan', async t => {
+  const {page, peer, errors} = await startFixture(t);
+  const data = await photoData(page);
+  await page.locator('#photo').setInputFiles(['Harbor.png', 'Beacon.png', 'Headland.png'].map(name =>
+    ({name, mimeType:'image/png', buffer:Buffer.from(data,'base64')})));
+  await page.locator('#send').click();
+  const previous = page.locator('#messages .message-image img[alt="Harbor.png"]');
+  const selected = page.locator('#messages .message-image img[alt="Beacon.png"]');
+  await selected.waitFor();
+  await page.locator('#messages .message-image img[alt="Headland.png"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('#messages img[alt="Harbor.png"]')?.naturalWidth > 0);
+  const previousID = await previous.evaluate(image => image.closest('article').dataset.messageId);
+  await selected.click();
+  await page.waitForFunction(() => document.querySelector('.gallery-image:not([hidden])')?.naturalWidth === 800);
+  for (let i=0;i<2;i++) await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+  const bounds = await page.locator('.gallery-stage').boundingBox();
+  const cx = bounds.x+bounds.width/2, cy = bounds.y+bounds.height/2;
+  await page.mouse.move(cx,cy); await page.mouse.down();
+  await page.mouse.move(cx+60,cy+40,{steps:6}); await page.mouse.up();
+  const before = await transform(page);
+  assert.ok(before.zoom > 2 && Math.abs(before.x) > 1 && Math.abs(before.y) > 1);
+
+  await peer.evaluate(async id => {
+    const response = await fetch('/api/v1/messages/'+id,{method:'DELETE',
+      headers:{Authorization:'Bearer '+localStorage.getItem('ferry_device_token')}});
+    if(response.status!==200)throw Error('Neighbor deletion failed: '+response.status);
+  },previousID);
+  await page.evaluate(() => pager.refresh());
+  await page.waitForFunction(() => document.querySelector('.gallery-caption')?.textContent === '1 / 2 · Beacon.png');
+  assert.equal(await page.locator('.image-gallery[open]').count(),1);
+  assert.deepEqual(await transform(page),before,'changing the neighbor list does not change the selected raster transform');
+
+  await page.locator('.gallery-next').click();
+  await page.waitForFunction(() => document.querySelector('.gallery-image')?.alt === 'Headland.png');
+  assert.deepEqual(await transform(page),{zoom:1,x:0,y:0},'an actual image change still resets to fit');
+  await page.locator('.gallery-close').click();
+  assert.deepEqual(errors,[]);
+});

@@ -11,7 +11,9 @@ internal class ImageZoomGeometry(private val imageWidth: Int, private val imageH
         val fit = minOf(viewWidth.toFloat() / imageWidth, viewHeight.toFloat() / imageHeight)
         val x = maxOf(0f, (imageWidth * fit * zoom - viewWidth) / 2f)
         val y = maxOf(0f, (imageHeight * fit * zoom - viewHeight) / 2f)
-        return ImageZoomFrame(zoom, frame.x.coerceIn(-x, x), frame.y.coerceIn(-y, y))
+        // A non-pannable axis has one canonical state, including for negative input.
+        return ImageZoomFrame(zoom, if (x == 0f) 0f else frame.x.coerceIn(-x, x),
+            if (y == 0f) 0f else frame.y.coerceIn(-y, y))
     }
 
     fun zoomed(frame: ImageZoomFrame, zoom: Float, anchorX: Float = 0f, anchorY: Float = 0f): ImageZoomFrame {

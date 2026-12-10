@@ -108,9 +108,9 @@ function showImageGallery({origin, entries, initial, trigger, read, cached, down
     if (closed || i < 0 || i >= entries.length) return;
     const followFocus = strip.contains(document.activeElement) || document.activeElement === retry || document.activeElement === save ||
       (entries.length === 1 && [previous, next].includes(document.activeElement));
-    zoom.reset();
     index = i;
     const entry = entries[i];
+    if (dialog.dataset.messageId !== entry.message.id) zoom.reset();
     dialog.dataset.messageId = entry.message.id;
     dialog.setAttribute('aria-label', entry.message.file.name);
     caption.textContent = `${i + 1} / ${entries.length} · ${entry.message.file.name}`;
