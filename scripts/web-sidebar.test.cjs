@@ -656,7 +656,9 @@ test('local profiles autosave the latest edit, survive sync failures and expand 
   const viewer = page.locator('.profile-viewer');
   await viewer.waitFor();
   assert.equal(await viewer.locator('img').getAttribute('src'), photo);
-  await viewer.getByRole('button', {name: 'Close', exact: true}).click();
+  const close = viewer.getByRole('button', {name: 'Close profile photo', exact: true});
+  assert.equal(await close.innerText(), 'Close');
+  await close.click();
   await viewer.waitFor({state: 'detached'});
   assert.ok(await page.locator('#expand-profile-photo').evaluate(element => element === document.activeElement));
 
