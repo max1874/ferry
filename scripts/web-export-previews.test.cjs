@@ -286,7 +286,7 @@ test('paging retires a stalled decoder and skips every queued old-page thumbnail
   await page.locator('#export-button').click();
   const items=[];
   for(let i=1;i<=26;i++)items.push(await upload(peer,'Page photo '+String(i).padStart(2,'0')+'.png','image/png',png));
-  await page.addScriptTag({content:`
+  await page.evaluate(() => {
     const originalExportDecode=HTMLImageElement.prototype.decode;
     let holdExportDecode=true;
     HTMLImageElement.prototype.decode=function() {
@@ -298,7 +298,7 @@ test('paging retires a stalled decoder and skips every queued old-page thumbnail
         document.body.dataset.exportDecodeWaiting='yes';
       });
     };
-  `});
+  });
   const calls=transfers(page);
   await prepare(page);
   await page.locator('body[data-export-decode-waiting=yes]').waitFor();
