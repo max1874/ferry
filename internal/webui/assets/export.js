@@ -480,7 +480,7 @@ const FerryExport = (() => {
           const image = visit.image = document.createElement('img');
           image.alt = ''; // The named download remains the only control.
           image.src = visit.url = URL.createObjectURL(blob.slice(0, blob.size, generated ? 'image/jpeg' : type));
-          await image.decode();
+          await decodeImagePreview(image, visit.controller.signal);
           if (preview === visit && currentButton(button)) button.append(image);
         } catch {
           // Keep the file details even when the bytes are unavailable or corrupt.
