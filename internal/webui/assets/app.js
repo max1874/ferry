@@ -103,7 +103,8 @@ const imagePreviewCache = createImagePreviewCache({
   invalidated: ids => { for (const id of ids) removeMessage(id); },
   resident: () => [
     ...Array.from(messageImages.keys(), figure => pendingImages.get(figure)?.id),
-    ...(imageGallery?.activeIDs || []), exportManager.activePreviewID,
+    ...(imageGallery?.activeIDs || []),
+    ...(exportManager.activePreviewIDs ?? [exportManager.activePreviewID]),
   ].filter(Boolean),
   expired: ids => {
     const elapsed = new Set(ids);
