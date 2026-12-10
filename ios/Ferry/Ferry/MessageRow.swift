@@ -30,6 +30,8 @@ struct MessageRow: View {
     @State private var saving = FileSave()
     @State private var previewRequested = false
     @State private var showingForward = false
+    @State private var rowPresented = false
+    @State private var retainedImageID: String?
     /// The selection checkbox's side, which the metadata line keeps as its height in both modes.
     @ScaledMetric(relativeTo: .callout) private var checkSide: CGFloat = 20
 
@@ -108,8 +110,6 @@ struct MessageRow: View {
                                 if scenePhase == .active && model.phase == .connected { await loadImage() }
                             }
                     } }
-                    .onAppear { model.showImage(message.id) }
-                    .onDisappear { model.hideImage(message.id) }
                     }
                 } else if let file = message.file {
                     if let kind = file.playbackKind, prefs.inlineMedia, !model.plainFeed {
@@ -180,8 +180,20 @@ struct MessageRow: View {
         .modifier(FileSavePresentation(save: saving))
         .sheet(isPresented: $showingForward) { MessageForwardView(model: model, message: message) }
         .onChange(of: prefs.autoImages) { previewRequested = false }
+        // Ownership follows this message row, not the placeholder/image/file-card representation.
+        .onAppear { rowPresented = true; retainRenderedImage() }
+        .onDisappear { rowPresented = false; retainRenderedImage() }
+        .onChange(of: isImage ? message.id : nil) { _, _ in retainRenderedImage() }
         .accessibilityElement(children: .contain)
 
+    }
+
+    private func retainRenderedImage() {
+        let id = rowPresented && isImage ? message.id : nil
+        guard retainedImageID != id else { return }
+        if let previous = retainedImageID { model.hideImage(previous) }
+        retainedImageID = id
+        if let id { model.showImage(id) }
     }
 
     @ViewBuilder private func media(_ file: FileInfo, kind: PlaybackKind) -> some View {

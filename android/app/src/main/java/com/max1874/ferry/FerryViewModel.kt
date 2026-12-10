@@ -3243,6 +3243,9 @@ class FerryViewModel(
 
     /** Keep the draft, queue, scroll position and picker request in RAM, behind a new opening. */
     private fun sealOpening() {
+        // A manual lock suspends the authenticated preview session just like leaving the app.
+        service.pauseImagePreviews()
+        nextImageReconciliation = 0L
         persistComposerDraft()
         interruptAgent()
         mutableState.update { it.copy(reply = null) }

@@ -1658,6 +1658,9 @@ final class AppModel {
         tags.dropPanel()
         closeAutoCleanup(); integrations.closeTokens(); cancelRevoke(); pendingTimeline = nil; closeClearHistory(); closeTimelineEditor()
         guard localLock.enabled else { return }
+        // Manual locking must invalidate the validated disk set even without a scene transition.
+        client.pauseImagePreviews()
+        nextImageReconciliation = nil
         cancelServerChange()
         localLock.close()
         foregroundJobs.values.forEach { $0() }

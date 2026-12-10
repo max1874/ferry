@@ -1072,6 +1072,22 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testManualLockInvalidatesImagePreviewValidationBeforeUnlock() async throws {
+        let service = PreviewValidationService()
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { model.setActive(false) }
+        XCTAssertEqual(service.reconciliations, 1)
+        try await model.localLock.configure(current: "", replacement: "local password")
+        let beforeLock = service.pauses
+        model.lockNow()
+        XCTAssertTrue(model.localLock.locked)
+        XCTAssertEqual(service.pauses, beforeLock + 1)
+        try await model.localLock.unlock("local password")
+        await model.resumeAfterUnlock()
+        XCTAssertEqual(service.reconciliations, 2, "Unlocking must not wait for the old one-minute validation budget.")
+    }
+
     func testAFailedSaveIsReportedInsteadOfSilentlyDoingNothing() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1456,6 +1472,36 @@ private class BaseService: FerryServicing {
         return try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
     }
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
+        throw FerryClient.ClientError.invalidResponse
+    }
+}
+
+@MainActor
+private final class PreviewValidationService: FerryServicing {
+    let device = Device(id: String(repeating: "a", count: 32), name: "Phone", createdAt: "2026-08-30T00:00:00Z")
+    var pauses = 0
+    var reconciliations = 0
+    func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
+        AccessClaim(device: device, token: "token")
+    }
+    func currentDevice(endpoint: ServerEndpoint, token: String) async throws -> Device { device }
+    func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
+        var result = SessionPayload(device: device)
+        result.supportsImagePreviews = true
+        return result
+    }
+    func pauseImagePreviews() { pauses += 1 }
+    func reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>) async throws -> Set<String> {
+        reconciliations += 1
+        return []
+    }
+    func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
+        MessagesPage(messages: [], nextCursor: after)
+    }
+    func sendText(endpoint: ServerEndpoint, token: String, text: String) async throws -> MessagePayload {
+        throw FerryClient.ClientError.invalidResponse
+    }
+    func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile) async throws -> MessagePayload {
         throw FerryClient.ClientError.invalidResponse
     }
 }

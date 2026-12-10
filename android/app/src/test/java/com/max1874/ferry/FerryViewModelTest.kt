@@ -1605,6 +1605,38 @@ class FerryViewModelTest {
         model.disconnect()
     }
 
+    @Test fun manualLockForcesImagePreviewReconciliationBeforeTheMinuteBudgetExpires() = runTest {
+        val fake = FakeService().apply {
+            joinResult = { AccessClaim(device(), "token") }
+            sessionInfoResult = { SessionInfo(device(), features = ServerFeatures(imagePreviews = true)) }
+        }
+        var pauses = 0
+        var reconciliations = 0
+        val service = object : FerryService by fake {
+            override fun pauseImagePreviews() { pauses++ }
+            override suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> {
+                reconciliations++
+                return emptySet()
+            }
+        }
+        // The monotonic clock never advances: unlocking must bypass the existing one-minute budget.
+        val model = model(service, this, elapsedMillis = { 0L })
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect(); runCurrent()
+        model.openSettings()
+        model.changeLock("", "local password"); runCurrent()
+        model.closeSettings()
+        assertEquals(1, reconciliations)
+        val beforeLock = pauses
+        model.lockNow()
+        assertTrue(model.state.value.locked)
+        assertEquals(beforeLock + 1, pauses)
+        model.unlock("local password"); runCurrent()
+        assertFalse(model.state.value.locked)
+        assertEquals(2, reconciliations)
+        model.disconnect()
+    }
+
     @Test fun sessionInfoStartedDuringAPreviewWriteCannotOverwriteItsCompletionAfterUnlock() = runTest {
         val write = CompletableDeferred<Boolean>()
         val metadata = CompletableDeferred<SessionInfo>()
