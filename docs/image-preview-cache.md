@@ -45,6 +45,8 @@ Disk-budget eviction never withdraws deletion coverage from an image still displ
 
 The HTTP thumbnail response stays `no-store`; clients own intentional persistence rather than relying on an opaque HTTP cache. Its remaining-lifetime header avoids requiring synchronized server/client clocks, and clients impose their own maximum age. No lookup extends the server's generation timestamp. Local clock reversal invalidates a record with an implausible creation time.
 
+Web inventory reconciliation has a 15-second deadline covering local inventory, response headers and the complete validation body. Every thumbnail consumer, including gallery strip cells, has a 60-second read deadline. A cancelled reader releases its serial read slot without cancelling shared validation needed by other readers. Pausing or retiring the foreground session aborts shared validation and current reads; expired operations cannot publish late results. Changing the selected gallery image cancels and requeues unfinished strip reads behind the explicit original, while completed strip thumbnails and a selection unchanged by neighboring recall retain their resources.
+
 Persistent data is not encrypted by Ferry's local app lock. The lock gates UI and requests; platform application storage protections remain unchanged. User-requested downloads, copies and exports remain outside recall.
 
 The server advertises `X-Ferry-Image-Previews: 1`. Existing released clients keep their original API contract. A new client on an older server keeps explicit full opening/download and does not disguise an original transfer as a lightweight thumbnail. The existing HEIC full-view rendering also shares the derivative expiry and disk budget.

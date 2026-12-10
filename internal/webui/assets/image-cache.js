@@ -7,8 +7,47 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
   const idPattern = /^[a-f0-9]{32}$/;
   let device = null, capable = false, generation = 0, ready = false, checked = 0, pending = null;
   let dead = new Set(), validated = new Set(), deadlines = new Map(), channel = null, warned = false;
+  let foreground = new AbortController();
   const warning = () => { if (!warned) { warned = true; report('Image previews could not be saved in this browser. They may need to load again.'); } };
   const live = (g, identity) => generation === g && identity === session() && !identity?.aborted;
+  // A caller can leave a shared inventory read without cancelling its peers.
+  // Always observe the original promise, including a reply that ignores abort.
+  function waitFor(signal, promise) {
+    return new Promise((resolve, reject) => {
+      const finish = (settle, value) => { signal.removeEventListener('abort', abort); settle(value); };
+      const abort = () => finish(reject, signal.reason);
+      signal.addEventListener('abort', abort, {once:true});
+      Promise.resolve(promise).then(value => finish(resolve, value), error => finish(reject, error));
+      if (signal.aborted) abort();
+    });
+  }
+  async function bounded(signal, milliseconds, work) {
+    const controller = new AbortController(), abort = () => controller.abort(signal.reason);
+    if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
+    const timer = setTimeout(() => controller.abort(new DOMException('Image preview request timed out.', 'TimeoutError')), milliseconds);
+    try {
+      controller.signal.throwIfAborted();
+      return await waitFor(controller.signal, work(controller.signal));
+    } finally {
+      clearTimeout(timer); signal.removeEventListener('abort', abort);
+    }
+  }
+  async function validate(ids, signal) {
+    const response = await request('/api/v1/image-previews/validate', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids}),
+      cache:'no-store', signal,
+    });
+    signal.throwIfAborted();
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('Could not check saved image previews.');
+    }
+    const payload = await response.json();
+    signal.throwIfAborted();
+    if (!Array.isArray(payload?.valid_ids) || payload.valid_ids.some(id => !ids.includes(id)) ||
+        new Set(payload.valid_ids).size !== payload.valid_ids.length) throw new Error('Invalid image preview validation.');
+    return payload.valid_ids;
+  }
   function healthy(record) {
     const now = clock();
     return typeof record?.device === 'string' && idPattern.test(record.id) && record.blob instanceof Blob &&
@@ -33,7 +72,7 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
     if (broadcast && channel && ids.length) channel.postMessage({device, ids});
   }
   function connect(id, enabled) {
-    generation++; pending = null; ready = false; checked = 0; dead = new Set();
+    pause(); dead = new Set();
     device = id; capable = enabled; warned = false; validated = new Set(); deadlines = new Map();
     const g = generation;
     void (async () => {
@@ -54,7 +93,12 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
       };
     }
   }
-  function pause() { generation++; validated = new Set(); ready = false; checked = 0; pending = null; }
+  function pause() {
+    generation++;
+    foreground.abort(new DOMException('Image session changed.', 'AbortError'));
+    foreground = new AbortController();
+    validated = new Set(); ready = false; checked = 0; pending = null;
+  }
   async function retire() {
     const previous = device;
     pause(); deadlines.clear(); device = null; capable = false; channel?.close(); channel = null;
@@ -68,9 +112,11 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
     if (!force && ready && clock() - checked < 60000 && clock() >= checked) return;
     const g = generation, identity = session(), scope = device;
     if (!identity || identity.aborted) throw new DOMException('No current image session.', 'AbortError');
-    const current = () => live(g, identity) && device === scope;
     ready = false; validated = new Set();
-    const operation = (async () => {
+    // The deadline covers inventory storage, request headers and JSON bodies.
+    // Pausing the foreground session cancels this owner, independently of readers.
+    const operation = bounded(AbortSignal.any([identity, foreground.signal]), 15000, async signal => {
+      const current = () => !signal.aborted && live(g, identity) && device === scope;
       const all = await records();
       if (!current()) throw new DOMException('Image session changed.', 'AbortError');
       // Disk eviction and quota failures cannot hide a still-displayed image
@@ -87,101 +133,90 @@ function createImagePreviewCache({request, session, invalidated = () => {}, resi
       if (elapsed.length) expired(elapsed);
       const stale = all.filter(e => !healthy(e) || e.device === scope && dead.has(e.id));
       try { await storage.remove(stale.map(e => e.key)); } catch { warning(); }
+      if (!current()) throw new DOMException('Image session changed.', 'AbortError');
       const ids = [...new Set([...all.filter(e => usable(e) && !dead.has(e.id)).map(e => e.id), ...active])];
       for (let offset = 0; offset < ids.length; offset += 256) {
         const batch = ids.slice(offset, offset + 256);
-        const response = await request('/api/v1/image-previews/validate', {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids:batch}),
-          cache:'no-store', signal:identity,
-        });
-        identity.throwIfAborted();
+        const valid = new Set(await validate(batch, signal));
         if (!current()) throw new DOMException('Image session changed.', 'AbortError');
-        if (!response.ok) throw new Error('Could not check saved image previews.');
-        const payload = await response.json();
-        if (!Array.isArray(payload?.valid_ids) || payload.valid_ids.some(id => !batch.includes(id)) ||
-            new Set(payload.valid_ids).size !== payload.valid_ids.length) throw new Error('Invalid image preview validation.');
-        if (!current()) throw new DOMException('Image session changed.', 'AbortError');
-        const valid = new Set(payload.valid_ids), removed = batch.filter(id => !valid.has(id));
+        const removed = batch.filter(id => !valid.has(id));
         for (const id of valid) if (!dead.has(id)) validated.add(id);
         forget(removed);
+        invalidated(removed); // Confirmed absence retires UI even if disk removal later stalls.
         await erase(removed, scope);
         if (!current()) throw new DOMException('Image session changed.', 'AbortError');
-        invalidated(removed);
       }
       if (!current()) throw new DOMException('Image session changed.', 'AbortError');
       ready = true; checked = clock();
-    })();
+    });
     pending = operation;
     try { await operation; } finally { if (pending === operation) pending = null; }
   }
-  async function read(message, signal) {
+  async function read(message, caller) {
     const g = generation, identity = session(), scope = device, id = message.id;
     if (!capable) throw new Error('Update the server to load lightweight image previews.');
     if (!idPattern.test(id)) throw new Error('Invalid image ID.');
-    await reconcile();
-    signal.throwIfAborted();
-    const current = () => live(g,identity) && device === scope && !dead.has(id) && !signal.aborted;
-    if (!current()) throw new DOMException('Image is no longer available.', 'AbortError');
-    let record;
-    try { record = await storage.get(scope + ':' + id); } catch { warning(); }
-    signal.throwIfAborted();
-    if (!current()) throw new DOMException('Image is no longer available.', 'AbortError');
-    if (usable(record)) {
-      // Another tab may commit a record after reconciliation's inventory snapshot.
-      // The global ready flag never grants that unseen ID a right to be displayed.
-      if (!validated.has(id)) {
-        const response = await request('/api/v1/image-previews/validate', {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ids:[id]}),
-          cache:'no-store', signal,
-        });
-        signal.throwIfAborted();
-        if (!current()) throw new DOMException('Image changed.', 'AbortError');
-        if (!response.ok) throw new Error('Could not check saved image preview.');
-        const payload = await response.json();
-        if (!Array.isArray(payload?.valid_ids) || payload.valid_ids.length > 1 ||
-            payload.valid_ids.some(value => value !== id)) throw new Error('Invalid image preview validation.');
-        if (!current()) throw new DOMException('Image changed.', 'AbortError');
-        if (!payload.valid_ids.length) {
-          forget(id); await erase([id],scope); invalidated([id]);
-          throw new DOMException('Image is no longer available.', 'AbortError');
+    if (!identity || identity.aborted) throw new DOMException('No current image session.', 'AbortError');
+    // All consumers, including gallery strip cells, get the same bounded read.
+    // A cancelled reader immediately releases its serial queue slot; reconciliation
+    // belongs to the foreground session and may still serve another reader.
+    return bounded(AbortSignal.any([caller, identity, foreground.signal]), 60000, async signal => {
+      await waitFor(signal, reconcile());
+      signal.throwIfAborted();
+      const current = () => live(g,identity) && device === scope && !dead.has(id) && !signal.aborted;
+      if (!current()) throw new DOMException('Image is no longer available.', 'AbortError');
+      let record;
+      try { record = await storage.get(scope + ':' + id); } catch { warning(); }
+      signal.throwIfAborted();
+      if (!current()) throw new DOMException('Image is no longer available.', 'AbortError');
+      if (usable(record)) {
+        // Another tab may commit a record after reconciliation's inventory snapshot.
+        // The global ready flag never grants that unseen ID a right to be displayed.
+        if (!validated.has(id)) {
+          const valid = await bounded(signal, 15000, pending => validate([id], pending));
+          if (!current()) throw new DOMException('Image changed.', 'AbortError');
+          if (!valid.length) {
+            forget(id); invalidated([id]); await erase([id],scope);
+            throw new DOMException('Image is no longer available.', 'AbortError');
+          }
+          validated.add(id);
         }
-        validated.add(id);
+        return remember(record);
       }
+      if (record) await erase([id],scope);
+      const response = await request(message.file.download_url + '/thumbnail', {cache:'no-store',signal});
+      signal.throwIfAborted();
+      if (!current()) { await response.body?.cancel(); throw new DOMException('Image changed.', 'AbortError'); }
+      const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+      if (response.status !== 200 || type !== 'image/jpeg') {
+        await response.body?.cancel();
+        // A thumbnail 404 can mean an unsupported decoder, not a deleted original.
+        if (response.status === 404) await erase([id],scope);
+        throw new Error('Thumbnail unavailable. Open the image or download the original.');
+      }
+      const remaining = Number(response.headers.get('X-Ferry-Preview-Max-Age'));
+      const expiresAt = Date.parse(response.headers.get('X-Ferry-Preview-Expires-At'));
+      if (!Number.isFinite(remaining) || remaining <= 0 || remaining > lifetime/1000 || !Number.isFinite(expiresAt)) {
+        await response.body?.cancel(); throw new Error('Invalid thumbnail expiration.');
+      }
+      const blob = await boundedPreviewBlob(response, maxBytes);
+      const header = rasterHeader(new Uint8Array(await blob.slice(0,65536).arrayBuffer()));
+      if (!header || header.type !== 'image/jpeg' || header.width < 1 || header.height < 1 ||
+          header.width > 512 || header.height > 512) throw new Error('Invalid thumbnail dimensions.');
+      signal.throwIfAborted();
+      if (!current()) throw new DOMException('Image changed.', 'AbortError');
+      const saved = clock();
+      record = {key:scope + ':' + id, device:scope, id, saved, expires:saved + remaining*1000, blob};
+      try {
+        await storage.put(record);
+        // A recall/session change may have won while IndexedDB committed.
+        if (!current()) await erase([id],scope);
+      } catch { warning(); }
+      signal.throwIfAborted();
+      if (!current()) throw new DOMException('Image changed.', 'AbortError');
+      validated.add(id);
       return remember(record);
-    }
-    if (record) await erase([id],scope);
-    const response = await request(message.file.download_url + '/thumbnail', {cache:'no-store',signal});
-    signal.throwIfAborted();
-    if (!current()) { await response.body?.cancel(); throw new DOMException('Image changed.', 'AbortError'); }
-    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
-    if (response.status !== 200 || type !== 'image/jpeg') {
-      await response.body?.cancel();
-      // A thumbnail 404 can mean an unsupported decoder, not a deleted original.
-      if (response.status === 404) await erase([id],scope);
-      throw new Error('Thumbnail unavailable. Open the image or download the original.');
-    }
-    const remaining = Number(response.headers.get('X-Ferry-Preview-Max-Age'));
-    const expiresAt = Date.parse(response.headers.get('X-Ferry-Preview-Expires-At'));
-    if (!Number.isFinite(remaining) || remaining <= 0 || remaining > lifetime/1000 || !Number.isFinite(expiresAt)) {
-      await response.body?.cancel(); throw new Error('Invalid thumbnail expiration.');
-    }
-    const blob = await boundedPreviewBlob(response, maxBytes);
-    const header = rasterHeader(new Uint8Array(await blob.slice(0,65536).arrayBuffer()));
-    if (!header || header.type !== 'image/jpeg' || header.width < 1 || header.height < 1 ||
-        header.width > 512 || header.height > 512) throw new Error('Invalid thumbnail dimensions.');
-    signal.throwIfAborted();
-    if (!current()) throw new DOMException('Image changed.', 'AbortError');
-    const saved = clock();
-    record = {key:scope + ':' + id, device:scope, id, saved, expires:saved + remaining*1000, blob};
-    try {
-      await storage.put(record);
-      // A recall/session change may have won while IndexedDB committed.
-      if (!current()) await erase([id],scope);
-    } catch { warning(); }
-    signal.throwIfAborted();
-    if (!current()) throw new DOMException('Image changed.', 'AbortError');
-    validated.add(id);
-    return remember(record);
+    });
   }
   return {connect, pause, retire, reconcile, read, forget, get capable() { return capable; }};
 }

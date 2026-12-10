@@ -6,7 +6,24 @@ const vm = require('node:vm');
 const one = '1'.repeat(32), two = '2'.repeat(32);
 const jpeg = new Blob([Uint8Array.from([255,216,255,192,0,17,8,0,2,0,3,3,1,17,0,2,17,0,3,17,0,255,217])],{type:'image/jpeg'});
 function deferred() { let resolve; const promise = new Promise(r => { resolve=r; }); return {promise,resolve}; }
-function setup({saved = [], validate = ids => ids, fetchPreview, status = 200, put, failList = false, resident = () => []} = {}) {
+function fakeTimers() {
+  let next = 0, now = 0;
+  const tasks = new Map();
+  return {
+    setTimeout(work, delay) { const id = ++next; tasks.set(id, {work, at:now + delay}); return id; },
+    clearTimeout(id) { tasks.delete(id); },
+    advance(milliseconds) {
+      now += milliseconds;
+      for (const [id, task] of [...tasks].sort((a,b) => a[1].at - b[1].at)) {
+        if (task.at <= now && tasks.delete(id)) task.work();
+      }
+    },
+    get size() { return tasks.size; },
+  };
+}
+const settled = () => new Promise(resolve => setImmediate(resolve));
+function setup({saved = [], validate = ids => ids, validationResponse, fetchPreview, previewResponse,
+  status = 200, put, failList = false, resident = () => [], timers} = {}) {
   let now = 1000000000, owner = new AbortController();
   const data = new Map(saved.map(id => [`device:${id}`, {key:`device:${id}`,device:'device',id,saved:now-1000,expires:now+100000,blob:jpeg}]));
   const calls = [], invalid = [], warnings = [], expired = [];
@@ -16,22 +33,25 @@ function setup({saved = [], validate = ids => ids, fetchPreview, status = 200, p
     put:async record=>{if(put)await put(record);data.set(record.key,record);},
     remove:async keys=>{for(const key of keys)data.delete(key);},
   };
-  const context = vm.createContext({Blob,Response,Headers,Uint8Array,AbortController,DOMException,Date,setTimeout,clearTimeout,console});
-  for (const name of ['raster-header.js','preview-bytes.js','image-cache.js']) vm.runInContext(fs.readFileSync(__dirname+'/assets/'+name,'utf8'),context);
+  const context = vm.createContext({Blob,Response,Headers,Uint8Array,AbortController,AbortSignal,DOMException,Date,
+    setTimeout:timers?.setTimeout || setTimeout, clearTimeout:timers?.clearTimeout || clearTimeout, console});
+  for (const name of ['raster-header.js','preview-bytes.js','image-limit.js','image-cache.js']) vm.runInContext(fs.readFileSync(__dirname+'/assets/'+name,'utf8'),context);
   const request=async(path,options)=>{
     calls.push(path);
     if(path.endsWith('/validate')){
       const ids=JSON.parse(options.body).ids;
-      return new Response(JSON.stringify({valid_ids:await validate(ids)}),{headers:{'Content-Type':'application/json'}});
+      if (validationResponse) return validationResponse(ids, options.signal);
+      return new Response(JSON.stringify({valid_ids:await validate(ids, options.signal)}),{headers:{'Content-Type':'application/json'}});
     }
-    if(fetchPreview)await fetchPreview();
+    if(fetchPreview)await fetchPreview(options.signal);
+    if(previewResponse)return previewResponse(options.signal);
     return new Response(jpeg,{status,headers:{'Content-Type':'image/jpeg','X-Ferry-Preview-Max-Age':'600','X-Ferry-Preview-Expires-At':'2026-12-20T00:00:00Z'}});
   };
   const cache=context.createImagePreviewCache({request,storage,session:()=>owner.signal,clock:()=>now,
     resident, expired:ids=>expired.push(...ids), invalidated:ids=>invalid.push(...ids),report:text=>warnings.push(text)});
   cache.connect('device',true);
   const message=id=>({id,file:{download_url:'/api/v1/files/'+id}});
-  return {cache,data,calls,invalid,warnings,expired,message,signal:()=>owner.signal,advance:ms=>now+=ms,renew:()=>owner=new AbortController()};
+  return {cache,data,calls,invalid,warnings,expired,message,queue:context.createImagePreviewQueue(),signal:()=>owner.signal,advance:ms=>now+=ms,renew:()=>owner=new AbortController()};
 }
 
 test('reconnect validates all stored IDs and removes deleted off-timeline entries before read',async()=>{
@@ -72,7 +92,7 @@ test('a session replacement fences both disk reads and stale write completion',a
   const s=setup({put:()=>{started.resolve();return gate.promise;}});
   const loading=s.cache.read(s.message(one),s.signal());
   await started.promise;s.cache.connect('another-device',true);s.renew();gate.resolve();
-  await assert.rejects(loading,/Image changed/);assert.equal(s.data.size,0);
+  await assert.rejects(loading,/Image session changed/);assert.equal(s.data.size,0);
 });
 
 test('reads do not slide expiry and expired entries require a new bounded thumbnail',async()=>{
@@ -136,4 +156,165 @@ test('validation preserves healthy caches owned by other device connections',asy
   s.data.set('another:'+two,{key:'another:'+two,device:'another',id:two,saved:1000000000,expires:1000100000,blob:jpeg});
   await s.cache.reconcile(true);
   assert.equal(s.data.size,1);assert.deepEqual(s.calls,[]);
+});
+
+test('a shared validation header deadline releases readers and fences a late deletion reply', async () => {
+  const timers = fakeTimers(), held = deferred(), started = deferred();
+  let first = true, validationSignal;
+  const s = setup({saved:[one], timers, validate:(ids, signal) => {
+    if (!first) return ids;
+    first = false; validationSignal = signal; started.resolve(); return held.promise;
+  }});
+  const loading = s.cache.read(s.message(one), s.signal());
+  const failed = assert.rejects(loading, {name:'TimeoutError'});
+  await started.promise;
+  timers.advance(15000);
+  await failed;
+  assert.equal(validationSignal.aborted, true);
+  assert.equal(await s.cache.read(s.message(one), s.signal()), jpeg, 'a fresh validation can recover');
+  held.resolve([]);
+  await settled();
+  assert.deepEqual(s.invalid, [], 'a timed-out response cannot retract a live image');
+  assert.equal(s.data.size, 1);
+  assert.deepEqual(s.calls, ['/api/v1/image-previews/validate', '/api/v1/image-previews/validate']);
+  assert.equal(timers.size, 0);
+});
+
+test('the shared validation deadline includes a stalled JSON body', async () => {
+  const timers = fakeTimers(), body = deferred(), started = deferred();
+  let first = true, validationSignal;
+  const s = setup({saved:[one], timers, validationResponse:(ids, signal) => {
+    if (!first) return new Response(JSON.stringify({valid_ids:ids}));
+    first = false; validationSignal = signal;
+    return {ok:true, json:() => { started.resolve(); return body.promise; }};
+  }});
+  const loading = s.cache.read(s.message(one), s.signal());
+  const failed = assert.rejects(loading, {name:'TimeoutError'});
+  await started.promise;
+  timers.advance(15000);
+  await failed;
+  assert.equal(validationSignal.aborted, true);
+  assert.equal(await s.cache.read(s.message(one), s.signal()), jpeg);
+  body.resolve({valid_ids:[]});
+  await settled();
+  assert.deepEqual(s.invalid, []);
+  assert.equal(s.data.size, 1);
+  assert.equal(timers.size, 0);
+});
+
+test('one cancelled reader frees the image queue while another keeps the shared validation', async () => {
+  const timers = fakeTimers(), held = deferred(), started = deferred();
+  let validationSignal;
+  const s = setup({saved:[one,two], timers, validate:(ids, signal) => {
+    validationSignal = signal; started.resolve(); return held.promise;
+  }});
+  const first = new AbortController(), second = new AbortController();
+  const abandoned = s.queue(first.signal, () => s.cache.read(s.message(one), first.signal));
+  const cancelled = assert.rejects(abandoned, {name:'AbortError'});
+  await started.promise;
+  const retained = s.cache.read(s.message(two), second.signal);
+  const nextOriginal = s.queue(second.signal, async () => 'explicit image can open');
+  first.abort();
+  await cancelled;
+  assert.equal(await nextOriginal, 'explicit image can open', 'no shared validation head-of-line block');
+  assert.equal(validationSignal.aborted, false, 'another consumer still owns the foreground validation');
+  held.resolve([one,two]);
+  assert.equal(await retained, jpeg);
+  assert.deepEqual(s.calls, ['/api/v1/image-previews/validate']);
+  assert.deepEqual(s.invalid, []);
+  assert.equal(timers.size, 0);
+});
+
+test('pause, retirement and connection replacement abort validation without late admission', async () => {
+  for (const action of ['pause','retire','connect']) {
+    const timers = fakeTimers(), body = deferred(), started = deferred();
+    let first = true, validationSignal;
+    const s = setup({saved:[one], timers, validationResponse:(ids, signal) => {
+      if (!first) return new Response(JSON.stringify({valid_ids:ids}));
+      first = false; validationSignal = signal;
+      return {ok:true, json:() => { started.resolve(); return body.promise; }};
+    }});
+    const loading = s.cache.read(s.message(one), s.signal());
+    const cancelled = assert.rejects(loading, {name:'AbortError'});
+    await started.promise;
+    if (action === 'connect') s.cache.connect('another-device', true);
+    else await s.cache[action]();
+    await cancelled;
+    assert.equal(validationSignal.aborted, true, action);
+    assert.equal(s.signal().aborted, false, 'cache pause is independent of the authenticated session');
+    if (action === 'retire') s.cache.connect('device', true);
+    const recovered = await s.cache.read(s.message(one), s.signal());
+    assert.deepEqual(new Uint8Array(await recovered.arrayBuffer()), new Uint8Array(await jpeg.arrayBuffer()), action + ' recovers');
+    body.resolve({valid_ids:[]});
+    await settled();
+    assert.deepEqual(s.invalid, [], action + ' cannot publish an old deletion result');
+    assert.equal(timers.size, 0);
+  }
+});
+
+test('an unseen disk entry uses a bounded validation body after the inventory is ready', async () => {
+  const timers = fakeTimers(), held = deferred(), started = deferred();
+  let signal;
+  const s = setup({timers, validationResponse:(_ids, pending) => {
+    signal = pending;
+    return {ok:true, json:() => { started.resolve(); return held.promise; }};
+  }});
+  await s.cache.reconcile();
+  s.data.set('device:'+one, {key:'device:'+one,device:'device',id:one,saved:1000000000,expires:1000100000,blob:jpeg});
+  const loading = s.cache.read(s.message(one), s.signal());
+  const failed = assert.rejects(loading, {name:'TimeoutError'});
+  await started.promise;
+  timers.advance(15000);
+  await failed;
+  assert.equal(signal.aborted, true);
+  held.resolve({valid_ids:[]});
+  await settled();
+  assert.deepEqual(s.invalid, []);
+  assert.equal(s.data.size, 1);
+  assert.equal(timers.size, 0);
+});
+
+test('a gallery-style thumbnail header stall releases the serial image queue at its deadline', async () => {
+  const timers = fakeTimers(), held = deferred(), started = deferred();
+  let thumbnailSignal;
+  const s = setup({timers, fetchPreview:signal => {
+    thumbnailSignal = signal; started.resolve(); return held.promise;
+  }});
+  const loading = s.queue(s.signal(), () => s.cache.read(s.message(one), s.signal()));
+  const failed = assert.rejects(loading, {name:'TimeoutError'});
+  await started.promise;
+  const following = s.queue(s.signal(), async () => 'next selected image');
+  timers.advance(60000);
+  await failed;
+  assert.equal(thumbnailSignal.aborted, true);
+  assert.equal(await following, 'next selected image');
+  held.resolve();
+  await settled();
+  assert.equal(s.data.size, 0, 'a timed-out late thumbnail must not enter disk storage');
+  assert.deepEqual(s.calls, ['/api/v1/files/'+one+'/thumbnail']);
+  assert.equal(timers.size, 0);
+});
+
+test('a thumbnail body deadline fences late bytes and session pause also aborts active thumbnail reads', async () => {
+  for (const action of ['timeout','pause']) {
+    const timers = fakeTimers(), started = deferred();
+    let stream, thumbnailSignal;
+    const s = setup({timers, previewResponse:signal => {
+      thumbnailSignal = signal;
+      return new Response(new ReadableStream({start(controller) { stream = controller; started.resolve(); }}), {
+        headers:{'Content-Type':'image/jpeg','X-Ferry-Preview-Max-Age':'600','X-Ferry-Preview-Expires-At':'2026-12-20T00:00:00Z'},
+      });
+    }});
+    const loading = s.cache.read(s.message(one), s.signal());
+    const failed = assert.rejects(loading, {name:action === 'timeout' ? 'TimeoutError' : 'AbortError'});
+    await started.promise;
+    if (action === 'timeout') timers.advance(60000); else s.cache.pause();
+    await failed;
+    assert.equal(thumbnailSignal.aborted, true);
+    stream.enqueue(new Uint8Array(await jpeg.arrayBuffer())); stream.close();
+    await settled();
+    assert.equal(s.data.size, 0, action + ' prevents late cache publication');
+    assert.deepEqual(s.invalid, []);
+    assert.equal(timers.size, 0);
+  }
 });
