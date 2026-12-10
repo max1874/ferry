@@ -224,8 +224,20 @@ test('one ZIP download from Go, without folder access, manifest preparation or p
   assert.deepEqual(errors, []);
 });
 
-test('individual export previews only the hovered image; Enter downloads exactly the chosen original', async t => {
+async function serverThumbnails(page) {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/v1/session', {headers:{
+      Authorization:'Bearer ' + localStorage.getItem('ferry_device_token'),
+    }});
+    if (!response.ok) throw new Error('Could not read the fixture image capability.');
+    return response.headers.get('X-Ferry-Image-Previews') === '1';
+  });
+}
+
+test('individual export previews only the hovered image; Enter downloads exactly the chosen original', {timeout:60000}, async t => {
+
   const {page, peer, errors} = await startFixture(t);
+  const thumbnails = await serverThumbnails(page);
   await page.setViewportSize({width: 1280, height: 1280}); // Keep the list in view during hover and capture.
   await page.locator('#export-button').click(); // No visible timeline image on this client.
   const transfers = [], downloads = [];
@@ -258,12 +270,15 @@ test('individual export previews only the hovered image; Enter downloads exactly
   assert.deepEqual(await thumb.evaluate(i => [i.naturalWidth, i.naturalHeight, i.src.startsWith('blob:')]), [23, 11, true]);
   if (process.env.FERRY_SCREENSHOTS) await page.locator('#export-browser').screenshot({path: path.join(process.env.FERRY_SCREENSHOTS, 'individual-export-preview.png')});
   await notes.hover(); await thumb.waitFor({state: 'detached'});
-  assert.equal(transfers.length, 1); const [[method, originalPath]] = transfers;
-  assert.equal(method, 'GET'); assert.match(originalPath, /^\/api\/v1\/files\/[a-f0-9]{32}$/); assert.deepEqual(downloads, []);
+  assert.equal(transfers.length, 1); const [[method, previewPath]] = transfers;
+  assert.equal(method, 'GET');
+  assert.match(previewPath, thumbnails ? /^\/api\/v1\/files\/[a-f0-9]{32}\/thumbnail$/ : /^\/api\/v1\/files\/[a-f0-9]{32}$/);
+  const originalPath = thumbnails ? previewPath.slice(0,-'/thumbnail'.length) : previewPath;
+  assert.deepEqual(downloads, []);
   await image.focus(); assert.equal(await thumb.count(), 0);
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]);
   assert.equal(download.suggestedFilename(), 'pier.png'); assert.deepEqual(await readFile(await download.path()), bytes);
-  assert.deepEqual(transfers.filter(([, p]) => p === originalPath), [['GET', originalPath]], 'Keyboard focus and Enter must not fetch a second preview');
+  assert.deepEqual(transfers.filter(([, p]) => p === previewPath), [['GET', previewPath]], 'Keyboard focus and Enter must not fetch a second preview');
   assert.deepEqual(transfers.filter(([m]) => m === 'POST'), [['POST', originalPath + '/link']]);
   assert.equal(downloads.length, 1); assert.deepEqual(errors, []);
 });

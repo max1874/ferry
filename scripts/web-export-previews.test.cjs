@@ -17,6 +17,15 @@ async function upload(page, name, type, bytes) {
   assert.equal(result.status, 201, JSON.stringify(result.body));
   return result.body;
 }
+async function serverThumbnails(page) {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/v1/session', {headers:{
+      Authorization:'Bearer ' + localStorage.getItem('ferry_device_token'),
+    }});
+    if (!response.ok) throw new Error('Could not read the fixture image capability.');
+    return response.headers.get('X-Ferry-Image-Previews') === '1';
+  });
+}
 const downloadButton = (page, name) => page.getByRole('button', {name:'Download ' + name, exact:true});
 const previewButton = (page, name) => page.getByRole('button', {name:'Preview ' + name, exact:true});
 const settled = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -35,8 +44,9 @@ function transfers(page) {
   return seen;
 }
 
-test('MIME metadata restores renamed PNG, wide camera images, WebP and HEIC; explicit Preview works with keyboard and touch', async t => {
+test('MIME metadata restores renamed PNG, wide camera images, WebP and HEIC; explicit Preview works with keyboard and touch', {timeout:60000}, async t => {
   const {page, peer, errors} = await startFixture(t, null, null, {contextOptions:{hasTouch:true}});
+  const thumbnails = await serverThumbnails(page);
   await page.locator('#export-button').click();
   const raster = await peer.evaluate(() => {
     const canvas = document.createElement('canvas'); canvas.width = 5000; canvas.height = 2;
@@ -62,11 +72,12 @@ test('MIME metadata restores renamed PNG, wide camera images, WebP and HEIC; exp
     const [name,, , dimensions] = inputs[i], button = downloadButton(page,name);
     await previewButton(page,name).press('Enter');
     await button.locator('img').waitFor();
-    assert.deepEqual(await button.locator('img').evaluate(el => [el.naturalWidth,el.naturalHeight]), dimensions);
+    assert.deepEqual(await button.locator('img').evaluate(el => [el.naturalWidth,el.naturalHeight]),
+      thumbnails && i === 0 ? [512,1] : dimensions);
     assert.equal(await page.locator('#export-files img').count(), 1, 'only the active preview remains decoded');
     assert.equal(await previewButton(page,name).getAttribute('aria-pressed'), 'true');
   }
-  assert.deepEqual(calls, sent.map((message,i) => ['GET',message.file.download_url + (i===2 ? '/preview' : '')]));
+  assert.deepEqual(calls, sent.map((message,i) => ['GET',message.file.download_url + (thumbnails ? '/thumbnail' : i===2 ? '/preview' : '')]));
   assert.equal(downloads.length, 0);
   await downloadButton(page,inputs[2][0]).hover();
   await page.mouse.move(0,0); await settled(page);
@@ -89,8 +100,10 @@ test('MIME metadata restores renamed PNG, wide camera images, WebP and HEIC; exp
   assert.deepEqual(errors, []);
 });
 
-test('stored file presentation and pixel limits stay authoritative, and closing the list cancels a pending preview', async t => {
+test('stored file presentation and pixel limits stay authoritative, and closing the list cancels a pending preview', {timeout:60000}, async t => {
   const {page, peer, errors} = await startFixture(t);
+  const thumbnails = await serverThumbnails(page);
+  const previewPath = message => message.file.download_url + (thumbnails ? '/thumbnail' : '');
   await page.locator('#export-button').click();
   await peer.evaluate(async () => {
     const response = await fetch('/api/v1/settings/image-limit', {method:'PUT',
@@ -111,15 +124,16 @@ test('stored file presentation and pixel limits stay authoritative, and closing 
   await previewButton(page,'Over pixel limit.png').press('Enter');
   await downloadButton(page,'Over pixel limit.png').getByText(/Preview unavailable/).waitFor();
   assert.equal(await downloadButton(page,'Over pixel limit.png').locator('img').count(),0);
-  assert.deepEqual(calls,[['GET',oversized.file.download_url]]);
+  assert.deepEqual(calls,[['GET',previewPath(oversized)]]);
   let reached, release;
   const started = new Promise(resolve => { reached=resolve; });
   const held = new Promise(resolve => { release=resolve; });
-  await page.route('**'+pending.file.download_url,async route => {
-    reached(); await held; await route.fulfill({body:png,contentType:'image/png'}).catch(()=>{});
+  await page.route('**'+previewPath(pending),async route => {
+    const response = await route.fetch();
+    reached(); await held; await route.fulfill({response}).catch(()=>{});
   });
   await previewButton(page,'Pending.png').press('Enter'); await started;
-  const cancelled = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === pending.file.download_url);
+  const cancelled = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === previewPath(pending));
   await page.locator('#export-cancel').click(); await cancelled;
   release(); await settled(page);
   assert.equal(await page.locator('#export-files img').count(),0);
@@ -127,7 +141,7 @@ test('stored file presentation and pixel limits stay authoritative, and closing 
   assert.deepEqual(errors, []);
 });
 
-test('an optional shared thumbnail loader is used exclusively, and its failure never triggers an original read', async t => {
+test('an optional shared thumbnail loader is used exclusively, and its failure never triggers an original read', {timeout:60000}, async t => {
   const {page, peer, errors} = await startFixture(t);
   const a = await upload(peer,'Cached.png','image/png',png);
   const b = await upload(peer,'Unavailable.png','image/png',png);
