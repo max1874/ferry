@@ -5,6 +5,7 @@ import android.graphics.Color
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -19,6 +20,51 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [28], manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GalleryImageCacheTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun invalidatedSelectedOriginalResolvesUnavailableWithoutRereading() = runTest {
+        val source = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val png = ByteArrayOutputStream().also { assertTrue(source.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
+        source.recycle()
+        val device = FerryDevice("0123456789abcdef0123456789abcdef", "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z")
+        val id = "a".repeat(32)
+        val row = FerryMessage.File(id, 1, "Pixel", DeviceKind.ANDROID, "2026-08-30T10:00:00Z",
+            FerryFile("image.png", "image/png", png.size.toLong(), "/api/v1/files/$id"))
+        val fake = FerryViewModelTest.FakeService().apply {
+            joinResult = { AccessClaim(device, "token") }
+            sessionInfoResult = { SessionInfo(device, features = ServerFeatures(imagePreviews = true)) }
+            attachmentResult = { png }
+            messagesResult = { after, retraction ->
+                MessagesPage(if (after < 1) listOf(row) else emptyList(), maxOf(after, 1), nextRetractionCursor = retraction)
+            }
+        }
+        var retire = false
+        val service = object : FerryService by fake {
+            override suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> =
+                if (retire) ids.intersect(setOf(id)) else emptySet()
+        }
+        var now = 0L
+        val model = FerryViewModel(service, FerryViewModelTest.MemoryCredentials(), FerryViewModelTest.MemorySettings(),
+            FerryViewModelTest.MemoryContentStore(), "Pixel", this, StandardTestDispatcher(testScheduler), elapsedMillis = { now })
+        model.updateServerAddress("http://10.0.0.2:42817")
+        model.connect(); runCurrent()
+        val release = model.retainGalleryImages(listOf(id))
+        try {
+            model.loadImage(row)
+            model.loadFullImage(row); runCurrent()
+            assertNotNull(model.state.value.fullImages[id])
+            assertEquals(1, fake.attachmentCalls)
+            // Missing originals and expired decoded previews return the same retirement set.
+            retire = true; now = 60_000L
+            advanceTimeBy(2_000); runCurrent()
+            assertTrue(model.state.value.messages.any { it.id == id })
+            assertFalse(model.state.value.images.containsKey(id))
+            assertTrue("A resolved unavailable entry must replace the loading state", model.state.value.fullImages.containsKey(id))
+            assertNull(model.state.value.fullImages[id])
+            model.loadFullImage(row); runCurrent()
+            assertEquals("Invalidation must not implicitly fetch the original again", 1, fake.attachmentCalls)
+        } finally { release(); model.disconnect() }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun visibleThumbnailsSurvivePressureAndOnlyTheSelectedOriginalIsRead() = runTest {
         val source = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }

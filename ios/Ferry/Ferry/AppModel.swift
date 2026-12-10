@@ -1786,7 +1786,10 @@ final class AppModel {
         guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
         for id in removed {
             cancelImageRead(id); cancelImageRead("full:" + id)
-            images.removeValue(forKey: id); fullImages.removeValue(forKey: id)
+            images.removeValue(forKey: id)
+            // The open page has resolved as unavailable, rather than loading without a request.
+            if fullImageID == id { fullImages[id] = .some(.none) }
+            else { fullImages.removeValue(forKey: id) }
         }
         imageCacheOrder.removeAll(where: removed.contains)
         nextImageReconciliation = storageClock.now.advanced(by: .seconds(60))

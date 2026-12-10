@@ -1072,6 +1072,28 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testInvalidatedSelectedOriginalResolvesUnavailableWithoutRereading() async throws {
+        let service = PreviewValidationService()
+        service.original = Self.onePixelPNG
+        service.holdNextValidation = true
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        defer { service.finishValidation(removed: []); model.setActive(false) }
+        let startup = Task { await model.connect() }
+        await waitUntil { service.validationWaiting }
+        let message = try decodeImageMessage()
+        await model.loadFullImage(for: message)
+        XCTAssertNotNil(model.fullImages[message.id] ?? nil)
+        XCTAssertEqual(service.originalReads, 1)
+        // A persisted inventory may retire this ID while its explicitly opened original is loading.
+        service.finishValidation(removed: [message.id])
+        await startup.value
+        XCTAssertTrue(model.fullImages.keys.contains(message.id), "Retirement must resolve the page instead of leaving an idle spinner.")
+        XCTAssertNil(model.fullImages[message.id] ?? nil)
+        await model.loadFullImage(for: message)
+        XCTAssertEqual(service.originalReads, 1, "Invalidation must not implicitly fetch the original again.")
+        model.releaseFullImage(message.id)
+    }
+
     func testManualLockInvalidatesImagePreviewValidationBeforeUnlock() async throws {
         let service = PreviewValidationService()
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1481,6 +1503,11 @@ private final class PreviewValidationService: FerryServicing {
     let device = Device(id: String(repeating: "a", count: 32), name: "Phone", createdAt: "2026-08-30T00:00:00Z")
     var pauses = 0
     var reconciliations = 0
+    var original: Data?
+    var originalReads = 0
+    var holdNextValidation = false
+    var validationWaiting: Bool { heldValidation != nil }
+    private var heldValidation: CheckedContinuation<Set<String>, Error>?
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
         AccessClaim(device: device, token: "token")
     }
@@ -1493,7 +1520,19 @@ private final class PreviewValidationService: FerryServicing {
     func pauseImagePreviews() { pauses += 1 }
     func reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>) async throws -> Set<String> {
         reconciliations += 1
+        if holdNextValidation {
+            holdNextValidation = false
+            return try await withCheckedThrowingContinuation { heldValidation = $0 }
+        }
         return []
+    }
+    func finishValidation(removed: Set<String>) {
+        heldValidation?.resume(returning: removed); heldValidation = nil
+    }
+    func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
+        originalReads += 1
+        guard let original else { throw FerryClient.ClientError.invalidResponse }
+        return original
     }
     func messages(endpoint: ServerEndpoint, token: String, after: Int64, afterRetraction: Int64, afterEdit: Int64) async throws -> MessagesPage {
         MessagesPage(messages: [], nextCursor: after)

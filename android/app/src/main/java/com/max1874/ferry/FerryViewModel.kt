@@ -1544,7 +1544,13 @@ class FerryViewModel(
             imageJobs.remove(id)?.cancel(); imageJobs.remove("full:$id")?.cancel()
             loadingImages.remove(id); loadingImages.remove("full:$id")
         }
-        mutableState.update { it.copy(images = it.images - removed, fullImages = it.fullImages - removed) }
+        mutableState.update { state ->
+            val full = state.fullImages - removed
+            val unavailable = galleryImages.firstOrNull()?.takeIf { it in removed }
+            // Keep a resolved failure for the open page: no image remains and no request is pending.
+            state.copy(images = state.images - removed,
+                fullImages = if (unavailable != null) full + (unavailable to null) else full)
+        }
         nextImageReconciliation = elapsedMillis() + 60_000L
     }
 
