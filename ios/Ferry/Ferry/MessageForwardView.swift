@@ -104,10 +104,10 @@ struct MessageForwardView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 destinationSection
-                if !current { Text("A remaining message changed or was deleted. Close and review it again.").foregroundStyle(.red) }
-                if let issue { Text(issue).foregroundStyle(.red) }
+                if !current { Text("A remaining message changed or was deleted. Close and review it again.").foregroundStyle(FerryTheme.errorText) }
+                if let issue { Text(issue).foregroundStyle(FerryTheme.errorText) }
                 MessageSelectionFeedback(batch: batch)
                 outcomeSection
                 if operation != nil { ProgressView("Working…") }
@@ -149,7 +149,7 @@ struct MessageForwardView: View {
             }.disabled(operation != nil || submittedTarget != nil)
             if loadingDestinations { ProgressView("Loading timelines…") }
             if destinations.isEmpty && !loadingDestinations {
-                Text("No other timelines are active.").foregroundStyle(.secondary)
+                Text("No other timelines are active.").foregroundStyle(FerryTheme.secondaryText)
             }
             Button("Refresh timelines") { reloadID &+= 1 }
                 .disabled(loadingDestinations || operation != nil)
@@ -159,14 +159,14 @@ struct MessageForwardView: View {
                      : "Forward sends each selected message to the AI connector as a separate new prompt, in order.")
                     .font(.footnote)
                 if checkingStatus { ProgressView("Checking connector…") }
-                else if let statusIssue { Text(statusIssue).foregroundStyle(.red) }
+                else if let statusIssue { Text(statusIssue).foregroundStyle(FerryTheme.errorText) }
                 else if let agentStatus {
                     Text(agentStatus.enabled && agentStatus.canOperate && agentStatus.online
                          ? "Connector online"
                          : !agentStatus.enabled ? "AI compatibility is off."
                          : !agentStatus.canOperate ? "This device cannot submit turns."
                          : "The connector is offline.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
             }
         }
@@ -190,8 +190,8 @@ struct MessageForwardView: View {
                         }
                     case .uncertain(let detail, let request):
                         Text("Forward outcome unknown. The message may already have arrived. Remaining messages are paused. Check the receipt or close and review the destination before starting another forward.")
-                            .foregroundStyle(.red)
-                        Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
+                            .foregroundStyle(FerryTheme.errorText)
+                        Text(verbatim: detail).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                         if let request {
                             Button("Check receipt") { checkReceipt(request, message: message) }.disabled(operation != nil)
                         }

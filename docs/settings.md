@@ -47,9 +47,19 @@ A save compares the exact value last read, including a byte value set by another
 
 Acceptance: save from one client and read the same value from another; race two saves and require review of the conflict. Lose a write response and verify Retry only reads. Keep unsent chat text while visiting Settings. Send a mixed-size photo batch, confirm only the oversized photos are files, preserve original downloads and count confirmed downgrades once across partial failure and retry. Inspect the groups and slider at desktop and 320 px widths in both themes.
 
+## Balanced light and dark surfaces
+
+**Decided (Xalalau, 2026-12-10)**: Web, Android and iOS distinguish navigation, the main canvas, panels, fields and overlays through a common tonal hierarchy. Light uses a soft neutral canvas with brighter content surfaces; Dark uses charcoal levels with visible panels and controls. This is a presentation change across the app, including Settings, history views, export, editors and management sheets, rather than a separate appearance mode.
+
+Native controls retain their platform conventions and materials. Ferry keeps its existing action identity, intentional dark image viewers, white QR backing and semantic tag, playback and status colors. Text, interactive outlines and focus indicators must remain readable on the actual composite background, including hover and selected states. Color is not a replacement for a control's label or state indicator. The palette does not recolor attachment pixels.
+
+System, Light and Dark retain their existing local keys, values and persistence. Switching theme does not change the current timeline, send or discard a draft, clear a selection, fetch an attachment, or change another device. Native OS-owned pickers and menus remain native; this change does not add a global system appearance override.
+
+Acceptance: inspect both themes on the timeline and navigation, composer and queue, Settings, Search/Favorites, export, editors and management menus/dialogs. Include keyboard focus, hover, selection, disabled and error states; check actual text/background and essential non-text contrast without rounding a failing value into a pass. Verify manual Light/Dark against the opposite system appearance, System following the OS, persistence after relaunch/reload, and Web synchronization between tabs. Include large text and native accessibility appearance settings where the validation environment supports them. Record which views were rendered in a browser, Android test renderer or iOS simulator; none proves physical-device acceptance. Public screenshots use synthetic data only.
+
 ## Web theme at startup
 
-**Decided (Xalalau, 2026-12-05)**: resolve the browser's saved light/dark choice, or its system preference, before the application scripts load. A dark session starts with a dark application background; a light session starts white. Browser chrome is hinted through the same color metadata. Unreadable or invalid local preferences fall back to the system, and Settings continues to own subsequent changes.
+**Decided (Xalalau, 2026-12-05; palette revised 2026-12-10)**: resolve the browser's saved light/dark choice, or its system preference, before the application scripts load. A dark session starts with a dark application background; a light session starts with its light canvas. Browser chrome is hinted through the same color metadata. Unreadable or invalid local preferences fall back to the system, and Settings continues to own subsequent changes.
 
 Acceptance: delay the main application script and inspect the background in system light/dark modes, including saved preferences that disagree with the system. Theme initialization must stay on this origin and work with the existing script security policy.
 

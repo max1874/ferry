@@ -122,7 +122,7 @@ struct AutoCleanupView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let review {
                     if let affected = review.affected, let seconds = review.choice {
                         Section {
@@ -145,7 +145,7 @@ struct AutoCleanupView: View {
                         case .saving: ProgressView("Saving…")
                         }
                     }
-                    if let error = review.error { Text(verbatim: error).foregroundStyle(.red) }
+                    if let error = review.error { Text(verbatim: error).foregroundStyle(FerryTheme.errorText) }
                     if !review.loaded && review.working == nil { Button("Try again") { model.reloadAutoCleanup() } }
                 }
             }

@@ -246,7 +246,7 @@ struct CustomDurationSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 Section {
                     HStack {
                         TextField("Number", text: $amount).keyboardType(.numberPad)
@@ -257,7 +257,7 @@ struct CustomDurationSheet: View {
                         .labelsHidden().pickerStyle(.menu)
                     }
                 } footer: {
-                    if seconds == nil && !amount.isEmpty { Text(verbatim: MessageExpiry.rangeMessage).foregroundStyle(.red) }
+                    if seconds == nil && !amount.isEmpty { Text(verbatim: MessageExpiry.rangeMessage).foregroundStyle(FerryTheme.errorText) }
                 }
             }
             .onChange(of: amount) { _, typed in
@@ -306,7 +306,7 @@ struct DurationRadioList: View {
             HStack {
                 Text(verbatim: title)
                 Spacer(minLength: 8)
-                if let detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+                if let detail { Text(verbatim: detail).foregroundStyle(FerryTheme.secondaryText) }
                 if selected { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
             }.contentShape(.rect)
         }
@@ -329,7 +329,7 @@ struct ExpiryDefaultSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 Section { DurationRadioList(off: MessageExpiry.off, selection: $choice, customTitle: "Custom expiry") }
             }
             .navigationTitle("Default message expiry")

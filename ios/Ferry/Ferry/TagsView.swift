@@ -169,7 +169,7 @@ struct TagsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let panel = store.panel { content(panel) }
             }
             .navigationTitle("Tags")
@@ -193,7 +193,7 @@ struct TagsView: View {
     private var title: some View {
         VStack(spacing: 0) {
             Text("Tags").font(.headline)
-            Text(verbatim: "In “\(store.panel?.timeline.name ?? model.timeline.name)”").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(verbatim: "In “\(store.panel?.timeline.name ?? model.timeline.name)”").font(.caption).foregroundStyle(FerryTheme.secondaryText).lineLimit(1)
         }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
@@ -211,18 +211,18 @@ struct TagsView: View {
                 Text("No tags yet. Add one to label messages and file groups.")
             }
             if let notice = panel.notice { Text(notice).accessibilityAddTraits(.updatesFrequently) }
-            if let error = panel.error { Text(error).foregroundStyle(.red) }
+            if let error = panel.error { Text(error).foregroundStyle(FerryTheme.errorText) }
             if let error = store.error {
-                Text(error).foregroundStyle(.red)
+                Text(error).foregroundStyle(FerryTheme.errorText)
                 Button("Retry") { store.refresh(model: model) }.disabled(store.loading)
             }
-            Text("Up to 64 tags; names use at most 32 characters.").font(.footnote).foregroundStyle(.secondary)
+            Text("Up to 64 tags; names use at most 32 characters.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             Button("Add tag", systemImage: "plus") { store.openEditor(nil) }
                 .disabled(catalog == nil || panel.busy)
             Button("Copy tags…", systemImage: "doc.on.doc") { store.openCopy(model: model) }
                 .disabled(catalog == nil || own.isEmpty || panel.busy)
             if catalog != nil && own.isEmpty {
-                Text("This timeline has no tags of its own.").font(.footnote).foregroundStyle(.secondary)
+                Text("This timeline has no tags of its own.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             }
         }
         if catalog != nil && !(shared.isEmpty && own.isEmpty) {
@@ -232,13 +232,13 @@ struct TagsView: View {
     }
 
     @ViewBuilder private func rows(_ tags: [TagInfo], panel: TagsPanel) -> some View {
-        if tags.isEmpty { Text("None").foregroundStyle(.secondary) }
+        if tags.isEmpty { Text("None").foregroundStyle(FerryTheme.secondaryText) }
         ForEach(tags) { tag in
             HStack(spacing: 12) {
                 TagDot(color: tag.color, size: 14)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: tag.name).lineLimit(2)
-                    Text(verbatim: TagJSON.messages(tag.count)).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: TagJSON.messages(tag.count)).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
                 Spacer(minLength: 8)
                 Button("Edit") { store.openEditor(tag) }.disabled(panel.busy)
@@ -265,7 +265,7 @@ struct TagEditorView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let editor {
                     Section {
                         TextField("Name", text: Binding(get: { editor.name }, set: { value in store.updateEditor { $0.name = value } }))
@@ -273,7 +273,7 @@ struct TagEditorView: View {
                             .onSubmit { store.saveEditor(model: model) }
                             .accessibilityIdentifier("tag-name")
                         if !editor.name.isEmpty, let problem = TagJSON.nameProblem(editor.name) {
-                            Text(problem).font(.footnote).foregroundStyle(.red)
+                            Text(problem).font(.footnote).foregroundStyle(FerryTheme.errorText)
                         }
                     } header: { Text("Name") }
                     Section { swatches(editor) } header: { Text("Color") }
@@ -282,7 +282,7 @@ struct TagEditorView: View {
                             .disabled(busy)
                     }
                     if busy { Section { ProgressView() } }
-                    if let error = editor.error { Section { Text(error).foregroundStyle(.red) } }
+                    if let error = editor.error { Section { Text(error).foregroundStyle(FerryTheme.errorText) } }
                 }
             }
             .navigationTitle(editor?.target == nil ? "Add tag" : "Edit tag")
@@ -316,7 +316,7 @@ struct TagEditorView: View {
                             }
                             .padding(3)
                             .overlay { Circle().strokeBorder(selected ? Color.primary : Color.clear, lineWidth: 2) }
-                        Text(verbatim: color.label).font(.caption2).foregroundStyle(.secondary)
+                        Text(verbatim: color.label).font(.caption2).foregroundStyle(FerryTheme.secondaryText)
                     }
                     .frame(maxWidth: .infinity).contentShape(.rect)
                 }
@@ -338,7 +338,7 @@ struct TagCopyView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let panel = store.panel, let copy = panel.copy { content(panel, copy) }
             }
             .navigationTitle("Copy tags")
@@ -367,7 +367,7 @@ struct TagCopyView: View {
         }
         Section {
             if targets.isEmpty {
-                Text("There is no other timeline to copy to.").foregroundStyle(.secondary)
+                Text("There is no other timeline to copy to.").foregroundStyle(FerryTheme.secondaryText)
             } else {
                 Picker("Copy to", selection: Binding(get: { copy.target }, set: { store.chooseCopyTarget($0) })) {
                     ForEach(targets) { timeline in Text(verbatim: timeline.name).tag(Optional(timeline.id)) }
@@ -384,6 +384,6 @@ struct TagCopyView: View {
             }
         } header: { Text("Tags") } footer: { Text("Shared tags are already available in every timeline.") }
         if busy { Section { ProgressView() } }
-        if let error = copy.error { Section { Text(error).foregroundStyle(.red) } }
+        if let error = copy.error { Section { Text(error).foregroundStyle(FerryTheme.errorText) } }
     }
 }

@@ -9,7 +9,7 @@ struct TimelineContentPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Example · Two photos, one send").font(.caption).foregroundStyle(.secondary)
+            Text("Example · Two photos, one send").font(.caption).foregroundStyle(FerryTheme.secondaryText)
             if groupFiles {
                 bubble {
                     if automaticImages && imageLimit >= 24 * ImageLimitFormat.mebibyte {
@@ -40,7 +40,7 @@ struct TimelineContentPreview: View {
     }
 
     private func bubble<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content().padding(6).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+        content().padding(6).background(FerryTheme.inset, in: RoundedRectangle(cornerRadius: 9))
     }
 
     @ViewBuilder private func photo(_ scene: HarborTile.Scene) -> some View {

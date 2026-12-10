@@ -112,7 +112,7 @@ struct AgentWorkingBubble: View {
                 Text("Agent").font(.caption)
                 ProgressView().controlSize(.mini)
                 Text("Working…").font(.caption)
-            }.foregroundStyle(.secondary)
+            }.foregroundStyle(FerryTheme.secondaryText)
             if !turn.blocks.isEmpty {
                 AgentBlocks(blocks: turn.blocks, liveLast: true)
                     .messageBubble(mine: false)
@@ -155,16 +155,16 @@ private struct AgentBlockRow: View {
             MessageMarkdownView(content: MessageMarkdown(text)).font(.callout).textSelection(.enabled)
         case .thinking(let text):
             DisclosureGroup(isExpanded: expanded) {
-                Text(verbatim: text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(verbatim: text).font(.caption).foregroundStyle(FerryTheme.secondaryText).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } label: { Text("Thinking").font(.caption.weight(.semibold)) }
         case .tool(let name, let input, let output, let status):
             DisclosureGroup(isExpanded: expanded) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Input").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Text("Input").font(.caption2.weight(.semibold)).foregroundStyle(FerryTheme.secondaryText)
                     bounded(input)
                     if let output {
-                        Text("Output").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        Text("Output").font(.caption2.weight(.semibold)).foregroundStyle(FerryTheme.secondaryText)
                         bounded(output)
                     }
                 }
@@ -173,11 +173,11 @@ private struct AgentBlockRow: View {
                     switch status {
                     case .running: ProgressView().controlSize(.mini)
                     case .done: Image(systemName: "checkmark").foregroundStyle(.green)
-                    case .error: Image(systemName: "xmark").foregroundStyle(.red)
+                    case .error: Image(systemName: "xmark").foregroundStyle(FerryTheme.errorText)
                     }
                     Text(verbatim: name).font(.caption.weight(.semibold)).lineLimit(1)
                     let line = AgentActivity.line(input)
-                    if !line.isEmpty { Text(verbatim: line).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1) }
+                    if !line.isEmpty { Text(verbatim: line).font(.caption.monospaced()).foregroundStyle(FerryTheme.secondaryText).lineLimit(1) }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(AgentActivity.statusLabel(status))
@@ -192,7 +192,7 @@ private struct AgentBlockRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 160).fixedSize(horizontal: false, vertical: true)
-        .padding(6).background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 8))
+        .padding(6).background(FerryTheme.inset, in: .rect(cornerRadius: 8))
     }
 }
 
@@ -206,6 +206,6 @@ struct AgentActivityDisclosure: View {
             AgentBlocks(blocks: summary.blocks, liveLast: false)
         } label: { Text(verbatim: summary.label).font(.caption.weight(.semibold)) }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground).opacity(0.6), in: .rect(cornerRadius: 14))
+        .background(FerryTheme.panel, in: .rect(cornerRadius: 14))
     }
 }

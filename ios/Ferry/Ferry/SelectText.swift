@@ -45,6 +45,7 @@ struct SelectTextView: View {
     var body: some View {
         NavigationStack {
             SelectableText(text: text, style: prefs.textSize.textStyle)
+                .ferryScreen()
                 .navigationTitle("Select text")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

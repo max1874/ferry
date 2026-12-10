@@ -6,8 +6,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
-                           startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
+            FerryTheme.canvas.ignoresSafeArea()
             if model.localLock.locked { UnlockView(model: model) }
             else if model.phase == .setup || model.phase == .connecting {
                 NavigationStack {
@@ -25,6 +24,7 @@ struct RootView: View {
         .background { SwitcherShield(enabled: model.localLock.enabled).frame(width: 0, height: 0) }
         .playbackBar(model.playback)
         .preferredColorScheme(prefs.theme.scheme)
+        .tint(.accentColor)
         .onChange(of: model.localLock.locked) { _, locked in
             if !locked { Task { await model.resumeAfterUnlock() } }
         }
@@ -58,7 +58,7 @@ private struct AccessView: View {
                 VStack(spacing: 8) {
                     Text("FerryDrop").font(.largeTitle.bold())
                     Text("Your clipboard and files, across your own devices.")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).foregroundStyle(FerryTheme.secondaryText)
                 }
                 GlassEffectContainer(spacing: 16) {
                     VStack(spacing: 16) {
@@ -75,13 +75,13 @@ private struct AccessView: View {
                             .focused($focused, equals: .password).accessibilityIdentifier("access-password")
                             .disabled(replacingServer && connecting)
                         if let message = error {
-                            Text(message).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(message).font(.footnote).foregroundStyle(FerryTheme.errorText).frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("access-error")
                         }
                         Button(action: connect) {
                             HStack { if connecting { ProgressView() }; Text("Connect").frame(maxWidth: .infinity) }
                         }
-                        .buttonStyle(.glassProminent).controlSize(.large)
+                        .buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent).controlSize(.large)
                         .disabled(connecting)
                         .accessibilityIdentifier("connect-device")
                     }
@@ -92,6 +92,7 @@ private struct AccessView: View {
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
         }
+        .ferryScreen()
         .alert("Change server?", isPresented: $confirmingChange) {
             Button("Change", role: .destructive, action: confirmChange)
             Button("Cancel", role: .cancel) { pendingChange = nil }
@@ -124,10 +125,7 @@ private struct ChangeServerView: View {
                         Button("Cancel") { model.cancelServerChange() }.accessibilityIdentifier("cancel-change-server")
                     }
                 }
-                .background {
-                    LinearGradient(colors: [Color(.systemBackground), Color.accentColor.opacity(0.08)],
-                                   startPoint: .top, endPoint: .bottomTrailing).ignoresSafeArea()
-                }
+                .ferryScreen()
         }
     }
 }

@@ -215,6 +215,7 @@ struct TimelineView: View {
                 }) { HistoryBrowser(model: model, favoritesOnly: true) { pendingJump = $0; pendingGroupJump = $1 }.playbackBar(model.playback) }
             }
             .modifier(GroupActionPresentation(model: model, surface: .timeline))
+            .ferryScreen()
             .navigationTitle("FerryDrop")
             .toolbar { navigationToolbar }
             .navigationDestination(for: Destination.self) { destination in
@@ -462,7 +463,7 @@ struct TimelineView: View {
             LazyVStack(spacing: prefs.timelineSpacing) {
                 if (model.timelineBefore ?? 0) > 0 {
                     Button("Load earlier messages") { loadEarlier() }.disabled(earlierJob != nil)
-                    if let earlierIssue { Text(earlierIssue).foregroundStyle(.red) }
+                    if let earlierIssue { Text(earlierIssue).foregroundStyle(FerryTheme.errorText) }
                 }
                 if model.timelineBefore == nil && model.phase != .offline { ProgressView("Loading latest messages…") }
                 if model.messages.isEmpty && model.timelineBefore == 0 && model.agent.progress.isEmpty {
@@ -479,7 +480,7 @@ struct TimelineView: View {
                     TimelineBlockView(block: block, model: model, collapsed: $collapsedGroups, surface: .timeline, shown: { model.messages }) { message, grouped in
                         messageRow(message, grouped: grouped, proxy: proxy)
                     }
-                    .background(readingGroup && block.members.contains { $0.id == readingID } ? Color.accentColor.opacity(0.15) : Color.clear, in: .rect(cornerRadius: 12))
+                    .background(readingGroup && block.members.contains { $0.id == readingID } ? FerryTheme.selected : Color.clear, in: .rect(cornerRadius: 12))
                     .padding(first.isCurrentDevice ? .trailing : .leading, SenderMark.gutter)
                     if first.agent, let summary = model.agent.activity[first.id] {
                         AgentActivityDisclosure(summary: summary).padding(.leading, SenderMark.gutter).padding(.trailing, MessageBubble.inset)
@@ -580,7 +581,7 @@ struct TimelineView: View {
                    selection: model.recallSelection,
                    toggleSelection: { model.toggleRecallSelection(message.id) })
             .id(message.id)
-            .background(readingID == message.id ? Color.accentColor.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+            .background(readingID == message.id ? FerryTheme.selected : .clear, in: .rect(cornerRadius: 12))
             .onChange(of: readingID, initial: true) { _, target in
                 if target == message.id { proxy.scrollTo(message.id, anchor: .center) }
             }
@@ -603,19 +604,19 @@ struct TimelineView: View {
         VStack(spacing: 8) {
             if let warning = model.credentialWarning {
                 Label(warning, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.red).composerNotice()
+                    .foregroundStyle(FerryTheme.errorText).composerNotice()
             }
             if let message = model.statusMessage {
                 Label(message, systemImage: model.phase == .offline ? "wifi.exclamationmark" : "exclamationmark.triangle")
-                    .foregroundStyle(model.phase == .offline ? .orange : .red).composerNotice()
+                    .foregroundStyle(model.phase == .offline ? FerryTheme.warningText : FerryTheme.errorText).composerNotice()
             }
             if let error = model.sendError {
                 Label(error, systemImage: "arrow.up.circle")
-                    .foregroundStyle(.red).composerNotice()
+                    .foregroundStyle(FerryTheme.errorText).composerNotice()
             }
             if let notice = model.imageSendNotice {
                 Label(notice, systemImage: "photo.on.rectangle.angled")
-                    .foregroundStyle(.secondary).composerNotice().accessibilityIdentifier("image-send-notice")
+                    .foregroundStyle(FerryTheme.secondaryText).composerNotice().accessibilityIdentifier("image-send-notice")
             }
             if let selection = model.recallSelection, selection.attempted > 0 {
                 recallSummary(selection)
@@ -624,7 +625,7 @@ struct TimelineView: View {
                 Button("Change Server", systemImage: "network") { model.beginServerChange() }
                     .buttonStyle(.glass).accessibilityIdentifier("change-server")
             }
-            if let issue = model.voice.issue { Label(issue, systemImage: "mic.slash").foregroundStyle(.red).composerNotice() }
+            if let issue = model.voice.issue { Label(issue, systemImage: "mic.slash").foregroundStyle(FerryTheme.errorText).composerNotice() }
             if model.voice.busy { voiceStatus.composerNotice() }
             if model.camera.busy && model.camera.picker == nil {
                 HStack {
@@ -634,14 +635,14 @@ struct TimelineView: View {
             }
             if model.preparingFiles {
                 HStack {
-                    Label("Preparing files…", systemImage: "hourglass").foregroundStyle(.secondary)
+                    Label("Preparing files…", systemImage: "hourglass").foregroundStyle(FerryTheme.secondaryText)
                     Button("Stop preparing") { model.stopPreparing() }.accessibilityIdentifier("stop-preparing")
                 }
                 .font(.footnote)
             }
             if let issue = model.draftStorageIssue {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(issue).foregroundStyle(.red)
+                    Text(issue).foregroundStyle(FerryTheme.errorText)
                     Button("Retry") { model.retryComposerDraft() }
                 }.font(.footnote).composerNotice()
             }
@@ -661,10 +662,11 @@ struct TimelineView: View {
                                  isEnabled: model.files.isEmpty && !captureBusy && model.recallSelection == nil,
                                  onPasteImage: { model.pasteImage($0) }, onLongPaste: longPasteHandler,
                                  onPasteImageProvider: { model.pasteImageProvider($0) })
+                        .ferryInput()
                     HStack(alignment: .bottom, spacing: 10) {
                         microphoneButton
                         Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                            .labelStyle(.iconOnly).buttonStyle(.glassProminent).controlSize(.large)
+                            .labelStyle(.iconOnly).buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent).controlSize(.large)
                             .disabled(!model.canSend).accessibilityIdentifier("send-message")
                     }
                 }
@@ -755,11 +757,8 @@ struct TimelineView: View {
             if !model.draft.isEmpty { Text(model.timeline.protected && !model.timeline.isDefault ? "Your text will be sent as the file caption." : "Send publishes the queued files first. Your text draft stays here.").font(.caption) }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background {
-            RoundedRectangle(cornerRadius: 16).fill(Color(.systemBackground))
-                .overlay { RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.10)) }
-        }
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1).allowsHitTesting(false) }
+        .background(FerryTheme.inset, in: .rect(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(FerryTheme.outline, lineWidth: 1).allowsHitTesting(false) }
         .accessibilityElement(children: .contain).accessibilityIdentifier("send-queue")
     }
 
@@ -769,9 +768,9 @@ struct TimelineView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Label(file.name, systemImage: file.voicePreviewURL != nil ? "waveform" : file.mediaType.hasPrefix("image/") ? "photo" : "doc").lineLimit(1)
-                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(.secondary)
+                Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)).foregroundStyle(FerryTheme.secondaryText)
                 Button("Remove \(file.name)", systemImage: "xmark.circle.fill") { model.removeFile(file.id) }.labelStyle(.iconOnly)
-                    .font(.body).foregroundStyle(.secondary).buttonStyle(.borderless)
+                    .font(.body).foregroundStyle(FerryTheme.secondaryText).buttonStyle(.borderless)
                     .disabled(model.isSending)
             }
             if let url = file.voicePreviewURL {
@@ -782,8 +781,8 @@ struct TimelineView: View {
             }
         }
         .font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color(.systemBackground), in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.separator), lineWidth: 1).allowsHitTesting(false) }
+        .background(FerryTheme.panel, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(FerryTheme.divider, lineWidth: 1).allowsHitTesting(false) }
         .accessibilityIdentifier("selected-file")
     }
 
@@ -808,12 +807,12 @@ struct TimelineView: View {
         }
         return Label(summary, systemImage: failed > 0 ? "exclamationmark.triangle" : "checklist")
             .font(.footnote)
-            .foregroundStyle(failed > 0 ? Color.red : Color.secondary)
+            .foregroundStyle(failed > 0 ? FerryTheme.errorText : FerryTheme.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 12))
+            .background(FerryTheme.panel, in: .rect(cornerRadius: 12))
             .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(Color(.separator), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12).strokeBorder(FerryTheme.divider, lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }

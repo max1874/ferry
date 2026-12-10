@@ -113,8 +113,8 @@ struct MessageSelectionFeedback: View {
             Text(verbatim: String((message.text ?? message.file?.name ?? "Message").prefix(100))).lineLimit(3)
             Text(retryable ? "Update not confirmed; it may already be applied. Retry checks its current state."
                  : unknown ? "Outcome unknown. Review before starting a new action." : "Not completed.")
-                .font(.footnote).foregroundStyle(.red)
-            Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(FerryTheme.errorText)
+            Text(verbatim: detail).font(.footnote).foregroundStyle(FerryTheme.secondaryText)
         }
     }
 }
@@ -143,7 +143,7 @@ private struct SelectionFavoritesView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 Section {
                     Text("\(batch.messages.count) selected messages")
                     Text(removing ? "The stars are removed for all devices. The messages stay in the timeline."
@@ -153,7 +153,7 @@ private struct SelectionFavoritesView: View {
                 if operation != nil { ProgressView("Updating favorites…") }
                 if batch.unconfirmed > 0 {
                     Text("Retry keeps the same Add or Remove choice, skips confirmed updates and checks whether each remaining star already has that state.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -241,16 +241,16 @@ private struct SelectionTagsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 Section {
                     Text("\(messages.count) selected messages")
                     Text("Apply and Remove change only the chosen tag. All other tags stay as they are.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
                 Section("Tags") {
                     if model.tags.loading { ProgressView("Loading tags…") }
                     if let issue = model.tags.error {
-                        Text(issue).foregroundStyle(.red)
+                        Text(issue).foregroundStyle(FerryTheme.errorText)
                         Button("Retry loading tags") { model.tags.loadCatalog(model: model) }.disabled(model.tags.loading)
                     }
                     if available.isEmpty && !model.tags.loading { Text("No tags for this timeline.") }
@@ -264,7 +264,7 @@ private struct SelectionTagsView: View {
                     }
                     if batch.unknown > 0 {
                         Text("Unknown updates are excluded from Retry. Close and review their tags before starting another change.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                     }
                 }
             }
@@ -302,7 +302,7 @@ private struct SelectionTagsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: tag.name)
                     Text(mark == .all ? "On all selected messages" : mark == .partial ? "On some selected messages" : "Not assigned")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: mark == .all ? "checkmark.circle" : mark == .partial ? "minus.circle" : "circle")

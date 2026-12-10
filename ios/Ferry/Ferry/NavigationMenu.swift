@@ -12,7 +12,7 @@ struct NavigationMenu: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            FerryNavigationList {
                 Section {
                     ServerStorageIndicator(model: model, openProfile: { choose(.settings) })
                 }
@@ -37,16 +37,17 @@ struct NavigationMenu: View {
                                 if selected { Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true) }
                             }.contentShape(.rect)
                         }
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(FerryTheme.primaryText)
+                        .listRowBackground(selected ? FerryTheme.selected : FerryTheme.panel)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     if model.plainFeed {
-                        Text("This Ferry server only supports sending, receiving and deleting. Update your Ferry server for the rest.").font(.footnote).foregroundStyle(.secondary)
+                        Text("This Ferry server only supports sending, receiving and deleting. Update your Ferry server for the rest.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                             .accessibilityIdentifier("plain-feed-note")
                     } else if model.timelines.isEmpty && model.timelineError == nil {
-                        Text("Only Default is available on this server.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Only Default is available on this server.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
                     }
-                    if let error = model.timelineError { Text(error).font(.footnote).foregroundStyle(.red) }
+                    if let error = model.timelineError { Text(error).font(.footnote).foregroundStyle(FerryTheme.errorText) }
                 } header: {
                     HStack {
                         Text("Timeline").accessibilityAddTraits(.isHeader)
@@ -119,11 +120,11 @@ struct TimelineEditorView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            FerryForm {
                 if let editor {
                     if editor.mode == .remove { removal(editor) } else { naming(editor) }
                     if let message = editor.message { Section { Text(message).accessibilityAddTraits(.updatesFrequently) } }
-                    if let error = editor.error { Section { Text(error).foregroundStyle(.red) } }
+                    if let error = editor.error { Section { Text(error).foregroundStyle(FerryTheme.errorText) } }
                 }
             }
             .navigationTitle(title)
@@ -154,9 +155,9 @@ struct TimelineEditorView: View {
                 .autocorrectionDisabled().submitLabel(.done).disabled(editor.busy)
                 .onSubmit { if nameReady { model.saveTimelineName(name) } }
                 .accessibilityIdentifier("timeline-name")
-            Text("Up to 64 timelines; names use at most 64 UTF-8 bytes.").font(.footnote).foregroundStyle(.secondary)
+            Text("Up to 64 timelines; names use at most 64 UTF-8 bytes.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             if !name.isEmpty, let problem = TimelineJSON.nameProblem(name) {
-                Text(problem).font(.footnote).foregroundStyle(.red)
+                Text(problem).font(.footnote).foregroundStyle(FerryTheme.errorText)
             }
         } header: { Text(add ? "New timeline name" : "Timeline name") }
     }
@@ -166,7 +167,7 @@ struct TimelineEditorView: View {
         if let detail = editor.detail {
             Section {
                 Text(verbatim: "“\(detail.name)” — \(AppModel.messageCount(detail.messageCount)). This permanently removes the timeline itself and deletes its entire history from joined devices.")
-                Text("Copies, downloads and backups outside Ferry remain.").font(.footnote).foregroundStyle(.secondary)
+                Text("Copies, downloads and backups outside Ferry remain.").font(.footnote).foregroundStyle(FerryTheme.secondaryText)
             }
             Section {
                 TextField("Type \(TimelineJSON.removePhrase) exactly to confirm", text: $phrase)

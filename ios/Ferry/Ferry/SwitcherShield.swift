@@ -43,7 +43,7 @@ struct SwitcherShield: UIViewRepresentable {
 
         private func shield(allowPicker: Bool) {
             guard enabled, let window else { return }
-            cover.backgroundColor = .systemBackground
+            cover.backgroundColor = FerryTheme.canvasUIColor
             cover.isUserInteractionEnabled = false
             cover.frame = window.bounds
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]

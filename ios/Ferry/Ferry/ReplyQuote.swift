@@ -150,16 +150,16 @@ struct ReplyQuoteBlock: View {
             VStack(alignment: .leading, spacing: 1) {
                 if ref.live {
                     Text(verbatim: ref.sender).font(.caption.weight(.semibold)).lineLimit(1)
-                    Text(verbatim: ref.excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(verbatim: ref.excerpt).font(.caption).foregroundStyle(FerryTheme.secondaryText).lineLimit(2)
                 } else {
-                    Text(ReplyText.unavailable).font(.caption).foregroundStyle(.secondary).italic()
+                    Text(ReplyText.unavailable).font(.caption).foregroundStyle(FerryTheme.secondaryText).italic()
                 }
             }
             Spacer(minLength: 0)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 4).padding(.horizontal, 6)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
+        .background(FerryTheme.inset, in: .rect(cornerRadius: 10))
         .contentShape(.rect)
     }
 }
@@ -176,13 +176,13 @@ struct ReplyComposerPreview: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let original, model.replyProblem == nil {
                     Text(verbatim: "Replying to \(ReplyText.sender(original))").font(.caption.weight(.semibold)).lineLimit(1)
-                    Text(verbatim: ReplyText.excerpt(original, group: draft.group)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(verbatim: ReplyText.excerpt(original, group: draft.group)).font(.caption).foregroundStyle(FerryTheme.secondaryText).lineLimit(2)
                 } else {
                     Text(ReplyText.unavailable).font(.caption.weight(.semibold))
                 }
                 if let note = model.replyProblem ?? (draft.ordinary ? nil
                     : "The connector receives the quoted message as reference text, not instructions. Cancel the reply to add files.") {
-                    Text(verbatim: note).font(.caption2).foregroundStyle(model.replyProblem != nil ? Color.red : Color.secondary)
+                    Text(verbatim: note).font(.caption2).foregroundStyle(model.replyProblem != nil ? FerryTheme.errorText : FerryTheme.secondaryText)
                 }
             }
             Spacer(minLength: 0)
