@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 
+/// Palette contract and update checks: docs/design-system.md (repository root).
 /// App-owned surfaces share a neutral hierarchy in either appearance. Native controls and Liquid Glass
 /// keep their system rendering; media viewers, QR codes, tag hues and the playback bar keep their own colors.
 enum FerryTheme {
