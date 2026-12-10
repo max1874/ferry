@@ -987,16 +987,16 @@ class FerryViewModelTest {
         model.closeSettings()
         model.loadImage(imageMessage())
         runCurrent()
-        assertEquals(0, service.attachmentCalls)
+        assertEquals(0, service.thumbnailCalls)
         model.loadImage(imageMessage(), explicitlyRequested = true)
         runCurrent()
-        assertEquals(1, service.attachmentCalls)
+        assertEquals(1, service.thumbnailCalls)
         assertTrue(model.state.value.images.containsKey("m1"))
         assertNull(model.state.value.images["m1"])
 
         model.loadImage(imageMessage(), explicitlyRequested = true)
         runCurrent()
-        assertEquals(1, service.attachmentCalls)
+        assertEquals(1, service.thumbnailCalls)
         model.disconnect()
     }
 
@@ -1018,7 +1018,7 @@ class FerryViewModelTest {
         runCurrent()
         model.loadImage(imageMessage())
         runCurrent()
-        assertEquals(2, service.attachmentCalls)
+        assertEquals(2, service.thumbnailCalls)
         assertTrue(model.state.value.images.containsKey("m1"))
         late.resume(ByteArray(4))
         runCurrent()
@@ -1041,7 +1041,7 @@ class FerryViewModelTest {
         )
         runCurrent()
 
-        assertEquals(0, service.attachmentCalls)
+        assertEquals(0, service.thumbnailCalls)
         assertTrue(model.state.value.images.isEmpty())
         model.disconnect()
     }
@@ -2983,6 +2983,7 @@ class FerryViewModelTest {
             groupDownloadResult(onProgress)
         var attachmentResult: suspend () -> ByteArray = { error("unexpected attachment") }
         var attachmentCalls = 0
+        var thumbnailCalls = 0
         val editWrites = mutableListOf<Pair<String, Long>>()
         var editTextResult: suspend (String, String, Long) -> FerryMessage.Text = { _, _, _ -> error("unexpected edit") }
         override suspend fun editText(endpoint: ServerEndpoint, token: String, id: String, text: String, expectedEditSequence: Long): FerryMessage.Text {
@@ -3023,6 +3024,10 @@ class FerryViewModelTest {
         override suspend fun sendFile(endpoint: ServerEndpoint, token: String, file: SelectedContent, limit: Long): FerryMessage { fileWrites += file; return sendFileResult(file) }
         override suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String) =
             downloadResult()
+        override suspend fun thumbnail(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): ByteArray {
+            thumbnailCalls++
+            return attachmentResult()
+        }
         override suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray {
             attachmentCalls++
             return attachmentResult()

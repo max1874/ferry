@@ -996,6 +996,35 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testRenderedThumbnailsSurviveCountPressureAndOnlySelectedOriginalIsLoaded() async throws {
+        let service = AttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        var rows: [MessagePayload] = []
+        for index in 1...70 {
+            let object: [String: Any] = ["id": "image-\(index)", "sequence": index, "kind": "file", "sender_name": "Phone",
+                "created_at": "2026-08-30T00:00:00Z",
+                "file": ["name": "photo.png", "media_type": "image/png", "size": Self.onePixelPNG.count,
+                         "download_url": "/api/v1/files/image-\(index)"]]
+            rows.append(try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: object)))
+        }
+        for row in rows { model.showImage(row.id); await model.loadImage(for: row) }
+        XCTAssertEqual(model.images.count, 70, "Count pressure cannot blank a composed message.")
+        for row in rows { XCTAssertNotNil(model.images[row.id] ?? nil) }
+        for row in rows.prefix(40) { model.hideImage(row.id) }
+        XCTAssertLessThanOrEqual(model.images.count, 64)
+        for row in rows.suffix(30) { XCTAssertNotNil(model.images[row.id] ?? nil) }
+        let selected = rows[69]
+        await model.loadFullImage(for: selected)
+        XCTAssertEqual(Set(model.fullImages.keys), [selected.id])
+        XCTAssertNotNil(model.fullImages[selected.id] ?? nil)
+        XCTAssertEqual(service.attachmentCalls, 71, "Seventy thumbnails and only one explicitly selected original.")
+        model.releaseFullImage(selected.id)
+        XCTAssertTrue(model.fullImages.isEmpty)
+        for row in rows.suffix(30) { model.hideImage(row.id) }
+        model.setActive(false)
+    }
+
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1025,6 +1054,22 @@ final class FerryTests: XCTestCase {
         await load.value
 
         XCTAssertTrue(model.images.isEmpty)
+    }
+
+    func testAnUncooperativeReadCannotReappearAfterForegroundRevalidation() async throws {
+        let service = SuspendingAttachmentService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        let message = try decodeImageMessage()
+        let load = Task { await model.loadImage(for: message) }
+        await waitUntil { service.isLoading }
+        model.setActive(false)
+        model.setActive(true)
+        // The test transport deliberately returns bytes despite cancellation of its child Task.
+        service.release()
+        await load.value
+        XCTAssertTrue(model.images.isEmpty, "A retired read ticket cannot repopulate the resumed session.")
+        model.setActive(false)
     }
 
     func testAFailedSaveIsReportedInsteadOfSilentlyDoingNothing() async throws {
@@ -1406,6 +1451,10 @@ private class BaseService: FerryServicing {
     func editText(endpoint: ServerEndpoint, token: String, original: MessagePayload, text: String) async throws -> MessagePayload { throw FerryClient.ClientError.invalidResponse }
     // Declared here, not inherited from the protocol extension: a member that
     // only exists as an extension default cannot be overridden.
+    func thumbnail(endpoint: ServerEndpoint, token: String, message: MessagePayload) async throws -> Data {
+        guard let file = message.file else { throw FerryClient.ClientError.invalidResponse }
+        return try await attachment(endpoint: endpoint, token: token, path: file.downloadURL)
+    }
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         throw FerryClient.ClientError.invalidResponse
     }

@@ -112,6 +112,10 @@ final class AppModel {
     /// or the decode failed and the row should stay on its file card instead of
     /// retrying on every redraw.
     private(set) var images: [String: UIImage?] = [:]
+    private(set) var fullImages: [String: UIImage?] = [:]
+    private var fullImageID: String?
+    private var supportsImagePreviews = false
+    private var nextImageReconciliation: ContinuousClock.Instant?
     private var imageCacheOrder: [String] = []
     static let imageCacheBytes = 32 << 20
     /// Images on screen, counted per view. Eviction skips them: a visible row that lost its image
@@ -125,7 +129,7 @@ final class AppModel {
     var exporting: Bool { exportTask != nil || exportZIPTask != nil }
     private(set) var previewMemory = LinkPreviewMemory()
     private let previewReads = PreviewReadLane()
-    private let imagePreviewReads = PreviewReadLane()
+    private var imagePreviewReads = PreviewReadLane()
     let playback = AttachmentPlayback()
     let voice: VoiceRecording
     let camera: CameraCapture
@@ -182,6 +186,7 @@ final class AppModel {
     }
     var sessionID: UUID { generation }
     private var loadingImages: Set<String> = []
+    private var imageReadTickets: [String: UUID] = [:]
     private var downloadTasks: [UUID: Task<TransferFile, Error>] = [:]
     private var previewTasks: [String: Task<Data, Error>] = [:]
     private var pollTask: Task<Void, Never>?
@@ -662,6 +667,9 @@ final class AppModel {
         tags.forget([id])
         messages.removeAll { $0.id == id }
         images.removeValue(forKey: id)
+        fullImages.removeValue(forKey: id)
+        cancelImageRead(id); cancelImageRead("full:" + id)
+        if let endpoint, let token { client.forgetImagePreview(endpoint: endpoint, token: token, id: id) }
         pendingEdits[id] = nil
         historyRecords[id] = nil
         favorites[id] = nil
@@ -1581,6 +1589,7 @@ final class AppModel {
 
     func disconnect() {
         guard let endpoint else { phase = .setup; return }
+        if let token { client.retireImagePreviews(endpoint: endpoint, token: token) }
         let removalError: String?
         do {
             try credentials.removeToken(for: endpoint.origin)
@@ -1594,6 +1603,11 @@ final class AppModel {
     }
 
     func setActive(_ active: Bool) {
+        if !active {
+            client.pauseImagePreviews()
+            nextImageReconciliation = nil
+            fullImages = [:]
+        }
         if !active { persistComposerDraft() }
         isActive = active
         if !active { interruptAgent() }
@@ -1626,6 +1640,7 @@ final class AppModel {
             prepareTask?.cancel()
             downloadTasks.values.forEach { $0.cancel() }
             previewTasks.values.forEach { $0.cancel() }
+            previewTasks = [:]; loadingImages = []; imageReadTickets = [:]
             senderPhotoTasks.values.forEach { $0.cancel() }
             if recallSelection?.isBusy == true { cancelRecallSelection() }
         }
@@ -1655,8 +1670,9 @@ final class AppModel {
         sendTask?.cancel(); prepareTask?.cancel()
         downloadTasks.values.forEach { $0.cancel() }
         previewTasks.values.forEach { $0.cancel() }
+        previewTasks = [:]; loadingImages = []; imageReadTickets = [:]
         senderPhotoTasks.values.forEach { $0.cancel() }
-        images = [:]; imageCacheOrder = []; senderPhotos = [:]; accessPassword = ""
+        images = [:]; fullImages = [:]; fullImageID = nil; imageCacheOrder = []; senderPhotos = [:]; accessPassword = ""
         if recallSelection?.isBusy == true { cancelRecallSelection() }
         else { recallSelection = nil }
     }
@@ -1667,34 +1683,70 @@ final class AppModel {
         else { await start() }
     }
 
-    /// Fetches an image once while its bounded cache entry is present. A failed decode stays a file card.
-    /// Late reads cannot enter a new session; compressed reads and thumbnail decoding share one lane.
-    func loadImage(for message: MessagePayload) async {
+    /// Rows read only server-generated thumbnails. Originals are admitted only by a selected gallery page.
+    func loadImage(for message: MessagePayload) async { await loadImageRepresentation(for: message, full: false) }
+
+    private func cancelImageRead(_ key: String) {
+        imageReadTickets[key] = nil
+        loadingImages.remove(key)
+        previewTasks.removeValue(forKey: key)?.cancel()
+    }
+
+    func loadFullImage(for message: MessagePayload) async {
+        if fullImageID != message.id {
+            if let old = fullImageID { cancelImageRead("full:" + old) }
+            fullImageID = message.id
+            fullImages = [:]
+        }
+        await loadImageRepresentation(for: message, full: true)
+    }
+    func releaseFullImage(_ id: String) {
+        guard fullImageID == id else { return }
+        cancelImageRead("full:" + id)
+        fullImageID = nil
+        fullImages = [:]
+    }
+
+    private func loadImageRepresentation(for message: MessagePayload, full: Bool) async {
         guard let file = message.file, file.canPreview, isActive, !localLock.locked else { return }
-        guard images[message.id] == nil, !loadingImages.contains(message.id) else { return }
+        let key = full ? "full:" + message.id : message.id
+        guard (full ? fullImages[message.id] : images[message.id]) == nil, !loadingImages.contains(key) else { return }
         guard let endpoint, let token else { return }
-        let current = generation
-        loadingImages.insert(message.id)
-        defer { if current == generation { loadingImages.remove(message.id); previewTasks[message.id] = nil } }
+        let current = generation, readTicket = UUID()
+        imageReadTickets[key] = readTicket
+        loadingImages.insert(key)
+        defer {
+            if current == generation, imageReadTickets[key] == readTicket {
+                loadingImages.remove(key); previewTasks[key] = nil; imageReadTickets[key] = nil
+            }
+        }
+        func live() -> Bool {
+            current == generation && imageReadTickets[key] == readTicket && isActive && !localLock.locked && !Task.isCancelled &&
+                messageStates[message.id] != .retracted && (!full || fullImageID == message.id)
+        }
         do {
-            // One compressed image and one bounded decode at a time, including gallery/favorites reads.
             try await imagePreviewReads.read {
-                guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
-                      messageStates[message.id] != .retracted else { throw CancellationError() }
-                let task = Task { [client] in try await client.attachment(endpoint: endpoint, token: token, file: file) }
-                previewTasks[message.id] = task
-                defer { if current == generation { previewTasks[message.id] = nil } }
+                guard live() else { throw CancellationError() }
+                let task = Task { [client] in
+                    if full { return try await client.attachment(endpoint: endpoint, token: token, file: file) }
+                    return try await client.thumbnail(endpoint: endpoint, token: token, message: message)
+                }
+                previewTasks[key] = task
+                defer { if current == generation, imageReadTickets[key] == readTicket { previewTasks[key] = nil } }
                 let data = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-                guard data.count <= file.previewByteLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
-                let decoded = await ImageSample.decodeInBackground(data, maxPixel: 1600)
-                guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
-                      messageStates[message.id] != .retracted else { return }
-                rememberImage(decoded.map { UIImage(cgImage: $0) }, for: message.id)
+                if full {
+                    guard data.count <= file.previewByteLimit, Int64(data.count) == file.size else { throw FerryClient.ClientError.invalidResponse }
+                } else if data.count > ImagePreviewDisk.maximumEntry { throw FerryClient.ClientError.invalidResponse }
+                let decoded = await ImageSample.decodeInBackground(data, maxPixel: full ? 1600 : 512)
+                guard live() else { return }
+                let image = decoded.map { UIImage(cgImage: $0) }
+                if full { fullImages[message.id] = .some(image) }
+                else { rememberImage(image, for: message.id) }
             }
         } catch {
-            guard current == generation, isActive, !localLock.locked, !Task.isCancelled,
-                  messageStates[message.id] != .retracted else { return }
-            rememberImage(nil, for: message.id)
+            guard live() else { return }
+            if full { fullImages[message.id] = .some(.none) }
+            else { rememberImage(nil, for: message.id) }
         }
     }
 
@@ -1702,22 +1754,39 @@ final class AppModel {
     func hideImage(_ id: String) {
         guard let count = shownImages[id] else { return }
         shownImages[id] = count > 1 ? count - 1 : nil
+        trimImages()
     }
 
-    /// Off-screen images go oldest first; images on screen stay even over budget, which the screen bounds.
+    /// Eviction only touches rows already released by the virtualized list, never rendered messages.
     private func rememberImage(_ image: UIImage?, for id: String) {
         images[id] = .some(image)
         imageCacheOrder.removeAll { $0 == id }; imageCacheOrder.append(id)
+        trimImages()
+    }
+    private func trimImages() {
         func cost(_ key: String) -> Int {
             guard let value = images[key] ?? nil, let pixels = value.cgImage else { return 0 }
             return pixels.bytesPerRow * pixels.height
         }
         var bytes = imageCacheOrder.reduce(0) { $0 + cost($1) }, evicted = Set<String>()
-        for key in imageCacheOrder where key != id && shownImages[key] == nil {
+        for key in imageCacheOrder where shownImages[key] == nil {
             guard bytes > Self.imageCacheBytes || imageCacheOrder.count - evicted.count > 64 else { break }
             bytes -= cost(key); images.removeValue(forKey: key); evicted.insert(key)
         }
         imageCacheOrder.removeAll(where: evicted.contains)
+    }
+
+    private func reconcileImagePreviews(generation current: UUID, endpoint: ServerEndpoint, token: String) async throws {
+        guard supportsImagePreviews, nextImageReconciliation.map({ storageClock.now >= $0 }) ?? true else { return }
+        let ids = Set(images.keys).union(fullImages.keys)
+        let removed = try await client.reconcileImagePreviews(endpoint: endpoint, token: token, ids: ids)
+        guard current == generation, isActive, !localLock.locked, !Task.isCancelled else { throw CancellationError() }
+        for id in removed {
+            cancelImageRead(id); cancelImageRead("full:" + id)
+            images.removeValue(forKey: id); fullImages.removeValue(forKey: id)
+        }
+        imageCacheOrder.removeAll(where: removed.contains)
+        nextImageReconciliation = storageClock.now.advanced(by: .seconds(60))
     }
 
     /// A disk-backed download remains alive only while the native exporter owns it.
@@ -1941,6 +2010,12 @@ final class AppModel {
     }
 
     private func resetSession(endpoint: ServerEndpoint, token: String?, retireDrafts: Bool = false) -> UUID {
+        client.pauseImagePreviews()
+        nextImageReconciliation = nil
+        supportsImagePreviews = false
+        if retireDrafts, let previousEndpoint = self.endpoint, let previousToken = self.token {
+            client.retireImagePreviews(endpoint: previousEndpoint, token: previousToken)
+        }
         closeComposerDraft(retiring: retireDrafts)
         resetAgent()
         rememberNotificationCursor()
@@ -1985,8 +2060,9 @@ final class AppModel {
         sessionConfirmed = false
         currentDevice = nil
         messages = []
-        images = [:]; imageCacheOrder = []
-        loadingImages = []
+        images = [:]; fullImages = [:]; fullImageID = nil; imageCacheOrder = []
+        imagePreviewReads = PreviewReadLane()
+        loadingImages = []; imageReadTickets = [:]
         cursor = 0
         retractionCursor = 0
         usesPagedHistory = false; timelineBefore = nil; plainFeed = false; unknownStarRevision = 0
@@ -2023,6 +2099,7 @@ final class AppModel {
             loadTimelines()
             maxFileBytes = info.max_file_bytes.flatMap { FileLimitFormat.valid($0) ? $0 : nil } ?? SelectedFile.maximumBytes
             supportsImageLimit = info.supportsImageLimit
+            supportsImagePreviews = info.supportsImagePreviews
             if imageRevision == imageLimitRevision {
                 maxImageBytes = info.max_image_bytes.flatMap { ImageLimitFormat.valid($0) ? $0 : nil } ?? ImageLimitFormat.defaultBytes
             }
@@ -2071,6 +2148,7 @@ final class AppModel {
         refreshAgentIfDue()
         guard current == generation, isActive, !localLock.locked, let endpoint, let token else { return false }
         do {
+            try await reconcileImagePreviews(generation: current, endpoint: endpoint, token: token)
             if usesPagedHistory && timelineBefore == nil {
                 do {
                     let snapshot = try await client.history(endpoint: endpoint, token: token, favorites: false, before: 0)
@@ -2118,7 +2196,11 @@ final class AppModel {
             return false
         } catch let error as URLError where error.code == .cancelled {
             return false
-        } catch { handle(error, generation: current) }
+        } catch {
+            client.pauseImagePreviews()
+            nextImageReconciliation = nil
+            handle(error, generation: current)
+        }
         return false
     }
 

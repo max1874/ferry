@@ -117,13 +117,78 @@ interface FerryService {
     suspend fun download(endpoint: ServerEndpoint, token: String, file: FerryFile, destinationUri: String, onProgress: (Long) -> Unit) =
         download(endpoint, token, file, destinationUri)
     suspend fun attachment(endpoint: ServerEndpoint, token: String, file: FerryFile): ByteArray
+    suspend fun thumbnail(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): ByteArray =
+        throw FerryProtocolException("Update the Ferry server to load lightweight image previews.")
+    suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> = emptySet()
+    fun pauseImagePreviews() {}
+    fun forgetImagePreview(endpoint: ServerEndpoint, token: String, id: String) {}
+    fun retireImagePreviews(endpoint: ServerEndpoint, token: String) {}
 }
 
 class FerryClient(
     private val contentStore: ContentStore,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    imagePreviewDirectory: java.io.File? = null,
 ) : FerryService, ExportApi {
+    private val imagePreviews = ImagePreviewCache(ImagePreviewDisk(imagePreviewDirectory))
+    override fun pauseImagePreviews() = imagePreviews.pause()
+    override fun forgetImagePreview(endpoint: ServerEndpoint, token: String, id: String) =
+        imagePreviews.forget(ImagePreviewDisk.scope(endpoint.origin, token), id)
+    override fun retireImagePreviews(endpoint: ServerEndpoint, token: String) =
+        imagePreviews.retire(ImagePreviewDisk.scope(endpoint.origin, token))
+
+    override suspend fun reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>): Set<String> =
+        withContext(dispatcher) {
+            imagePreviews.reconcile(ImagePreviewDisk.scope(endpoint.origin, token), ids,
+                { validateImagePreviews(endpoint, token, it) }, force = true)
+        }
+
+    private suspend fun validateImagePreviews(endpoint: ServerEndpoint, token: String, ids: List<String>): Set<String> {
+        require(ids.size <= 256)
+        ids.forEach(FerryJson::requireId)
+        val body = org.json.JSONObject().put("ids", org.json.JSONArray(ids)).toString().toByteArray()
+        val bytes = jsonRequest(endpoint.url("/api/v1/image-previews/validate"), "POST", token, body,
+            responseLimit = 16 * 1024, expectedStatus = 200)
+        val values = org.json.JSONObject(String(bytes, Charsets.UTF_8)).getJSONArray("valid_ids")
+        if (values.length() > ids.size) throw FerryProtocolException("Invalid image preview validation.")
+        val valid = (0 until values.length()).map { values.getString(it) }
+        if (valid.toSet().size != valid.size || !ids.containsAll(valid))
+            throw FerryProtocolException("Invalid image preview validation.")
+        return valid.toSet()
+    }
+
+    override suspend fun thumbnail(endpoint: ServerEndpoint, token: String, message: FerryMessage.File): ByteArray =
+        withContext(dispatcher) {
+            FerryJson.requireId(message.id)
+            if (!message.file.canPreviewInline || message.file.downloadUrl != "/api/v1/files/${message.id}")
+                throw FerryProtocolException("Save this file to view it.")
+            imagePreviews.load(ImagePreviewDisk.scope(endpoint.origin, token), message.id,
+                { validateImagePreviews(endpoint, token, it) }) {
+                val connection = configured(endpoint.route("/api/v1/files/${message.id}/thumbnail"), "GET", token)
+                connection.setRequestProperty("Accept", "image/jpeg")
+                val cancellation = disconnectOnCancellation(connection)
+                try {
+                    val status = connection.responseCode
+                    if (status != 200) throw FerryJson.error(readBounded(connection.errorStream, FerryJson.MAX_JSON_BYTES), status)
+                    if (connection.contentType?.substringBefore(';')?.trim()?.lowercase() != "image/jpeg")
+                        throw FerryProtocolException("Invalid image thumbnail type.")
+                    val expires = connection.getHeaderField("X-Ferry-Preview-Expires-At")
+                    if (runCatching { java.time.Instant.parse(expires) }.getOrNull() == null)
+                        throw FerryProtocolException("Missing image preview expiry.")
+                    val age = connection.getHeaderField("X-Ferry-Preview-Max-Age")?.toLongOrNull()
+                        ?.takeIf { it in 1..ImagePreviewDisk.MAX_AGE_SECONDS }
+                        ?: throw FerryProtocolException("Invalid image preview lifetime.")
+                    val started = System.nanoTime()
+                    val bytes = readBounded(connection.inputStream, ImagePreviewDisk.MAX_ENTRY_BYTES)
+                    if (bytes.isEmpty()) throw FerryProtocolException("Empty image thumbnail.")
+                    val remaining = age - (System.nanoTime() - started + 999_999_999) / 1_000_000_000
+                    if (remaining < 1) throw FerryProtocolException("Image thumbnail expired during transfer.")
+                    ImagePreviewBytes(bytes, remaining)
+                } finally { cancellation?.dispose(); connection.disconnect() }
+            }
+        }
+
     override suspend fun exportPage(endpoint: ServerEndpoint, token: String, after: Long, revision: String?): ExportPage =
         ExportManifest.parse(jsonRequest(endpoint.route("/api/v1/export", ExportManifest.query(after, revision)), "GET", token), after, revision)
 
@@ -163,6 +228,7 @@ class FerryClient(
     override suspend fun session(endpoint: ServerEndpoint, token: String): FerryDevice = sessionInfo(endpoint, token).device
 
     override suspend fun sessionInfo(endpoint: ServerEndpoint, token: String): SessionInfo {
+        withContext(dispatcher) { imagePreviews.maintenance() }
         var features = ServerFeatures()
         val body = jsonRequest(endpoint.route("/api/v1/session"), "GET", token, responseHeaders = { connection ->
             features = ServerFeatures(connection.getHeaderField("X-Ferry-Sender-Names") == "1", connection.getHeaderField("X-Ferry-Sender-Photos") == "1", connection.getHeaderField("X-Ferry-Search") == "1",
@@ -170,7 +236,8 @@ class FerryClient(
                 connection.getHeaderField("X-Ferry-Preview-Dismissal") == "1",
                 connection.getHeaderField("X-Ferry-Text-History") == "1",
                 messageForward = connection.getHeaderField("X-Ferry-Message-Forward") == "1",
-                imageLimit = connection.getHeaderField("X-Ferry-Image-Limit") == "1")
+                imageLimit = connection.getHeaderField("X-Ferry-Image-Limit") == "1",
+                imagePreviews = connection.getHeaderField("X-Ferry-Image-Previews") == "1")
         })
         return SessionInfo(FerryJson.session(body), FerryJson.sessionFileLimit(body), features, FerryJson.sessionLinkPreviews(body),
             FerryJson.sessionImageLimit(body, features.imageLimit))

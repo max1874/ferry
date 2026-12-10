@@ -73,6 +73,11 @@ protocol FerryServicing {
     func sendFile(endpoint: ServerEndpoint, token: String, file: SelectedFile, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> MessagePayload
     func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data
     func attachment(endpoint: ServerEndpoint, token: String, file: FileInfo) async throws -> Data
+    func thumbnail(endpoint: ServerEndpoint, token: String, message: MessagePayload) async throws -> Data
+    func reconcileImagePreviews(endpoint: ServerEndpoint, token: String, ids: Set<String>) async throws -> Set<String>
+    func pauseImagePreviews()
+    func forgetImagePreview(endpoint: ServerEndpoint, token: String, id: String)
+    func retireImagePreviews(endpoint: ServerEndpoint, token: String)
 }
 
 struct FerryClient: FerryServicing {
@@ -93,7 +98,11 @@ struct FerryClient: FerryServicing {
     }
 
     let session: URLSession
-    init(session: URLSession = .shared) { self.session = session }
+    let imagePreviews: ImagePreviewCache
+    init(session: URLSession = .shared, imagePreviews: ImagePreviewCache? = nil) {
+        self.session = session
+        self.imagePreviews = imagePreviews ?? ImagePreviewCache()
+    }
 
     func join(endpoint: ServerEndpoint, password: String, name: String) async throws -> AccessClaim {
         try await json(endpoint: endpoint, path: "/api/v1/access/join", method: "POST", token: nil,
@@ -106,6 +115,7 @@ struct FerryClient: FerryServicing {
     }
 
     func sessionInfo(endpoint: ServerEndpoint, token: String) async throws -> SessionPayload {
+        try await imagePreviews.maintenance()
         let request = ForegroundHTTP.request(endpoint.route(path: "/api/v1/session"), token: token)
         let (data, response) = try await session.data(for: request, delegate: NoTransferRedirect())
         var payload: SessionPayload = try decode(data, response, authenticated: true)
@@ -116,6 +126,7 @@ struct FerryClient: FerryServicing {
         payload.supportsTextHistory = headers?.value(forHTTPHeaderField: "X-Ferry-Text-History") == "1"
         payload.supportsMessageForward = headers?.value(forHTTPHeaderField: "X-Ferry-Message-Forward") == "1"
         payload.supportsImageLimit = headers?.value(forHTTPHeaderField: "X-Ferry-Image-Limit") == "1"
+        payload.supportsImagePreviews = headers?.value(forHTTPHeaderField: "X-Ferry-Image-Previews") == "1"
         guard payload.max_image_bytes.map(ImageLimitFormat.valid) ?? !payload.supportsImageLimit else { throw ClientError.invalidResponse }
         payload.senderNames = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Names") == "1"
         payload.senderPhotos = headers?.value(forHTTPHeaderField: "X-Ferry-Sender-Photos") == "1"

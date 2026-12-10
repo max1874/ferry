@@ -99,12 +99,14 @@ struct MessageRow: View {
                             .accessibilityIdentifier("message-image")
                             .accessibilityLabel(file.name)
                     case .some(.none):
-                        FileCard(file: file, load: loadFile)
+                        FileCard(file: file, load: loadFile, preview: gallery.map { action in { action.open(message.id) } })
                     case .none:
                         RoundedRectangle(cornerRadius: 18).fill(.quaternary)
                             .frame(width: 176, height: 118)
                             .overlay { ProgressView() }
-                            .task(id: scenePhase) { if scenePhase == .active { await loadImage() } }
+                            .task(id: scenePhase == .active && model.phase == .connected) {
+                                if scenePhase == .active && model.phase == .connected { await loadImage() }
+                            }
                     } }
                     .onAppear { model.showImage(message.id) }
                     .onDisappear { model.hideImage(message.id) }
