@@ -395,14 +395,14 @@
         <form class="composer is-stacked" id="composer" tabindex="-1" aria-label="Message composer">
           <template id="message-editor-template">
       <form class="message-editor" aria-label="Edit posted text">
-        <label>Edit message<textarea class="edit-text" rows="4" aria-label="Edited text" spellcheck="true"></textarea></label>
+        <label>Edit message<textarea class="edit-text" rows="7" aria-label="Edited text" spellcheck="true"></textarea></label>
         <div class="edit-previews" aria-label="Message previews"></div>
         <div class="edit-history-host"></div>
         <div class="edit-latest" hidden><strong>Latest posted text</strong><p></p></div>
         <p class="edit-status" role="status"></p>
         <div class="edit-buttons">
           <button class="secondary edit-rebase" type="button" hidden>Use this version</button>
-          <button class="secondary edit-save" type="submit">Save</button>
+          <button class="secondary edit-save" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">Save</button>
           <button class="secondary edit-cancel" type="button">Cancel</button>
         </div>
       </form>

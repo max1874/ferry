@@ -69,6 +69,8 @@ Acceptance for the journey, recorded in `docs/release-process.md`:
 - **Recommended**: the UI follows ChatGPT's clear hierarchy, whitespace and composer structure without copying its trademarks, copy or brand assets.
 - **Recommended**: privacy comes before a sense of magic; any future automatic synchronisation must be switched on explicitly and explain its boundaries.
 
+- **Decided (Xalalau, 2026-12-10)**: Web opens the latest own text in the current timeline with ↑ from an empty composer, saves an edit with Ctrl/⌘+Enter through the existing conflict checks, and starts its posted-text editor at seven rows. Native editors retain their existing expandable sizes ([Text editing](text-editing.md#web-editing-shortcuts)).
+
 - **Decided (Max, 2026-11-30)**: any connected device can edit posted text with an explicit Save and version comparison. Concurrent changes require review; edited text keeps its original sender, identity and timeline position ([Text editing](text-editing.md)).
 
 - **Decided (Max, 2026-11-30)**: an explicit Paste over 64 KiB can ask before queuing a .txt, queue directly or remain ordinary paste. It preserves the existing draft and never sends before Send ([Settings](settings.md#long-text-pasted-as-a-file)).
