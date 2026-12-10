@@ -156,7 +156,9 @@ test('Manage timelines protects Default and the bound Agent; disabling hides onl
   await page.locator('#composer').waitFor(); await checkActions(page,false,false);
   await page.locator('#timeline-manage').click(); await page.locator('#timeline-remove').click();
   await page.locator('#timeline-confirmation').fill('Delete timeline'); await page.locator('#timeline-confirm').click();
-  await page.waitForURL(u=>u.pathname==='/'&&!u.searchParams.has('timeline')); // Explicit ordinary-room removal returns to Default.
+  await page.waitForURL(u=>u.pathname==='/'&&u.searchParams.get('timeline')==='default'); // Explicit ordinary-room removal returns to Default.
+  await page.locator('#composer-controls:enabled').waitFor({state:'attached'});
+  assert.equal(await page.locator('#timeline-select').inputValue(),'default');
   assert.ok(!(await list()).some(r=>r.id===ordinary.id)); assert.equal((await state()).timeline_id,id);
   assert.deepEqual(errors,[]);
 });

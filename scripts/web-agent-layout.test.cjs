@@ -47,7 +47,9 @@ test('Empty timelines keep the source guide and bottom composer across ordinary,
   assert.ok(agentMobile.guide.y+agentMobile.guide.height<agentMobile.composer.y,'Agent mobile guide and composer must not overlap');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Agent mobile must not overflow horizontally');
   await page.setViewportSize({width:1280,height:840});
-  await page.locator('#timeline-select').selectOption('default');await page.waitForURL(u=>!u.searchParams.get('timeline'));
+  await page.locator('#timeline-select').selectOption('default');await page.waitForURL(u=>u.searchParams.get('timeline')==='default');
+  await page.locator('#composer-controls:enabled').waitFor({state:'attached'});
+  assert.equal(await page.locator('#timeline-select').inputValue(),'default');
   const restored=await geometry();near(restored.logo.y,ordinary.logo.y,'ordinary guide after leaving Agent');near(restored.composer.y,ordinary.composer.y,'ordinary composer after leaving Agent');
   t.diagnostic(JSON.stringify({viewport:{width:1280,height:840},theme:'light',ordinary,agent,commands:{...open,menu},restored,mobile:{viewport:{width:320,height:840},ordinary:ordinaryMobile,agent:agentMobile}}));
   assert.deepEqual(errors,[]);
