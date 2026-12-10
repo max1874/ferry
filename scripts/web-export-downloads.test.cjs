@@ -280,5 +280,9 @@ test('individual export previews only the hovered image; Enter downloads exactly
   assert.equal(download.suggestedFilename(), 'pier.png'); assert.deepEqual(await readFile(await download.path()), bytes);
   assert.deepEqual(transfers.filter(([, p]) => p === previewPath), [['GET', previewPath]], 'Keyboard focus and Enter must not fetch a second preview');
   assert.deepEqual(transfers.filter(([m]) => m === 'POST'), [['POST', originalPath + '/link']]);
+  assert.deepEqual(transfers.filter(([, p]) => p.startsWith('/api/v1/files/')),
+    [['GET', previewPath], ['POST', originalPath + '/link']],
+    'a thumbnail preview must not cause an extra authenticated original transfer');
+
   assert.equal(downloads.length, 1); assert.deepEqual(errors, []);
 });
