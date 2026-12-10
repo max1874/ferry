@@ -7,6 +7,7 @@ function showImageGallery({origin, entries, initial, trigger, read, cached, down
   const photo = find('.gallery-image'), save = find('.viewer-save'), strip = find('.gallery-strip');
   const previous = find('.gallery-prev'), next = find('.gallery-next'), closeButton = find('.gallery-close');
   const caption = find('.gallery-caption'), notice = find('.gallery-notice span'), retry = find('.gallery-retry');
+  const zoom = createImageZoom(find('.gallery-stage'), photo);
   const slots = new Map(), radius = 2;
   let index = initial, closed = false;
 
@@ -20,6 +21,7 @@ function showImageGallery({origin, entries, initial, trigger, read, cached, down
   function dismiss() {
     if (closed) return;
     closed = true;
+    zoom.dispose();
     dialog.close(); dialog.remove();
     photo.removeAttribute('src');
     for (const [entry, slot] of slots) release(entry, slot);
@@ -40,6 +42,7 @@ function showImageGallery({origin, entries, initial, trigger, read, cached, down
     save.hidden = !url;
     notice.textContent = url ? '' : slot.error || 'Loading image…';
     retry.hidden = !slot.error;
+    zoom.refresh();
   }
   function unload(slot) {
     slot.thumb.removeAttribute('src'); slot.thumb.hidden = true;
@@ -105,6 +108,7 @@ function showImageGallery({origin, entries, initial, trigger, read, cached, down
     if (closed || i < 0 || i >= entries.length) return;
     const followFocus = strip.contains(document.activeElement) || document.activeElement === retry || document.activeElement === save ||
       (entries.length === 1 && [previous, next].includes(document.activeElement));
+    zoom.reset();
     index = i;
     const entry = entries[i];
     dialog.dataset.messageId = entry.message.id;
