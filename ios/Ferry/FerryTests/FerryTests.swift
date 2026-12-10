@@ -1025,6 +1025,41 @@ final class FerryTests: XCTestCase {
         model.setActive(false)
     }
 
+    func testAQueuedOldSelectionNeverReadsItsOriginalAndTheNewSelectionPrecedesPreviews() async throws {
+        let service = QueuedImageService(data: Self.onePixelPNG)
+        let model = makeModel(client: service, credentials: MemoryCredentials())
+        await model.connect()
+        defer { service.release(); model.setActive(false) }
+        func row(_ id: String) throws -> MessagePayload {
+            let object: [String: Any] = ["id": id, "sequence": 1, "kind": "file", "sender_name": "Phone",
+                "created_at": "2026-08-30T00:00:00Z",
+                "file": ["name": "photo.png", "media_type": "image/png", "size": Self.onePixelPNG.count,
+                         "download_url": "/api/v1/files/" + id]]
+            return try JSONDecoder().decode(MessagePayload.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let active = try row("active"), previous = try row("previous")
+        let preview = try row("preview"), selected = try row("selected")
+        let first = Task { await model.loadImage(for: active) }
+        await waitUntil { service.isWaiting }
+        XCTAssertTrue(service.isWaiting)
+        var previousQueued = false, previewQueued = false, selectedQueued = false
+        let old = Task { previousQueued = true; await model.loadFullImage(for: previous) }
+        await waitUntil { previousQueued }
+        let neighbor = Task { previewQueued = true; await model.loadImage(for: preview) }
+        await waitUntil { previewQueued }
+        let next = Task { selectedQueued = true; await model.loadFullImage(for: selected) }
+        await waitUntil { selectedQueued }
+        XCTAssertEqual(service.reads, ["preview:active"])
+
+        service.release()
+        await first.value; await old.value; await neighbor.value; await next.value
+        XCTAssertEqual(service.reads, ["preview:active", "full:selected", "preview:preview"])
+        XCTAssertEqual(Set(model.fullImages.keys), ["selected"])
+        XCTAssertNotNil(model.fullImages["selected"] ?? nil)
+        XCTAssertNotNil(model.images["preview"] ?? nil)
+        model.releaseFullImage("selected")
+    }
+
     func testAFailedAttachmentIsRecordedSoTheRowFallsBackInsteadOfRetrying() async throws {
         let service = AttachmentService(data: nil)
         let model = makeModel(client: service, credentials: MemoryCredentials())
@@ -1664,6 +1699,25 @@ private final class AttachmentService: BaseService {
     override func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
         attachmentCalls += 1
         guard let data else { throw FerryClient.ClientError.invalidResponse }
+        return data
+    }
+}
+
+@MainActor
+private final class QueuedImageService: BaseService {
+    private let data: Data
+    private var waiter: CheckedContinuation<Void, Never>?
+    private(set) var reads: [String] = []
+    var isWaiting: Bool { waiter != nil }
+    init(data: Data) { self.data = data }
+    func release() { waiter?.resume(); waiter = nil }
+    override func thumbnail(endpoint: ServerEndpoint, token: String, message: MessagePayload) async throws -> Data {
+        reads.append("preview:" + message.id)
+        if message.id == "active" { await withCheckedContinuation { waiter = $0 } }
+        return data
+    }
+    override func attachment(endpoint: ServerEndpoint, token: String, path: String) async throws -> Data {
+        reads.append("full:" + (path.split(separator: "/").last.map(String.init) ?? path))
         return data
     }
 }

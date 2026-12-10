@@ -1728,7 +1728,7 @@ final class AppModel {
                 messageStates[message.id] != .retracted && (!full || fullImageID == message.id)
         }
         do {
-            try await imagePreviewReads.read {
+            try await imagePreviewReads.read(priority: full) {
                 guard live() else { throw CancellationError() }
                 let task = Task { [client] in
                     if full { return try await client.attachment(endpoint: endpoint, token: token, file: file) }

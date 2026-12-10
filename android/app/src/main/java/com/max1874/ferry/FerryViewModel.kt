@@ -262,7 +262,7 @@ class FerryViewModel(
     private var sessionInfoJob: Job? = null
     private val metadata = PreviewMemory<LinkPreview> { it.image?.allocationByteCount ?: 0 }
     private val videoImages = PreviewMemory<Bitmap> { it.allocationByteCount }
-    private var imageLane = Mutex()
+    private var imageLane = ImageReadLane()
     private val shownImages = mutableMapOf<String, Int>()
     private var nextImageReconciliation = 0L
     private val imageJobs = mutableMapOf<String, Job>()
@@ -1447,19 +1447,28 @@ class FerryViewModel(
         require(ids.isNotEmpty() && ids.size <= 3)
         if (!active || state.value.locked) return {}
         val lease = Any()
+        releaseGalleryReads(keeping = ids)
         galleryImageLease = lease
         galleryImages = ids.distinct()
         mutableState.update { it.copy(fullImages = it.fullImages.filterKeys { id -> id == ids.first() }) }
         return {
             if (galleryImageLease === lease) {
+                releaseGalleryReads(keeping = emptyList())
                 galleryImageLease = null
                 galleryImages = emptyList()
-                imageJobs.keys.filter { it.startsWith("full:") }.toList().forEach { key ->
-                    imageJobs.remove(key)?.cancel(); loadingImages.remove(key)
-                }
                 mutableState.update { it.copy(fullImages = emptyMap()) }
             }
         }
+    }
+
+    private fun releaseGalleryReads(keeping: List<String>) {
+        val obsolete = galleryImages.filter { it !in keeping && it !in shownImages } +
+            imageJobs.keys.filter { it.startsWith("full:") && it != keeping.firstOrNull()?.let { id -> "full:$id" } }
+        obsolete.forEach { key ->
+            imageJobs.remove(key)?.cancel()
+            loadingImages.remove(key)
+        }
+        // A gallery lease owns pending work, not the persistent cache or a still-rendered row.
     }
 
     private fun clearImageTracking(clearShown: Boolean = true) {
@@ -1500,8 +1509,8 @@ class FerryViewModel(
                 (explicitlyRequested || mutableState.value.display.automaticImages) &&
                 (!full || galleryImages.firstOrNull() == message.id)
             try {
-                imageLane.withLock {
-                    if (!live()) return@withLock
+                imageLane.read(priority = full) {
+                    if (!live()) return@read
                     val decoded = try {
                         val bytes = if (full) service.attachment(parsed, credential, message.file)
                             else service.thumbnail(parsed, credential, message)
@@ -1514,7 +1523,7 @@ class FerryViewModel(
                         null // Keep the original downloadable on devices with a smaller image budget.
                     }
                     currentCoroutineContext().ensureActive()
-                    if (!live()) return@withLock
+                    if (!live()) return@read
                     mutableState.update { state ->
                         if (full) state.copy(fullImages = mapOf(message.id to decoded))
                         else state.copy(images = LinkedHashMap(state.images).apply { put(message.id, decoded) })
@@ -1859,8 +1868,8 @@ class FerryViewModel(
         val current = generation
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                imageLane.withLock {
-                    if (current != generation) return@withLock
+                imageLane.read {
+                    if (current != generation) return@read
                     val bitmap = try {
                         val photo = service.devicePhoto(server, credential, device)
                         // An older row asks with the revision it was sent under; the device's current photo is the one to show.
@@ -3289,7 +3298,7 @@ class FerryViewModel(
         bulkRecallJob?.cancel(); bulkRecallJob = null
         sessionInfoJob?.cancel(); sessionInfoJob = null; mutableState.update { it.copy(sessionInfoLoaded = false) }
         imageJobs.values.toList().forEach { it.cancel() }; imageJobs.clear()
-        imageLane = Mutex(); loadingImages.clear(); clearImageTracking(); loadingSenderPhotos.clear()
+        imageLane = ImageReadLane(); loadingImages.clear(); clearImageTracking(); loadingSenderPhotos.clear()
         // Submitted Settings writes remain session-owned; reopening waits before issuing a fresh read.
         if (!accessWriting) { accessJob?.cancel(); accessJob = null }
         if (!fileLimitWriting) { fileLimitJob?.cancel(); fileLimitJob = null }
@@ -4056,7 +4065,7 @@ class FerryViewModel(
         imageJobs.values.toList().forEach { it.cancel() }
         imageJobs.clear()
         // A non-cooperative old provider must not hold the next session's preview queue.
-        imageLane = Mutex()
+        imageLane = ImageReadLane()
         profileRevision++
         profileJob?.cancel(); profileJob = null
         loadingSenderPhotos.clear()
