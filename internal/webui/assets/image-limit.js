@@ -31,6 +31,31 @@ function createImagePreviewQueue() {
     })();
   };
 }
+// Removing a virtualized image's source can leave the browser's decode promise
+// pending. The owner must be able to retire that wait and release its serial
+// lane even when the browser never settles the old decode.
+function decodeImagePreview(image, signal, timeoutMilliseconds = 60000) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      settle(value);
+    };
+    const abort = () => finish(reject, signal.reason);
+    const timer = setTimeout(() => finish(reject,
+      new DOMException('Image decoding timed out.', 'TimeoutError')), timeoutMilliseconds);
+    signal.addEventListener('abort', abort, {once: true});
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return image.decode();
+    }).then(value => finish(resolve, value), error => finish(reject, error));
+  });
+}
+
 function imagePreviewPixels(image) {
   const width = image.naturalWidth ?? image.width, height = image.naturalHeight ?? image.height;
   const pixels = width * height;
