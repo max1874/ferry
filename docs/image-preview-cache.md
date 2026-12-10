@@ -47,6 +47,8 @@ The HTTP thumbnail response stays `no-store`; clients own intentional persistenc
 
 Web inventory reconciliation has a 15-second deadline covering local inventory, response headers and the complete validation body. Every thumbnail consumer, including gallery strip cells, has a 60-second read deadline. A cancelled reader releases its serial read slot without cancelling shared validation needed by other readers. Pausing or retiring the foreground session aborts shared validation and current reads; expired operations cannot publish late results. Changing the selected gallery image cancels and requeues unfinished strip reads behind the explicit original, while completed strip thumbnails and a selection unchanged by neighboring recall retain their resources.
 
+Web decode waits also have a 60-second limit and listen to their owning request’s cancellation. Virtualizing a row, changing the selected image, dismissing an export preview or retiring the session releases its serial slot even if the browser never settles the old decode promise. Late decoder results are observed and cannot restore a retired object URL.
+
 Persistent data is not encrypted by Ferry's local app lock. The lock gates UI and requests; platform application storage protections remain unchanged. User-requested downloads, copies and exports remain outside recall.
 
 The server advertises `X-Ferry-Image-Previews: 1`. Existing released clients keep their original API contract. A new client on an older server keeps explicit full opening/download and does not disguise an original transfer as a lightweight thumbnail. The existing HEIC full-view rendering also shares the derivative expiry and disk budget.

@@ -52,7 +52,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
           if (!current()) return;
           url = URL.createObjectURL(blob);
           const probe = new Image(); probe.src = url;
-          try { await probe.decode(); imagePreviewPixels(probe); }
+          try { await decodeImagePreview(probe, state.controller.signal); imagePreviewPixels(probe); }
           finally { probe.removeAttribute('src'); }
           if (!current()) return;
           state.url = url; url = null;
@@ -78,7 +78,7 @@ function showImageGallery({origin, entries, initial, trigger, read, thumbnail, c
           url = slot.ownedURL = URL.createObjectURL(blob);
         }
         slot.thumb.src = url;
-        await slot.thumb.decode();
+        await decodeImagePreview(slot.thumb, slot.controller.signal);
         if (!current()) return;
         imagePreviewPixels(slot.thumb);
         slot.thumb.hidden = false;

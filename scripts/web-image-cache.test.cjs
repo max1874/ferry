@@ -210,3 +210,60 @@ test('authoritative preview validation closes a Search or Favorites gallery and 
   }
   assert.deepEqual(errors,[]);
 });
+
+test('virtualizing a cached image retires a stalled decoder without blocking another rendered preview',async t=>{
+  const {page,errors}=await startFixture(t,null,null,{contextOptions:{viewport:{width:1280,height:12000}}});
+  const reads=[];
+  page.on('request',request=>{
+    const path=new URL(request.url()).pathname;
+    if(request.method()==='GET'&&path.includes('/files/'))reads.push(path);
+  });
+  const messages=await addPhotos(page,15);
+  await page.evaluate(()=>pager.refresh());
+  for(const message of messages)await loadFigure(page,message.id);
+  const before=await stored(page), transfers=reads.length;
+  assert.equal(before.length,15);
+  await page.setViewportSize({width:1280,height:840});
+  await loadFigure(page,messages.at(-1).id);
+  // Chromium can leave decode() pending after a virtualized image loses its
+  // source. Hold exactly that browser boundary so cancellation is deterministic.
+  await page.addInitScript(()=>{
+    const decode=HTMLImageElement.prototype.decode;
+    window.retiredImageDecode=null;
+    HTMLImageElement.prototype.decode=function(){
+      const article=this.closest('article.message'), figure=this.closest('.message-image');
+      if(article&&figure&&!window.retiredImageDecode){
+        let reject;
+        const promise=new Promise((resolve,no)=>{reject=no;});
+        window.retiredImageDecode={id:article.dataset.messageId,figure,reject};
+        return promise;
+      }
+      return decode.call(this);
+    };
+  });
+  await page.reload();await page.locator('#composer-controls:enabled').waitFor({state:'attached'});
+  await page.waitForFunction(()=>!!window.retiredImageDecode);
+  const retiredID=await page.evaluate(()=>window.retiredImageDecode.id);
+  const retiredIndex=messages.findIndex(message=>message.id===retiredID);
+  const target=messages[retiredIndex<Math.floor(messages.length/2)?messages.length-1:0];
+  // Move beyond the virtualizer's overscan, not merely outside the viewport.
+  await page.setViewportSize({width:1280,height:480});
+  await page.evaluate(id=>focusTimelineMessage(id),target.id);
+  await page.waitForFunction(id=>{
+    const article=rendered.get(id)?.article;
+    return article&&!article.isConnected&&timelineVirtualizer.isSuspended(article);
+  },retiredID);
+  await loadFigure(page,target.id);
+  assert.equal(await page.evaluate(()=>imageRequests.has(window.retiredImageDecode.figure)),false,
+    'the removed decoder releases its serial slot before it settles');
+  assert.equal(reads.length,transfers,'remaining rows reuse persistent bytes without another host read');
+  assert.equal(reads.filter(path=>!path.endsWith('/thumbnail')).length,0);
+  assert.deepEqual((await stored(page)).map(entry=>entry.expires),before.map(entry=>entry.expires));
+  await page.evaluate(()=>new Promise(resolve=>{
+    window.retiredImageDecode.reject(new DOMException('Retired browser decoder.','EncodingError'));
+    requestAnimationFrame(()=>resolve());
+  }));
+  assert.equal(await page.evaluate(()=>messageImages.has(window.retiredImageDecode.figure)),false,
+    'a late decoder cannot restore a released URL');
+  assert.deepEqual(errors,[]);
+});
