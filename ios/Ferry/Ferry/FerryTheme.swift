@@ -58,6 +58,11 @@ extension View {
         listRowBackground(FerryTheme.panel).listRowSeparatorTint(FerryTheme.divider)
     }
 
+    /// Filled primary actions share a readable label; each call site keeps its native size and state.
+    func ferryProminentAction() -> some View {
+        buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent)
+    }
+
     func ferryInput() -> some View {
         background(FerryTheme.input, in: .rect(cornerRadius: 12))
             .overlay {

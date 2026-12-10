@@ -81,7 +81,7 @@ private struct AccessView: View {
                         Button(action: connect) {
                             HStack { if connecting { ProgressView() }; Text("Connect").frame(maxWidth: .infinity) }
                         }
-                        .buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent).controlSize(.large)
+                        .ferryProminentAction().controlSize(.large)
                         .disabled(connecting)
                         .accessibilityIdentifier("connect-device")
                     }

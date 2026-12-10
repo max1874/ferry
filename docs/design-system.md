@@ -230,6 +230,9 @@ FerryForm {
 TextEditor(text: $draft)
     .scrollContentBackground(.hidden)
     .ferryInput()
+Button("Save", action: save)
+    .ferryProminentAction()
+    .disabled(isSaving)
 ```
 
 These are construction examples, not additional component definitions or alternate values. Reuse the existing message bubble instead of rebuilding it from a generic panel when presenting an actual message.

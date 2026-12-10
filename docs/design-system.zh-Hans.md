@@ -230,6 +230,9 @@ FerryForm {
 TextEditor(text: $draft)
     .scrollContentBackground(.hidden)
     .ferryInput()
+Button("Save", action: save)
+    .ferryProminentAction()
+    .disabled(isSaving)
 ```
 
 以上是使用示例，不是新增组件定义或另一套数值。呈现实际消息时，应复用消息气泡，而不是从通用 panel 重新搭建。

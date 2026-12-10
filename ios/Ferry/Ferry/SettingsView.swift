@@ -515,7 +515,7 @@ struct UnlockView: View {
             Label("FerryDrop is locked", systemImage: "lock.fill").font(.title2.bold())
             SecureField("Local password", text: $password).textFieldStyle(.roundedBorder).onSubmit(unlock)
             if !errorText.isEmpty { Text(errorText).foregroundStyle(FerryTheme.errorText) }
-            Button("Unlock", action: unlock).buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent).disabled(password.isEmpty || operation != nil)
+            Button("Unlock", action: unlock).ferryProminentAction().disabled(password.isEmpty || operation != nil)
         }
         .frame(maxWidth: 360).padding(24)
         .onDisappear { reset() }

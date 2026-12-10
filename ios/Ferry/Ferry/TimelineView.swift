@@ -666,7 +666,7 @@ struct TimelineView: View {
                     HStack(alignment: .bottom, spacing: 10) {
                         microphoneButton
                         Button(model.agentLiteralSend ? "Send text" : "Send", systemImage: "arrow.up") { Task { await model.send() } }
-                            .labelStyle(.iconOnly).buttonStyle(.glassProminent).foregroundStyle(FerryTheme.onAccent).controlSize(.large)
+                            .labelStyle(.iconOnly).ferryProminentAction().controlSize(.large)
                             .disabled(!model.canSend).accessibilityIdentifier("send-message")
                     }
                 }
